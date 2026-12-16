@@ -21,14 +21,16 @@ user documentation before cutting `v9.16.1`.
    - Cron environment propagation (`XDG_STATE_HOME`, `MRCALL_KIT_BOARD_HOME`),
      schema-2 cross-runtime refusal before `dry_run` return, and cron rollback
      that preserves preexisting active bindings/tasks.
-   - Target exclusivity across every task transition into `active` or `blocked`
-     (`create_task`, `update_task`, `task_state` `pause`/`block`/`resume`,
+   - Target exclusivity across every task lifecycle transition
+     (`create_task`, `update_task`, `task_state`
+     `pause`/`block`/`resume`/`complete`/`fail`/`cancel`, `detach`,
      `reactivate`, and `record_dashboard_operator_reply`), coordinated two-DB
      transaction staging between `state.sqlite3` and `ledger.sqlite3`
-     (`staged_replace_claims` / `staged_release_many` with SQLite commit before
-     ledger commit and rollback on SQLite `COMMIT` failure), and invalidation
-     of in-flight convergence reviews during `_fence()` without target
-     redirection when a verdict's target has been removed.
+     (`staged_replace_claims` / `staged_release_many` so errors before or
+     during `state.sqlite3` `COMMIT` roll back both databases cleanly without
+     silent post-commit rollback errors), and invalidation of in-flight
+     convergence reviews during `_fence()` without target redirection when a
+     verdict's target has been removed.
    - Cumulative `retired_spend` preservation with per-target `target_since`
      worker baseline windows across exclusion and re-insertion, pre-observation
      target/binding validation in `create_task` / `update_task_cli`, initial and
@@ -36,8 +38,10 @@ user documentation before cutting `v9.16.1`.
      reporting, schema-2 target UUID collision rejection, upgrade-safe
      deduplication of pre-`v9.16.1` unprefixed Claude messages alongside
      runtime-scoped `store_messages()` keys, and strict dashboard-channel
-     enforcement (`task_state` rejects CLI `resume` on parked or challenging
-     dashboard parks).
+     enforcement (`task_state` rejects CLI `resume` on a `blocked` dashboard
+     park, while resuming a `paused` dashboard-channel task with an open park
+     returns it to `blocked` after reclaiming its targets so
+     `POST /api/supervision/park-reply` can answer).
 3. **Local dashboard (`shared/dashboard/`, `shared/scripts/dashboard.py`):**
    - Symlink install root preservation across `start_daemon`, single-instance
      `fcntl.flock` + `(pid, start_ticks)` stop check, UTF-8 `401` token check,
@@ -68,8 +72,8 @@ user documentation before cutting `v9.16.1`.
   `~/.local/state/mrcall-ai-kit/` unchanged while public URLs target
   `malemi/pa2s`.
 - Complete `doc-check.py`, `doc-critic`, regression/shell/real-user probes, and
-  a fresh read-only `gpt-6.3-astra` `xhigh` `APPROVED` review before releasing
-  `v9.16.1`.
+  an independent `reviewer` gate returning `APPROVED` before finalizing
+  baseline metadata and releasing `v9.16.1`.
 
 ## Acceptance criteria
 
@@ -79,8 +83,9 @@ user documentation before cutting `v9.16.1`.
   venv setup and real dashboard/board/supervision/uninstall flows.
 - `python3 shared/scripts/doc-check.py --repo .`, `tests/test_tutorial_covers_features.sh`,
   and independent `doc-critic` pass without `STALE` findings.
-- Independent read-only final review on `gpt-6.3-astra` (`xhigh`) returns
-  `Verdict: APPROVED` on the commit preceding changelog/baseline release cuts.
+- Separate independent `final-review` (`reviewer` gate) returns `Verdict: APPROVED`
+  against the commit preceding changelog/baseline release cuts under
+  `doc-check.py --completion check`.
 
 ## Assumptions
 
