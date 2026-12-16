@@ -21,33 +21,44 @@ user documentation before cutting `v9.16.1`.
    - Cron environment propagation (`XDG_STATE_HOME`, `MRCALL_KIT_BOARD_HOME`),
      schema-2 cross-runtime refusal before `dry_run` return, and cron rollback
      that preserves preexisting active bindings/tasks.
-   - Atomic target claim replacement (`Ledger.replace_claims`) ordered after all
-     SQLite validation and audit writes (`actor`, `update_task`, `task_state`,
-     `detach`).
-   - Cumulative `retired_spend` preservation when task `target_ids` are
-     replaced (without counting post-removal worker spend), pre-observation
-     target/binding validation in `create_task` / `update_task_cli`, strict
-     current `allowance` freshness checks in `observe_session` and
-     `_measurable()`, schema-2 target UUID collision rejection, runtime-scoped
-     `store_messages()` keys (`runtime` prefix outside Codex), and strict
-     dashboard-channel enforcement (`task_state` rejects CLI `resume` on parked
-     or challenging dashboard parks).
+   - Target exclusivity across every task transition into `active` or `blocked`
+     (`create_task`, `update_task`, `task_state` `pause`/`block`/`resume`,
+     `reactivate`, and `record_dashboard_operator_reply`), coordinated two-DB
+     transaction staging between `state.sqlite3` and `ledger.sqlite3`
+     (`staged_replace_claims` / `staged_release_many` with SQLite commit before
+     ledger commit and rollback on SQLite `COMMIT` failure), and invalidation
+     of in-flight convergence reviews during `_fence()` without target
+     redirection when a verdict's target has been removed.
+   - Cumulative `retired_spend` preservation with per-target `target_since`
+     worker baseline windows across exclusion and re-insertion, pre-observation
+     target/binding validation in `create_task` / `update_task_cli`, initial and
+     unit-switched `allowance_percent` baselining plus explicit unreadable/unknown
+     reporting, schema-2 target UUID collision rejection, upgrade-safe
+     deduplication of pre-`v9.16.1` unprefixed Claude messages alongside
+     runtime-scoped `store_messages()` keys, and strict dashboard-channel
+     enforcement (`task_state` rejects CLI `resume` on parked or challenging
+     dashboard parks).
 3. **Local dashboard (`shared/dashboard/`, `shared/scripts/dashboard.py`):**
    - Symlink install root preservation across `start_daemon`, single-instance
      `fcntl.flock` + `(pid, start_ticks)` stop check, UTF-8 `401` token check,
      standalone stdlib `read_board()`, and per-section degradation across
-     `recall`, `board`, and `supervision` in `overview()`.
+     `recall`, `board`, and `supervision` (including malformed JSON / value
+     errors) in `overview()`.
    - Private Codex `websockets==16.1` venv precedence (`site_packages_dir` +
      stale `websockets` eviction + `ModuleNotFoundError` handling), `--board-home`
-     propagation to launched cron environments, pre-probe validation of
-     `task.supervisor_id` / `task.target_ids`, non-destructive cron-first launch
-     ordering, `retired_spend` support in read-only spend summaries, and full
-     DOM rendering of `park.request` (`completed`, `item`, `cites`, `questions`,
+     propagation to launched cron environments, pre-probe validation of task
+     shape (`target_ids`, `supervisor_id`, `instruction`, `scope`, `acceptance`,
+     `interval_seconds`), non-destructive cron-first launch ordering plus
+     post-cron rollback when counter reads or creation fail, `retired_spend` and
+     `allowance` unknown reporting in read-only spend summaries, and full DOM
+     rendering of `park.request` (`completed`, `item`, `cites`, `questions`,
      `recommendation`) and `positions` via `textContent`.
-4. **Public documentation, landing page, and release notes:** reconcile
+4. **Public documentation, landing page, visuals, and closure trace:** reconcile
    `README.md`, `docs/`, `docs/index.html`, `docs/assets/`, `shared/skills/`,
    and `CHANGELOG.md` so no unshipped capability or mixed-runtime currency/agy
-   promise remains on `main`.
+   promise remains on `main`, and record the `doc-check.py --completion`
+   evidence chain (brief/plan/milestone/critic/final reviews) prior to baseline
+   advancement.
 
 ## Constraints
 
