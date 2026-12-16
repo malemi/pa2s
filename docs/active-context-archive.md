@@ -1,3 +1,13 @@
+## 2026-12-16 — v9.16.1 snapshot compaction
+
+Historical notes archived verbatim from `docs/active-context.md`:
+
+- A checkpoint is recorded from a real Claude Code session (2026-12-09, `missing_fields_json: []`); OpenCode's own round trip with a real model is still unobserved. Its mid-turn request on Claude Code is off: the API refused both real trials. Its frequency waits for M5.
+- The OpenCode memory plugin is verified with a real model in isolated homes only; in the maintainer's installation it imported one headless session whose model call failed.
+- The controller repair is merged into `main` without a native trial conclusion; its [plan](execution-plans/2026-11-14-supervision-controller-repair.md) is failed.
+- The critic's documentation read boundary in the shipped build has no native trial evidence; native evidence covers the M2 prototype and the pre-repair integrated-v2 build. The operator waived a further native matrix.
+- The tested Claude 2.1.280 print configuration fails startup/documentation migration requirements: router-created files exceed limited task scope, and documentation edits encounter the scope guard.
+
 ## 2026-12-16 — Shared board, cross-runtime supervision, and dashboard delivery
 
 Prior to closure of [the shared board and dashboard plan](execution-plans/2026-12-16-shared-board-and-dashboard.md):

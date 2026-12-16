@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 430" width="1200" height="430" role="img" aria-labelledby="pa2s-hero-title pa2s-hero-desc">
   <title id="pa2s-hero-title">pa2s — Persistent Agents Across Sessions</title>
-  <desc id="pa2s-hero-desc">Animated neo-pop banner: Your agent forgot. We didn't. Handoffs, local session recall, harness-style docs, shared board, and cross-runtime supervision across Claude Code, Codex, Antigravity (agy), OpenCode, and Muse Code.</desc>
+  <desc id="pa2s-hero-desc">Animated neo-pop banner: Your agent forgot. We didn't. Session handoffs and local recall for Claude Code, Codex, and OpenCode, harness-style living docs, shared board across five clients (Claude Code, Codex, OpenCode, Antigravity agy, and Muse Code), and cross-runtime Claude ↔ Codex supervision.</desc>
   <defs>
     <pattern id="halftone" width="12" height="12" patternUnits="userSpaceOnUse">
       <circle cx="3" cy="3" r="1.4" fill="#131313" fill-opacity="0.14" />
