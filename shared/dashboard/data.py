@@ -337,7 +337,7 @@ def read_recall(project=None, env=None):
                     'session_count': len(sessions),
                     'sessions': sessions[:50],
                 })
-            except (sqlite3.Error, DashboardError) as error:
+            except (sqlite3.Error, DashboardError, ValueError, KeyError, TypeError) as error:
                 projects.append({
                     'project_root': db_file.stem,
                     'db_path': str(db_file),
@@ -462,7 +462,7 @@ def read_board(board_home=None, project=None, recent_limit=30, env=None):
             'all_questions': all_questions,
             'recent_entries': [_board_row_to_dict(r) for r in recent_rows],
         }
-    except sqlite3.Error as error:
+    except (sqlite3.Error, ValueError, KeyError, TypeError) as error:
         raise DashboardError(f'unreadable board store {db_path}: {error}') from None
     finally:
         if conn is not None:
@@ -564,17 +564,26 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
             value = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
                      + total['output'] * table['output']) / 1_000_000
     if unit == 'allowance_percent':
+        for sid in dict.fromkeys([binding['session_id'], *(payload.get('target_ids') or [])]):
+            rt = by_sid.get(sid, binding['runtime'])
+            srow = conn.execute('SELECT snapshot, stale_since FROM sessions WHERE session_id=? AND runtime=?', (sid, rt)).fetchone()
+            if srow is None and schema_version < 3:
+                srow = conn.execute('SELECT snapshot, stale_since FROM sessions WHERE session_id=?', (sid,)).fetchone()
+            snap = json.loads(srow['snapshot']) if srow else {}
+            if (not srow or srow['stale_since'] or 'allowance' in snap.get('unknown', []) or not snap.get('allowance')) and sid not in unknown:
+                unknown.append(sid)
         row = conn.execute('SELECT state FROM counters WHERE task_id=?', (task_id,)).fetchone()
         tracker = json.loads(row['state']).get('allowance') if row and row['state'] else None
-        value = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
-
-    bound = total['total'] if unit == 'tokens' else value
-    if unit == 'currency':
-        table = limit['prices']
-        bound = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
-                 + total['output'] * table['output']) / 1_000_000
-    if unknown and unit != 'allowance_percent':
-        value = None
+        bound = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
+        value = None if (not tracker or unknown or not tracker.get('readable', True)) else bound
+    else:
+        bound = total['total'] if unit == 'tokens' else value
+        if unit == 'currency':
+            table = limit['prices']
+            bound = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
+                     + total['output'] * table['output']) / 1_000_000
+        if unknown:
+            value = None
     return {
         'unit': unit,
         'value': value,
@@ -674,7 +683,7 @@ def _read_supervision_root(root_path, project=None, env=None):
             'tasks': tasks,
             'open_parks': open_parks,
         }
-    except (sqlite3.Error, DashboardError) as error:
+    except (sqlite3.Error, DashboardError, ValueError, KeyError, TypeError) as error:
         return {'state_dir': str(root_path), 'error': str(error), 'bindings': [], 'tasks': [], 'open_parks': []}
     finally:
         if conn is not None:
@@ -697,11 +706,11 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
     """Combined read-only PA²S overview across recall, board, and supervision."""
     try:
         recall = read_recall(project=project, env=env)
-    except (DashboardError, sqlite3.Error) as error:
+    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
         recall = {'memory_home': str(default_memory_home(env)), 'project': project, 'projects': [], 'error': str(error)}
     try:
         board = read_board(board_home=board_home, project=project, env=env)
-    except (DashboardError, sqlite3.Error) as error:
+    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
         base = default_board_home(env) if board_home is None else _abs_no_follow(board_home)
         board = {
             'path': str(base / 'board.sqlite3'),
@@ -720,7 +729,7 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
         }
     try:
         supervision = read_supervision(extra_dirs=supervision_state_dirs, project=project, env=env)
-    except (DashboardError, sqlite3.Error) as error:
+    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
         supervision = {'roots': [], 'open_parks': [], 'error': str(error)}
     project_set = set()
     for p in recall['projects']:
@@ -923,12 +932,27 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     except store_mod.StoreError as error:
         raise DashboardError(str(error)) from None
 
+    _nonempty_str(task_data.get('id'), 'task.id')
+    raw_mode = task_data.get('mode')
+    if raw_mode not in ('completion', 'observation'):
+        raise DashboardError('task.mode must be completion or observation')
+    raw_tids = task_data.get('target_ids')
+    if not isinstance(raw_tids, list) or not all(isinstance(x, str) and x.strip() for x in raw_tids):
+        raise DashboardError('task.target_ids must be a list of session IDs')
+    if raw_mode == 'completion' and not raw_tids:
+        raise DashboardError('task.target_ids must not be empty for completion tasks')
+    if not set(raw_tids).issubset(norm['target_ids']):
+        raise DashboardError('task target is outside the exact binding')
     if 'supervisor_id' in task_data and task_data['supervisor_id'] != norm['id']:
         raise DashboardError(f'task.supervisor_id ({task_data["supervisor_id"]!r}) does not match binding.id ({norm["id"]!r})')
-    if 'target_ids' in task_data:
-        raw_tids = task_data['target_ids']
-        if not isinstance(raw_tids, list) or not set(raw_tids).issubset(norm['target_ids']):
-            raise DashboardError('task target is outside the exact binding')
+    _nonempty_str(task_data.get('instruction'), 'task.instruction')
+    _nonempty_str(task_data.get('scope'), 'task.scope')
+    raw_acc = task_data.get('acceptance')
+    if not isinstance(raw_acc, list) or not raw_acc:
+        raise DashboardError('task.acceptance must be a non-empty list')
+    raw_interval = task_data.get('interval_seconds', 600)
+    if raw_interval is not None and (isinstance(raw_interval, bool) or not isinstance(raw_interval, int) or raw_interval < 1):
+        raise DashboardError('task.interval_seconds must be a positive integer or null')
 
     runtime_root = env_map.get('MRCALL_SUPERVISION_RUNTIME') or str(_kit_state_base(env_map) / 'supervision/runtime')
     if transport_for is None and 'codex' in norm['runtimes']:
@@ -1051,7 +1075,10 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     ledger_override = env_map.get('MRCALL_SUPERVISION_LEDGER') if not existing_db.is_file() else None
     store = store_mod.Store(target_state, ledger_path=ledger_override)
     try:
+        prev_row = store.conn.execute('SELECT status FROM bindings WHERE id=?', (norm['id'],)).fetchone()
+        was_active = bool(prev_row and prev_row['status'] == 'active')
         cron_res = None
+        cron_changed = False
         if activate_cron:
             try:
                 cron_res = cron_mod.activate(
@@ -1067,15 +1094,36 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
                 if isinstance(error, store_mod.StoreError):
                     raise DashboardError(str(error)) from None
                 raise DashboardError('cron activation failed: ' + str(error)) from None
+            cron_changed = bool(not raw_cron_dry_run and (cron_res.get('cron') or {}).get('changed'))
             binding = store.bind(binding_data) if raw_cron_dry_run else cron_res['binding']
         else:
             binding = store.bind(binding_data)
-        mandate = store.record_dashboard_mandate_message(mandate_text)
-        task_spec = _prepare_task_spec(task_data, binding['id'], mandate['ref'])
-        baseline = observe_mod.baseline(store, lambda b: tr_fn(b['runtime']), binding, task_spec, time.time())
-        task = store.create_task(task_spec, baseline=baseline)
-        authority_text = cli_mod.shown(store, task)
-        return {'binding': binding, 'mandate': mandate, 'task': task, 'authority': authority_text, 'cron': cron_res}
+        try:
+            preview_spec = _prepare_task_spec(task_data, binding['id'], 'op-0000000000')
+            baseline = observe_mod.baseline(store, lambda b: tr_fn(b['runtime']), binding, preview_spec, time.time())
+            if preview_spec.get('mode') == 'completion':
+                unread = [s for s in [binding['session_id'], *(preview_spec.get('target_ids') or [])] if not baseline.get(s)]
+                if unread:
+                    raise store_mod.StoreError(
+                        'the token counter of ' + ', '.join(unread) + ' could not be read, so the spend limit could not be measured: creation refused'
+                    )
+            mandate = store.record_dashboard_mandate_message(mandate_text)
+            task_spec = _prepare_task_spec(task_data, binding['id'], mandate['ref'])
+            task = store.create_task(task_spec, baseline=baseline)
+            authority_text = cli_mod.shown(store, task)
+            return {'binding': binding, 'mandate': mandate, 'task': task, 'authority': authority_text, 'cron': cron_res}
+        except Exception:
+            if not was_active:
+                try:
+                    store.detach({'id': binding['id'], 'reason': 'supervision launch rollback'})
+                except Exception:
+                    pass
+            if cron_changed:
+                try:
+                    cron_obj.apply(False)
+                except Exception:
+                    pass
+            raise
     except (store_mod.StoreError, sqlite3.Error) as error:
         raise DashboardError(str(error)) from None
     finally:

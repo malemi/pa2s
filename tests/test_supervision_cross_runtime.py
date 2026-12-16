@@ -1192,6 +1192,180 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             a_store.close()
 
+    def test_v9161_m3_exclusivity_atomicity_reviews_workers_allowance_upgrade(self):
+        import observe as observe_module
+        import store as store_module
+
+        # 1. Park -> pause -> block/resume exclusivity + paused-dashboard park resume
+        ex_dir = Path(self.tmp.name) / 's3-m3-excl'
+        ex_store = Store(ex_dir)
+        try:
+            b1 = ex_store.bind({'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+                                'targets': [{'runtime': 'codex', 'session_id': TGT_SID}, {'runtime': 'codex', 'session_id': OTHER_TGT}]})
+            ex_store.bind({'id': 'b2', 'supervisor': {'runtime': 'claude', 'session_id': OTHER_SUP},
+                           'targets': [{'runtime': 'codex', 'session_id': OTHER_TGT}, {'runtime': 'codex', 'session_id': TGT_SID}]})
+            m1 = ex_store.record_dashboard_mandate_message('1000 tokens')
+            with mock.patch.object(store_module.time, 'time', return_value=100.0):
+                ex_store.create_task({
+                    'id': 't1', 'supervisor_id': 'b1', 'mode': 'completion', 'target_ids': [TGT_SID],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                    'statements': [m1['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m1['ref']]}},
+                }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+                ex_store.create_task({
+                    'id': 't2', 'supervisor_id': 'b2', 'mode': 'completion', 'target_ids': [OTHER_TGT],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Work 2', 'scope': 'Repo', 'acceptance': [{'text': 'Done 2', 'owner': OTHER_TGT}],
+                    'statements': [m1['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m1['ref']]}},
+                }, baseline={OTHER_SUP: ZERO_USAGE, OTHER_TGT: ZERO_USAGE})
+            ex_store.task_state({'id': 't2', 'revision': ex_store.task('t2')['revision'], 'action': 'pause', 'reason': 'hold'})
+            # Park t1 -> blocked, then pause t1 -> releases TGT_SID so t2 can claim TGT_SID
+            with ex_store.transaction():
+                park_id = ex_store.park('t1', 'operator-input', [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}], 'half')
+            self.assertEqual(ex_store.task('t1')['status'], 'blocked')
+            ex_store.task_state({'id': 't1', 'revision': ex_store.task('t1')['revision'], 'action': 'pause', 'reason': 'yield'})
+            ex_store.update_task({
+                'id': 't2', 'revision': ex_store.task('t2')['revision'],
+                'changes': {'target_ids': [TGT_SID], 'acceptance': [{'text': 'Done 2', 'owner': TGT_SID}]},
+            }, baseline={TGT_SID: ZERO_USAGE})
+            ex_store.task_state({'id': 't2', 'revision': ex_store.task('t2')['revision'], 'action': 'resume', 'reason': 'claim'})
+            # While t2 holds TGT_SID, resuming or blocking t1 refuses via claim exclusivity
+            with self.assertRaisesRegex(StoreError, 'one completion task per target'):
+                ex_store.task_state({'id': 't1', 'revision': ex_store.task('t1')['revision'], 'action': 'resume', 'reason': 'conflict'})
+            with self.assertRaisesRegex(StoreError, 'one completion task per target'):
+                ex_store.task_state({
+                    'id': 't1', 'revision': ex_store.task('t1')['revision'], 'action': 'block', 'reason': 'conflict',
+                    'remaining': ['Proceed?'],
+                    'park': {'reason': 'operator-input', 'completed': 'half', 'cites': [m1['ref']],
+                             'questions': [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}]},
+                })
+            # Release TGT_SID from t2 (cancel t2 so OTHER_TGT is also free later) -> resuming dashboard t1 with open park enters 'blocked' and reclaims TGT_SID
+            ex_store.task_state({'id': 't2', 'revision': ex_store.task('t2')['revision'], 'action': 'cancel', 'reason': 'done'})
+            resumed = ex_store.task_state({'id': 't1', 'revision': ex_store.task('t1')['revision'], 'action': 'resume', 'reason': 'reclaim'})
+            self.assertEqual(resumed['status'], 'blocked')
+            self.assertEqual(ex_store.ledger().holder(TGT_SID)['task_id'], 't1')
+            # Challenge park refuses dashboard reply until marked 'parked', then reply unblocks cleanly and keeps claim
+            with self.assertRaisesRegex(StoreError, 'challenge review'):
+                ex_store.record_dashboard_operator_reply('t1', park_id, 'Yes proceed')
+            with ex_store.transaction():
+                ex_store.conn.execute("UPDATE parks SET status='parked', effective_at=105.0 WHERE id=?", (park_id,))
+            ex_store.record_dashboard_operator_reply('t1', park_id, 'Yes proceed')
+            self.assertEqual(ex_store.task('t1')['status'], 'active')
+            self.assertEqual(ex_store.ledger().holder(TGT_SID)['task_id'], 't1')
+
+            # 2. Dual-DB atomicity on SQLite error inside Store.transaction + detach rollback on staged_release_many error
+            with mock.patch.object(ledger_module.Ledger, 'staged_release_many', side_effect=RuntimeError('boom')):
+                with self.assertRaisesRegex(RuntimeError, 'boom'):
+                    ex_store.detach({'id': 'b1', 'reason': 'atomic check'})
+            self.assertEqual(ex_store.task('t1')['status'], 'active')
+            self.assertEqual(ex_store.ledger().holder(TGT_SID)['task_id'], 't1')
+
+            with self.assertRaises(sqlite3.IntegrityError):
+                with ex_store.transaction() as staged:
+                    ex_store._stage_release(staged, ['t1'])
+                    ex_store.conn.execute("INSERT INTO tasks(id) VALUES('t1')")
+            self.assertEqual(ex_store.ledger().holder(TGT_SID)['task_id'], 't1')
+
+            # 3. Convergence review fence invalidation & removed-target refusal
+            with ex_store.transaction():
+                rev_id = ex_store.review_request('t1', 'convergence', 'step-bound')
+            with mock.patch.object(store_module.time, 'time', return_value=150.0):
+                ex_store.update_task({
+                    'id': 't1', 'revision': ex_store.task('t1')['revision'],
+                    'changes': {'target_ids': [OTHER_TGT], 'acceptance': [{'text': 'Done', 'owner': OTHER_TGT}]},
+                }, baseline={OTHER_TGT: ZERO_USAGE})
+            rev_after = dict(ex_store.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
+            self.assertEqual(rev_after['status'], 'invalidated')
+            inv_res = review.apply_convergence(ex_store, rev_after, ex_store.task('t1'), {
+                'on_shortest_path': False, 'shortest_path': 'run check', 'cut': [], 'touches_operator': False,
+                'target': OTHER_TGT, 'intervention': 'stale', 'question': None,
+            }, 155.0)
+            self.assertEqual(inv_res, {'effect': 'none'})
+            # Simulate a running review whose verdict redirects a removed target -> returns {'effect': 'none'} without queueing
+            with ex_store.transaction():
+                rev2_id = ex_store.review_request('t1', 'convergence', 'step-bound-2')
+                ex_store.conn.execute("UPDATE reviews SET status='running' WHERE id=?", (rev2_id,))
+            r2_row = dict(ex_store.conn.execute('SELECT * FROM reviews WHERE id=?', (rev2_id,)).fetchone())
+            rem_res = review.apply_convergence(ex_store, r2_row, ex_store.task('t1'), {
+                'on_shortest_path': False, 'shortest_path': 'run check', 'cut': [], 'touches_operator': False,
+                'target': TGT_SID, 'intervention': 'hi', 'question': None,
+            }, 161.0)
+            self.assertEqual(rem_res, {'effect': 'none'})
+            self.assertIsNone(ex_store.counters('t1')['state'].get('review_message'))
+            # Re-add TGT_SID at t=300 and check target_since window tracking (OTHER_TGT=150, TGT_SID=300)
+            with mock.patch.object(store_module.time, 'time', return_value=300.0):
+                t1_win = ex_store.update_task({
+                    'id': 't1', 'revision': ex_store.task('t1')['revision'],
+                    'changes': {'target_ids': [OTHER_TGT, TGT_SID]},
+                }, baseline={TGT_SID: ZERO_USAGE})
+            self.assertEqual(t1_win['target_since'][OTHER_TGT], 150.0)
+            self.assertEqual(t1_win['target_since'][TGT_SID], 300.0)
+
+            class WindowTransport(FakeTransport):
+                def __init__(self, runtime, root_ids):
+                    super().__init__(runtime, root_ids)
+                    self.observed_since = []
+
+                def observe(self, session_id, cursor=None, workers_since=None):
+                    self.observed_since.append((session_id, workers_since))
+                    return super().observe(session_id, cursor=cursor, workers_since=workers_since)
+
+            t_cx = WindowTransport('codex', {TGT_SID, OTHER_TGT})
+            t_cl = WindowTransport('claude', {SUP_SID})
+            transports = {'codex': t_cx, 'claude': t_cl}
+            Scheduler(ex_store, transport=transports, now=305.0)._observe()
+            since_map = {sid: ws for sid, ws in t_cx.observed_since}
+            self.assertEqual(since_map[OTHER_TGT], 150.0)
+            self.assertEqual(since_map[TGT_SID], 300.0)
+
+            # 5. Same-runtime Codex cli.update_task_cli observes spenders on switch to allowance_percent & missing allowance sets value=None + unknown
+            alw_dir = Path(self.tmp.name) / 's3-m3-alw'
+            alw_store = Store(alw_dir)
+            try:
+                sup_alw = '66666666-6666-4666-8666-666666666666'
+                tgt_alw = '77777777-7777-4777-8777-777777777777'
+                alw_store.bind({'id': 'b-alw', 'supervisor': {'runtime': 'codex', 'session_id': sup_alw},
+                                'targets': [{'runtime': 'codex', 'session_id': tgt_alw}]})
+                m_alw = alw_store.record_dashboard_mandate_message('15 allowance percent')
+                alw_store.create_task({
+                    'id': 't-alw', 'supervisor_id': 'b-alw', 'mode': 'observation', 'target_ids': [tgt_alw],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Observe', 'scope': 'Repo', 'acceptance': [{'text': 'Observe'}],
+                    'statements': [m_alw['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m_alw['ref']]}},
+                }, baseline={sup_alw: ZERO_USAGE, tgt_alw: ZERO_USAGE})
+                tr_alw = WindowTransport('codex', {sup_alw, tgt_alw})
+                tr_alw.states[sup_alw]['allowance'] = {'used_percent': 10, 'resets_at': 9999999999, 'at': 310.0}
+                tr_alw.states[tgt_alw]['allowance'] = {'used_percent': 12, 'resets_at': 9999999999, 'at': 310.0}
+                supervision_cli.update_task_cli(
+                    alw_store,
+                    lambda binding: tr_alw,
+                    {'id': 't-alw', 'revision': alw_store.task('t-alw')['revision'],
+                     'changes': {'limits': {'spend': {'unit': 'allowance_percent', 'target': 5, 'ceiling': 15, 'cites': [m_alw['ref']]}}}},
+                )
+                sp_ok = alw_store.spend(alw_store.task('t-alw'))
+                self.assertEqual(sp_ok['unit'], 'allowance_percent')
+                self.assertIsNotNone(sp_ok['value'])
+                tr_alw.states[tgt_alw].pop('allowance', None)
+                observe_module.refresh(alw_store, lambda binding: tr_alw, [sup_alw, tgt_alw], 315.0)
+                sp_missing = alw_store.spend(alw_store.task('t-alw'))
+                self.assertIsNone(sp_missing['value'])
+                self.assertIn(tgt_alw, sp_missing['unknown'])
+                self.assertIsInstance(sp_missing['lower_bound'], (int, float))
+            finally:
+                alw_store.close()
+
+            # 6. Pre-v9.16.1 unprefixed Claude message dedup
+            observe_module.store_messages(ex_store, SUP_SID, [
+                {'id': 'legacy-m1', 'turn_id': 'turn-legacy-1', 'client_id': 'cid-legacy-1', 'text': 'Legacy instruction body', 'at': 320.0},
+            ], 320.0, runtime=None)
+            observe_module.store_messages(ex_store, SUP_SID, [
+                {'id': 'legacy-m1', 'turn_id': 'turn-legacy-1', 'client_id': 'cid-legacy-1', 'text': 'Legacy instruction body', 'at': 321.0},
+            ], 321.0, runtime='claude')
+            dup_count = ex_store.conn.execute("SELECT COUNT(*) FROM messages WHERE session_id=? AND client_id='cid-legacy-1'", (SUP_SID,)).fetchone()[0]
+            self.assertEqual(dup_count, 1)
+        finally:
+            ex_store.close()
+
 
 if __name__ == '__main__':
     unittest.main()

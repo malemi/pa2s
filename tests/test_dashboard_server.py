@@ -935,6 +935,186 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         for expected in ('Blocked waiting for choice', 'Ask-first item: make a payment', 'Cites: op-abc123', 'Proceed with charge?', 'Recommendation: Yes', 'challenge note 1'):
             self.assertIn(expected, node_run.stdout)
 
+    def test_v9161_m4_prevalidation_rollback_json_and_allowance(self):
+        sup_mod = dash_data._load_supervision_package()
+        SupStore = sup_mod['store'].Store
+        sup_dir = self.xdg_state / 'mrcall-ai-kit/supervision'
+        called = []
+
+        class FailingProbeTransport:
+            timeout = 10
+
+            def metadata(self, sid):
+                called.append(sid)
+                raise AssertionError('transport.metadata should not be probed on invalid target_ids')
+
+            def observe(self, sid, cursor=None, workers_since=None):
+                raise AssertionError('transport.observe should not be probed on invalid target_ids')
+
+        with self.assertRaisesRegex(dash_data.DashboardError, 'target'):
+            dash_data.launch_supervision({
+                'state_dir': str(sup_dir),
+                'binding': {'id': 'b-invalid', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]},
+                'task': {
+                    'id': 't-empty', 'mode': 'completion', 'target_ids': [],
+                    'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                },
+                'mandate_text': '1000 tokens',
+                'activate_cron': False,
+            }, transport_for=lambda rt: FailingProbeTransport(), env=os.environ)
+        self.assertEqual(called, [])
+
+        # 2. Late post-cron failure on preexisting binding (was_active=True, cron_changed=True) rolls back cron cleanly
+        pre_store = SupStore(sup_dir)
+        try:
+            pre_store.bind({'id': 'b-pre', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+        finally:
+            pre_store.close()
+
+        class FakeCron:
+            def __init__(self, state_dir, interp):
+                self.applied = []
+                self.installed = False
+
+            def read(self):
+                return ''
+
+            def block(self):
+                return '# mrcall-ai-kit'
+
+            def apply(self, enable, dry_run=False, **kwargs):
+                self.applied.append((enable, bool(dry_run)))
+                if not dry_run:
+                    self.installed = bool(enable)
+                return {'changed': True, 'crontab': '# mrcall-ai-kit' if enable else ''}
+
+        fake_cron_instances = []
+
+        def make_fake_cron(*args, **kwargs):
+            fc = FakeCron(*args, **kwargs)
+            fake_cron_instances.append(fc)
+            return fc
+
+        t_ok = FakeTransport('claude', {
+            SUP_SID: {'meta': {'id': SUP_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 100}, 'allowance': {'used_percent': 10, 'resets_at': 9999999999, 'at': 10.0}}},
+            TGT_SID: {'meta': {'id': TGT_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 200}, 'allowance': {'used_percent': 20, 'resets_at': 9999999999, 'at': 10.0}}},
+        })
+        real_record = SupStore.record_dashboard_mandate_message
+
+        def fail_real_store(store_self, body):
+            if Path(store_self.root) == sup_dir:
+                raise RuntimeError('late failure')
+            return real_record(store_self, body)
+
+        with mock.patch.object(SupStore, 'record_dashboard_mandate_message', autospec=True, side_effect=fail_real_store):
+            with self.assertRaisesRegex(RuntimeError, 'late failure'):
+                dash_data.launch_supervision({
+                    'state_dir': str(sup_dir),
+                    'binding': {'id': 'b-pre', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]},
+                    'task': {
+                        'id': 't-late', 'mode': 'completion', 'target_ids': [TGT_SID],
+                        'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                        'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000}},
+                    },
+                    'mandate_text': '1000 tokens',
+                    'activate_cron': True,
+                    'codex_path': '/bin/true',
+                    'claude_path': '/bin/true',
+                }, transport_for=lambda rt: t_ok, cron_factory=make_fake_cron, env=os.environ)
+        self.assertEqual(len(fake_cron_instances), 1)
+        self.assertEqual(fake_cron_instances[0].applied[-2:], [(True, False), (False, False)])
+
+        # 3. Read-only allowance_percent spend with missing allowance returns value=None + unknown + lower_bound
+        alw_dir = Path(self.tmp.name) / 'alw-ro-sup'
+        alw_store = SupStore(alw_dir)
+        try:
+            alw_store.bind({'id': 'b-alw', 'supervisor': {'runtime': 'codex', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+            m_alw = alw_store.record_dashboard_mandate_message('10 allowance percent')
+            init_sup = json.dumps({'usage': {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0}, 'allowance': {'used_percent': 10, 'resets_at': 9999999999, 'at': 10.0}, 'unknown': []})
+            with alw_store.transaction():
+                alw_store.conn.execute("INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?)", (SUP_SID, 'codex', init_sup, None, 10.0, None))
+                alw_store.conn.execute("INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?)", (TGT_SID, 'codex', init_sup, None, 10.0, None))
+            alw_task = alw_store.create_task({
+                'id': 't-ro-alw', 'supervisor_id': 'b-alw', 'mode': 'observation', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Obs', 'scope': 'Repo', 'acceptance': [{'text': 'Obs'}],
+                'statements': [m_alw['ref']],
+                'limits': {'spend': {'unit': 'allowance_percent', 'target': 5, 'ceiling': 10, 'cites': [m_alw['ref']]}},
+            }, baseline={
+                SUP_SID: {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0},
+                TGT_SID: {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0},
+            })
+            with alw_store.transaction():
+                alw_store._state(alw_task['id'], allowance={'base': 10, 'last': 12.5, 'resets_at': 9999999999, 'carried': 0, 'readable': True})
+                alw_store.conn.execute(
+                    "INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?)",
+                    (TGT_SID, 'codex', json.dumps({'usage': {'total': 50, 'input': 50, 'cached_input': 0, 'output': 0}, 'unknown': []}), None, 20.0, 20.0),
+                )
+        finally:
+            alw_store.close()
+        ro_alw = dash_data._read_supervision_root(alw_dir)
+        ro_alw_spend = ro_alw['tasks'][0]['spend']
+        self.assertIsNone(ro_alw_spend['value'])
+        self.assertIn(TGT_SID, ro_alw_spend['unknown'])
+        self.assertEqual(ro_alw_spend['lower_bound'], 2.5)
+
+        # 4. Corrupt tasks.payload JSON degrades supervision root while keeping overview HTTP 200 and recall/board healthy + APP_JS Root unavailable
+        bad_json_sup = Path(self.tmp.name) / 'corrupt-json-sup'
+        bad_store = SupStore(bad_json_sup)
+        try:
+            bad_store.bind({'id': 'b-bad', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+            m_bad = bad_store.record_dashboard_mandate_message('1000 tokens')
+            bad_store.create_task({
+                'id': 't-bad', 'supervisor_id': 'b-bad', 'mode': 'observation', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Obs', 'scope': 'Repo', 'acceptance': [{'text': 'Obs'}],
+                'statements': [m_bad['ref']],
+            })
+            with bad_store.transaction():
+                bad_store.conn.execute("UPDATE tasks SET payload='{broken-json' WHERE id='t-bad'")
+        finally:
+            bad_store.close()
+
+        board_dir = Path(self.tmp.name) / 'healthy-board'
+        with _board_mod.BoardStore(board_dir) as bstore:
+            bstore.veto(str(self.tmp.name), 'codex', TGT_SID, 'Board stays healthy')
+
+        srv = self._start_threaded_server(board_home=board_dir, supervision_state_dirs=[bad_json_sup])
+        st, _, ov_raw = _raw_http(srv.actual_port, 'GET', '/api/overview', headers={'Authorization': f'Bearer {srv.state.auth_token}'})
+        self.assertEqual(st, 200, ov_raw)
+        ov = json.loads(ov_raw)['result']
+        self.assertEqual(len(ov['board']['active_vetoes']), 1)
+        bad_roots = [r for r in ov['supervision']['roots'] if Path(r['state_dir']).resolve() == bad_json_sup.resolve()]
+        self.assertEqual(len(bad_roots), 1)
+        self.assertIn('error', bad_roots[0])
+
+        node_bin = shutil.which('node')
+        if node_bin:
+            node_driver = (
+                "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
+                "const ov = " + json.dumps(ov) + ";\n"
+                "function makeNode(tag) {\n"
+                "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
+                "    classList: {toggle(){}, add(){}, remove(){}},\n"
+                "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
+                "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
+                "    addEventListener(){}\n"
+                "  };\n"
+                "  return n;\n"
+                "}\n"
+                "const ids = {};\n"
+                "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn','project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body','preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid','launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result','launch-authority','recall-list','board-feed','supervision-list'].forEach(id => { ids[id] = makeNode('div'); });\n"
+                "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
+                "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
+                "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
+                "eval(appJs);\n"
+                "setTimeout(() => {\n"
+                "  console.log('SUP:' + collectText(ids['supervision-list']));\n"
+                "}, 20);\n"
+            )
+            node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
+            self.assertIn('Root unavailable:', node_run.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

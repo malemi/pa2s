@@ -126,8 +126,9 @@ class Scheduler:
             for session_id in sessions:
                 if session_id == binding['session_id'] or session_id in task['target_ids']:
                     rt = observe.session_runtime(binding, task, session_id)
+                    since = observe.session_since(task, session_id)
                     prev = workers_since_map.get((rt, session_id))
-                    workers_since_map[(rt, session_id)] = task['created_at'] if prev is None else min(prev, task['created_at'])
+                    workers_since_map[(rt, session_id)] = since if prev is None else min(prev, since)
         for task, binding, sessions in records:
             for session_id in sessions:
                 rt = observe.session_runtime(binding, task, session_id)

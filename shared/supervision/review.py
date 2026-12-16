@@ -203,6 +203,9 @@ def collect(store, review, task, now=None):
             os.killpg(review['pid'], signal.SIGTERM)
     status = 'done' if verdict is not None else 'unavailable'
     with store.transaction():
+        current = store.conn.execute('SELECT status FROM reviews WHERE id=?', (review['id'],)).fetchone()
+        if current is None or current['status'] != 'running':
+            return None
         store.conn.execute('UPDATE reviews SET status=?,finished_at=?,verdict=?,tokens=? WHERE id=?',
                            (status, now, json.dumps(verdict) if verdict is not None else None, tokens(directory), review['id']))
         store.audit('review-' + status, review['id'], {'task_id': task['id'], 'kind': review['kind'], 'reason': review['reason']}, 'scheduler')
@@ -255,25 +258,36 @@ def apply_convergence(store, review, task, verdict, now=None):
     if verdict.get('unavailable'):
         return {'effect': 'unavailable'}
     with store.transaction():
+        current_rev = store.conn.execute('SELECT status FROM reviews WHERE id=?', (review['id'],)).fetchone()
+        current_task = store.task(task['id'])
+        if (current_rev is None or current_rev['status'] == 'invalidated'
+                or current_task['status'] != 'active' or current_task['mode'] != 'completion'):
+            store.audit('convergence-invalidated', review['id'], {'task_id': task['id']}, 'scheduler')
+            return {'effect': 'none'}
         if verdict['on_shortest_path']:
             if review['reason'] == 'step-bound':
                 store.conn.execute('UPDATE counters SET step_closures=0,step_reviews=0 WHERE task_id=?', (task['id'],))
             store.audit('convergence-shortest-path', review['id'], {'task_id': task['id']}, 'scheduler')
             return {'effect': 'shortest-path'}
-        if verdict['touches_operator'] and verdict['question'] and store.task(task['id'])['status'] == 'active':
+        if verdict['touches_operator'] and verdict['question']:
             request = {'questions': [verdict['question']], 'cites': [], 'author': 'a convergence review',
                        'completed': 'A convergence review found the shortest path needs the operator: ' + verdict['shortest_path']}
-            park_id = store._park_insert(store.task(task['id']), {'reason': 'operator-input', 'request': request}, None, 'review')
+            park_id = store._park_insert(current_task, {'reason': 'operator-input', 'request': request}, None, 'review')
             return {'effect': 'park', 'park_id': park_id}
         body = verdict.get('intervention')
         if not isinstance(body, str) or not body.strip():
             return {'effect': 'none'}
-        target = verdict.get('target') if verdict.get('target') in task['target_ids'] else None
-        if target is None:
+        req_target = verdict.get('target')
+        if isinstance(req_target, str) and req_target.strip():
+            if req_target not in current_task['target_ids']:
+                store.audit('convergence-target-removed', review['id'], {'task_id': task['id'], 'target': req_target}, 'scheduler')
+                return {'effect': 'none'}
+            target = req_target
+        else:
             owner = store.conn.execute("SELECT owner FROM items WHERE task_id=? AND status='open' AND owner IS NOT NULL ORDER BY id", (task['id'],)).fetchone()
-            target = owner[0] if owner else task['target_ids'][0]
+            target = owner[0] if owner else current_task['target_ids'][0]
         text = body + '\nShortest path: ' + verdict['shortest_path'] + ('\nCut: ' + '; '.join(verdict['cut']) if verdict['cut'] else '')
-        store._state(task['id'], review_message={'review_id': review['id'], 'target': target, 'text': text, 'generation': task['generation']})
+        store._state(task['id'], review_message={'review_id': review['id'], 'target': target, 'text': text, 'generation': current_task['generation']})
         return {'effect': 'intervention', 'target': target}
 
 

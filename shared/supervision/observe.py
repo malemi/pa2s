@@ -49,6 +49,16 @@ def store_messages(store, session_id, messages, now, runtime=None):
         stored_id = prefix + message['id']
         if store.conn.execute('SELECT 1 FROM messages WHERE session_id=? AND id=?', (session_id, stored_id)).fetchone():
             continue
+        if prefix:
+            legacy = store.conn.execute(
+                'SELECT turn_id, client_id, text FROM messages WHERE session_id=? AND id=?',
+                (session_id, message['id']),
+            ).fetchone()
+            if legacy is not None and legacy['text'] == message['text']:
+                turn_match = legacy['turn_id'] is None or message.get('turn_id') is None or legacy['turn_id'] == message.get('turn_id')
+                client_match = legacy['client_id'] is None or message.get('client_id') is None or legacy['client_id'] == message.get('client_id')
+                if turn_match and client_match:
+                    continue
         origin, rule = classify(message, known, epoch)
         ref = reference(session_id, stored_id) if origin == 'operator' else None
         store.conn.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)',
@@ -176,32 +186,44 @@ def alive(pid):
 
 def track_allowance(store, task, now):
     """Carry the allowance spend across a window reset: spend is the change in used percent."""
-    binding, sessions = task_sessions(store, task)
-    readings = [snapshot['allowance'] for snapshot in (store.session(s, runtime=session_runtime(binding, task, s)) for s in sessions)
-                if snapshot and snapshot.get('allowance')]
+    binding = store.binding(task['supervisor_id'])
+    spenders = list(dict.fromkeys([binding['session_id'], *task['target_ids']]))
+    tracker = store.counters(task['id'])['state'].get('allowance')
+    readings = []
+    for s in spenders:
+        snapshot = store.session(s, runtime=session_runtime(binding, task, s)) or {}
+        if snapshot.get('stale_since') or 'allowance' in snapshot.get('unknown', []) or not snapshot.get('allowance'):
+            if tracker is not None and tracker.get('readable', True):
+                store._state(task['id'], allowance=tracker | {'readable': False})
+            return
+        readings.append(snapshot['allowance'])
     if not readings:
         return
     newest = max(readings, key=lambda reading: reading.get('at') or 0)
-    tracker = store.counters(task['id'])['state'].get('allowance')
     if tracker is None:
-        tracker = {'base': newest['used_percent'], 'last': newest['used_percent'], 'resets_at': newest.get('resets_at'), 'carried': 0}
+        tracker = {'base': newest['used_percent'], 'last': newest['used_percent'], 'resets_at': newest.get('resets_at'), 'carried': 0, 'readable': True}
     elif newest.get('resets_at') and tracker.get('resets_at') and newest['resets_at'] > tracker['resets_at'] + 60:
         tracker = {'base': 0, 'last': newest['used_percent'], 'resets_at': newest['resets_at'],
-                   'carried': tracker['carried'] + tracker['last'] - tracker['base']}
+                   'carried': tracker['carried'] + tracker['last'] - tracker['base'], 'readable': True}
     else:
-        tracker = tracker | {'last': newest['used_percent']}
+        tracker = tracker | {'last': newest['used_percent'], 'readable': True}
     store._state(task['id'], allowance=tracker)
 
 
+def session_since(task, session_id):
+    return (task.get('target_since') or {}).get(session_id, task['created_at'])
+
+
 def worker_baselines(store, task, seen):
-    """A worker found after creation starts from zero when it was created after the task, else from its first reading."""
+    """A worker found after creation starts from zero when it was created after the task assignment, else from its first reading."""
     binding = store.binding(task['supervisor_id'])
     for session_id in dict.fromkeys([binding['session_id'], *task['target_ids']]):
+        since = session_since(task, session_id)
         snapshot = (seen.get(session_id) or {}).get('snapshot') or {}
         for worker, record in (snapshot.get('workers') or {}).items():
             if not record.get('usage') or store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], worker)).fetchone():
                 continue
-            later = record.get('created_at') is not None and record['created_at'] >= task['created_at']
+            later = record.get('created_at') is not None and record['created_at'] >= since
             usage = dict.fromkeys(record['usage'], 0) if later else record['usage']
             store.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task['id'], worker, json.dumps(usage)))
 
@@ -211,7 +233,7 @@ def raise_triggers(store, task, seen, now):
     db = store.conn
     task_id = task['id']
     binding, sessions = task_sessions(store, task)
-    with store.transaction():
+    with store.transaction() as staged:
         spoke = None
         for session_id in sessions:
             for message in (seen.get(session_id) or {}).get('messages', []):
@@ -225,7 +247,7 @@ def raise_triggers(store, task, seen, now):
         if spoke and not is_dashboard:
             store.operator_spoke(task_id)
             if task['status'] == 'blocked' and binding['status'] == 'active':
-                store.reactivate(task_id, spoke)
+                store.reactivate(task_id, spoke, staged=staged)
                 task = store.task(task_id)
         worker_baselines(store, task, seen)
         if task['status'] != 'active':
@@ -329,8 +351,9 @@ def refresh(store, transport_for, session_ids, now, extra_runtime=None, key_by_r
         for session_id in sessions:
             if session_id in wanted and (session_id == binding['session_id'] or session_id in task['target_ids']):
                 rt = session_runtime(binding, task, session_id)
+                since = session_since(task, session_id)
                 prev = workers_since_map.get((rt, session_id))
-                workers_since_map[(rt, session_id)] = task['created_at'] if prev is None else min(prev, task['created_at'])
+                workers_since_map[(rt, session_id)] = since if prev is None else min(prev, since)
     for task, binding, sessions in involved:
         for session_id in sessions:
             if session_id in wanted:

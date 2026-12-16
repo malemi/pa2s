@@ -93,11 +93,15 @@ def update_task_cli(store, transport_for, data):
     if binding['status'] != 'active':
         raise StoreError('binding is detached')
     baseline = None
+    effective_targets = old['target_ids']
     if 'target_ids' in changes:
-        new_targets = [identity(x, 'target_id') for x in strings(changes.get('target_ids'), 'target_ids', nonempty=old['mode'] == 'completion')]
-        if not set(new_targets).issubset(binding['target_ids']):
+        effective_targets = [identity(x, 'target_id') for x in strings(changes.get('target_ids'), 'target_ids', nonempty=old['mode'] == 'completion')]
+        if not set(effective_targets).issubset(binding['target_ids']):
             raise StoreError('task target is outside the exact binding')
-        merged = dict(old, target_ids=list(dict.fromkeys([*old['target_ids'], *new_targets])))
+    limits_ch = changes.get('limits') if isinstance(changes.get('limits'), dict) else {}
+    switching_allowance = ((limits_ch.get('spend') or {}).get('unit') == 'allowance_percent') if isinstance(limits_ch.get('spend'), dict) else False
+    if 'target_ids' in changes or switching_allowance:
+        merged = dict(old, target_ids=list(dict.fromkeys([*old['target_ids'], *effective_targets])))
         baseline = observe.baseline(store, transport_for, binding, merged, time.time())
     return store.update_task(data, baseline=baseline)
 

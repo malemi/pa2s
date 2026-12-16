@@ -16,19 +16,23 @@ Release, after an optional first line naming the commit.
   ownership/type/`st_nlink` before `fchmod`, and allow `lift`/`reply` globally
   outside Git repos while enforcing explicit `--project` matches.
 - Harden cross-runtime `supervision` (`shared/supervision/`): extend the
-  read-only board `veto` gate, observation-mode refusal, and generation/target
-  validation to convergence-review interventions (`review.deliver()` + `_fence()`),
-  preserve `XDG_STATE_HOME` and `MRCALL_KIT_BOARD_HOME` in cron commands and
-  keep preexisting active bindings/tasks untouched on cron failure, refuse
-  schema-2 cross-runtime bindings in `cron.activate(..., dry_run=True)` and
-  target UUID collisions in `Store.bind()`, isolate message keys and
-  `observe.refresh(..., key_by_runtime=True)` across colliding runtimes, preserve
-  accumulated spend across target replacement (`retired_spend`) and validate
-  `task-update`/`task-create` targets before observing sessions, require fresh
-  non-stale `allowance` readings in `observe_session`/`_measurable()`, order
-  `Ledger.replace_claims` after SQLite audit validation, and enforce dashboard
-  `operator_channel` CLI resume refusal, fresh repeated `question_id`, and
-  one-shot task reactivation.
+  read-only board `veto` gate, observation-mode refusal, in-flight fence
+  invalidation, and removed-target refusal to convergence-review interventions
+  (`review.deliver()`, `review.apply_convergence()`, `_fence()`), preserve
+  `XDG_STATE_HOME` and `MRCALL_KIT_BOARD_HOME` in cron commands and keep
+  preexisting active bindings/tasks untouched on cron failure, refuse schema-2
+  cross-runtime bindings in `cron.activate(..., dry_run=True)` and target UUID
+  collisions in `Store.bind()`, deduplicate pre-`v9.16.1` unprefixed Claude
+  messages and isolate message/refresh keys (`observe.refresh(...,
+  key_by_runtime=True)`) across colliding runtimes, track per-target
+  `target_since` worker windows, preserve accumulated spend across target
+  replacement (`retired_spend`) and validate `task-update`/`task-create` targets
+  before observing sessions, require fresh non-stale `allowance` snapshots for
+  `allowance_percent` (marking missing readings `value: null` with `unknown`),
+  stage dual-DB SQLite/ledger claims (`staged_replace_claims`,
+  `staged_release_many`) atomically across `block`/`resume`/`detach`, and enforce
+  dashboard `operator_channel` CLI resume refusal, fresh repeated `question_id`,
+  and one-shot task reactivation.
 - Harden local `dashboard` (`shared/dashboard/`, `shared/scripts/dashboard.py`):
   use supervision's private venv (`runtime.python_interpreter` /
   `site_packages_dir`, evicting older non-venv `websockets` modules and handling
@@ -36,16 +40,16 @@ Release, after an optional first line naming the commit.
   `--board-home` into cron launch environments, isolate `POST
   /api/supervision/preview` via online SQLite `backup()` and a temp ledger,
   validate `task.supervisor_id` / `task.target_ids` before session probes,
-  activate cron before task creation so failures stay retryable and
-  non-destructive, require strict boolean `activate_cron`, compute returned
-  `authority` from the persisted mandate, include `retired_spend` in read-only
-  spend summaries, serve `read_board()` in pure stdlib `?mode=ro` and degrade
-  independently across `recall`, `board`, and `supervision` on `GET
-  /api/overview`, render `park.request` (`completed`, `item`, `cites`,
-  `questions`, `recommendation`) safely via `textContent`, preserve symlink
-  install roots across `start_daemon`, enforce single-instance `fcntl.flock` +
-  race-safe `stop_dashboard`, and return HTTP `401` cleanly for non-ASCII
-  tokens.
+  activate cron before task creation with binding/cron rollback on late failure,
+  require strict boolean `activate_cron`, compute returned `authority` from
+  the persisted mandate, include `retired_spend` and missing `allowance`
+  (`unknown`, `value: null`) in read-only spend summaries, serve `read_board()`
+  in pure stdlib `?mode=ro` and degrade corrupt `tasks.payload` JSON or
+  unhealthy stores independently on `GET /api/overview`, render `park.request`
+  (`completed`, `item`, `cites`, `questions`, `recommendation`) safely via
+  `textContent`, preserve symlink install roots across `start_daemon`, enforce
+  single-instance `fcntl.flock` + race-safe `stop_dashboard`, and return HTTP
+  `401` cleanly for non-ASCII tokens.
 - Reconcile documentation, landing site, SVG visuals, and work trace
   (`README.md`, `docs/`, `docs/index.html`, `docs/assets/`, `shared/skills/`,
   `docs/briefs/2026-12-16-v9161-hardening-and-docs.md`,

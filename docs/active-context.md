@@ -35,35 +35,37 @@ The supervision controller, debugger role, opt-in shared `board`, and opt-in
 local `dashboard` (`board-and-dashboard.md`,
 [delivery plan](execution-plans/2026-12-16-shared-board-and-dashboard.md),
 [v9.16.1 hardening plan](execution-plans/2026-12-16-v9161-hardening-and-docs.md)) are
-shipped on `main`. Python observes Codex and Claude Code across
-same-runtime or mixed schema-3 bindings (`target_runtimes`), checks active board
-`veto` markers read-only before `intervene` and convergence-review interventions
+on `main`. Python observes Codex and Claude Code across same-runtime or mixed
+schema-3 bindings (`target_runtimes`), checks active board `veto` markers
+read-only before `intervene` and convergence-review interventions
 (`review.deliver()`), enforces `operator_channel: {"kind": "dashboard"}` via
-`POST /api/supervision/park-reply` (blocking CLI `task-state` resume on parked
-dashboard tasks), keeps a trigger clock, preserves `retired_spend` across target
-replacements, measures closures and `tokens`-only spend across mixed runtimes,
-validates targets/bindings before session reads and claims atomically
-(`replace_claims`), requires current non-stale `allowance` snapshots for
-`allowance_percent`, records every kit message in the account ledger, and
-refuses unsupported results, sends, or parks; `supervision.md` states what it
-enforces and what a model judges. Schema 1 (read/stop-only) and Schema 2
-(single-runtime) state roots stay active without migration. Opt-in `board`
-isolates peer SQLite (`0700`/`0600`, `fcntl.flock` WAL init, `recursive_triggers=ON`
-append-only enforcement, WAL-safe `mode=ro`/`immutable=1` reads, canonical repo
-resolution across worktrees) from `doc-harness`; opt-in `dashboard` binds
-`127.0.0.1` with ephemeral bearer auth, `HttpOnly; SameSite=Strict` and
-`X-PA2S-CSRF`, strict CSP with `textContent` rendering (including park `item`,
-`cites`, `completed`, `questions`, and `positions`), standalone zero-file
-`?mode=ro` SQLite reads with per-section `/api/overview` error degradation,
-isolated temp-ledger preview and non-spawning supervision launch (propagating
-`--board-home` and loading supervision's private `websockets==16.1` venv before
-system packages), single-instance flock, and `uninstall.sh` shutdown. Deterministic CLI/HTTP/install suites, isolated XDG
-install/board/dashboard/uninstall trials, local supervision replays, passive
-Codex 0.169.0 reads, a Claude 2.1.323 adapter probe, and non-spawning CLI probes
-(`claude` 2.1.323 and `codex` 0.177.4 `supports_interrupt`, `codex app-server`
-`initialize`) pass; no live supervision cron entry or supervisor session
-remains. Role-discipline and test-blocker judgment remain unverified model
-instructions. Role contract:
+`POST /api/supervision/park-reply`, keeps a trigger clock, preserves
+`retired_spend` across target replacements, uses per-target `target_since`
+worker windows, measures closures and `tokens`-only spend across mixed
+runtimes, validates tasks/targets before session reads, stages ledger claims
+across atomic SQLite commits (`staged_replace_claims`/`staged_release_many`)
+and `block`/`resume`/`detach` exclusivity, invalidates in-flight convergence
+reviews on fence changes, requires non-stale `allowance` snapshots for
+`allowance_percent` (returning `value: null` with `unknown` when readings
+vanish), deduplicates pre-`v9.16.1` unprefixed Claude messages, records every
+kit message in the account ledger, and refuses unsupported actions;
+`supervision.md` states what it enforces and what a model judges. Schema 1
+(read/stop-only) and Schema 2 (single-runtime) state roots stay active without
+migration. Opt-in `board` isolates peer SQLite (`0700`/`0600`, `fcntl.flock` WAL
+init, `recursive_triggers=ON` append-only triggers, WAL-safe
+`mode=ro`/`immutable=1` reads, canonical repo resolution) from `doc-harness`;
+opt-in `dashboard` binds `127.0.0.1` with ephemeral bearer auth, `HttpOnly;
+SameSite=Strict`, `X-PA2S-CSRF`, strict CSP with `textContent` rendering,
+per-section error degradation on corrupt `tasks.payload` JSON or unhealthy
+stores, isolated temp-ledger preview, pre-probe launch validation with strict
+binding/cron rollback, supervision `websockets==16.1` venv isolation,
+single-instance flock, and `uninstall.sh` shutdown. Deterministic
+CLI/HTTP/install suites, isolated XDG install/board/dashboard/uninstall trials,
+local supervision replays, passive Codex 0.169.0 reads, a Claude 2.1.323
+adapter probe, and non-spawning CLI probes (`claude` 2.1.323 and `codex`
+0.177.4 `supports_interrupt`, `codex app-server` `initialize`) pass; no live
+supervision cron entry or supervisor session remains. Role-discipline and
+test-blocker judgment remain unverified model instructions. Role contract:
 [the role document](../shared/roles/README.md#diagnostic-handoff).
 
 Persistent Codex goals run a Python controller in the existing account by default;

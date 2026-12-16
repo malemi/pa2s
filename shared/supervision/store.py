@@ -314,12 +314,19 @@ class Store:
 
     @contextlib.contextmanager
     def transaction(self):
+        staged = []
         self.conn.execute('BEGIN IMMEDIATE')
+        committed = False
         try:
-            yield self.conn
-            self.conn.execute('COMMIT')
+            with contextlib.ExitStack() as stack:
+                yield staged
+                for cm in staged:
+                    stack.enter_context(cm)
+                self.conn.execute('COMMIT')
+                committed = True
         except BaseException:
-            self.conn.execute('ROLLBACK')
+            if not committed and self.conn.in_transaction:
+                self.conn.execute('ROLLBACK')
             raise
 
     def close(self):
@@ -619,6 +626,29 @@ class Store:
                 return True
         return bool(row) and row[0] in ('active', 'blocked') and row[1] == 'active'
 
+    @contextlib.contextmanager
+    def _wrap_claim_cm(self, cm):
+        try:
+            with cm:
+                yield
+        except StoreError:
+            raise
+        except Exception as error:
+            raise StoreError('one completion task per target: ' + str(error)) from None
+
+    def _stage_claim(self, staged, task_id, payload):
+        if payload['mode'] != 'completion':
+            if not self.legacy:
+                staged.append(self.ledger().staged_release_many(str(self.root), [task_id]))
+            return
+        staged.append(self._wrap_claim_cm(self.ledger().staged_replace_claims(payload['target_ids'], str(self.root), task_id, self._claim_alive)))
+
+    def _stage_release(self, staged, task_ids):
+        if not self.legacy:
+            ids = [tid for tid in task_ids if tid]
+            if ids:
+                staged.append(self.ledger().staged_release_many(str(self.root), ids))
+
     def _claim(self, task_id, payload):
         if payload['mode'] != 'completion':
             self.ledger().release(str(self.root), task_id)
@@ -660,6 +690,28 @@ class Store:
                    and not snap.get('stale_since') and 'allowance' not in snap.get('unknown', []) for session in spenders):
             raise StoreError('every spending session of this task must report an allowance window for allowance_percent; give the spend limit in tokens')
 
+    def _init_allowance_tracker(self, task_id, payload, binding):
+        limit = payload['limits'].get('spend')
+        if not limit or limit['unit'] != 'allowance_percent':
+            return
+        by_sid = binding.get('participant_runtimes', {})
+        spenders = list(dict.fromkeys([binding['session_id'], *payload['target_ids']]))
+        readings = []
+        for sid in spenders:
+            snap = self.session(sid, runtime=by_sid.get(sid, binding['runtime'])) or {}
+            if snap.get('allowance') and not snap.get('stale_since') and 'allowance' not in snap.get('unknown', []):
+                readings.append(snap['allowance'])
+        if not readings:
+            return
+        newest = max(readings, key=lambda reading: reading.get('at') or 0)
+        self._state(task_id, allowance={
+            'base': newest['used_percent'],
+            'last': newest['used_percent'],
+            'resets_at': newest.get('resets_at'),
+            'carried': 0,
+            'readable': True,
+        })
+
     def preview_task(self, data):
         """Validate a task without creating it: what Python would record, for the display before activation."""
         self.current()
@@ -679,11 +731,12 @@ class Store:
         now = time.time()
         due = timestamp(data.get('next_run_at', now))
         baseline = baseline or {}
-        with self.transaction():
+        with self.transaction() as staged:
             binding = self.binding(binding_id)
             if binding['status'] != 'active':
                 raise StoreError('binding is detached')
             payload = self._task_payload(data, binding)
+            payload['target_since'] = {sid: now for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']])}
             if payload['mode'] == 'completion':
                 unread = [s for s in [binding['session_id'], *payload['target_ids']] if not baseline.get(s)]
                 if unread:
@@ -694,22 +747,25 @@ class Store:
                               (task_id, binding_id, 'active', 1, 1, due, interval, json.dumps(payload), now, now))
             self._sync_items(task_id, payload['acceptance'])
             self.conn.execute('INSERT INTO counters VALUES(?,?,?,?,?,?,?)', (task_id, 0, 0, 0, 0, 0, '{}'))
+            self._init_allowance_tracker(task_id, payload, binding)
             for session, usage in baseline.items():
                 if usage:
                     self.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task_id, session, json.dumps(usage)))
             self.trigger(task_id, 'activated', {})
             self.audit('task-create', task_id, payload, actor)
-            self._claim(task_id, payload)
+            self._stage_claim(staged, task_id, payload)
         return self.task(task_id)
 
     def _fence(self, task_id):
-        self.conn.execute("UPDATE outbox SET status='uncertain', updated_at=? WHERE execution_id IN (SELECT id FROM executions WHERE task_id=?) AND status='sending'", (time.time(), task_id))
-        self.conn.execute("UPDATE outbox SET status='cancelled', updated_at=? WHERE execution_id IN (SELECT id FROM executions WHERE task_id=?) AND status IN ('pending','claimed','not-delivered')", (time.time(), task_id))
+        now = time.time()
+        self.conn.execute("UPDATE outbox SET status='uncertain', updated_at=? WHERE execution_id IN (SELECT id FROM executions WHERE task_id=?) AND status='sending'", (now, task_id))
+        self.conn.execute("UPDATE outbox SET status='cancelled', updated_at=? WHERE execution_id IN (SELECT id FROM executions WHERE task_id=?) AND status IN ('pending','claimed','not-delivered')", (now, task_id))
         if not self.legacy:
             # Triggers a fenced assessment held go back to pending: the observation is still owed a judgment.
             self.conn.execute("UPDATE triggers SET execution_id=NULL WHERE task_id=? AND execution_id IN (SELECT id FROM executions WHERE task_id=? AND status IN ('pending','claimed','running','delivered','sending','uncertain','not-delivered','unhealthy'))", (task_id, task_id))
+            self.conn.execute("UPDATE reviews SET status='invalidated', finished_at=? WHERE task_id=? AND kind='convergence' AND status IN ('requested','running')", (now, task_id))
             self._state(task_id, limit_grace=None, review_message=None)
-        self.conn.execute("UPDATE executions SET status='invalidated', finished_at=? WHERE task_id=? AND status IN ('pending','claimed','running','delivered','sending','uncertain','not-delivered','unhealthy')", (time.time(), task_id))
+        self.conn.execute("UPDATE executions SET status='invalidated', finished_at=? WHERE task_id=? AND status IN ('pending','claimed','running','delivered','sending','uncertain','not-delivered','unhealthy')", (now, task_id))
 
     def update_task(self, data, baseline=None):
         self.current()
@@ -721,7 +777,8 @@ class Store:
                    'operator_session_id', 'operator_channel', 'board_project', 'ask_first', 'statements'}
         if not changes or set(changes) - allowed:
             raise StoreError('unknown or empty task changes')
-        with self.transaction():
+        update_now = time.time()
+        with self.transaction() as staged:
             old = self.task(task_id)
             if old['revision'] != revision:
                 raise StoreError('revision conflict')
@@ -738,17 +795,23 @@ class Store:
             if binding['status'] != 'active':
                 raise StoreError('binding is detached')
             payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
+            old_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
             new_payload = self._task_payload(merged, binding, task_id)
             payload.update(new_payload)
             if 'board_project' not in new_payload:
                 payload.pop('board_project', None)
             self._measurable(payload, binding)
             by_sid = binding.get('participant_runtimes', {})
+            target_since = dict(payload.get('target_since') or {
+                sid: old['created_at'] for sid in dict.fromkeys([binding['session_id'], *old['target_ids']])
+            })
+            target_since.setdefault(binding['session_id'], old['created_at'])
             retired_spend = {key: (payload.get('retired_spend') or {}).get(key, 0) for key in USAGE}
             retired_by_session = dict(payload.get('retired_by_session') or {})
             retired_unknown = list(payload.get('retired_unknown') or [])
             removed_targets = [sid for sid in old['target_ids'] if sid not in payload['target_ids'] and sid != binding['session_id']]
             for sid in removed_targets:
+                target_since.pop(sid, None)
                 rt = by_sid.get(sid, binding['runtime'])
                 snap = self.session(sid, runtime=rt) or {}
                 unreadable = bool(snap.get('stale_since')) or 'usage' in snap.get('unknown', [])
@@ -768,6 +831,10 @@ class Store:
                 retire_unit(sid, snap.get('usage'), unreadable)
                 for wid, wrec in (snap.get('workers') or {}).items():
                     retire_unit(wid, (wrec or {}).get('usage'), unreadable or 'workers' in snap.get('unknown', []))
+            for sid in payload['target_ids']:
+                if sid not in old['target_ids']:
+                    target_since[sid] = update_now
+            payload['target_since'] = target_since
             if any(retired_spend.values()) or retired_by_session or retired_unknown:
                 payload['retired_spend'] = retired_spend
                 payload['retired_by_session'] = retired_by_session
@@ -798,13 +865,16 @@ class Store:
             due = timestamp(merged['next_run_at'])
             self._fence(task_id)
             self.conn.execute('UPDATE tasks SET revision=revision+1,generation=generation+1,next_run_at=?,interval_seconds=?,payload=?,updated_at=? WHERE id=?',
-                              (due, interval, json.dumps(payload), time.time(), task_id))
+                              (due, interval, json.dumps(payload), update_now, task_id))
             self._sync_items(task_id, payload['acceptance'])
+            new_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
+            if new_spend_unit == 'allowance_percent' and (old_spend_unit != 'allowance_percent' or not self.counters(task_id)['state'].get('allowance')):
+                self._init_allowance_tracker(task_id, payload, binding)
             if old['status'] in ('active', 'blocked'):
                 self.trigger(task_id, 'task-updated', {'changes': sorted(changes)})
             self.audit('task-update', task_id, changes, actor)
             if old['status'] in ('active', 'blocked'):
-                self._claim(task_id, payload)
+                self._stage_claim(staged, task_id, payload)
         return self.task(task_id)
 
     def task_state(self, data):
@@ -822,7 +892,7 @@ class Store:
             raise StoreError('completion requires evidence and no remaining obligations')
         if action in ('fail', 'block') and not remaining:
             raise StoreError('failed or blocked task requires remaining obligations')
-        with self.transaction():
+        with self.transaction() as staged:
             old = self.task(task_id)
             if old['revision'] != revision:
                 raise StoreError('revision conflict')
@@ -840,15 +910,20 @@ class Store:
             park = None
             parked = self.conn.execute("SELECT id,status,created_at FROM parks WHERE task_id=? AND status IN ('challenging','parked') ORDER BY created_at DESC", (task_id,)).fetchone() if current else None
             is_dashboard = (payload.get('operator_channel') or {}).get('kind') == 'dashboard' or payload.get('operator_session_id') == 'dashboard'
+            return_to_park = False
             if parked and action == 'resume':
                 if is_dashboard:
-                    raise StoreError('dashboard-channel parks resume only via POST /api/supervision/park-reply once parked')
-                # A park ends with the operator's words: an operator message newer than the park, read by the tick or cited here.
-                authority, _ = modules()
-                cited = authority.cites(data.get('cites'), 'cites', self.registered, required=False)
-                if not any(not ref.startswith('config:') and (self.registry_message(ref)['at'] or 0) > parked['created_at'] for ref in cited):
-                    raise StoreError('the task is parked and waits for the operator: it resumes when the operator writes in an observed '
-                                     'session, or with a resume that cites an operator message newer than the park')
+                    if old['status'] == 'paused':
+                        return_to_park = True
+                    else:
+                        raise StoreError('dashboard-channel parks resume only via POST /api/supervision/park-reply once parked')
+                else:
+                    # A park ends with the operator's words: an operator message newer than the park, read by the tick or cited here.
+                    authority, _ = modules()
+                    cited = authority.cites(data.get('cites'), 'cites', self.registered, required=False)
+                    if not any(not ref.startswith('config:') and (self.registry_message(ref)['at'] or 0) > parked['created_at'] for ref in cited):
+                        raise StoreError('the task is parked and waits for the operator: it resumes when the operator writes in an observed '
+                                         'session, or with a resume that cites an operator message newer than the park')
             if current and action == 'block':
                 problems = []
                 park = self._park_checked(data.get('park'), old, problems)
@@ -864,31 +939,34 @@ class Store:
                 if still:
                     raise StoreError('completion requires every acceptance item closed with evidence; still open: ' + ', '.join(still))
             self._fence(task_id)
+            next_status = 'blocked' if return_to_park else states[action]
             self.conn.execute('UPDATE tasks SET status=?,revision=revision+1,generation=generation+1,payload=?,updated_at=? WHERE id=?',
-                              (states[action], json.dumps(payload), time.time(), task_id))
+                              (next_status, json.dumps(payload), time.time(), task_id))
             if current:
                 if action == 'block':
                     self._park_insert(self.task(task_id), park, None, actor, blocked=True)
+                    self._stage_claim(staged, task_id, payload)
                 elif action == 'resume':
-                    if parked:
-                        self.conn.execute("UPDATE parks SET status='resumed' WHERE task_id=? AND status IN ('challenging','parked')", (task_id,))
-                        self.operator_spoke(task_id)
-                        self.conn.execute('UPDATE counters SET abandoned=0 WHERE task_id=?', (task_id,))
-                        self._state(task_id, reactivated_park=parked['id'], limit_grace=True, reactivation_results=0)
-                    self.trigger(task_id, 'activated', {'resumed': True})
+                    if return_to_park:
+                        self.trigger(task_id, 'activated', {'resumed_to_park': parked['id']})
+                    else:
+                        if parked:
+                            self.conn.execute("UPDATE parks SET status='resumed' WHERE task_id=? AND status IN ('challenging','parked')", (task_id,))
+                            self.operator_spoke(task_id)
+                            self.conn.execute('UPDATE counters SET abandoned=0 WHERE task_id=?', (task_id,))
+                            self._state(task_id, reactivated_park=parked['id'], limit_grace=True, reactivation_results=0)
+                        self.trigger(task_id, 'activated', {'resumed': True})
+                    self._stage_claim(staged, task_id, payload)
+                else:
+                    self._stage_release(staged, [task_id])
             self.audit('task-' + action, task_id, payload, actor)
-            if current:
-                if action == 'resume':
-                    self._claim(task_id, payload)
-                elif action != 'block':
-                    self._release(task_id)
         return self.task(task_id)
 
     def detach(self, data):
         binding_id = text(data.get('id'), 'id')
         reason = text(data.get('reason'), 'reason')
         actor = text(data.get('actor', 'operator'), 'actor')
-        with self.transaction():
+        with self.transaction() as staged:
             binding = self.binding(binding_id)
             if binding['status'] == 'detached':
                 return binding
@@ -898,8 +976,7 @@ class Store:
                 self._fence(row['id'])
                 self.conn.execute("UPDATE tasks SET status='paused',revision=revision+1,generation=generation+1,updated_at=? WHERE id=?", (time.time(), row['id']))
             self.audit('detach', binding_id, {'reason': reason, 'underlying_sessions_cancelled': False}, actor)
-            for row in ids:
-                self._release(row['id'])
+            self._stage_release(staged, [row['id'] for row in ids])
         return self.binding(binding_id)
 
     # ---- memory ----
@@ -1037,16 +1114,22 @@ class Store:
                 value = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
                          + total['output'] * table['output']) / 1_000_000
         if unit == 'allowance_percent':
+            for session_id in dict.fromkeys([binding['session_id'], *task['target_ids']]):
+                snapshot = self.session(session_id, runtime=by_sid.get(session_id, binding['runtime'])) or {}
+                if (snapshot.get('stale_since') or 'allowance' in snapshot.get('unknown', []) or not snapshot.get('allowance')) and session_id not in unknown:
+                    unknown.append(session_id)
             tracker = self.counters(task['id'])['state'].get('allowance')
-            value = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
-        # What could be read is a lower bound: a counter never falls, so a ceiling the bound has reached is reached.
-        bound = total['total'] if unit == 'tokens' else value
-        if unit == 'currency':
-            table = limit['prices']
-            bound = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
-                     + total['output'] * table['output']) / 1_000_000
-        if unknown and unit != 'allowance_percent':
-            value = None
+            bound = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
+            value = None if (not tracker or unknown or not tracker.get('readable', True)) else bound
+        else:
+            # What could be read is a lower bound: a counter never falls, so a ceiling the bound has reached is reached.
+            bound = total['total'] if unit == 'tokens' else value
+            if unit == 'currency':
+                table = limit['prices']
+                bound = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
+                         + total['output'] * table['output']) / 1_000_000
+            if unknown:
+                value = None
         result = {'unit': unit, 'value': value, 'lower_bound': bound, 'tokens': None if unknown else total['total'], 'unknown': unknown,
                   'last_read_tokens': total['total'], 'by_session': by_session}
         if limit:
@@ -1149,13 +1232,19 @@ class Store:
             return None
         return self._park_insert(task, {'reason': reason, 'request': {'questions': questions, 'completed': completed, 'cites': []}}, execution_id, actor)
 
-    def reactivate(self, task_id, reference):
+    def reactivate(self, task_id, reference, staged=None):
         """An operator message makes a parked task active again, for one assessment that receives it."""
+        task = self.task(task_id)
         park = self.conn.execute("SELECT id FROM parks WHERE task_id=? AND status IN ('challenging','parked') ORDER BY created_at DESC", (task_id,)).fetchone()
         self.conn.execute("UPDATE parks SET status='reactivated' WHERE task_id=? AND status IN ('challenging','parked')", (task_id,))
         self.conn.execute("UPDATE tasks SET status='active',revision=revision+1,updated_at=? WHERE id=? AND status='blocked'", (time.time(), task_id))
         self._state(task_id, reactivated_park=park['id'] if park else None, limit_grace=True, reactivation_results=0)
         self.audit('task-reactivate', task_id, {'operator_message': reference, 'park': park['id'] if park else None}, 'scheduler')
+        if task['status'] == 'blocked':
+            if staged is not None:
+                self._stage_claim(staged, task_id, task)
+            else:
+                self._claim(task_id, task)
 
     def operator_spoke(self, task_id):
         self.conn.execute('UPDATE counters SET no_closure=0,step_closures=0,step_reviews=0,rejections=0 WHERE task_id=?', (task_id,))
@@ -1194,7 +1283,7 @@ class Store:
         park_id = text(park_id, 'park_id')
         body = text(body, 'body')
         now = time.time()
-        with self.transaction():
+        with self.transaction() as staged:
             task = self.task(task_id)
             if task.get('contract') not in CURRENT_CONTRACTS:
                 raise StoreError(LEGACY)
@@ -1218,7 +1307,7 @@ class Store:
                 raise StoreError(f'park {park_id} is not an open park of task {task_id} (status: {park["status"]})')
             entry = self._insert_dashboard_message(body, now)
             self.operator_spoke(task_id)
-            self.reactivate(task_id, entry['ref'])
+            self.reactivate(task_id, entry['ref'], staged=staged)
             self.trigger(task_id, 'operator-message', {'session_id': 'dashboard', 'ref': entry['ref'], 'source': 'dashboard', 'park_id': park_id})
             self.audit('dashboard-park-reply', park_id, {'task_id': task_id, 'ref': entry['ref']}, 'dashboard')
             return {'task_id': task_id, 'park_id': park_id, 'ref': entry['ref'], 'status': 'active', 'session_id': 'dashboard'}

@@ -277,6 +277,11 @@ APP_JS = """(function () {
     recall.projects.forEach(function (proj) {
       var box = el('div', 'entry');
       box.appendChild(el('h3', '', proj.project_root));
+      if (proj.error) {
+        box.appendChild(el('div', 'err', 'Project store unavailable: ' + proj.error));
+        container.appendChild(box);
+        return;
+      }
       box.appendChild(el('div', 'muted', 'Sessions: ' + proj.session_count));
       (proj.sessions || []).slice(0, 10).forEach(function (sess) {
         var row = el('div', 'entry');
@@ -370,7 +375,12 @@ APP_JS = """(function () {
     }
     sup.roots.forEach(function (root) {
       var box = el('div', 'entry');
-      box.appendChild(el('h3', '', root.state_dir + ' (schema v' + root.schema_version + ')'));
+      box.appendChild(el('h3', '', root.state_dir + (root.schema_version !== undefined ? ' (schema v' + root.schema_version + ')' : '')));
+      if (root.error) {
+        box.appendChild(el('div', 'err', 'Root unavailable: ' + root.error));
+        container.appendChild(box);
+        return;
+      }
       (root.tasks || []).forEach(function (t) {
         var trow = el('div', 'entry');
         trow.appendChild(el('span', 'badge', t.status));
