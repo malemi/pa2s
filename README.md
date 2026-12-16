@@ -39,7 +39,7 @@ Run one command in your terminal (no `sudo`, automatic backups of any replaced f
 curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
 ```
 
-The installer detects **Claude Code**, **Codex**, and **OpenCode** on your machine (and populates `~/.agents/skills/` where **Antigravity (`agy`)** and **Muse Code** discover shared skills), installs handoffs, workflows, and pre-rendered role definitions, and asks if you also want automatic turn-end hooks.
+The installer detects **Claude Code**, **Codex**, and **OpenCode** on your machine (populating `~/.agents/skills/` for **Antigravity (`agy`)** and **Muse Code** whenever Codex or `~/.agents/skills/` is detected, or when `--clients codex` / `--clients all` is passed), installs handoffs, workflows, and pre-rendered role definitions, and asks if you also want automatic turn-end hooks.
 
 - **Works immediately:** `/ai-new`, `/ai-resume`, `recall` (skill on Claude Code / Codex `$recall` / `/recall` on OpenCode), `/doc-*`, `/ai-budget` (Claude Code / OpenCode), and `"I want to do a pa2s tutorial"` (`$` prefix in Codex) work out of the box with zero background daemons.
 - **Optional automatic hooks:** keep your local project store updated on every turn, restore context after compaction, and request growth checkpoints automatically. *(Codex users trust registered hooks once in `/hooks`.)*
@@ -52,7 +52,7 @@ The installer detects **Claude Code**, **Codex**, and **OpenCode** on your machi
 Pass flags after `sh -s --`:
 
 ```bash
-# Non-interactive install across all detected clients with automatic hooks enabled
+# Non-interactive install across Claude Code, Codex, and OpenCode with automatic hooks enabled
 curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | \
   sh -s -- --clients all --activate-memory --yes
 

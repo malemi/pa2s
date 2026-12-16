@@ -21,8 +21,9 @@ curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
 
 The installer:
 1. Detects **Claude Code**, **Codex**, and **OpenCode** on your machine (and
-   populates `~/.agents/skills/` where **Antigravity (`agy`)** and **Muse Code**
-   also discover shared skills).
+   populates `~/.agents/skills/` for **Antigravity (`agy`)** and **Muse Code**
+   whenever Codex or `~/.agents/skills/` is detected, or when `--clients codex`
+   / `--clients all` is passed).
 2. Installs workflows, skills, and role agents in standalone `copy` mode under
    `~/.config/mrcall-ai-kit/` and each client's config directory, backing up
    any replaced files.

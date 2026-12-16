@@ -1131,8 +1131,8 @@
 
           <div class="install-box" aria-label="One-line installer">
             <div class="install-tabs" role="tablist" aria-label="Install presets">
-              <button type="button" class="tab-btn active" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh" data-note="Detects Claude Code, Codex, and OpenCode; installs handoffs, workflows, and shared skills in ~/.agents/skills/ (interactive prompts, automatic backups, no sudo).">Default</button>
-              <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --clients all --activate-memory --yes" data-note="Non-interactive install across detected clients with turn-end capture &amp; compaction-restore hooks enabled.">+ Auto Hooks</button>
+              <button type="button" class="tab-btn active" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh" data-note="Detects Claude Code, Codex, and OpenCode; installs handoffs, workflows, and shared skills (populating ~/.agents/skills/ when Codex or ~/.agents/skills/ is detected, or via --clients codex/all; interactive prompts, automatic backups, no sudo).">Default</button>
+              <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --clients all --activate-memory --yes" data-note="Non-interactive install across Claude Code, Codex, and OpenCode (including ~/.agents/skills/) with turn-end capture &amp; compaction-restore hooks enabled.">+ Auto Hooks</button>
               <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes" data-note="Adds the owner-only shared local board and dormant 127.0.0.1 operator dashboard.">+ Board &amp; Dashboard</button>
               <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --dry-run" data-note="Previews every file and directory action without writing anything to your home directory.">Dry Run</button>
             </div>
@@ -1140,7 +1140,7 @@
               <pre class="cmd-code" id="install-cmd">curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh</pre>
               <button type="button" class="copy-btn" data-copy-target="install-cmd">Copy</button>
             </div>
-            <p class="install-note" id="install-note">Detects Claude Code, Codex, and OpenCode; installs handoffs, workflows, and shared skills in ~/.agents/skills/ (interactive prompts, automatic backups, no sudo).</p>
+            <p class="install-note" id="install-note">Detects Claude Code, Codex, and OpenCode; installs handoffs, workflows, and shared skills (populating ~/.agents/skills/ when Codex or ~/.agents/skills/ is detected, or via --clients codex/all; interactive prompts, automatic backups, no sudo).</p>
           </div>
         </div>
 

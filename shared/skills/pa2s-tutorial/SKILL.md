@@ -15,7 +15,7 @@ agent.
    command names and literal tokens exact.
 3. Adapt command prefixes to the active client automatically:
    - **Codex**: `$ai-new`, `$ai-resume`, `$recall`, `$doc-create`, `$doc-start`, `$doc-end`, `$board` (Codex roles inherit the session model rather than `/ai-budget`)
-   - **Claude Code / OpenCode**: `/ai-new`, `/ai-resume`, `/recall` (`recall` skill on Claude Code), `/doc-create`, `/doc-start`, `/doc-end`, `/ai-budget`, `/board` (or `board` skill)
+   - **Claude Code / OpenCode**: `/ai-new`, `/ai-resume`, `/recall` (`recall` skill on Claude Code), `/doc-create`, `/doc-start`, `/doc-end`, `/ai-budget`, `board` skill
    - **Antigravity (`agy`) / Muse Code (`muse`)**: shared skills from `~/.agents/skills/` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`)
 4. **One lesson at a time**: never dump the entire file at once.
    - On the first turn, give a crisp 1-sentence welcome, show the 7-lesson menu
