@@ -7,155 +7,160 @@ Brief: [2026-12-16-v9161-hardening-and-docs.md](../briefs/2026-12-16-v9161-harde
 
 ## Goal and delivery contract
 
-Resolve every blocking finding raised during the multi-model post-`v9.16.0`
-reviews and `gpt-6.3-astra` (`xhigh`) `REVISE` verdict, reconcile public docs,
-landing site, and SVGs with `main` code reality, verify end-to-end, obtain a
-fresh `gpt-6.3-astra` `APPROVED` verdict, and cut `v9.16.1` via
-`shared/scripts/release.sh v9.16.1`.
+Resolve every blocking finding raised during post-`v9.16.0` reviews across
+`board`, cross-runtime `supervision`, the `127.0.0.1` `dashboard`, public docs,
+landing page, and SVG assets, complete full `doc-check.py --completion`
+verification and independent milestone + final `reviewer` gates (`APPROVED`),
+and cut `v9.16.1` via `shared/scripts/release.sh v9.16.1`.
 
-Note: Because remediation lands as hotfix `v9.16.1` directly on top of
-`v9.16.0` (`main` commits `33b9c9d..e81675d` plus remediation commits), the
-ordered milestones below record the paired brief/plan trace, intermediate
-reviews, and final release gates for the integrated `v9.16.0..v9.16.1` delta.
+Ordered dependencies:
+- **M1 (`f55f25f`)** and **M2 (`770cc65`)** established Layer 1 (`shared/board/`)
+  and initial Layer 2–3 / doc fixes; an independent final review on `770cc65`
+  returned `REVISE` with 10 blocking findings.
+- **M3** (supervision transaction/state machine, worker/allowance/upgrade
+  invariants) precedes **M4** (dashboard launch/degradation, which imports
+  `shared/supervision/`) and precedes **M5** (docs/active-context/CHANGELOG
+  reconciliation, completion gate chain, and Phase 5 release).
+- Inside **M3**, coordinated two-DB transaction staging (**M3a**, `ledger.py` +
+  `Store.transaction()`) precedes lifecycle target-exclusivity enforcement
+  (**M3b**, `create_task`/`update_task`/`task_state`/`detach`/`reactivate`/
+  `record_dashboard_operator_reply`).
 
 ## Milestones
 
-1. **M1 — Initial Layer 1–3 hardening & doc reconciliation (`f55f25f`)**
-   - Hardened `shared/board/` (`mode=ro`/`immutable=1`, `urllib.parse.quote`,
-     `recursive_triggers=ON`, `.lock` `fstat`, global `lift`/`reply`),
-     `shared/supervision/` (`review.deliver()` veto/observation check, cron env
-     propagation, atomic `replace_claims`, cross-runtime `refresh` keys,
-     dashboard channel reply rules), and `shared/dashboard/` (private venv
-     support, isolated preview, `launch_supervision` validation, `flock` /
-     race-safe `stop_dashboard`, `401` UTF-8 token check).
-   - Ran 21 `tests/test_*.sh`, isolated `PYTHONNOUSERSITE=1` venv probe,
-     isolated real-user E2E dashboard/board/supervision trial, 500 affected
-     pytest tests (28 root-only skipped), `doc-check.py`, and two `doc-critic`
-     passes (`APPROVED` on the 6 doc fixes prior to `e81675d`).
-   - Fresh `gpt-6.3-astra` (`xhigh`) final review on `v9.16.0..e81675d` returned
-     **REVISE** with 12 concrete blocking findings plus the missing `v9.16.1`
-     work trace.
+1. **M1 — Initial Layer 1–3 hardening & doc reconciliation (`f55f25f`, closed)**
+   - Hardened `shared/board/` (`mode=ro`/`immutable=1` + `quote()`,
+     `PRAGMA recursive_triggers=ON`, `.lock` `os.fstat()`, global `lift`/`reply`).
+   - Added initial Layer 2–3 hardening and documentation reconciliation; final
+     review on `v9.16.0..e81675d` returned `REVISE` (12 findings).
 
-2. **M2 — First remediation pass (`770cc65`)**
-   - **Finding 1 (cron rollback):** `cron.activate()` preserves preexisting
-     active bindings on cron failure; `launch_supervision()` activates cron
-     before creating the dashboard mandate/task so failed cron launches neither
-     pause existing tasks nor orphan the new task ID.
-   - **Finding 2 (atomic claim updates):** `create_task()`, `update_task()`,
-     `task_state()`, and `detach()` validate `actor` up front and execute
-     `_claim()` / `_release()` only after SQLite mutations, triggers, and
-     audit rows succeed.
-   - **Finding 3 (cumulative worker-replacement spend):** `update_task()`
-     retires removed targets' deltas into `retired_spend` / `retired_by_session` /
-     `retired_unknown` and clears their baselines; both `Store.spend()` and
-     `dashboard/data.py:_ro_task_spend()` accumulate retired + active spend.
-   - **Finding 4 (stale/removed-target review delivery):** `_fence()` clears
-     `review_message`, `review.py` stamps `generation` onto queued
-     `review_message` state, and `deliver()` refuses delivery if `target` was
-     removed or `generation` drifted.
-   - **Finding 5 (dashboard channel CLI boundary):** `task_state(..., action='resume')`
-     refuses resuming parked or challenging dashboard-channel tasks via CLI.
-   - **Finding 6 (schema-2 target collision & runtime message keys):**
-     `Store.bind()` checks existing binding `target_ids` in schema < 3;
-     `observe.store_messages()` scopes non-Codex `messages.id` and `ref` by
-     runtime so colliding UUID + message ID across Claude and Codex persist
-     without overwriting.
-   - **Finding 7 (validate before observe):** `cli.create_task()` and
-     `cli.update_task_cli()` validate targets/binding/revision/changes before
-     calling `observe.baseline()`; `dashboard/data.py` validates
-     `task.supervisor_id` and `task.target_ids` before transport probes or
-     staging.
-   - **Finding 8 (stale allowance freshness):** `observe_session()` clears stale
-     `allowance` when `allowance` is missing or flagged `unknown`; `_measurable()`
-     refuses `stale_since` or `'allowance' in unknown`.
-   - **Finding 9 (`--board-home` cron propagation):** `server.py` passes
-     `self.state.board_home` into `launch_supervision(..., board_home=...)`,
-     exporting `MRCALL_KIT_BOARD_HOME` to `Cron`.
-   - **Finding 10 (private venv `websockets` precedence):** `launch_supervision()`
-     prepends `site_packages_dir` to `sys.path[0]`, evicts non-venv
-     `websockets*` modules from `sys.modules`, and catches `ModuleNotFoundError`
-     in `importlib.util.find_spec()`.
-   - **Finding 11 (overview per-section degradation & UI fields):** `overview()`
-     catches errors independently across `recall`, `board`, and `supervision`;
-     `ui.py` renders `section.error`, `park.request.item`, and
-     `park.request.cites` safely via `textContent`.
-   - **Finding 12 (public promises & SVGs):** `README.md`, `docs/index.html`,
-     `docs/assets/pa2s-flow.svg`, `docs/assets/pa2s-hero.svg`, and
-     `docs/assets/pa2s-pillars.svg` aligned with token-only mixed-runtime
-     limits and current `main` client continuity (`Claude Code`, `Codex`,
-     `OpenCode`, with zero unshipped branch claims on `agy`).
-   - Fresh `gpt-6.3-astra` (`xhigh`) final review on `v9.16.0..770cc65` returned
-     **REVISE** with 10 blocking findings (8 functional/edge regressions,
-     remaining doc/SVG contradictions, and missing `doc-check.py --completion`
-     evidence chain).
+2. **M2 — Remediation pass (`770cc65`, closed)**
+   - Addressed initial 12 findings with verified primary (`27 passed`),
+     supervision (`120 passed`), script (`279 passed`), and shell checks plus
+     `doc-critic` (`APPROVED`).
+   - Independent final review on `v9.16.0..770cc65` returned `REVISE` with 10
+     remaining blocking findings (reproduced edge regressions, remaining
+     skill/SVG/guide discrepancies, and missing `doc-check.py --completion`
+     trace).
 
-3. **M3 — Remediation of `770cc65` review findings (1–10) & completion chain (current)**
-   - **Finding 1 (target exclusivity across `pause`/`block`/`resume`/`reactivate`):**
-     every transition in `shared/supervision/store.py` into `active` or `blocked`
-     (`create_task`, `update_task`, `task_state`, `reactivate`,
-     `record_dashboard_operator_reply`) acquires exclusive target claims via
-     `_stage_claim()`, and `pause`/`complete`/`fail`/`cancel` release via
-     `_stage_release()`. Resuming a `paused` dashboard-channel task with an
-     open park moves it back to `blocked` (keeping the park open until answered
-     via `POST /api/supervision/park-reply`) once its targets are claimed.
-   - **Finding 2 (coordinated two-DB commit & atomic batch release):**
-     `Ledger.release_many()`, `Ledger.staged_replace_claims()`, and
-     `Ledger.staged_release_many()` run inside `Store.transaction()` so
-     `state.sqlite3` commits before `ledger.sqlite3` commits and any SQLite
-     `COMMIT` error rolls back both databases cleanly.
-   - **Finding 3 (invalidate in-flight convergence reviews):** `_fence()` marks
-     open `convergence` reviews (`requested`/`running`) as `invalidated`;
-     `review.collect()` stops overwriting invalidated rows;
-     `review.apply_convergence()` skips invalidated/inactive reviews and refuses
-     to redirect verdicts targeting removed targets.
-   - **Finding 4 (per-target `target_since` worker windows):** `create_task()` and
-     `update_task()` track `payload['target_since'][sid]`; `observe.session_since()`
-     drives `worker_baselines()`, `observe.refresh()`, and `Scheduler._observe()`
-     so post-exclusion/pre-reinsertion worker tokens are excluded.
-   - **Finding 5 (`allowance_percent` baseline & unknown propagation):**
-     `Store._init_allowance_tracker()` records the initial allowance on task
-     creation and on unit switch to `allowance_percent`; `cli.update_task_cli()`
-     refreshes allowance snapshots on unit switches; `observe.track_allowance()`
-     marks `readable=False` when current spender readings disappear; both
-     `Store.spend()` and `dashboard/data.py:_ro_task_spend()` report `value=None`
-     and non-empty `unknown` when readings go missing.
-   - **Finding 6 (upgrade-safe Claude message deduplication):**
-     `observe.store_messages()` skips unprefixed legacy `v9.16.0` rows in
-     `messages` with matching text/turn/client ID so upgrades never mint
-     duplicate `ref` tokens or spuriously reactivate blocked tasks.
-   - **Finding 7 (dashboard launch pre-validation & post-cron rollback):**
-     `launch_supervision()` validates task structure and targets before
-     transport probes, checks spender usage before cron activation or mandate
-     recording, and rolls back newly bound entries and newly installed cron rows
-     on late failures.
-   - **Finding 8 (`overview()` malformed JSON isolation):**
-     `_read_supervision_root()`, `read_recall()`, `read_board()`, and
-     `overview()` catch `(sqlite3.Error, DashboardError, ValueError, KeyError, TypeError)`
-     per section so corrupt DB JSON degrades only its section.
-   - **Finding 9 (remaining docs, skill, and SVG alignment):** update
-     `shared/skills/pa2s-tutorial/SKILL.md`, `docs/assets/pa2s-hero.svg`,
-     `docs/assets/pa2s-pillars.svg`, `docs/user-guide.md`, `docs/active-context.md`,
-     and `CHANGELOG.md`.
-   - **Finding 10 (`doc-check.py --completion` evidence chain):** initialize
-     task `v9161` against `v9.16.0` base, record immutable approved artifacts
-     and independent `brief-review`, `plan-review`, `M3` `milestone-review`,
-     `critic` (`doc-critic`), `pre-review` check (`--completion check --phase pre-review`),
-     fresh `gpt-6.3-astra` `xhigh` `final-review`, and `--completion finalize`.
+3. **M3 — Supervision atomicity, exclusivity, review/worker/allowance/upgrade invariants**
+   - *Owned files:* `shared/supervision/ledger.py`, `shared/supervision/store.py`,
+     `shared/supervision/review.py`, `shared/supervision/observe.py`,
+     `shared/supervision/scheduler.py`, `shared/supervision/cli.py`,
+     `tests/test_supervision_cross_runtime.py`.
+   - **M3a — Coordinated two-DB staging (Finding 2):**
+     - Add `Ledger.release_many(state_root, task_ids)`,
+       `Ledger.staged_replace_claims(...)`, and `Ledger.staged_release_many(...)`
+       in `shared/supervision/ledger.py`.
+     - Update `Store.transaction()` in `shared/supervision/store.py` to stage
+       ledger mutations inside an uncommitted `BEGIN IMMEDIATE` transaction,
+       commit `state.sqlite3` first, and track `committed`: errors before or
+       during `state.sqlite3` `COMMIT` roll back both staged DB transactions
+       cleanly; any post-commit failure on `ledger.sqlite3` propagates directly
+       without issuing an invalid `ROLLBACK` on `store.conn`.
+     - Add `_stage_claim()` and `_stage_release()` and apply them to all claim
+       mutations including batch `detach()` and terminal `task_state()` exits.
+   - **M3b — Target exclusivity across lifecycle transitions (Finding 1):**
+     - Acquire claims via `_stage_claim()` on every transition into `'active'`
+       or `'blocked'` (`create_task`, `update_task`, `task_state` `block` and
+       `resume`, `reactivate`, `record_dashboard_operator_reply`), passing
+       `staged` through `observe.raise_triggers()`.
+     - Reject CLI `task_state(..., action='resume')` when a `blocked`
+       dashboard-channel task has an open park; when a `paused`
+       dashboard-channel task with an open park executes CLI `resume`, reclaim
+       its targets via `_stage_claim()` and transition its status back to
+       `'blocked'` (keeping the park open for `POST /api/supervision/park-reply`).
+   - **M3c — In-flight review invalidation & target preservation (Finding 3):**
+     - In `Store._fence()`, mark open `convergence` reviews (`requested`,
+       `running`) as `'invalidated'`.
+     - In `review.collect()`, abort update without overwriting if DB status is no
+       longer `'running'`.
+     - In `review.apply_convergence()`, skip invalidated/inactive reviews and
+       refuse redirecting a verdict whose non-null `target` is absent from
+       `task['target_ids']`.
+   - **M3d — Per-target worker windows (Finding 4):**
+     - Record `payload['target_since']` in `Store.create_task()` and update it
+       per added/removed target in `Store.update_task()`.
+     - Use `observe.session_since(task, session_id)` in
+       `observe.worker_baselines()`, `observe.refresh()`, and
+       `Scheduler._observe()` so worker tokens spent while a target was excluded
+       never count after re-insertion.
+   - **M3e — `allowance_percent` baselining & unknown handling (Finding 5):**
+     - Initialize `counters.state['allowance']` in `Store._init_allowance_tracker()`
+       on `create_task()` and when `update_task()` switches spend units to
+       `'allowance_percent'`; refresh spenders in `cli.update_task_cli()` on
+       unit switches.
+     - Restrict `observe.track_allowance()` to `[binding['session_id'], *task['target_ids']]`
+       and set `readable=False` when current spender readings disappear.
+     - In both `Store.spend()` and `shared/dashboard/data.py:_ro_task_spend()`,
+       retain last-known `lower_bound` while setting `value=None` and non-empty
+       `unknown` whenever any spender has `stale_since`, `'allowance'` in
+       `unknown`, or missing `allowance`.
+   - **M3f — Upgrade-safe Claude message deduplication (Finding 6):**
+     - In `observe.store_messages()`, skip unprefixed legacy `v9.16.0` rows in
+       `messages` matching `(text, turn_id, client_id)` when a non-Codex runtime
+       re-scans an existing transcript.
+
+4. **M4 — Dashboard pre-validation, cron rollback, and JSON error isolation**
+   - *Owned files:* `shared/dashboard/data.py`, `shared/dashboard/server.py`,
+     `shared/dashboard/ui.py`, `tests/test_dashboard_server.py`.
+   - **Finding 7:** Validate full task shape (`id`, `mode`, nonempty
+     `target_ids` for `completion`, `instruction`, `scope`, `acceptance`,
+     `interval_seconds`) in `launch_supervision()` before transport probes;
+     verify live spender usage before cron activation or mandate recording;
+     roll back newly attached bindings and newly installed/modified cron rows
+     on late failures without disturbing preexisting active cron entries or
+     tasks.
+   - **Finding 8:** Catch `(sqlite3.Error, DashboardError, ValueError, KeyError, TypeError)`
+     across `_read_supervision_root()`, `read_recall()`, `read_board()`, and
+     `overview()` so corrupt JSON in any store degrades only that section.
+
+5. **M5 — Public docs/SVGs, living-context shape, completion gate, and `v9.16.1` release**
+   - *Owned files:* `shared/skills/pa2s-tutorial/SKILL.md`,
+     `docs/assets/pa2s-hero.svg`, `docs/assets/pa2s-pillars.svg`,
+     `docs/user-guide.md`, `docs/active-context.md`, `CHANGELOG.md`.
+   - **Finding 9:** Align `SKILL.md:16-19` (`agy`/`muse` under `~/.agents/skills/`,
+     no `$ai-budget` on Codex), `pa2s-hero.svg:3`, `pa2s-pillars.svg:3,84-90`
+     (`MULTI-CLIENT.` with 5-client `board` + `Claude ↔ Codex` supervision),
+     `docs/user-guide.md:214` (token-only mixed-runtime limits), `CHANGELOG.md`,
+     and `docs/active-context.md` (~120-line living snapshot, preserving displaced
+     prose in `docs/active-context-archive.md` if needed).
+   - **Finding 10 & Phase 5 release order:**
+     1. Commit M3–M5 changes explicitly (`status` remains `active`), then run
+        independent milestone reviews (`M3`, `M4`, `M5`), `--completion attest`
+        (`startup`, `impact`, `reconciliation`), `--completion mechanical`,
+        `--completion focused` (preserving `content_unchanged: true`),
+        `--completion snapshot`, `doc-critic` (`gate_kind: "critic"`), and
+        `--completion check --phase pre-review`.
+     2. Run independent `final-review` (`reviewer` gate) and register envelope
+        with exact `snapshot`, `evidence_digest`, and `approved_versions`
+        SHA-256 comparisons.
+     3. Run `--completion finalize` (`active -> completed` and baseline update),
+        commit consolidation (`docs/active-context.md`, plan), then promote
+        `CHANGELOG.md` to `## v9.16.1 — 2026-12-16` and commit `CHANGELOG.md`
+        alone; initialize a fresh documentation completion task bound to that
+        HEAD, complete its doc checks + `--completion finalize`, commit docs
+        bump, `git push origin main`, and run `shared/scripts/release.sh v9.16.1`.
 
 ## Verification & closure evidence
 
-- Recorded M1/M2 checks prior to M3: primary suites `27 passed` (`73.80s`),
-  core & Claude supervision suites `120 passed` (`392.37s`), `shared/scripts/tests`
-  `279 passed` (`113.84s`), all 21 `tests/test_*.sh`, isolated
-  `PYTHONNOUSERSITE=1` supervision venv probe, and isolated XDG E2E trial
-  (`E2E_REAL_USER_TRIAL: PASS`).
-- M3 verification, regression tests for Findings 1–8, `doc-critic`, and
-  `final-review` (`gpt-6.3-astra` `xhigh`) are tracked and bound to exact
-  content digests under `doc-check.py --completion check --task v9161`.
+- **Automated M3/M4 regressions:** dedicated test assertions covering every
+  invariant in Findings 1–8 (`test_supervision_cross_runtime.py`,
+  `test_dashboard_server.py`) plus full `tests/test_board_*.py`,
+  `tests/test_dashboard_*.py`, `tests/test_supervision_*.py`,
+  `shared/scripts/tests`, and all 21 `tests/test_*.sh` scripts (and `node` DOM
+  execution of `ui.APP_JS`).
+- **Real-user probes:** isolated `PYTHONNOUSERSITE=1` supervision venv
+  `runtime.py setup` + `python3 -I` Codex preview import check; isolated XDG
+  install/board/dashboard/uninstall E2E flow (`E2E_REAL_USER_TRIAL: PASS`).
+- **Docs & shape checks:** SVG XML parse across `docs/assets/*.svg`,
+  `node --check` on `docs/index.html` script, `doc-check.py --repo .`,
+  `docs/active-context.md` shape check (canonical headings, ~120-line target),
+  explicit `doc-critic` (`APPROVED`), and full `doc-check.py --completion check`
+  and `release.sh v9.16.1` execution.
 
 ## Work-trace decision
 
 Keep this `2026-12-16-v9161-hardening-and-docs` brief + plan pair in Git as
-the v9.16.1 hotfix trace linked from `docs/active-context.md` (status
-transitions from `active` to `completed` via `doc-check.py --completion finalize`
-after final review approval).
+the v9.16.1 hotfix trace linked from `docs/active-context.md` (`active ->
+completed` via `doc-check.py --completion finalize` after final approval).
