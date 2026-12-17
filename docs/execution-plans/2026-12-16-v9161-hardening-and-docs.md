@@ -68,17 +68,31 @@ Ordered dependencies:
        owner and the cause, and a reader treats the target as held. The
        ledger's backfill readers open state databases through the same
        escaped URI.
-     - *Identity form.* Every session id the kit stores has passed
-       `identity()` since the first supervision release, so stored ids are
-       canonical by construction. Ids that enter from outside are
-       canonicalized and de-duplicated where they enter: `cli.py` before any
-       observation, `_task_payload()`, which refuses a target listed twice,
-       and `normalize_binding_input()`. A stored task record that carries a
-       session id in any other form, an unknown mode, or an empty completion
-       target list was not written by the kit and is malformed: the ownership
-       check answers `unknown` for it, claim staging refuses it, the ledger
-       accepts only canonical claim keys, and no code resolves two spellings
-       of one id. Stored records are not rewritten on load.
+     - *Identity form.* The ownership fields are a binding's supervisor
+       `session_id`, its `target_ids` and its participant session ids, and a
+       task's `target_ids` and acceptance owners. Every one of them has passed
+       `identity()` before being stored since the first supervision release,
+       so they are canonical by construction; worker identifiers and the
+       `dashboard` operator sentinel are opaque and stay as they are. Ids that
+       enter from outside are canonicalized and de-duplicated where they
+       enter: `cli.py` before any observation, `_task_payload()`, which
+       refuses a target listed twice, and `normalize_binding_input()`. A
+       stored binding or task whose ownership field is in any other form, or
+       a task with an unknown mode or an empty completion target list, was not
+       written by the kit and is malformed. The ownership check answers
+       `unknown` for it. Every operation that compares or extends ownership —
+       the collision check in `bind()`, `create_task()`, `update_task()`
+       before it merges the stored payload, `task_state()` `resume` and
+       `block`, reactivation, the dashboard reply, the park challenge and the
+       observation of a binding's sessions — validates the stored binding and
+       task it reads and refuses a malformed one, naming the record and the
+       field. Reading status and the stop transitions (`pause`, `cancel`,
+       `fail`, `complete`, `detach`) need no ownership field and keep working,
+       so a malformed record can always be stopped. The ledger does the same
+       for its own keys: under its write lock, and in `holder()`, a persisted
+       claim key that is not a canonical session id refuses the acquisition or
+       the read with an error naming the key. No code resolves two spellings
+       of one id, and stored records are not rewritten on load.
      - *One final claim set per task.* `Store.transaction()` in
        `shared/supervision/store.py` reduces the claim changes its body stages
        to one final claim set per task: a release is the empty set, and a
@@ -100,9 +114,15 @@ Ordered dependencies:
        the lock is held, and only then are each task's own claims that its
        final set no longer needs deleted and the ledger committed.
      - *Failure.* Each `BEGIN` sits inside the handler that rolls it back, so
-       an exception raised as soon as a transaction opens leaves no lock held,
-       and whether the state is committed is read from the connection, not
-       from a flag set after the commit returns. An error before the
+       an exception raised as soon as a transaction opens leaves no lock held.
+       The evidence that the state is committed is the `COMMIT` statement
+       returning: an exception raised by that statement means nothing was
+       committed, whether SQLite rolled the transaction back itself or left
+       it open to be rolled back, and it is reported as an ordinary failure.
+       An exception delivered asynchronously between two statements is a
+       process interruption: it propagates as it is and the claim invariant
+       still holds, because only surplus claims can remain; the kit installs
+       no signal handler that raises into a store transaction. An error before the
        `state.sqlite3` commit completes rolls back `state.sqlite3` and the
        open ledger transaction. A rollback that itself fails closes its
        connection and raises one error naming both failures. An error after it
@@ -240,8 +260,11 @@ Ordered dependencies:
   ledger and state statement and commit, a process interrupted between the
   two ledger phases and after the state commit, two state roots claiming one
   target concurrently, repeated staging for one task, malformed or
-  unreadable owners, and a task keeping a target it already holds across
-  update, block, resume, reactivation and dashboard reply; and for M4 the private-environment refusal with a
+  unreadable owners, a stored binding, task or ledger claim key spelled in
+  upper case or without hyphens against a second state root asking for the
+  canonical id, a `COMMIT` that SQLite rolls back by itself, and a task
+  keeping a target it already holds across update, block, resume,
+  reactivation and dashboard reply; and for M4 the private-environment refusal with a
   globally importable `websockets` and the stale-module eviction. The
   complete `pytest tests shared/scripts/tests` run passes before the final
   review, plus full `tests/test_board_*.py`,
