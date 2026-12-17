@@ -959,7 +959,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 'acceptance': [{'text': 'Done', 'owner': TGT_SID}], 'statements': [md['ref']],
                 'limits': {'spend': {'unit': 'tokens', 'target': 40000, 'ceiling': 50000, 'cites': [md['ref']]}},
             }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
-            Scheduler(dash_root, transport=dash_map, now=now + 1).tick()
+            Scheduler(dash_root, transport=dash_map, now=time.time() + 1).tick()
             with dash_root.transaction():
                 chal_park = dash_root._park_insert(
                     dash_root.task('t-one'),
@@ -978,7 +978,8 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 dash_root.conn.execute("UPDATE parks SET status='parked' WHERE id=?", (chal_park,))
             dash_root.record_dashboard_operator_reply('t-one', chal_park, 'Option A approved')
             self.assertEqual(dash_root.task('t-one')['status'], 'active')
-            Scheduler(dash_root, transport=dash_map, now=now + 4).tick()
+            # The store stamps real time; tick relative to the real clock so a slow machine cannot put the tick before the reply.
+            Scheduler(dash_root, transport=dash_map, now=time.time() + 1).tick()
             self.assertEqual(dash_root.conn.execute("SELECT count(*) FROM executions WHERE task_id='t-one'").fetchone()[0], 2)
         finally:
             dash_root.close()
