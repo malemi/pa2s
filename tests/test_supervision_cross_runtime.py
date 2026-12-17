@@ -3413,6 +3413,178 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_m3_review7_p1_update_task_replaces_inherited_baseline_on_reentry(self):
+        """A target removed under a v9.16.0-shaped record (whose baseline row was left behind instead
+        of deleted, as an earlier release's own bug could) and later re-added gets a fresh baseline
+        from its first fresh reading after re-entry, replacing the inherited one: nothing spent while
+        it was excluded is ever charged, and spend() reports it unknown in between."""
+        store = Store(Path(self.tmp.name) / 's3-review7-p1-reentry-inherited')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            tgt2 = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt}, {'runtime': 'codex', 'session_id': tgt2}]})
+            mandate = store.record_dashboard_mandate_message('p1 reentry inherited')
+            zero = {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0}
+
+            def usage_of(total):
+                return {'total': total, 'input': total, 'cached_input': 0, 'output': 0}
+
+            def set_usage(sid, total, at=None):
+                store.conn.execute('INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?)', (
+                    sid, 'codex', json.dumps({'status': 'idle', 'usage': usage_of(total), 'unknown': []}),
+                    None, at if at is not None else time.time(), None,
+                ))
+
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: zero, tgt: zero})
+
+            # tgt spends 100 while a real participant, then is removed: retired normally, baseline gone.
+            set_usage(tgt, 100)
+            task = store.task('t1')
+            removed = store.update_task({
+                'id': 't1', 'revision': task['revision'],
+                'changes': {'target_ids': [tgt2], 'acceptance': [{'text': 'Done', 'owner': tgt2}]},
+            }, baseline={tgt2: zero})
+            self.assertEqual(removed.get('retired_by_session', {}).get(tgt), 100)
+            self.assertEqual(store.conn.execute('SELECT count(*) FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt)).fetchone()[0], 0)
+
+            # v9.16.0-shaped: a baseline row left behind anyway, and tgt spends 50 more while excluded
+            # -- 150 total, none of it owed -- entirely before the re-entry below.
+            store.conn.execute('INSERT INTO baselines VALUES(?,?,?)', ('t1', tgt, json.dumps(usage_of(100))))
+            set_usage(tgt, 150, at=time.time())
+
+            task = store.task('t1')
+            store.update_task({
+                'id': 't1', 'revision': task['revision'],
+                'changes': {'target_ids': [tgt], 'acceptance': [{'text': 'Done', 'owner': tgt}]},
+            })
+            self.assertEqual(store.conn.execute('SELECT count(*) FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt)).fetchone()[0], 0,
+                             'the inherited baseline must be replaced, not kept, and no reading from before re-entry is fresh enough yet')
+            spend = store.spend(store.task('t1'))
+            self.assertIn(tgt, spend['unknown'], 'with no baseline yet, spend() must report tgt unknown, not silently zero or wrong')
+
+            # The first fresh reading after re-entry becomes the baseline (the path that already
+            # baselines a newly seen worker, extended to the session itself).
+            class FixedTransport:
+                def __init__(self, total):
+                    self.total = total
+
+                def observe(self, session_id, cursor=None, workers_since=None):
+                    return {'status': 'idle', 'usage': usage_of(self.total), 'unknown': []}
+
+            seen_now = time.time() + 10
+            result = observe.observe_session(store, FixedTransport(150), tgt, 'codex', seen_now)
+            observe.worker_baselines(store, store.task('t1'), {tgt: result})
+            self.assertEqual(store.conn.execute('SELECT usage FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt)).fetchone()[0],
+                             json.dumps(usage_of(150)))
+            spend = store.spend(store.task('t1'))
+            # 100: the legitimately retired spend from tgt's first window, and nothing more -- the 50
+            # spent while excluded (100 to 150) is not in this delta at all, since 150 is now the
+            # baseline; the buggy, kept-inherited-baseline shape would show 150 here (100 retired plus
+            # 150-100, double-charging the excluded 50).
+            self.assertEqual(spend['lower_bound'], 100, 'nothing spent while tgt was excluded must be charged on re-entry')
+
+            # Further spend after re-entry is the only thing counted on top of the legitimate 100.
+            observe.observe_session(store, FixedTransport(160), tgt, 'codex', seen_now + 10)
+            spend = store.spend(store.task('t1'))
+            self.assertEqual(spend['lower_bound'], 110)
+        finally:
+            store.close()
+
+    def test_m3_review7_p1_update_task_defers_baseline_for_unreadable_workers_until_fresh(self):
+        """A target re-added while its workers are unreadable (observe_session() inheriting their
+        previous usage) gets no baseline for those workers until a reading that is actually fresh:
+        nothing spent while a worker was excluded or unreadable is ever charged."""
+        store = Store(Path(self.tmp.name) / 's3-review7-p1-reentry-worker-unreadable')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            tgt2 = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt}, {'runtime': 'codex', 'session_id': tgt2}]})
+            mandate = store.record_dashboard_mandate_message('p1 reentry worker unreadable')
+            zero = {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0}
+
+            def usage_of(total):
+                return {'total': total, 'input': total, 'cached_input': 0, 'output': 0}
+
+            worker = 'worker-session-alpha'
+
+            class WorkerTransport:
+                def __init__(self, session_total, worker_total):
+                    self.session_total = session_total
+                    self.worker_total = worker_total
+
+                def observe(self, session_id, cursor=None, workers_since=None):
+                    seen = {'status': 'idle', 'usage': usage_of(self.session_total), 'unknown': []}
+                    if self.worker_total is not None:
+                        seen['workers'] = [{'id': worker, 'usage': usage_of(self.worker_total), 'created_at': 1.0}]
+                    else:
+                        seen['workers'] = [{'id': worker, 'created_at': 1.0}]
+                    return seen
+
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: zero, tgt: zero})
+            # The worker's first reading, before removal, establishes its own baseline at 20 (the same
+            # path a newly seen worker always gets one from).
+            first_result = observe.observe_session(store, WorkerTransport(10, 20), tgt, 'codex', time.time())
+            observe.worker_baselines(store, store.task('t1'), {tgt: first_result})
+            task = store.task('t1')
+            store.update_task({
+                'id': 't1', 'revision': task['revision'],
+                'changes': {'target_ids': [tgt2], 'acceptance': [{'text': 'Done', 'owner': tgt2}]},
+            }, baseline={tgt2: zero})
+            self.assertEqual(store.conn.execute('SELECT count(*) FROM baselines WHERE task_id=? AND session_id=?', ('t1', worker)).fetchone()[0], 0)
+
+            # The worker's usage climbs to 70 while excluded; the stored snapshot still carries that
+            # reading (inherited, not fresh) once re-entry is attempted immediately after.
+            observe.observe_session(store, WorkerTransport(10, 70), tgt, 'codex', time.time())
+            task = store.task('t1')
+            store.update_task({
+                'id': 't1', 'revision': task['revision'],
+                'changes': {'target_ids': [tgt], 'acceptance': [{'text': 'Done', 'owner': tgt}]},
+            })
+            self.assertEqual(store.conn.execute('SELECT count(*) FROM baselines WHERE task_id=? AND session_id=?', ('t1', worker)).fetchone()[0], 0,
+                             'a worker whose only reading at re-entry is inherited gets no baseline yet')
+
+            # A read right after re-entry where the worker itself is unreadable (no usage at all,
+            # observe_session() inheriting the prior 70): still no baseline; spend() must stay unknown
+            # for it, not use the inherited 70.
+            unreadable_result = observe.observe_session(store, WorkerTransport(10, None), tgt, 'codex', time.time())
+            observe.worker_baselines(store, store.task('t1'), {tgt: unreadable_result})
+            self.assertEqual(store.conn.execute('SELECT count(*) FROM baselines WHERE task_id=? AND session_id=?', ('t1', worker)).fetchone()[0], 0)
+
+            # The first genuinely fresh reading, 80, becomes the baseline.
+            fresh_result = observe.observe_session(store, WorkerTransport(10, 80), tgt, 'codex', time.time())
+            observe.worker_baselines(store, store.task('t1'), {tgt: fresh_result})
+            self.assertEqual(store.conn.execute('SELECT usage FROM baselines WHERE task_id=? AND session_id=?', ('t1', worker)).fetchone()[0],
+                             json.dumps(usage_of(80)))
+            spend = store.spend(store.task('t1'))
+            self.assertNotIn(worker, spend['unknown'])
+            # 10: the legitimately retired spend from tgt's own first window (its usage, unlike the
+            # worker's, never moves off 10 in this fixture, so its own re-entry baseline -- captured by
+            # this same worker_baselines() extension, from the unreadable_result read above, once tgt's
+            # own reading was fresh -- nets to zero change). The worker's own delta is zero here, since
+            # its baseline (80) was just set from this same reading.
+            self.assertEqual(spend['lower_bound'], 10, 'nothing spent while the worker was excluded or unreadable must be charged on re-entry')
+
+            # Further spend after the fresh baseline is the only thing counted.
+            observe.observe_session(store, WorkerTransport(10, 95), tgt, 'codex', time.time())
+            spend = store.spend(store.task('t1'))
+            self.assertEqual(spend['lower_bound'], 25)
+        finally:
+            store.close()
+
     def test_m3_review6_p0a_ledger_path_persisted_and_refused_on_conflicting_reopen(self):
         """A state root created with an explicit ledger_path persists the ledger actually selected, not
         always the environment default: reopened without the override it reads back and uses that same

@@ -1077,6 +1077,16 @@ class Store:
                 for sid in payload['target_ids']:
                     if sid not in old['target_ids']:
                         target_since[sid] = update_now
+                        # Re-entry replaces any inherited baseline: a row already existing for this
+                        # session or one of its current workers -- left behind by an earlier release
+                        # that did not clean it up on removal, or by an earlier removal in this same
+                        # task's own history -- must never be kept as if it reflected usage from before
+                        # this session rejoined. The capture loop below gives it a fresh one instead.
+                        self.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', (task_id, sid))
+                        reentry_rt = by_sid.get(sid, binding['runtime'])
+                        reentry_snap = self.session(sid, runtime=reentry_rt) or {}
+                        for wid in (reentry_snap.get('workers') or {}).keys():
+                            self.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', (task_id, wid))
                 payload['target_since'] = target_since
                 if any(retired_spend.values()) or retired_by_session or retired_unknown:
                     payload['retired_spend'] = retired_spend
@@ -1090,16 +1100,27 @@ class Store:
                     usage = baseline_map.get(sid)
                     rt = by_sid.get(sid, binding['runtime'])
                     snap = self.session(sid, runtime=rt) or {}
-                    if not usage and not snap.get('stale_since') and 'usage' not in snap.get('unknown', []) and snap.get('usage'):
+                    readable = not snap.get('stale_since') and 'usage' not in snap.get('unknown', []) and snap.get('usage')
+                    # Only a fresh reading becomes a baseline: a stored snapshot observed before this
+                    # session (re-)joined the task -- target_since[sid], set above for a re-entering or
+                    # brand-new target -- must never be used as if it reflected usage from its current
+                    # participation window.
+                    if not usage and readable and (snap.get('observed_at') or 0) >= target_since.get(sid, 0):
                         usage = snap['usage']
                     if usage:
                         self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, sid, json.dumps(usage)))
                         for wid, wrec in (snap.get('workers') or {}).items():
-                            wusage = baseline_map.get(wid) or (wrec or {}).get('usage')
+                            wusage = baseline_map.get(wid)
+                            if wusage is None and not wrec.get('inherited'):
+                                wusage = (wrec or {}).get('usage')
                             if wusage:
                                 self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, wid, json.dumps(wusage)))
-                    elif payload['mode'] == 'completion':
+                    elif payload['mode'] == 'completion' and not readable:
                         missing_spenders.append(sid)
+                    # else: readable, but not fresh enough yet (just re-entered or newly added) -- no
+                    # baseline captured now. spend() reports it unknown until worker_baselines() -- the
+                    # same path that baselines a newly seen worker -- captures one from its first fresh
+                    # reading after this, so nothing spent while it was excluded is ever charged.
                 if missing_spenders:
                     raise StoreError('the token counter of ' + ', '.join(missing_spenders) + ' could not be read, so the spend limit could not be measured: update refused')
                 interval = merged['interval_seconds']

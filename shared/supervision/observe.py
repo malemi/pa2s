@@ -119,7 +119,13 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
         snapshot['allowance'] = seen['allowance']
     workers = dict(previous.get('workers') or {})
     for worker in seen.get('workers') or []:
-        workers[worker['id']] = {'usage': worker.get('usage') or (workers.get(worker['id']) or {}).get('usage'), 'created_at': worker.get('created_at')}
+        fresh_usage = worker.get('usage')
+        # inherited marks a record whose usage did not come from this read: this session's own
+        # observed_at still advances when that happens, so a baseline taken from the snapshot right
+        # after a worker rejoins a task could otherwise pick up a number that is not actually current,
+        # unlike the session's own usage, which update_task() already gates on observed_at.
+        workers[worker['id']] = {'usage': fresh_usage or (workers.get(worker['id']) or {}).get('usage'),
+                                 'created_at': worker.get('created_at'), 'inherited': not fresh_usage}
     snapshot['workers'] = workers
     after = session_state(snapshot)
     changed = []
@@ -228,13 +234,20 @@ def session_since(task, session_id):
 
 
 def worker_baselines(store, task, seen):
-    """A worker found after creation starts from zero when it was created after the task assignment, else from its first reading."""
+    """A worker found after creation starts from zero when it was created after the task assignment,
+    else from its first reading. A session itself, re-entering or newly added without a fresh reading
+    at the time update_task() ran, gets its own baseline here too, from its own first fresh reading
+    afterward: nothing spent while it was excluded or unreadable is ever charged."""
     binding = store.binding(task['supervisor_id'])
     for session_id in dict.fromkeys([binding['session_id'], *task['target_ids']]):
         since = session_since(task, session_id)
         snapshot = (seen.get(session_id) or {}).get('snapshot') or {}
+        if (snapshot.get('usage') and 'usage' not in snapshot.get('unknown', [])
+                and not store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], session_id)).fetchone()):
+            store.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task['id'], session_id, json.dumps(snapshot['usage'])))
         for worker, record in (snapshot.get('workers') or {}).items():
-            if not record.get('usage') or store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], worker)).fetchone():
+            if (not record.get('usage') or record.get('inherited')
+                    or store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], worker)).fetchone()):
                 continue
             later = record.get('created_at') is not None and record['created_at'] >= since
             usage = dict.fromkeys(record['usage'], 0) if later else record['usage']
@@ -449,7 +462,8 @@ def baseline(store, transport, binding, data, now):
             continue
         usage[session_id] = snapshot.get('usage')
         for worker, record in (snapshot.get('workers') or {}).items():
-            usage[worker] = record.get('usage')
+            if not record.get('inherited'):
+                usage[worker] = record.get('usage')
     return usage
 
 
