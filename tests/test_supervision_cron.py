@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import tempfile
 import json
 import os
+import shutil
 import subprocess
 from unittest.mock import patch
 import unittest
@@ -222,7 +223,10 @@ class CronTests(unittest.TestCase):
                 with patch.object(store, 'detach', side_effect=detach_then_fail):
                     with self.assertRaisesRegex(StoreError, 'cannot install crontab') as caught:
                         activate(store, NativeFixture(), binding_data, cron)
-                self.assertIsInstance(caught.exception.__cause__, StateCommittedError)
+                # The detach's ledger problem is folded into the raised error's own message -- what the CLI
+                # actually prints via str(error) -- not only into an invisible __cause__.
+                self.assertIn('ledger problems', str(caught.exception))
+                self.assertIn('detach', str(caught.exception))
                 self.assertEqual(store.binding('s')['status'], 'detached')
             finally:
                 store.close()
@@ -314,10 +318,10 @@ class CronTests(unittest.TestCase):
                 with patch.object(Store, 'detach', detach_then_commit_fail):
                     with self.assertRaisesRegex(StoreError, 'cannot install crontab') as caught:
                         deactivate(store, cron)
-                # The detach's ledger problem is attached as the cause, not dropped by the later crontab
-                # write refusal.
-                self.assertIsInstance(caught.exception.__cause__, StateCommittedError)
-                self.assertIn('a', str(caught.exception.__cause__))
+                # The detach's ledger problem is folded into the raised error's own message, not dropped by
+                # the later crontab write refusal, and not only attached as an invisible __cause__.
+                self.assertIn('ledger problems', str(caught.exception))
+                self.assertIn('a', str(caught.exception))
                 self.assertEqual(store.binding('a')['status'], 'detached')
             finally:
                 store.close()
@@ -347,13 +351,159 @@ class CronTests(unittest.TestCase):
             with patch.object(Store, 'detach', detach_then_commit_fail):
                 with self.assertRaisesRegex(StoreError, 'owned cron removal failed') as caught:
                     deactivate_owned(cli, refuse_write)
-            self.assertIsInstance(caught.exception.__cause__, StateCommittedError)
-            self.assertIn('a', str(caught.exception.__cause__))
+            # Folded into the raised error's own message, not only attached as an invisible __cause__.
+            self.assertIn('ledger problems', str(caught.exception))
+            self.assertIn('a', str(caught.exception))
             store = Store(root)
             try:
                 self.assertEqual(store.binding('a')['status'], 'detached')
             finally:
                 store.close()
+
+    def test_deactivate_owned_missing_later_state_root_keeps_earlier_ledger_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root1 = Path(tmp) / 'state1'
+            root2 = Path(tmp) / 'state2'
+            cli = Path(__file__).resolve().parents[1] / 'shared/supervision/cli.py'
+            fixture = CrontabFixture()
+            store1 = Store(root1)
+            try:
+                store1.bind({'id': 'a', 'session_id': str(uuid.uuid4())})
+            finally:
+                store1.close()
+            store2 = Store(root2)
+            try:
+                store2.bind({'id': 'c', 'session_id': str(uuid.uuid4())})
+            finally:
+                store2.close()
+            Cron(root1, cli_path=cli, runner=fixture).apply(True)
+            Cron(root2, cli_path=cli, runner=fixture).apply(True)
+            # root1's owned block is listed before root2's (installed first, appended first); root2's own
+            # state is gone by the time deactivate_owned() reaches it.
+            shutil.rmtree(root2)
+            real_detach = Store.detach
+
+            def detach_then_commit_fail(self, data):
+                result = real_detach(self, data)
+                raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+
+            with patch.object(Store, 'detach', detach_then_commit_fail):
+                with self.assertRaisesRegex(StoreError, 'owned cron state is missing') as caught:
+                    deactivate_owned(cli, fixture)
+            # root1's ledger problem survives a later, unrelated failure of a completely different kind.
+            self.assertIn('ledger problems', str(caught.exception))
+            self.assertIn('a', str(caught.exception))
+            store1 = Store(root1)
+            try:
+                self.assertEqual(store1.binding('a')['status'], 'detached')
+            finally:
+                store1.close()
+
+    def test_deactivate_owned_non_committed_detach_failure_keeps_earlier_ledger_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'state'
+            cli = Path(__file__).resolve().parents[1] / 'shared/supervision/cli.py'
+            fixture = CrontabFixture()
+            store = Store(root)
+            try:
+                store.bind({'id': 'a', 'session_id': str(uuid.uuid4())})
+                store.bind({'id': 'b', 'session_id': str(uuid.uuid4())})
+            finally:
+                store.close()
+            Cron(root, cli_path=cli, runner=fixture).apply(True)
+            real_detach = Store.detach
+
+            def detach_patch(self, data):
+                if data['id'] == 'a':
+                    result = real_detach(self, data)
+                    raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+                raise RuntimeError('detach exploded for ' + data['id'])
+
+            with patch.object(Store, 'detach', detach_patch):
+                with self.assertRaisesRegex(StoreError, 'deactivation failed') as caught:
+                    deactivate_owned(cli, fixture)
+            # 'a's committed-detach ledger problem survives 'b's unrelated, non-committed detach failure.
+            self.assertIn('ledger problems', str(caught.exception))
+            self.assertIn('a', str(caught.exception))
+            store = Store(root)
+            try:
+                self.assertEqual(store.binding('a')['status'], 'detached')
+            finally:
+                store.close()
+
+    def test_deactivate_owned_crontab_runner_exception_keeps_earlier_ledger_problem(self):
+        # subprocess.TimeoutExpired (like OSError) builds its own __str__ from attributes other than
+        # .args, so a fix that only mutated .args would leave this exception's message unchanged.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'state'
+            cli = Path(__file__).resolve().parents[1] / 'shared/supervision/cli.py'
+            fixture = CrontabFixture()
+            store = Store(root)
+            try:
+                store.bind({'id': 'a', 'session_id': str(uuid.uuid4())})
+            finally:
+                store.close()
+            Cron(root, cli_path=cli, runner=fixture).apply(True)
+            real_detach = Store.detach
+
+            def detach_then_commit_fail(self, data):
+                result = real_detach(self, data)
+                raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+
+            def timeout_on_write(args, **kwargs):
+                if args == ['crontab', '-']:
+                    raise subprocess.TimeoutExpired(cmd=args, timeout=10)
+                return fixture(args, **kwargs)
+
+            with patch.object(Store, 'detach', detach_then_commit_fail):
+                with self.assertRaises(StoreError) as caught:
+                    deactivate_owned(cli, timeout_on_write)
+            self.assertIn('timed out', str(caught.exception))
+            self.assertIn('ledger problems', str(caught.exception))
+            self.assertIn('a', str(caught.exception))
+            self.assertIsInstance(caught.exception.__cause__, subprocess.TimeoutExpired)
+            store = Store(root)
+            try:
+                self.assertEqual(store.binding('a')['status'], 'detached')
+            finally:
+                store.close()
+
+    def test_cli_error_rendering_includes_ledger_problems(self):
+        """Replicates shared/supervision/cli.py's own except clause -- `str(error)` is literally what the
+        operator sees in the printed JSON -- so a committed detach's ledger problem must appear there."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'state'
+            cli = Path(__file__).resolve().parents[1] / 'shared/supervision/cli.py'
+            fixture = CrontabFixture()
+            store = Store(root)
+            try:
+                store.bind({'id': 'a', 'session_id': str(uuid.uuid4())})
+                store.bind({'id': 'b', 'session_id': str(uuid.uuid4())})
+            finally:
+                store.close()
+            Cron(root, cli_path=cli, runner=fixture).apply(True)
+
+            def refused(args, **kwargs):
+                if args == ['crontab', '-']:
+                    return SimpleNamespace(returncode=1, stdout='', stderr='write refused')
+                return fixture(args, **kwargs)
+
+            real_detach = Store.detach
+
+            def detach_patch(self, data):
+                if data['id'] == 'a':
+                    result = real_detach(self, data)
+                    raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+                return real_detach(self, data)
+
+            with patch.object(Store, 'detach', detach_patch):
+                try:
+                    deactivate_owned(cli, refused)
+                    self.fail('expected deactivate_owned to raise')
+                except Exception as error:
+                    rendered = json.dumps({'ok': False, 'error': str(error)})
+            self.assertIn('ledger problems', rendered)
+            self.assertIn('a', rendered)
 
 
 if __name__ == '__main__':

@@ -12,12 +12,16 @@ except ImportError:
     from store import StateCommittedError, StoreError, normalize_binding_input
 
 
-def _ledger_problem_cause(ledger_problems):
-    """A chainable exception carrying accumulated ledger problems, or None when there are none: attach it as
-    `raise later_error from _ledger_problem_cause(ledger_problems)` so a later exception never drops them."""
+def _with_ledger_problems(error, ledger_problems):
+    """error itself when there is nothing to add, or a StoreError wrapping it whose own message includes
+    every accumulated ledger problem. Several exception types (subprocess.TimeoutExpired, OSError) build
+    __str__ from attributes other than .args, so mutating .args would leave str(error) -- what the CLI (and
+    any other caller) actually prints -- unchanged; wrapping instead always carries them, whatever error's
+    type. A caller distinguishes the two cases: `wrapped = _with_ledger_problems(error, ledger_problems)`,
+    `raise` (bare) when `wrapped is error`, else `raise wrapped from error`."""
     if not ledger_problems:
-        return None
-    return StateCommittedError('; '.join(ledger_problems))
+        return error
+    return StoreError(f'{error}; ledger problems: ' + '; '.join(ledger_problems))
 
 
 class Cron:
@@ -175,26 +179,30 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
     was_active = bool(prev_row and prev_row['status'] == 'active')
     ledger_problems = []
     try:
-        binding = store.bind(data)
-    except StateCommittedError as bind_committed:
-        # The bind committed; the ledger's own bookkeeping around it is the only part that failed, so the
-        # binding is live and activation goes on with the record the commit actually produced. The problem
-        # is kept, not dropped: it surfaces on a successful return and is attached to any later exception.
-        binding = store.binding(norm['id'])
-        ledger_problems.append(f'bind: {bind_committed}')
-    try:
-        installed = cron.apply(True, **paths)
-    except Exception as cron_error:
-        if not was_active:
-            try:
-                store.detach({'id': binding['id'], 'reason': 'cron activation failed'})
-            except StateCommittedError as detach_committed:
-                # The rollback itself committed; keep that problem too, instead of losing it.
-                ledger_problems.append(f'detach: {detach_committed}')
-        cause = _ledger_problem_cause(ledger_problems)
-        if cause is not None:
-            raise cron_error from cause
-        raise
+        try:
+            binding = store.bind(data)
+        except StateCommittedError as bind_committed:
+            # The bind committed; the ledger's own bookkeeping around it is the only part that failed, so
+            # the binding is live and activation goes on with the record the commit actually produced. The
+            # problem is kept, not dropped: it surfaces on a successful return and is folded into any later
+            # exception's own message, whatever that exception's type, so it is never lost on the way out.
+            binding = store.binding(norm['id'])
+            ledger_problems.append(f'bind: {bind_committed}')
+        try:
+            installed = cron.apply(True, **paths)
+        except Exception as cron_error:
+            if not was_active:
+                try:
+                    store.detach({'id': binding['id'], 'reason': 'cron activation failed'})
+                except StateCommittedError as detach_committed:
+                    # The rollback itself committed; keep that problem too, instead of losing it.
+                    ledger_problems.append(f'detach: {detach_committed}')
+            raise cron_error
+    except Exception as error:
+        wrapped = _with_ledger_problems(error, ledger_problems)
+        if wrapped is error:
+            raise
+        raise wrapped from error
     result = {'binding': binding, 'cron': installed}
     if ledger_problems:
         result['ledger_problems'] = ledger_problems
@@ -206,21 +214,24 @@ def deactivate(store, cron=None, dry_run=False):
     if dry_run:
         return cron.apply(False, dry_run=True)
     ledger_problems = []
-    for binding in store.status()['bindings']:
-        if binding['status'] == 'active':
-            try:
-                store.detach({'id': binding['id'], 'reason': 'supervision deactivated'})
-            except StateCommittedError as committed:
-                # The detach committed; count this binding as detached and keep going, but do not drop
-                # the ledger's own problem around it.
-                ledger_problems.append(f'{store.root}:{binding["id"]}: {committed}')
     try:
+        for binding in store.status()['bindings']:
+            if binding['status'] == 'active':
+                try:
+                    store.detach({'id': binding['id'], 'reason': 'supervision deactivated'})
+                except StateCommittedError as committed:
+                    # The detach committed; count this binding as detached and keep going, but do not drop
+                    # the ledger's own problem around it.
+                    ledger_problems.append(f'{store.root}:{binding["id"]}: {committed}')
         result = cron.apply(False)
-    except Exception as cron_error:
-        cause = _ledger_problem_cause(ledger_problems)
-        if cause is not None:
-            raise cron_error from cause
-        raise
+    except Exception as error:
+        # Whatever raised here -- a non-committed detach failure or any exception from cron.apply, not only
+        # the crontab refusal it may itself raise -- carries the accumulated ledger problems in its own
+        # message, never losing them.
+        wrapped = _with_ledger_problems(error, ledger_problems)
+        if wrapped is error:
+            raise
+        raise wrapped from error
     if ledger_problems:
         result['ledger_problems'] = ledger_problems
     return result
@@ -303,36 +314,41 @@ def deactivate_owned(cli_path=None, runner=None, dry_run=False):
         return result
     detached = []
     ledger_problems = []
-    for state in states:
-        if not (Path(state) / 'state.sqlite3').is_file():
-            raise StoreError('owned cron state is missing; cron preserved; already detached states=' + repr(detached) + ': ' + state)
-        try:
-            store = Store(state)
-        except Exception as error:
-            raise StoreError('cannot open owned state; cron preserved; already detached states=' + repr(detached) + ': ' + str(error)) from error
-        try:
-            for binding in store.status()['bindings']:
-                if binding['status'] == 'active':
-                    try:
-                        store.detach({'id': binding['id'], 'reason': 'installed supervision CLI deactivated'})
-                    except StateCommittedError as committed:
-                        # The detach committed; count this binding as detached and keep going, but do not
-                        # drop the ledger's own problem around it.
-                        ledger_problems.append(f'{state}:{binding["id"]}: {committed}')
-            detached.append(state)
-        except Exception as error:
-            raise StoreError('deactivation failed; cron preserved; already detached states=' + repr(detached) + ': ' + str(error)) from error
-        finally:
-            store.close()
-    if remove:
-        rendered = ''.join(line for i, line in enumerate(lines) if i not in remove)
-        write = runner(['crontab', '-'], input=rendered, text=True, capture_output=True, timeout=10)
-        if write.returncode:
-            error = StoreError('bindings detached but owned cron removal failed; retain helpers: ' + write.stderr.strip())
-            cause = _ledger_problem_cause(ledger_problems)
-            if cause is not None:
-                raise error from cause
-            raise error
+    try:
+        for state in states:
+            if not (Path(state) / 'state.sqlite3').is_file():
+                raise StoreError('owned cron state is missing; cron preserved; already detached states=' + repr(detached) + ': ' + state)
+            try:
+                store = Store(state)
+            except Exception as error:
+                raise StoreError('cannot open owned state; cron preserved; already detached states=' + repr(detached) + ': ' + str(error)) from error
+            try:
+                for binding in store.status()['bindings']:
+                    if binding['status'] == 'active':
+                        try:
+                            store.detach({'id': binding['id'], 'reason': 'installed supervision CLI deactivated'})
+                        except StateCommittedError as committed:
+                            # The detach committed; count this binding as detached and keep going, but do
+                            # not drop the ledger's own problem around it.
+                            ledger_problems.append(f'{state}:{binding["id"]}: {committed}')
+                detached.append(state)
+            except Exception as error:
+                raise StoreError('deactivation failed; cron preserved; already detached states=' + repr(detached) + ': ' + str(error)) from error
+            finally:
+                store.close()
+        if remove:
+            rendered = ''.join(line for i, line in enumerate(lines) if i not in remove)
+            write = runner(['crontab', '-'], input=rendered, text=True, capture_output=True, timeout=10)
+            if write.returncode:
+                raise StoreError('bindings detached but owned cron removal failed; retain helpers: ' + write.stderr.strip())
+    except Exception as error:
+        # Whatever raised here -- a missing later state root, a non-committed detach failure, or any
+        # exception from the crontab runner itself (a TimeoutExpired or OSError, not only a refused write)
+        # -- carries every ledger problem accumulated so far in its own message, never losing them.
+        wrapped = _with_ledger_problems(error, ledger_problems)
+        if wrapped is error:
+            raise
+        raise wrapped from error
     if ledger_problems:
         result['ledger_problems'] = ledger_problems
     return result

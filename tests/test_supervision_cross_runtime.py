@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from unittest import mock
 
 sys.dont_write_bytecode = True
@@ -25,7 +26,7 @@ from control import intervene, reconcile_intervention, session_read  # noqa: E40
 from control import notice as send_notice  # noqa: E402
 from cron import Cron, activate, deactivate_owned  # noqa: E402
 from scheduler import Scheduler, reconcile_execution, transport_read  # noqa: E402
-from store import LEGACY, SCHEMA_VERSION, Store, StoreError  # noqa: E402
+from store import LEGACY, SCHEMA_VERSION, StateCommittedError, Store, StoreError  # noqa: E402
 import ledger as ledger_module  # noqa: E402
 import review  # noqa: E402
 
@@ -191,9 +192,71 @@ def _assert_claims_invariant(testcase, store):
         for target in payload.get('target_ids') or []:
             holder = store.ledger().holder(target)
             testcase.assertIsNotNone(holder, f'task {row["id"]} target {target} has no ledger claim')
-            testcase.assertEqual(holder['task_id'], row['id'], f'target {target} is claimed by {holder["task_id"]}, not {row["id"]}')
+            testcase.assertEqual(
+                (holder['state_root'], holder['task_id']), (str(store.root), row['id']),
+                f'target {target} is claimed by {holder["task_id"]} of {holder["state_root"]}, not {row["id"]} of {store.root}',
+            )
             testcase.assertNotIn(target, seen, f'target {target} is claimed by both {seen.get(target)} and {row["id"]}')
             seen[target] = row['id']
+
+
+class FailOnCall:
+    """Wrap a DB-API connection; raise err on the n-th call (1-based) whose SQL satisfies match(sql)."""
+    def __init__(self, inner, match, err, n=1):
+        self._inner = inner
+        self._match = match
+        self._err = err
+        self._n = n
+        self._count = 0
+
+    def execute(self, sql, *args, **kwargs):
+        if self._match(sql):
+            self._count += 1
+            if self._count == self._n:
+                raise self._err
+        return self._inner.execute(sql, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class FailAfterBeginAndRollback:
+    """Wrap a DB-API connection: the first call right after a successful BEGIN IMMEDIATE raises err once,
+    putting the attempt into a real mid-transaction failure regardless of how many statements (a revision
+    check, say) it issues before opening the transaction; every ROLLBACK unconditionally raises err too, so
+    the attempt's own recovery rollback then fails as well."""
+    def __init__(self, inner, err):
+        self._inner = inner
+        self._err = err
+        self._began = False
+        self._fired = False
+
+    def execute(self, sql, *args, **kwargs):
+        upper = sql.strip().upper()
+        if upper == 'ROLLBACK':
+            raise self._err
+        if self._began and not self._fired:
+            self._fired = True
+            raise self._err
+        result = self._inner.execute(sql, *args, **kwargs)
+        if upper == 'BEGIN IMMEDIATE':
+            self._began = True
+        return result
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _is_commit(sql):
+    return sql.strip().upper() == 'COMMIT'
+
+
+def _is_begin(sql):
+    return sql.strip().upper() == 'BEGIN IMMEDIATE'
+
+
+def _starts(prefix):
+    return lambda sql: sql.strip().upper().startswith(prefix)
 
 
 class SupervisionCrossRuntimeTests(unittest.TestCase):
@@ -1446,34 +1509,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         # two-phase claim protocol, a process interrupted between the two ledger phases and after the state
         # commit (simulated by abandoning and reopening both databases), and the resulting surplus-claim
         # residue reading as free once its recorded owner no longer holds the target.
-        class FailOnCall:
-            """Wrap a DB-API connection; raise err on the n-th call (1-based) whose SQL satisfies match(sql)."""
-            def __init__(self, inner, match, err, n=1):
-                self._inner = inner
-                self._match = match
-                self._err = err
-                self._n = n
-                self._count = 0
-
-            def execute(self, sql, *args, **kwargs):
-                if self._match(sql):
-                    self._count += 1
-                    if self._count == self._n:
-                        raise self._err
-                return self._inner.execute(sql, *args, **kwargs)
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-        def is_commit(sql):
-            return sql.strip().upper() == 'COMMIT'
-
-        def is_begin(sql):
-            return sql.strip().upper() == 'BEGIN IMMEDIATE'
-
-        def starts(prefix):
-            return lambda sql: sql.strip().upper().startswith(prefix)
-
+        is_commit, is_begin, starts = _is_commit, _is_begin, _starts
         atom_root = Path(self.tmp.name) / 's3-p0-atom'
         s_atom = Store(atom_root)
         try:
@@ -1771,12 +1807,16 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
 
             # A transaction that demotes one task off a target and acquires it for another is refused too,
             # even though the two tasks do not end with the same target: ownership is read from committed
-            # state, so such a transfer takes two separate transactions.
+            # state, so such a transfer takes two separate transactions. Demoting batch-2 to paused (status
+            # only, leaving its target_ids payload valid and unchanged) inside this same transaction proves
+            # the refusal comes from that committed-state read -- batch-2's own row is still 'active' and
+            # still names TGT_SID until this transaction would commit -- not from an incidentally malformed
+            # (empty) target list that would be refused as 'unknown' for an unrelated reason.
             with self.assertRaisesRegex(StoreError, 'one completion task per target'):
                 with batch_store.transaction() as staged:
                     batch_store._stage_claim(staged, 'batch-2', {'mode': 'completion', 'target_ids': []})
                     batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [OTHER_TGT, TGT_SID]})
-                    set_targets('batch-2', [])
+                    batch_store.conn.execute("UPDATE tasks SET status='paused' WHERE id='batch-2'")
                     set_targets('batch-1', [OTHER_TGT, TGT_SID])
             self.assertEqual(batch_store.ledger().holder(TGT_SID)['task_id'], 'batch-2')
             self.assertEqual(batch_store.ledger().holder(OTHER_TGT)['task_id'], 'batch-1')
@@ -1983,26 +2023,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             s_sw.close()
 
     def test_m3_review_p0a_transaction_leaves_connection_clean_on_cold_ledger_or_empty_commit_failure(self):
-        class FailOnCall:
-            def __init__(self, inner, match, err, n=1):
-                self._inner = inner
-                self._match = match
-                self._err = err
-                self._n = n
-                self._count = 0
-
-            def execute(self, sql, *args, **kwargs):
-                if self._match(sql):
-                    self._count += 1
-                    if self._count == self._n:
-                        raise self._err
-                return self._inner.execute(sql, *args, **kwargs)
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-        def is_commit(sql):
-            return sql.strip().upper() == 'COMMIT'
+        is_commit = _is_commit
 
         # A failed COMMIT when nothing was staged must not leave self.conn mid-transaction.
         store = Store(Path(self.tmp.name) / 's3-p0a-empty')
@@ -2124,6 +2145,373 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             ld.conn.execute('ROLLBACK')
         finally:
             ld.close()
+
+    def test_m3_review2_p0_claim_alive_canonicalizes_uppercase_and_hyphenless_stored_ids(self):
+        def set_target_ids(store, task_id, target_ids):
+            row = store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
+            payload = json.loads(row[0])
+            payload['target_ids'] = target_ids
+            store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task_id))
+
+        for noncanonical in (TGT_SID.upper(), TGT_SID.replace('-', '')):
+            # Acquisition path: root_a holds TGT_SID for real (a genuine ledger claim), but its own stored
+            # task payload names that target in a form that is valid UUID text yet not the canonical one a
+            # live owner would ever write today -- as old or foreign code might have left it. A second
+            # root's acquisition attempt must still see it as held, not free.
+            root_a = Store(Path(self.tmp.name) / ('s3-p0b-a-' + noncanonical))
+            root_b = Store(Path(self.tmp.name) / ('s3-p0b-b-' + noncanonical))
+            try:
+                root_a.bind({'id': 'ra', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+                ma = root_a.record_dashboard_mandate_message('p0 uuid a')
+                root_a.create_task({
+                    'id': 'ta', 'supervisor_id': 'ra', 'mode': 'completion', 'target_ids': [TGT_SID],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Hold', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                    'statements': [ma['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [ma['ref']]}},
+                }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+                set_target_ids(root_a, 'ta', [noncanonical])
+                self.assertEqual(root_a.task('ta')['target_ids'], [noncanonical])
+                status, _ = root_a._claim_alive(str(root_a.root), 'ta', TGT_SID)
+                self.assertEqual(status, 'held')
+
+                root_b.bind({'id': 'rb', 'supervisor': {'runtime': 'claude', 'session_id': OTHER_SUP}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+                mb = root_b.record_dashboard_mandate_message('p0 uuid b')
+                with self.assertRaisesRegex(StoreError, 'one completion task per target'):
+                    root_b.create_task({
+                        'id': 'tb', 'supervisor_id': 'rb', 'mode': 'completion', 'target_ids': [TGT_SID],
+                        'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                        'instruction': 'Steal', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                        'statements': [mb['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mb['ref']]}},
+                    }, baseline={OTHER_SUP: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+                self.assertEqual(root_a.ledger().holder(TGT_SID)['task_id'], 'ta')
+                root_a.task_state({'id': 'ta', 'revision': root_a.task('ta')['revision'], 'action': 'cancel', 'reason': 'done'})
+            finally:
+                root_a.close()
+                root_b.close()
+
+            # Challenge-reader path: a second task that used to hold TGT_SID, released it, and is now a
+            # blocked, challenging park on an active binding -- while root_a (non-canonical form) holds the
+            # target -- must stay parked on reject, not reactivate and claim a target root_a still holds.
+            root_a = Store(Path(self.tmp.name) / ('s3-p0b-a2-' + noncanonical))
+            root_s = Store(Path(self.tmp.name) / ('s3-p0b-s-' + noncanonical))
+            try:
+                root_s.bind({'id': 'rs', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+                ms = root_s.record_dashboard_mandate_message('p0 uuid challenge')
+                root_s.create_task({
+                    'id': 't-chal', 'supervisor_id': 'rs', 'mode': 'completion', 'target_ids': [TGT_SID],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Chal', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                    'statements': [ms['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [ms['ref']]}},
+                }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+                with root_s.transaction():
+                    park_id = root_s.park('t-chal', 'operator-input', [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}], 'half')
+                root_s.detach({'id': 'rs', 'reason': 'release target'})
+                self.assertIsNone(root_s.ledger().holder(TGT_SID))
+
+                root_a.bind({'id': 'ra', 'supervisor': {'runtime': 'claude', 'session_id': OTHER_SUP}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+                ma2 = root_a.record_dashboard_mandate_message('p0 uuid a2')
+                root_a.create_task({
+                    'id': 'ta2', 'supervisor_id': 'ra', 'mode': 'completion', 'target_ids': [TGT_SID],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Hold', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                    'statements': [ma2['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [ma2['ref']]}},
+                }, baseline={OTHER_SUP: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+                set_target_ids(root_a, 'ta2', [noncanonical])
+
+                root_s.bind({'id': 'rs', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+                with root_s.transaction():
+                    root_s.conn.execute("UPDATE tasks SET status='blocked' WHERE id='t-chal'")
+                chal_task = root_s.task('t-chal')
+                self.assertEqual(chal_task['status'], 'blocked')
+                self.assertEqual(root_s.ledger().holder(TGT_SID)['task_id'], 'ta2')
+                with root_s.transaction():
+                    rev_id = root_s.review_request('t-chal', 'challenge', 'park', park_id=park_id)
+                rev_row = dict(root_s.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
+                outcome = review.apply_challenge(root_s, rev_row, chal_task, {
+                    'constraint_is_operators': False, 'answerable': True, 'verdict': 'reject',
+                    'position': 'Try anyway', 'action': 'run',
+                }, 130.0)
+                # Must stay parked: root_a's non-canonically stored claim is still read as held, so
+                # reactivating t-chal to reclaim TGT_SID is refused.
+                self.assertEqual(outcome, 'parked')
+                self.assertEqual(root_s.task('t-chal')['status'], 'blocked')
+                self.assertEqual(root_a.ledger().holder(TGT_SID)['task_id'], 'ta2')
+                root_a.task_state({'id': 'ta2', 'revision': root_a.task('ta2')['revision'], 'action': 'cancel', 'reason': 'done'})
+            finally:
+                root_a.close()
+                root_s.close()
+
+    def _sweep_lifecycle_statement_failures(self, name, build_store, attempt):
+        """For each connection ('state' and 'ledger') and each N = 1, 2, ..., fail the N-th SQL statement
+        (including a ROLLBACK, if one happens to land on N) executed on that connection during one attempt
+        of the lifecycle operation, until an unforced attempt (N past the real statement count) completes
+        for real. After every attempt -- failed or real -- the committed-state invariant is checked from
+        both databases, and a trivial transaction on the same connections is run to confirm neither is left
+        mid-transaction -- except when N's failure was itself the connection's own ROLLBACK succeeding, in
+        which case _sweep_rollback_failure below is what exercises and asserts that path, deterministically,
+        since a single-fault-per-attempt sweep only ever lands N one statement before the rollback it
+        causes, never on the rollback itself."""
+        for conn_name in ('state', 'ledger'):
+            store = build_store(conn_name)
+            try:
+                n = 1
+                while True:
+                    live = store.conn if conn_name == 'state' else store.ledger().conn
+                    wrapper = FailOnCall(live, lambda sql: True, RuntimeError(f'{name}/{conn_name} sweep boom at N={n}'), n)
+                    if conn_name == 'state':
+                        store.conn = wrapper
+                    else:
+                        store._ledger.conn = wrapper
+                    try:
+                        attempt(store)
+                        completed = True
+                    except StateCommittedError:
+                        # The state change happened for real; only the ledger's own bookkeeping around it
+                        # is incomplete (a separate, already-covered concern). Retrying the identical
+                        # attempt from here on would be retrying something that already succeeded (for
+                        # "create", a second attempt would just collide on the same task id), so this
+                        # connection's sweep ends here, not with a further statement count.
+                        completed = True
+                    except Exception:
+                        completed = False
+                    finally:
+                        if conn_name == 'state':
+                            store.conn = live
+                        else:
+                            store._ledger.conn = live
+                    _assert_claims_invariant(self, store)
+                    with store.transaction():
+                        pass
+                    with store.ledger()._transaction():
+                        pass
+                    if completed:
+                        break
+                    n += 1
+                    self.assertLess(n, 80, f'{name}/{conn_name} sweep did not terminate within 80 statements')
+            finally:
+                store.close()
+            if self._sweep_rollback_failure(name, conn_name, build_store, attempt):
+                self._rollback_failure_hits += 1
+
+    def _sweep_rollback_failure(self, name, conn_name, build_store, attempt):
+        """A failure on the connection's own error-path ROLLBACK, after a real mid-transaction failure that
+        the rollback is reacting to: the raised error must be ledger.RollbackFailed and name both
+        failures, the other database must still satisfy the committed-state invariant, and a fresh Store
+        and Ledger opened on the same files must work -- proving the closed connection left nothing locked
+        and masked nothing. Returns whether this (operation, connection) actually reached that path; when
+        it does not (nothing for the rollback to react to, because this operation never touches this
+        connection), there is nothing to assert here -- that is itself covered by the N-sweep above
+        completing at a small N -- but the caller still checks that this happens rarely, not for every
+        combination, since that would mean the probe itself stopped working."""
+        store = build_store(conn_name + '-rollback')
+        root = store.root
+        boom = RuntimeError(f'{name}/{conn_name} rollback-failure probe boom')
+        live = store.conn if conn_name == 'state' else store.ledger().conn
+        wrapper = FailAfterBeginAndRollback(live, boom)
+        if conn_name == 'state':
+            store.conn = wrapper
+        else:
+            store._ledger.conn = wrapper
+        try:
+            attempt(store)
+        except Exception as caught:
+            if not isinstance(caught, ledger_module.RollbackFailed):
+                # This connection's own BEGIN IMMEDIATE never actually opens a transaction (every lifecycle
+                # operation's attempt does open one on both connections it touches, so this would only ever
+                # be true for a connection this particular operation never touches at all): nothing for the
+                # rollback to react to, so no rollback was ever attempted.
+                store.close()
+                return False
+            message = str(caught)
+            self.assertIn(str(boom), message)
+            self.assertIn('rollback also failed', message)
+            store.close()
+            fresh = Store(root)
+            try:
+                _assert_claims_invariant(self, fresh)
+                with fresh.transaction():
+                    pass
+                with fresh.ledger()._transaction():
+                    pass
+            finally:
+                fresh.close()
+            return True
+        # The attempt completed for real without ever reaching a second statement on this connection; there
+        # is nothing rollback-specific to assert.
+        store.close()
+        return False
+
+    def test_m3_review2_p1_statement_level_fault_sweep_across_lifecycle_operations(self):
+        self._rollback_failure_hits = 0
+
+        def base(suffix, two_targets=False, binding_id='b1'):
+            # Fresh, never-reused session ids per (operation, connection): the sweep deliberately leaves a
+            # live claim behind at the end of its last, real (uninjected) attempt, and that claim must
+            # never collide with a different sweep's targets on the one shared account ledger.
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            tgt2 = str(uuid.uuid4())
+            store = Store(Path(self.tmp.name) / ('s3-sweep-' + suffix))
+            targets = [{'runtime': 'codex', 'session_id': tgt}]
+            if two_targets:
+                targets.append({'runtime': 'codex', 'session_id': tgt2})
+            store.bind({'id': binding_id, 'supervisor': {'runtime': 'claude', 'session_id': sup}, 'targets': targets})
+            mandate = store.record_dashboard_mandate_message('sweep ' + suffix)
+            store._sweep_ref = mandate['ref']
+            store._sweep_sup, store._sweep_tgt, store._sweep_tgt2 = sup, tgt, tgt2
+            return store
+
+        def task_spec(store, task_id, binding_id, target_ids):
+            return {
+                'id': task_id, 'supervisor_id': binding_id, 'mode': 'completion', 'target_ids': list(target_ids),
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo',
+                'acceptance': [{'text': 'Done', 'owner': target_ids[0]}],
+                'statements': [store._sweep_ref],
+                'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [store._sweep_ref]}},
+            }
+
+        def park_spec(store):
+            return {'reason': 'operator-input', 'completed': 'half', 'cites': [store._sweep_ref],
+                    'questions': [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}]}
+
+        def zero_baseline(*sids):
+            return {sid: ZERO_USAGE for sid in sids}
+
+        # create
+        def build_create(conn_name):
+            return base('create-' + conn_name)
+
+        def attempt_create(store):
+            store.create_task(task_spec(store, 'tc', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+
+        self._sweep_lifecycle_statement_failures('create', build_create, attempt_create)
+
+        # update, swapping targets
+        def build_update(conn_name):
+            store = base('update-' + conn_name, two_targets=True)
+            store.create_task(task_spec(store, 'tu', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+            return store
+
+        def attempt_update(store):
+            task = store.task('tu')
+            store.update_task({
+                'id': 'tu', 'revision': task['revision'],
+                'changes': {'target_ids': [store._sweep_tgt2], 'acceptance': [{'text': 'Done', 'owner': store._sweep_tgt2}]},
+            }, baseline=zero_baseline(store._sweep_tgt2))
+
+        self._sweep_lifecycle_statement_failures('update', build_update, attempt_update)
+
+        # block
+        def build_block(conn_name):
+            store = base('block-' + conn_name)
+            store.create_task(task_spec(store, 'tbl', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+            return store
+
+        def attempt_block(store):
+            task = store.task('tbl')
+            store.task_state({'id': 'tbl', 'revision': task['revision'], 'action': 'block', 'reason': 'sweep',
+                              'remaining': ['Proceed?'], 'park': park_spec(store)})
+
+        self._sweep_lifecycle_statement_failures('block', build_block, attempt_block)
+
+        # resume (from paused)
+        def build_resume(conn_name):
+            store = base('resume-' + conn_name)
+            store.create_task(task_spec(store, 'tr', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+            task = store.task('tr')
+            store.task_state({'id': 'tr', 'revision': task['revision'], 'action': 'pause', 'reason': 'setup'})
+            return store
+
+        def attempt_resume(store):
+            task = store.task('tr')
+            store.task_state({'id': 'tr', 'revision': task['revision'], 'action': 'resume', 'reason': 'sweep'})
+
+        self._sweep_lifecycle_statement_failures('resume', build_resume, attempt_resume)
+
+        # complete/cancel (cancel, which needs no evidence or closed items)
+        def build_cancel(conn_name):
+            store = base('cancel-' + conn_name)
+            store.create_task(task_spec(store, 'tcl', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+            return store
+
+        def attempt_cancel(store):
+            task = store.task('tcl')
+            store.task_state({'id': 'tcl', 'revision': task['revision'], 'action': 'cancel', 'reason': 'sweep'})
+
+        self._sweep_lifecycle_statement_failures('cancel', build_cancel, attempt_cancel)
+
+        # detach
+        def build_detach(conn_name):
+            store = base('detach-' + conn_name)
+            store.create_task(task_spec(store, 'tdt', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+            return store
+
+        def attempt_detach(store):
+            store.detach({'id': 'b1', 'reason': 'sweep'})
+
+        self._sweep_lifecycle_statement_failures('detach', build_detach, attempt_detach)
+
+        # reattach
+        def build_reattach(conn_name):
+            store = base('reattach-' + conn_name)
+            store.create_task(task_spec(store, 'tra', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+            store.detach({'id': 'b1', 'reason': 'setup'})
+            store._sweep_binding_data = {'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': store._sweep_sup},
+                                         'targets': [{'runtime': 'codex', 'session_id': store._sweep_tgt}]}
+            return store
+
+        def attempt_reattach(store):
+            store.bind(store._sweep_binding_data)
+
+        self._sweep_lifecycle_statement_failures('reattach', build_reattach, attempt_reattach)
+
+        # reactivation (Store.reactivate(), as called from inside an existing transaction)
+        def build_reactivation(conn_name):
+            store = base('reactivation-' + conn_name)
+            store.create_task(task_spec(store, 'tre', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+            task = store.task('tre')
+            store.task_state({'id': 'tre', 'revision': task['revision'], 'action': 'block', 'reason': 'setup',
+                              'remaining': ['Proceed?'], 'park': park_spec(store)})
+            return store
+
+        def attempt_reactivation(store):
+            with store.transaction() as staged:
+                store.reactivate('tre', 'sweep-ref', staged)
+
+        self._sweep_lifecycle_statement_failures('reactivation', build_reactivation, attempt_reactivation)
+
+        # dashboard reply
+        def build_dashboard_reply(conn_name):
+            store = base('dashreply-' + conn_name)
+            store.create_task(task_spec(store, 'tdr', 'b1', [store._sweep_tgt]),
+                              baseline=zero_baseline(store._sweep_sup, store._sweep_tgt))
+            task = store.task('tdr')
+            store.task_state({'id': 'tdr', 'revision': task['revision'], 'action': 'block', 'reason': 'setup',
+                              'remaining': ['Proceed?'], 'park': park_spec(store)})
+            park_row = store.conn.execute("SELECT id FROM parks WHERE task_id='tdr' ORDER BY created_at DESC").fetchone()
+            with store.transaction():
+                store.conn.execute("UPDATE parks SET status='parked' WHERE id=?", (park_row[0],))
+            store._sweep_park_id = park_row[0]
+            return store
+
+        def attempt_dashboard_reply(store):
+            store.record_dashboard_operator_reply('tdr', store._sweep_park_id, 'reply text')
+
+        self._sweep_lifecycle_statement_failures('dashboard-reply', build_dashboard_reply, attempt_dashboard_reply)
+
+        # Most (operation, connection) combinations above do reach the rollback-failure path; a count this
+        # low would mean the probe itself regressed (for example, FailAfterBeginAndRollback no longer
+        # tracking BEGIN IMMEDIATE), silently turning every one of those assertions into a no-op skip.
+        self.assertGreaterEqual(self._rollback_failure_hits, 10, 'rollback-failure probe barely fired across the sweep')
 
 
 if __name__ == '__main__':

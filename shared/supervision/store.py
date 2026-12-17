@@ -58,14 +58,20 @@ def identity(value, name):
         raise StoreError(f'{name} must be an exact UUID') from None
 
 
-def _valid_uuid(value):
+def _canonical_uuid(value):
+    """The canonical (lowercase, hyphenated) string form of value if it parses as a UUID, else None. Two
+    UUID strings that differ only in case or hyphenation are the same session id, so every comparison of a
+    stored or queried id against another must go through this, never a raw string match."""
     if not isinstance(value, str):
-        return False
+        return None
     try:
-        uuid.UUID(value)
-        return True
+        return str(uuid.UUID(value))
     except (ValueError, AttributeError, TypeError):
-        return False
+        return None
+
+
+def _valid_uuid(value):
+    return _canonical_uuid(value) is not None
 
 
 def timestamp(value, name='next_run_at'):
@@ -336,28 +342,28 @@ class Store:
         never claims a target the state change did not also commit. See StateCommittedError for the one failure
         mode that is not a plain rollback."""
         staged = {}
+        _, ledger_mod = modules()
         self.conn.execute('BEGIN IMMEDIATE')
         try:
             yield staged
-        except BaseException:
+        except BaseException as error:
             if self.conn.in_transaction:
-                self.conn.execute('ROLLBACK')
+                ledger_mod.rollback_or_close(self.conn, error)
             raise
         if not staged or self.legacy:
             try:
                 self.conn.execute('COMMIT')
-            except BaseException:
+            except BaseException as error:
                 if self.conn.in_transaction:
-                    self.conn.execute('ROLLBACK')
+                    ledger_mod.rollback_or_close(self.conn, error)
                 raise
             return
         try:
             ledger = self.ledger()
-        except BaseException:
+        except BaseException as error:
             if self.conn.in_transaction:
-                self.conn.execute('ROLLBACK')
+                ledger_mod.rollback_or_close(self.conn, error)
             raise
-        _, ledger_mod = modules()
         state_committed = False
 
         def commit_state():
@@ -369,7 +375,7 @@ class Store:
             ledger.commit_claim_sets(staged, str(self.root), self._claim_alive, commit_state)
         except BaseException as error:
             if self.conn.in_transaction:
-                self.conn.execute('ROLLBACK')
+                ledger_mod.rollback_or_close(self.conn, error)
             if state_committed:
                 raise StateCommittedError(
                     f"the state change for task(s) {', '.join(sorted(staged))} of {self.root} is committed; "
@@ -721,9 +727,12 @@ class Store:
         if mode != 'completion':
             return 'unknown', f'task {task_id} of {path} has an invalid mode {mode!r}'
         targets = payload.get('target_ids')
-        if not isinstance(targets, list) or not targets or any(not _valid_uuid(x) for x in targets):
+        if not isinstance(targets, list) or not targets:
             return 'unknown', f'task {task_id} of {path} has a malformed target_ids {targets!r}'
-        if session_id is not None and session_id not in targets:
+        canonical_targets = [_canonical_uuid(x) for x in targets]
+        if any(c is None for c in canonical_targets):
+            return 'unknown', f'task {task_id} of {path} has a malformed target_ids {targets!r}'
+        if session_id is not None and (_canonical_uuid(session_id) or session_id) not in canonical_targets:
             return 'free', None
         return 'held', None
 

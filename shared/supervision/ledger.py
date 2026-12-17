@@ -15,6 +15,37 @@ class LedgerError(ValueError):
     pass
 
 
+class RollbackFailed(RuntimeError):
+    """A transaction's own error-path ROLLBACK failed. Distinct from every domain exception (StoreError,
+    LedgerError and their subclasses) on purpose: a caller that reads a caught exception's type to decide
+    what went wrong (for example, Store.transaction() reads a LedgerError as an ownership conflict) must
+    never mistake this recovery failure for one of those, and fall through to handling meant for a clean
+    rollback that never happened."""
+
+
+def rollback_or_close(conn, error):
+    """Roll back conn's open transaction after error. Call only when conn.in_transaction is true -- a
+    transaction that is already gone must not be rolled back again.
+
+    If the rollback itself fails, neither failure is hidden and no lock is left held: close conn instead --
+    a closed SQLite connection drops its transaction and any lock it holds, which matters for the shared
+    ledger's write lock in a long-lived process -- then raise RollbackFailed, chained from error, naming
+    both the original error and the rollback failure. If closing also fails, that failure is folded into
+    the same message too. Nothing is swallowed: conn is unusable afterwards (closed, or left as sqlite
+    leaves a connection whose own close() raised) and says so on its next use.
+
+    Returns normally, doing nothing further, when the rollback succeeds."""
+    try:
+        conn.execute('ROLLBACK')
+    except Exception as rollback_error:
+        message = f'{error}; rollback also failed: {rollback_error}'
+        try:
+            conn.close()
+        except Exception as close_error:
+            message += f'; closing the connection failed too: {close_error}'
+        raise RollbackFailed(message) from error
+
+
 def _text(value, name):
     if not isinstance(value, str) or not value.strip():
         raise LedgerError(f'{name} must be a nonempty string')
@@ -81,9 +112,9 @@ class Ledger:
         try:
             yield self.conn
             self.conn.execute('COMMIT')
-        except BaseException:
+        except BaseException as error:
             if self.conn.in_transaction:
-                self.conn.execute('ROLLBACK')
+                rollback_or_close(self.conn, error)
             raise
 
     def epoch(self):
@@ -185,9 +216,9 @@ class Ledger:
                         (state_root, task_id, *stale),
                     )
             self.conn.execute('COMMIT')
-        except BaseException:
+        except BaseException as error:
             if self.conn.in_transaction:
-                self.conn.execute('ROLLBACK')
+                rollback_or_close(self.conn, error)
             raise
 
     def holder(self, session_id):
