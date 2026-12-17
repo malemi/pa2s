@@ -48,18 +48,27 @@ Ordered dependencies:
      `shared/supervision/review.py`, `shared/supervision/observe.py`,
      `shared/supervision/scheduler.py`, `shared/supervision/cli.py`,
      `tests/test_supervision_cross_runtime.py`.
-   - **M3a — Coordinated two-DB staging (Finding 2):**
-     - Add `Ledger.release_many(state_root, task_ids)`,
-       `Ledger.staged_replace_claims(...)`, and `Ledger.staged_release_many(...)`
-       in `shared/supervision/ledger.py`.
-     - Update `Store.transaction()` in `shared/supervision/store.py` to stage
-       ledger mutations inside an uncommitted `BEGIN IMMEDIATE` transaction,
-       commit `state.sqlite3` first, and track `committed`: errors before or
-       during `state.sqlite3` `COMMIT` roll back both staged DB transactions
-       cleanly; any post-commit failure on `ledger.sqlite3` propagates directly
-       without issuing an invalid `ROLLBACK` on `store.conn`.
-     - Add `_stage_claim()` and `_stage_release()` and apply them to all claim
-       mutations including batch `detach()` and terminal `task_state()` exits.
+   - **M3a — Coordinated two-DB claim ordering (Finding 2):**
+     - `Store.transaction()` in `shared/supervision/store.py` collects the
+       claim changes its body stages and applies them around the
+       `state.sqlite3` commit in a fixed order. First, one committed
+       `ledger.sqlite3` transaction refuses a target that another live task
+       holds and upserts every claim the new state needs, deleting nothing.
+       Second, a new ledger `BEGIN IMMEDIATE` confirms that those claims still
+       belong to this task, `state.sqlite3` commits while that ledger write
+       lock is held, and only then are the claims the new state no longer
+       needs deleted and the ledger committed.
+     - An error before the `state.sqlite3` commit completes rolls back
+       `state.sqlite3` and the open ledger transaction. An error after it
+       rolls back only the open ledger transaction, never `store.conn`, and
+       propagates. No compensation runs and no error is swallowed: the residue
+       of any failure or process death is a claim that no live task holds,
+       which `Store._claim_alive()` reports as free to the next claimant.
+     - Every reader of ledger claims treats a claim as held only when
+       `Store._claim_alive()` confirms it.
+     - All claim mutations stage through `_stage_claim()` and
+       `_stage_release()`, including batch `detach()` and terminal
+       `task_state()` exits.
    - **M3b — Target exclusivity across lifecycle transitions (Finding 1):**
      - Acquire claims via `_stage_claim()` on every transition into `'active'`
        or `'blocked'` (`create_task`, `update_task`, `task_state` `block` and
@@ -105,15 +114,21 @@ Ordered dependencies:
    - *Owned files:* `shared/dashboard/data.py`, `shared/dashboard/server.py`,
      `shared/dashboard/ui.py`, `tests/test_dashboard_server.py`.
    - **Finding 7:** Validate full task shape (`id`, `mode`, nonempty
-     `target_ids` for `completion`, `instruction`, `scope`, `acceptance`,
-     `interval_seconds`) in `launch_supervision()` before transport probes;
+     `target_ids` for `completion`, `instruction`, `scope`, `acceptance`
+     including caller-supplied item ids, `interval_seconds`) in
+     `launch_supervision()` before transport probes, so that no input the
+     store rejects on shape reaches a probe;
      verify live spender usage before cron activation or mandate recording;
      roll back newly attached bindings and newly installed/modified cron rows
      on late failures without disturbing preexisting active cron entries or
      tasks.
    - **Finding 8:** Catch `(sqlite3.Error, DashboardError, ValueError, KeyError, TypeError)`
      across `_read_supervision_root()`, `read_recall()`, `read_board()`, and
-     `overview()` so corrupt JSON in any store degrades only that section.
+     `overview()` so corrupt JSON or a wrongly typed stored value (such as a
+     non-string `board_project`) in any store degrades only that section.
+   - **Private environment:** a Codex probe imports `websockets` only from
+     supervision's prepared private environment and is refused with the setup
+     instruction when that environment is absent.
 
 5. **M5 — Public docs/SVGs, living-context shape, completion gate, and `v9.16.1` release**
    - *Owned files:* `shared/skills/pa2s-tutorial/SKILL.md`,
@@ -137,7 +152,7 @@ Ordered dependencies:
         SHA-256 comparisons.
      3. Run `--completion finalize` (`active -> completed` and baseline update),
         commit consolidation (`docs/active-context.md`, plan), then promote
-        `CHANGELOG.md` to `## v9.16.1 — 2026-12-16` and commit `CHANGELOG.md`
+        `CHANGELOG.md` to `## v9.16.1 — <release date>` and commit `CHANGELOG.md`
         alone; initialize a fresh documentation completion task bound to that
         HEAD, complete its doc checks + `--completion finalize`, commit docs
         bump, `git push origin main`, and run `shared/scripts/release.sh v9.16.1`.

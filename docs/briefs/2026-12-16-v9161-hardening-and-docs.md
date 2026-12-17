@@ -25,10 +25,13 @@ user documentation before cutting `v9.16.1`.
      (`create_task`, `update_task`, `task_state`
      `pause`/`block`/`resume`/`complete`/`fail`/`cancel`, `detach`,
      `reactivate`, and `record_dashboard_operator_reply`), coordinated two-DB
-     transaction staging between `state.sqlite3` and `ledger.sqlite3`
-     (`staged_replace_claims` / `staged_release_many` so errors before or
-     during `state.sqlite3` `COMMIT` roll back both databases cleanly without
-     silent post-commit rollback errors), and invalidation of in-flight
+     claim ordering between `state.sqlite3` and `ledger.sqlite3` (a target's
+     claim is committed to the ledger before the state that depends on it and
+     deleted only after the state that drops it; the state commit runs under
+     the ledger write lock once the acquired claims are confirmed; no error is
+     swallowed and no compensation runs, so any failure or process death
+     leaves at most a claim that no live task holds, which the next claimant
+     replaces), and invalidation of in-flight
      convergence reviews during `_fence()` without target redirection when a
      verdict's target has been removed.
    - Cumulative `retired_spend` preservation with per-target `target_since`
@@ -48,11 +51,15 @@ user documentation before cutting `v9.16.1`.
      standalone stdlib `read_board()`, and per-section degradation across
      `recall`, `board`, and `supervision` (including malformed JSON / value
      errors) in `overview()`.
-   - Private Codex `websockets==16.1` venv precedence (`site_packages_dir` +
-     stale `websockets` eviction + `ModuleNotFoundError` handling), `--board-home`
-     propagation to launched cron environments, pre-probe validation of task
-     shape (`target_ids`, `supervisor_id`, `instruction`, `scope`, `acceptance`,
-     `interval_seconds`), non-destructive cron-first launch ordering plus
+   - Private Codex `websockets==16.1` venv isolation (a Codex probe imports
+     `websockets` only from supervision's prepared private environment, evicts
+     a stale module, and is refused with the setup instruction when that
+     environment is absent, never falling back to a globally importable
+     copy), `--board-home` propagation to launched cron environments,
+     pre-probe validation of task shape (`target_ids`, `supervisor_id`,
+     `instruction`, `scope`, `acceptance` including caller-supplied item ids,
+     `interval_seconds`) so that no input the store rejects on shape reaches a
+     transport probe, non-destructive cron-first launch ordering plus
      post-cron rollback when counter reads or creation fail, `retired_spend` and
      `allowance` unknown reporting in read-only spend summaries, and full DOM
      rendering of `park.request` (`completed`, `item`, `cites`, `questions`,
