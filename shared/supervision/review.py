@@ -13,10 +13,10 @@ import time
 import uuid
 
 try:
-    from .store import StoreError
+    from .store import StateCommittedError, StoreError
     from . import authority, control
 except ImportError:
-    from store import StoreError
+    from store import StateCommittedError, StoreError
     import authority
     import control
 
@@ -224,55 +224,60 @@ def apply_challenge(store, review, task, verdict, now=None):
     """Uphold or unavailable makes the park effective; the first rejection returns the task with the named action."""
     now = time.time() if now is None else now
     db = store.conn
-    with store.transaction() as staged:
-        current_task = store.task(task['id'])
-        binding = store.binding(current_task['supervisor_id'])
-        park = db.execute('SELECT * FROM parks WHERE id=?', (review['park_id'],)).fetchone()
-        if park is None or park['status'] != 'challenging':
-            return 'superseded'
-        positions = json.loads(park['positions'])
-        if verdict.get('unavailable'):
-            positions.append({'verdict': 'unavailable', 'position': 'The second reading could not be obtained; the park takes effect without it.'})
-            outcome = 'parked'
-        else:
-            positions.append({'verdict': verdict['verdict'], 'position': verdict['position'], 'action': verdict.get('action'),
-                              'constraint_is_operators': verdict['constraint_is_operators'], 'answerable': verdict['answerable']})
-            rejections = store.counters(task['id'])['rejections'] + (verdict['verdict'] == 'reject')
-            outcome = 'rejected' if verdict['verdict'] == 'reject' and rejections < 2 else 'parked'
-            db.execute('UPDATE counters SET rejections=? WHERE task_id=?', (rejections, task['id']))
-        if outcome == 'parked' and not verdict.get('unavailable') and verdict['verdict'] == 'reject':
-            # A second rejection parks the task anyway and shows both positions.
-            earlier = db.execute("SELECT positions FROM parks WHERE task_id=? AND status='rejected' ORDER BY created_at DESC", (task['id'],)).fetchone()
-            positions = (json.loads(earlier['positions']) if earlier else []) + positions
-        if outcome == 'rejected':
-            if current_task['status'] != 'blocked' or binding['status'] != 'active':
+    outcome = None
+    try:
+        with store.transaction() as staged:
+            current_task = store.task(task['id'])
+            binding = store.binding(current_task['supervisor_id'])
+            park = db.execute('SELECT * FROM parks WHERE id=?', (review['park_id'],)).fetchone()
+            if park is None or park['status'] != 'challenging':
+                return 'superseded'
+            positions = json.loads(park['positions'])
+            if verdict.get('unavailable'):
+                positions.append({'verdict': 'unavailable', 'position': 'The second reading could not be obtained; the park takes effect without it.'})
                 outcome = 'parked'
-                positions.append({'verdict': 'uphold', 'position': 'Challenge rejection could not reactivate because task or binding is no longer blocked/active.'})
-            elif current_task['mode'] == 'completion' and not store.legacy:
-                ledger = store.ledger()
-                conflict = None
-                for sid in current_task['target_ids']:
-                    holder = ledger.holder(sid)
-                    if holder is None or (holder['state_root'] == str(store.root) and holder['task_id'] == current_task['id']):
-                        continue
-                    status, _ = store._claim_alive(holder['state_root'], holder['task_id'], sid)
-                    if status != 'free':
-                        conflict = (sid, holder)
-                        break
-                if conflict is not None:
+            else:
+                positions.append({'verdict': verdict['verdict'], 'position': verdict['position'], 'action': verdict.get('action'),
+                                  'constraint_is_operators': verdict['constraint_is_operators'], 'answerable': verdict['answerable']})
+                rejections = store.counters(task['id'])['rejections'] + (verdict['verdict'] == 'reject')
+                outcome = 'rejected' if verdict['verdict'] == 'reject' and rejections < 2 else 'parked'
+                db.execute('UPDATE counters SET rejections=? WHERE task_id=?', (rejections, task['id']))
+            if outcome == 'parked' and not verdict.get('unavailable') and verdict['verdict'] == 'reject':
+                # A second rejection parks the task anyway and shows both positions.
+                earlier = db.execute("SELECT positions FROM parks WHERE task_id=? AND status='rejected' ORDER BY created_at DESC", (task['id'],)).fetchone()
+                positions = (json.loads(earlier['positions']) if earlier else []) + positions
+            if outcome == 'rejected':
+                if current_task['status'] != 'blocked' or binding['status'] != 'active':
                     outcome = 'parked'
-                    positions.append({
-                        'verdict': 'uphold',
-                        'position': f'Target session {conflict[0]} is now claimed by active task {conflict[1]["task_id"]}; keeping task parked.',
-                    })
-        db.execute('UPDATE parks SET status=?,positions=?,effective_at=? WHERE id=?', (outcome, json.dumps(positions), now if outcome == 'parked' else None, park['id']))
-        if outcome == 'rejected':
-            # The challenge is a second opinion and a bounded delay: the task goes on with the action it named.
-            db.execute("UPDATE tasks SET status='active',revision=revision+1,updated_at=? WHERE id=? AND status='blocked'", (now, task['id']))
-            store._state(task['id'], allowed_action=verdict['action'])
-            store.trigger(task['id'], 'park-rejected', {'park_id': park['id'], 'action': verdict['action'], 'position': verdict['position']})
-            store._stage_claim(staged, task['id'], current_task)
-        store.audit('challenge-' + outcome, park['id'], {'task_id': task['id'], 'review_id': review['id']}, 'scheduler')
+                    positions.append({'verdict': 'uphold', 'position': 'Challenge rejection could not reactivate because task or binding is no longer blocked/active.'})
+                elif current_task['mode'] == 'completion' and not store.legacy:
+                    ledger = store.ledger()
+                    conflict = None
+                    for sid in current_task['target_ids']:
+                        holder = ledger.holder(sid)
+                        if holder is None or (holder['state_root'] == str(store.root) and holder['task_id'] == current_task['id']):
+                            continue
+                        status, _ = store._claim_alive(holder['state_root'], holder['task_id'], sid)
+                        if status != 'free':
+                            conflict = (sid, holder)
+                            break
+                    if conflict is not None:
+                        outcome = 'parked'
+                        positions.append({
+                            'verdict': 'uphold',
+                            'position': f'Target session {conflict[0]} is now claimed by active task {conflict[1]["task_id"]}; keeping task parked.',
+                        })
+            db.execute('UPDATE parks SET status=?,positions=?,effective_at=? WHERE id=?', (outcome, json.dumps(positions), now if outcome == 'parked' else None, park['id']))
+            if outcome == 'rejected':
+                # The challenge is a second opinion and a bounded delay: the task goes on with the action it named.
+                db.execute("UPDATE tasks SET status='active',revision=revision+1,updated_at=? WHERE id=? AND status='blocked'", (now, task['id']))
+                store._state(task['id'], allowed_action=verdict['action'])
+                store.trigger(task['id'], 'park-rejected', {'park_id': park['id'], 'action': verdict['action'], 'position': verdict['position']})
+                store._stage_claim(staged, task['id'], current_task)
+            store.audit('challenge-' + outcome, park['id'], {'task_id': task['id'], 'review_id': review['id']}, 'scheduler')
+    except StateCommittedError as committed:
+        committed.result = outcome
+        raise
     return outcome
 
 

@@ -6,6 +6,7 @@ import sqlite3
 import stat
 import time
 import urllib.parse
+import uuid
 
 
 KINDS = ('wake', 'intervention', 'question', 'notice', 'review', 'interrupt', 'goal', 'backfill', 'board')
@@ -50,6 +51,20 @@ def _text(value, name):
     if not isinstance(value, str) or not value.strip():
         raise LedgerError(f'{name} must be a nonempty string')
     return value
+
+
+def _session_id(value, name='session_id'):
+    """The canonical (lowercase, hyphenated) string form of a claim session id. Every place a session id
+    becomes a claim key or is compared against one -- staging, the batch's de-duplication and two-owner
+    check, the lookup, upsert, re-validation and cleanup inside commit_claim_sets, and holder() -- goes
+    through this, never a raw string, so two forms of the same UUID (case or hyphens) are always the one
+    key. A value that cannot be canonicalized names a malformed owner, not a silently different key: this
+    raises rather than letting a bad id quietly become its own distinct claim."""
+    text = _text(value, name)
+    try:
+        return str(uuid.UUID(text))
+    except (ValueError, AttributeError, TypeError):
+        raise LedgerError(f'{name} {text!r} is not a canonical session id') from None
 
 
 def default_path():
@@ -169,7 +184,9 @@ class Ledger:
         sets = {}
         for task_id, session_ids in claim_sets.items():
             task_id = _text(task_id, 'task_id')
-            sets[task_id] = [_text(sid, 'session_id') for sid in dict.fromkeys(session_ids)]
+            # Canonicalize before dedup: two spellings of the same UUID must collapse to the one key the
+            # rest of this method, and every claims-table row, ever uses.
+            sets[task_id] = list(dict.fromkeys(_session_id(sid) for sid in session_ids))
         owner_of = {}
         for task_id, ids in sets.items():
             for sid in ids:
@@ -222,7 +239,7 @@ class Ledger:
             raise
 
     def holder(self, session_id):
-        session_id = _text(session_id, 'session_id')
+        session_id = _session_id(session_id)
         row = self.conn.execute('SELECT session_id, state_root, task_id, at FROM claims WHERE session_id=?', (session_id,)).fetchone()
         return dict(row) if row is not None else None
 

@@ -183,10 +183,13 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
             binding = store.bind(data)
         except StateCommittedError as bind_committed:
             # The bind committed; the ledger's own bookkeeping around it is the only part that failed, so
-            # the binding is live and activation goes on with the record the commit actually produced. The
-            # problem is kept, not dropped: it surfaces on a successful return and is folded into any later
-            # exception's own message, whatever that exception's type, so it is never lost on the way out.
-            binding = store.binding(norm['id'])
+            # the binding is live and activation goes on with the record the commit actually produced.
+            # bind_committed.result is that record, read inside the same transaction before the ledger
+            # failure -- not a second, fallible read that could itself fail and leave activation with
+            # neither a result nor a way to recover one from a state that is, in fact, already committed.
+            # The problem is kept, not dropped: it surfaces on a successful return and is folded into any
+            # later exception's own message, whatever that exception's type, so it is never lost on the way out.
+            binding = bind_committed.result
             ledger_problems.append(f'bind: {bind_committed}')
         try:
             installed = cron.apply(True, **paths)

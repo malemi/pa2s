@@ -189,11 +189,27 @@ class CronTests(unittest.TestCase):
                 binding_data = {'id': 's', 'session_id': str(uuid.uuid4())}
                 real_bind = store.bind
 
+                real_binding = store.binding
+                armed = {'forbid_binding_reread': False}
+
                 def bind_then_fail(data):
                     result = real_bind(data)
-                    raise StateCommittedError(f"bind committed for {result['id']}; ledger cleanup failed: boom")
+                    committed = StateCommittedError(f"bind committed for {result['id']}; ledger cleanup failed: boom")
+                    committed.result = result
+                    armed['forbid_binding_reread'] = True
+                    raise committed
 
-                with patch.object(store, 'bind', side_effect=bind_then_fail):
+                def binding_guard(binding_id):
+                    # Real until bind_then_fail has raised (real_bind's own internal binding() read, which
+                    # the mock setup itself needs, must go through normally); forbidden after, so that a
+                    # fallible re-read in activate() -- instead of using bind_committed.result -- surfaces
+                    # here as an unhandled exception, not as a silently-passing test.
+                    if armed['forbid_binding_reread']:
+                        raise AssertionError('activate() re-read store.binding() instead of using bind_committed.result')
+                    return real_binding(binding_id)
+
+                with patch.object(store, 'bind', side_effect=bind_then_fail), \
+                     patch.object(store, 'binding', side_effect=binding_guard):
                     result = activate(store, NativeFixture(), binding_data, cron)
                 self.assertEqual(result['binding']['id'], 's')
                 self.assertEqual(store.binding('s')['status'], 'active')

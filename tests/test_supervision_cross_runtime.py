@@ -36,10 +36,12 @@ _board_spec.loader.exec_module(_board_mod)
 SharedBoardStore = _board_mod.BoardStore
 
 SUP_SID = '11111111-1111-4111-8111-111111111111'
-TGT_SID = '22222222-2222-4222-8222-222222222222'
+# TGT_SID and OTHER_TGT each end in a letter on purpose: an all-digit UUID is unchanged by .upper(), which
+# would make every non-canonical-id test pass for the wrong reason (nothing in the fixture actually changed).
+TGT_SID = '22222222-2222-4222-8222-22222222222a'
 OP_SID = '33333333-3333-4333-8333-333333333333'
 OTHER_SUP = '44444444-4444-4444-8444-444444444444'
-OTHER_TGT = '55555555-5555-4555-8555-555555555555'
+OTHER_TGT = '55555555-5555-4555-8555-55555555555b'
 EVT_UUID_1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'
 EVT_UUID_2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
 EVT_UUID_3 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3'
@@ -190,14 +192,18 @@ def _assert_claims_invariant(testcase, store):
         if binding_row is None or binding_row['status'] != 'active':
             continue
         for target in payload.get('target_ids') or []:
-            holder = store.ledger().holder(target)
+            # Canonicalize before using target as a key: a payload a test loaded directly (uppercase or
+            # hyphen-less) must collide with its canonical form here exactly as the ledger itself would
+            # treat them as the one claim, not as two distinct, unrelated targets.
+            canonical_target = str(uuid.UUID(target))
+            holder = store.ledger().holder(canonical_target)
             testcase.assertIsNotNone(holder, f'task {row["id"]} target {target} has no ledger claim')
             testcase.assertEqual(
                 (holder['state_root'], holder['task_id']), (str(store.root), row['id']),
                 f'target {target} is claimed by {holder["task_id"]} of {holder["state_root"]}, not {row["id"]} of {store.root}',
             )
-            testcase.assertNotIn(target, seen, f'target {target} is claimed by both {seen.get(target)} and {row["id"]}')
-            seen[target] = row['id']
+            testcase.assertNotIn(canonical_target, seen, f'target {target} is claimed by both {seen.get(canonical_target)} and {row["id"]}')
+            seen[canonical_target] = row['id']
 
 
 class FailOnCall:
@@ -2170,7 +2176,10 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                     'statements': [ma['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [ma['ref']]}},
                 }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
                 set_target_ids(root_a, 'ta', [noncanonical])
-                self.assertEqual(root_a.task('ta')['target_ids'], [noncanonical])
+                # The raw row is still non-canonical (Store.task() now canonicalizes on load, so this is
+                # read directly, the way _claim_alive()'s own foreign-root read does).
+                raw = json.loads(root_a.conn.execute('SELECT payload FROM tasks WHERE id=?', ('ta',)).fetchone()[0])
+                self.assertEqual(raw['target_ids'], [noncanonical])
                 status, _ = root_a._claim_alive(str(root_a.root), 'ta', TGT_SID)
                 self.assertEqual(status, 'held')
 
@@ -2241,21 +2250,378 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 root_a.close()
                 root_s.close()
 
-    def _sweep_lifecycle_statement_failures(self, name, build_store, attempt):
-        """For each connection ('state' and 'ledger') and each N = 1, 2, ..., fail the N-th SQL statement
-        (including a ROLLBACK, if one happens to land on N) executed on that connection during one attempt
-        of the lifecycle operation, until an unforced attempt (N past the real statement count) completes
-        for real. After every attempt -- failed or real -- the committed-state invariant is checked from
-        both databases, and a trivial transaction on the same connections is run to confirm neither is left
-        mid-transaction -- except when N's failure was itself the connection's own ROLLBACK succeeding, in
-        which case _sweep_rollback_failure below is what exercises and asserts that path, deterministically,
-        since a single-fault-per-attempt sweep only ever lands N one statement before the rollback it
-        causes, never on the rollback itself."""
-        for conn_name in ('state', 'ledger'):
-            store = build_store(conn_name)
+    def test_m3_review3_p0_stage_claim_canonicalizes_on_every_restaging_transition(self):
+        """block, resume, reactivation, a dashboard reply and a rejected challenge all re-stage a task's
+        claim from its own stored payload, not from freshly validated input. Each is exercised here after
+        directly loading a non-canonical (uppercase) target_ids into that payload, proving the restaged
+        claim is keyed canonically and a second root's acquisition of the canonical id is refused."""
+        def set_target_ids(store, task_id, target_ids):
+            row = store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
+            payload = json.loads(row[0])
+            payload['target_ids'] = target_ids
+            store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task_id))
+
+        def build(suffix, tgt, sup):
+            root = Store(Path(self.tmp.name) / ('s3-restage-' + suffix))
+            root.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                      'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = root.record_dashboard_mandate_message('restage ' + suffix)
+            root.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            return root, mandate
+
+        def park_spec(mandate, reason='operator-input'):
+            return {'reason': reason, 'completed': 'half', 'cites': [mandate['ref']],
+                    'questions': [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}]}
+
+        def assert_canonical_and_exclusive(root, task_id, canonical_tgt, suffix):
+            self.assertEqual(root.ledger().holder(canonical_tgt)['task_id'], task_id)
+            rival = Store(Path(self.tmp.name) / ('s3-restage-rival-' + suffix))
             try:
-                n = 1
-                while True:
+                rival_sup = str(uuid.uuid4())
+                rival.bind({'id': 'rv', 'supervisor': {'runtime': 'claude', 'session_id': rival_sup},
+                           'targets': [{'runtime': 'codex', 'session_id': canonical_tgt}]})
+                mv = rival.record_dashboard_mandate_message('rival ' + suffix)
+                with self.assertRaisesRegex(StoreError, 'one completion task per target'):
+                    rival.create_task({
+                        'id': 'tv', 'supervisor_id': 'rv', 'mode': 'completion', 'target_ids': [canonical_tgt],
+                        'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                        'instruction': 'Steal', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': canonical_tgt}],
+                        'statements': [mv['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mv['ref']]}},
+                    }, baseline={rival_sup: ZERO_USAGE, canonical_tgt: ZERO_USAGE})
+            finally:
+                rival.close()
+
+        # block
+        tgt = str(uuid.uuid4())
+        root, mandate = build('block', tgt, str(uuid.uuid4()))
+        try:
+            set_target_ids(root, 't1', [tgt.upper()])
+            task = root.task('t1')
+            root.task_state({'id': 't1', 'revision': task['revision'], 'action': 'block', 'reason': 'setup',
+                             'remaining': ['Proceed?'], 'park': park_spec(mandate)})
+            assert_canonical_and_exclusive(root, 't1', tgt, 'block')
+        finally:
+            root.close()
+
+        # resume (from paused, which released the claim; the resumed payload is the non-canonical one)
+        tgt = str(uuid.uuid4())
+        root, mandate = build('resume', tgt, str(uuid.uuid4()))
+        try:
+            task = root.task('t1')
+            root.task_state({'id': 't1', 'revision': task['revision'], 'action': 'pause', 'reason': 'setup'})
+            self.assertIsNone(root.ledger().holder(tgt))
+            set_target_ids(root, 't1', [tgt.upper()])
+            task = root.task('t1')
+            root.task_state({'id': 't1', 'revision': task['revision'], 'action': 'resume', 'reason': 'resume'})
+            assert_canonical_and_exclusive(root, 't1', tgt, 'resume')
+        finally:
+            root.close()
+
+        # reactivation (Store.reactivate() directly, as observe.py's own tick-driven path calls it)
+        tgt = str(uuid.uuid4())
+        root, mandate = build('reactivate', tgt, str(uuid.uuid4()))
+        try:
+            task = root.task('t1')
+            root.task_state({'id': 't1', 'revision': task['revision'], 'action': 'block', 'reason': 'setup',
+                             'remaining': ['Proceed?'], 'park': park_spec(mandate)})
+            set_target_ids(root, 't1', [tgt.upper()])
+            with root.transaction() as staged:
+                root.reactivate('t1', mandate['ref'], staged)
+            assert_canonical_and_exclusive(root, 't1', tgt, 'reactivate')
+        finally:
+            root.close()
+
+        # dashboard reply (record_dashboard_operator_reply, which reactivates internally)
+        tgt = str(uuid.uuid4())
+        root, mandate = build('dashreply', tgt, str(uuid.uuid4()))
+        try:
+            task = root.task('t1')
+            root.task_state({'id': 't1', 'revision': task['revision'], 'action': 'block', 'reason': 'setup',
+                             'remaining': ['Proceed?'], 'park': park_spec(mandate)})
+            park_row = root.conn.execute("SELECT id FROM parks WHERE task_id='t1' ORDER BY created_at DESC").fetchone()
+            with root.transaction():
+                root.conn.execute("UPDATE parks SET status='parked' WHERE id=?", (park_row[0],))
+            set_target_ids(root, 't1', [tgt.upper()])
+            root.record_dashboard_operator_reply('t1', park_row[0], 'reply text')
+            assert_canonical_and_exclusive(root, 't1', tgt, 'dashreply')
+        finally:
+            root.close()
+
+        # challenge rejection (review.apply_challenge, outcome 'rejected': a first rejection reactivates)
+        tgt = str(uuid.uuid4())
+        root, mandate = build('chalreject', tgt, str(uuid.uuid4()))
+        try:
+            task = root.task('t1')
+            root.task_state({'id': 't1', 'revision': task['revision'], 'action': 'block', 'reason': 'setup',
+                             'remaining': ['Proceed?'], 'park': park_spec(mandate)})
+            park_row = root.conn.execute("SELECT * FROM parks WHERE task_id='t1' ORDER BY created_at DESC").fetchone()
+            self.assertEqual(park_row['status'], 'challenging')
+            set_target_ids(root, 't1', [tgt.upper()])
+            chal_task = root.task('t1')
+            with root.transaction():
+                rev_id = root.review_request('t1', 'challenge', 'park', park_id=park_row['id'])
+            rev_row = dict(root.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
+            outcome = review.apply_challenge(root, rev_row, chal_task, {
+                'constraint_is_operators': False, 'answerable': True, 'verdict': 'reject',
+                'position': 'Try anyway', 'action': 'run',
+            }, 130.0)
+            self.assertEqual(outcome, 'rejected')
+            assert_canonical_and_exclusive(root, 't1', tgt, 'chalreject')
+        finally:
+            root.close()
+
+    def test_m3_review3_p0_ledger_holder_dedup_and_two_owner_check_canonicalize_independently(self):
+        """holder() and commit_claim_sets()'s own dedup and two-owner check canonicalize on their own, not
+        only because every caller already hands them a canonical id: a caller that is not
+        Store.transaction() (or an upstream regression) still gets the right answer from the ledger
+        itself."""
+        root = Store(Path(self.tmp.name) / 's3-restage-ledgerunit')
+        try:
+            tgt = str(uuid.uuid4())
+            sup = str(uuid.uuid4())
+            root.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                      'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = root.record_dashboard_mandate_message('ledger unit')
+            root.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            ledger = root.ledger()
+            # holder(): canonicalizes its own query key against a canonically-stored row.
+            self.assertEqual(ledger.holder(tgt.upper())['task_id'], 't1')
+            self.assertEqual(ledger.holder(tgt.replace('-', ''))['task_id'], 't1')
+
+            def alive_free(*_a, **_kw):
+                return 'free', None
+
+            committed = {'ran': False}
+
+            def commit_noop():
+                committed['ran'] = True
+
+            # commit_claim_sets()'s own dedup: two spellings of the one target for one task collapse to one
+            # claim before the two-owner check and the upsert ever see them, not two rows or a spurious
+            # same-task collision.
+            ledger.commit_claim_sets({'t1': [tgt, tgt.upper()]}, str(root.root), alive_free, commit_noop)
+            self.assertTrue(committed['ran'])
+            self.assertEqual(ledger.holder(tgt)['task_id'], 't1')
+
+            # commit_claim_sets()'s own two-owner check: two different tasks in the same batch naming the
+            # same target under different spellings is refused as the same-batch collision it is, not
+            # silently accepted as two distinct keys.
+            with self.assertRaisesRegex(ledger_module.LedgerError, 'two tasks in one transaction'):
+                ledger.commit_claim_sets({'t1': [tgt], 't2': [tgt.upper()]}, str(root.root), alive_free, commit_noop)
+        finally:
+            root.close()
+
+    def test_m3_review3_p0_challenge_rejection_detects_conflict_despite_non_canonical_own_payload(self):
+        """apply_challenge's own pre-rejection conflict check reads the challenged task's target_ids to
+        query the ledger's holder() for each: when that task's own stored payload is non-canonical and a
+        different task genuinely holds the canonical target, the check must still see the conflict and
+        keep the park, not read holder() literally, miss the row, and wrongly reactivate onto a target
+        someone else holds."""
+        def set_target_ids(store, task_id, target_ids):
+            row = store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
+            payload = json.loads(row[0])
+            payload['target_ids'] = target_ids
+            store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task_id))
+
+        tgt = str(uuid.uuid4())
+        root_s = Store(Path(self.tmp.name) / 's3-restage-conflict-s')
+        root_a = Store(Path(self.tmp.name) / 's3-restage-conflict-a')
+        try:
+            sup_s = str(uuid.uuid4())
+            root_s.bind({'id': 'rs', 'supervisor': {'runtime': 'claude', 'session_id': sup_s},
+                        'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            ms = root_s.record_dashboard_mandate_message('conflict s')
+            root_s.create_task({
+                'id': 't-chal', 'supervisor_id': 'rs', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Chal', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [ms['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [ms['ref']]}},
+            }, baseline={sup_s: ZERO_USAGE, tgt: ZERO_USAGE})
+            task = root_s.task('t-chal')
+            root_s.task_state({'id': 't-chal', 'revision': task['revision'], 'action': 'block', 'reason': 'setup',
+                               'remaining': ['Proceed?'],
+                               'park': {'reason': 'operator-input', 'completed': 'half', 'cites': [ms['ref']],
+                                        'questions': [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}]}})
+            park_row = root_s.conn.execute("SELECT * FROM parks WHERE task_id='t-chal' ORDER BY created_at DESC").fetchone()
+            self.assertEqual(park_row['status'], 'challenging')
+            root_s.detach({'id': 'rs', 'reason': 'release target'})
+            self.assertIsNone(root_s.ledger().holder(tgt))
+
+            # root_a now genuinely holds the canonical target, stored canonically in the ledger (create_task
+            # always canonicalizes on write).
+            sup_a = str(uuid.uuid4())
+            root_a.bind({'id': 'ra', 'supervisor': {'runtime': 'claude', 'session_id': sup_a},
+                        'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            ma = root_a.record_dashboard_mandate_message('conflict a')
+            root_a.create_task({
+                'id': 'ta', 'supervisor_id': 'ra', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Hold', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [ma['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [ma['ref']]}},
+            }, baseline={sup_a: ZERO_USAGE, tgt: ZERO_USAGE})
+            self.assertEqual(root_a.ledger().holder(tgt)['task_id'], 'ta')
+
+            # root_s reattaches, so t-chal is 'blocked' and its binding 'active' again, and its own stored
+            # payload is now non-canonical -- the form apply_challenge's pre-check will read target_ids from.
+            root_s.bind({'id': 'rs', 'supervisor': {'runtime': 'claude', 'session_id': sup_s},
+                        'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            with root_s.transaction():
+                root_s.conn.execute("UPDATE tasks SET status='blocked' WHERE id='t-chal'")
+            set_target_ids(root_s, 't-chal', [tgt.upper()])
+            chal_task = root_s.task('t-chal')
+            self.assertEqual(chal_task['status'], 'blocked')
+            with root_s.transaction():
+                rev_id = root_s.review_request('t-chal', 'challenge', 'park', park_id=park_row['id'])
+            rev_row = dict(root_s.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
+            outcome = review.apply_challenge(root_s, rev_row, chal_task, {
+                'constraint_is_operators': False, 'answerable': True, 'verdict': 'reject',
+                'position': 'Try anyway', 'action': 'run',
+            }, 130.0)
+            # A first rejection with no conflict would reactivate (outcome 'rejected'); the genuine conflict,
+            # read through a non-canonical target_ids, must still be seen and keep the park instead.
+            self.assertEqual(outcome, 'parked')
+            self.assertEqual(root_s.task('t-chal')['status'], 'blocked')
+            self.assertEqual(root_a.ledger().holder(tgt)['task_id'], 'ta')
+        finally:
+            root_s.close()
+            root_a.close()
+
+    def test_m3_review4_p1_update_task_canonicalizes_stored_session_ids_on_load(self):
+        """Store.task()'s own load canonicalizes a payload's stored session ids (target_ids and each
+        acceptance owner), so update_task()'s removed-targets comparison and its acceptance-ownership
+        check see canonical ids on both sides without their own fix: a task whose stored target id was
+        rewritten uppercase, updated with the same target in canonical form, retires no spend, drops no
+        baseline and leaves the claim unchanged."""
+        def set_target_ids(store, task_id, target_ids):
+            row = store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
+            payload = json.loads(row[0])
+            payload['target_ids'] = target_ids
+            store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task_id))
+
+        tgt = str(uuid.uuid4())
+        sup = str(uuid.uuid4())
+        root = Store(Path(self.tmp.name) / 's3-restage-update-canon')
+        try:
+            root.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                      'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = root.record_dashboard_mandate_message('update canon')
+            root.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            self.assertIsNotNone(root.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt)).fetchone())
+
+            set_target_ids(root, 't1', [tgt.upper()])
+            raw = json.loads(root.conn.execute('SELECT payload FROM tasks WHERE id=?', ('t1',)).fetchone()[0])
+            self.assertEqual(raw['target_ids'], [tgt.upper()], 'the stored row itself must still be uppercase')
+            # Store.task() canonicalizes on load even though the raw row is still uppercase.
+            self.assertEqual(root.task('t1')['target_ids'], [tgt])
+            self.assertEqual(root.task('t1')['acceptance'][0]['owner'], tgt)
+
+            # A session reading recorded under the canonical id, as the kit always stores it, must still be
+            # found by a lookup this same update performs.
+            root.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)',
+                              (tgt, 'codex', json.dumps({'status': 'idle'}), None, time.time(), None))
+            self.assertIsNotNone(root.session(tgt))
+
+            task = root.task('t1')
+            updated = root.update_task({
+                'id': 't1', 'revision': task['revision'], 'changes': {'target_ids': [tgt]},
+            }, baseline={tgt: ZERO_USAGE})
+
+            self.assertEqual(updated['target_ids'], [tgt])
+            self.assertNotIn('retired_spend', updated)
+            self.assertFalse(updated.get('retired_by_session'))
+            self.assertFalse(updated.get('retired_unknown'))
+            self.assertIsNotNone(root.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt)).fetchone(),
+                                 'the baseline for the still-held target was dropped')
+            self.assertEqual(root.ledger().holder(tgt)['task_id'], 't1')
+
+            # A genuine removal: tgt_drop's own stored bookkeeping (target_since) names it in a
+            # non-canonical form, as an earlier payload might; the baseline the kit actually stores for it
+            # is canonical. The removal must pop the one entry that matters, not leave a stale,
+            # non-canonical copy behind, and must retire tgt_drop's real usage, not mark it unknown.
+            tgt_keep = str(uuid.uuid4())
+            tgt_drop = str(uuid.uuid4())
+            sup2 = str(uuid.uuid4())
+            root.bind({'id': 'r2', 'supervisor': {'runtime': 'claude', 'session_id': sup2},
+                      'targets': [{'runtime': 'codex', 'session_id': tgt_keep}, {'runtime': 'codex', 'session_id': tgt_drop}]})
+            m2 = root.record_dashboard_mandate_message('update canon drop')
+            root.create_task({
+                'id': 't2', 'supervisor_id': 'r2', 'mode': 'completion', 'target_ids': [tgt_keep, tgt_drop],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo',
+                'acceptance': [{'text': 'Done', 'owner': tgt_keep}, {'text': 'Also', 'owner': tgt_drop}],
+                'statements': [m2['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m2['ref']]}},
+            }, baseline={sup2: ZERO_USAGE, tgt_keep: ZERO_USAGE, tgt_drop: {'total': 5, 'input': 5, 'cached_input': 0, 'output': 0}})
+            root.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)',
+                              (tgt_drop, 'codex', json.dumps({'status': 'idle', 'usage': {'total': 9, 'input': 9, 'cached_input': 0, 'output': 0}}),
+                               None, time.time(), None))
+            row = root.conn.execute('SELECT payload FROM tasks WHERE id=?', ('t2',)).fetchone()
+            payload2 = json.loads(row[0])
+            payload2['target_ids'] = [tgt_keep, tgt_drop.upper()]
+            payload2['target_since'][tgt_drop.upper()] = payload2['target_since'].pop(tgt_drop)
+            root.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload2), 't2'))
+
+            task2 = root.task('t2')
+            updated2 = root.update_task({
+                'id': 't2', 'revision': task2['revision'],
+                'changes': {'target_ids': [tgt_keep], 'acceptance': [{'id': 'A1', 'text': 'Done', 'owner': tgt_keep}]},
+            }, baseline={tgt_keep: ZERO_USAGE})
+
+            # Read the raw stored row directly: Store.task() canonicalizes target_since's keys on its own
+            # later load, which would otherwise mask a stale, un-popped entry left by this update itself.
+            raw2 = json.loads(root.conn.execute('SELECT payload FROM tasks WHERE id=?', ('t2',)).fetchone()[0])
+            self.assertNotIn(tgt_drop.upper(), raw2.get('target_since', {}),
+                             'the stale non-canonical target_since entry for the dropped target was not popped')
+            self.assertNotIn(tgt_drop, raw2.get('target_since', {}))
+            self.assertNotIn(tgt_drop.upper(), updated2.get('retired_unknown', []))
+            self.assertEqual(updated2.get('retired_by_session', {}).get(tgt_drop), 4,
+                             'tgt_drop retired against its real (canonical) baseline, not marked unknown')
+            self.assertIsNone(root.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', ('t2', tgt_drop)).fetchone(),
+                              'the real baseline row, keyed canonically, was not cleaned up')
+        finally:
+            root.close()
+
+    def _sweep_lifecycle_statement_failures(self, name, build_store, attempt, expect_committed_result=True):
+        """For each connection ('state' and 'ledger') and each N = 1, 2, ..., fail the N-th SQL statement
+        (including a ROLLBACK, if one happens to land on N) executed on that connection during one fresh
+        attempt of the lifecycle operation, until an unforced attempt (N past the real statement count)
+        completes for real. A fresh fixture per N, not a reused one, is what lets every statement index
+        actually run: once N lands at or after Store.transaction()'s own commit_state() call, that attempt
+        raises StateCommittedError -- the state change committed for real, only the ledger's cleanup and
+        final commit after it did not -- and treating that as "the sweep is done" (as an earlier version of
+        this helper did) means every later N, including the cleanup DELETE and the ledger's own final
+        COMMIT, is never attempted at all, on the one connection that most needs it tested. Reusing the
+        same fixture across N would make this moot anyway: a later N's attempt on an already-committed task
+        would just collide on its id. After every attempt -- failed, state-committed, or real -- the
+        committed-state invariant is checked from both databases, and a trivial transaction on the same
+        connections is run to confirm neither is left mid-transaction -- except when N's own fault was the
+        connection's ROLLBACK itself, which _sweep_rollback_failure below exercises deterministically,
+        since a single-fault-per-attempt sweep only ever lands N one statement before the rollback it
+        causes, never on the rollback itself. When expect_committed_result is true (every claim-staging
+        Store method except the bare Store.reactivate() used directly, which has no caller of its own to
+        carry a result), every StateCommittedError caught here must carry the real committed result,
+        materialized inside the same transaction, never None -- proving the fix behind activate() using it
+        instead of a fallible re-read holds through the real ledger-triggered path, not only a mock."""
+        for conn_name in ('state', 'ledger'):
+            n = 1
+            first_state_committed_n = None
+            while True:
+                store = build_store(f'{conn_name}-{n}')
+                try:
                     live = store.conn if conn_name == 'state' else store.ledger().conn
                     wrapper = FailOnCall(live, lambda sql: True, RuntimeError(f'{name}/{conn_name} sweep boom at N={n}'), n)
                     if conn_name == 'state':
@@ -2265,13 +2631,12 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                     try:
                         attempt(store)
                         completed = True
-                    except StateCommittedError:
-                        # The state change happened for real; only the ledger's own bookkeeping around it
-                        # is incomplete (a separate, already-covered concern). Retrying the identical
-                        # attempt from here on would be retrying something that already succeeded (for
-                        # "create", a second attempt would just collide on the same task id), so this
-                        # connection's sweep ends here, not with a further statement count.
-                        completed = True
+                    except StateCommittedError as committed:
+                        completed = False
+                        if first_state_committed_n is None:
+                            first_state_committed_n = n
+                        if expect_committed_result:
+                            self.assertIsNotNone(committed.result, f'{name}/{conn_name} N={n}: StateCommittedError.result was None')
                     except Exception:
                         completed = False
                     finally:
@@ -2284,25 +2649,36 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                         pass
                     with store.ledger()._transaction():
                         pass
-                    if completed:
-                        break
-                    n += 1
-                    self.assertLess(n, 80, f'{name}/{conn_name} sweep did not terminate within 80 statements')
-            finally:
-                store.close()
+                finally:
+                    store.close()
+                if completed:
+                    break
+                n += 1
+                self.assertLess(n, 80, f'{name}/{conn_name} sweep did not terminate within 80 statements')
+            if conn_name == 'ledger' and first_state_committed_n is not None:
+                # n is now the first N whose fresh attempt raised nothing at all: every statement from
+                # first_state_committed_n (commit_state() already ran) through n-1 was actually attempted,
+                # which includes the cleanup SELECT and the ledger's own final COMMIT (and, for an operation
+                # whose final set drops a target, the cleanup DELETE) -- not just the first of them.
+                self.assertGreaterEqual(n - first_state_committed_n, 2,
+                                        f'{name}/ledger sweep only reached one post-commit statement '
+                                        f'(N={first_state_committed_n}); the cleanup and final commit were not both tried')
             if self._sweep_rollback_failure(name, conn_name, build_store, attempt):
                 self._rollback_failure_hits += 1
 
     def _sweep_rollback_failure(self, name, conn_name, build_store, attempt):
         """A failure on the connection's own error-path ROLLBACK, after a real mid-transaction failure that
         the rollback is reacting to: the raised error must be ledger.RollbackFailed and name both
-        failures, the other database must still satisfy the committed-state invariant, and a fresh Store
-        and Ledger opened on the same files must work -- proving the closed connection left nothing locked
-        and masked nothing. Returns whether this (operation, connection) actually reached that path; when
-        it does not (nothing for the rollback to react to, because this operation never touches this
-        connection), there is nothing to assert here -- that is itself covered by the N-sweep above
-        completing at a small N -- but the caller still checks that this happens rarely, not for every
-        combination, since that would mean the probe itself stopped working."""
+        failures, the other database must still satisfy the committed-state invariant, and -- proven before
+        this test does any teardown of its own, with store itself still alive and only the one connection
+        rollback_or_close closed -- a second, independent connection must be able to take both the
+        ledger's and the state's write lock at once. Closing store first, before that proof, would let this
+        test's own teardown free a lock rollback_or_close's close() failed to, passing for the wrong
+        reason. Returns whether this (operation, connection) actually reached that path; when it does not
+        (nothing for the rollback to react to, because this operation never touches this connection), there
+        is nothing to assert here -- that is itself covered by the N-sweep above completing at a small N --
+        but the caller still checks that this happens rarely, not for every combination, since that would
+        mean the probe itself stopped working."""
         store = build_store(conn_name + '-rollback')
         root = store.root
         boom = RuntimeError(f'{name}/{conn_name} rollback-failure probe boom')
@@ -2325,9 +2701,14 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             message = str(caught)
             self.assertIn(str(boom), message)
             self.assertIn('rollback also failed', message)
-            store.close()
+            # store is still alive here, deliberately not closed: a fresh, independent connection must be
+            # able to take both write locks at once right now, proving rollback_or_close's own close() of
+            # the faulted connection (not this test's eventual teardown) is what freed its lock.
             fresh = Store(root)
             try:
+                with fresh.transaction():
+                    with fresh.ledger()._transaction():
+                        pass
                 _assert_claims_invariant(self, fresh)
                 with fresh.transaction():
                     pass
@@ -2335,6 +2716,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                     pass
             finally:
                 fresh.close()
+            store.close()
             return True
         # The attempt completed for real without ever reaching a second statement on this connection; there
         # is nothing rollback-specific to assert.
@@ -2487,7 +2869,8 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             with store.transaction() as staged:
                 store.reactivate('tre', 'sweep-ref', staged)
 
-        self._sweep_lifecycle_statement_failures('reactivation', build_reactivation, attempt_reactivation)
+        self._sweep_lifecycle_statement_failures('reactivation', build_reactivation, attempt_reactivation,
+                                                 expect_committed_result=False)
 
         # dashboard reply
         def build_dashboard_reply(conn_name):

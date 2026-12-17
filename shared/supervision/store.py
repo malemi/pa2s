@@ -34,7 +34,15 @@ class StoreError(ValueError):
 class StateCommittedError(StoreError):
     """A Store.transaction() body's state.sqlite3 change committed, but the ledger could not finish its own
     bookkeeping around it: a caller that undoes other work on failure must treat this as a committed outcome,
-    never a failed one, and must not retry or compensate the state change itself."""
+    never a failed one, and must not retry or compensate the state change itself.
+
+    `result` carries the committed operation's own return value (the same binding/task/dict a successful
+    call would have returned), set by the claim-staging method that raised this -- never by a fallible
+    re-read after the fact, which can itself fail and leave a caller with no result and nothing to recover
+    from a state that is, in fact, already committed. None until that method attaches it."""
+    def __init__(self, message, result=None):
+        super().__init__(message)
+        self.result = result
 
 
 def text(value, name):
@@ -72,6 +80,34 @@ def _canonical_uuid(value):
 
 def _valid_uuid(value):
     return _canonical_uuid(value) is not None
+
+
+def _canonicalize_session_ids(value):
+    """value (a session id) in its canonical form if it parses as a UUID, else value unchanged -- never
+    None, so a malformed id stays exactly what was stored and existing malformed-owner handling
+    (_claim_alive, _stage_claim) still sees it."""
+    return _canonical_uuid(value) if isinstance(value, str) else value
+
+
+def _canonicalize_task_payload_ids(payload):
+    """Map every well-formed session id a task's own stored payload names -- target_ids, each acceptance
+    item's owner, and the keys of target_since and retired_by_session and the entries of retired_unknown
+    -- to its canonical form, in place. Applied at every place this payload is loaded (Store.task(), and
+    update_task()'s and task_state()'s own re-reads of the same row), so every in-root consumer -- the
+    removed-targets computation, spend, baseline and session lookups, observation -- compares canonical
+    ids without each needing its own fix. A value that does not parse as a UUID is left exactly as stored,
+    so existing malformed-owner handling still sees it."""
+    if isinstance(payload.get('target_ids'), list):
+        payload['target_ids'] = [_canonicalize_session_ids(x) for x in payload['target_ids']]
+    for entry in payload.get('acceptance') or []:
+        if isinstance(entry, dict) and entry.get('owner') is not None:
+            entry['owner'] = _canonicalize_session_ids(entry['owner'])
+    for key in ('target_since', 'retired_by_session'):
+        value = payload.get(key)
+        if isinstance(value, dict):
+            payload[key] = {_canonicalize_session_ids(k): v for k, v in value.items()}
+    if isinstance(payload.get('retired_unknown'), list):
+        payload['retired_unknown'] = [_canonicalize_session_ids(x) for x in payload['retired_unknown']]
 
 
 def timestamp(value, name='next_run_at'):
@@ -417,7 +453,8 @@ class Store:
         if row is None:
             raise StoreError(f'unknown binding: {binding_id}')
         result = dict(row)
-        result['target_ids'] = json.loads(result['target_ids'])
+        result['session_id'] = _canonicalize_session_ids(result['session_id'])
+        result['target_ids'] = [_canonicalize_session_ids(x) for x in json.loads(result['target_ids'])]
         if self.schema_version >= 3:
             prows = self.conn.execute(
                 "SELECT session_id, runtime, role FROM binding_participants WHERE binding_id=? ORDER BY CASE WHEN role='supervisor' THEN 0 ELSE 1 END, rowid",
@@ -432,6 +469,10 @@ class Store:
                 [{'session_id': result['session_id'], 'runtime': result['runtime'], 'role': 'supervisor'}]
                 + [{'session_id': tid, 'runtime': result['runtime'], 'role': 'target'} for tid in result['target_ids']]
             )
+        # binding_participants is its own TEXT column, written independently of the bindings row's own
+        # session_id/target_ids: canonicalize it here too, not only the fallback list built just above.
+        for participant in participants:
+            participant['session_id'] = _canonicalize_session_ids(participant['session_id'])
         result['participants'] = participants
         result['participant_runtimes'] = {item['session_id']: item['runtime'] for item in participants}
         result['target_runtimes'] = {item['session_id']: item['runtime'] for item in participants if item['role'] == 'target'}
@@ -448,53 +489,62 @@ class Store:
         if self.schema_version < 3 and norm['cross_runtime']:
             raise StoreError('this state root uses schema 2 and supports single-runtime bindings only: use a new state root (--state-dir) for cross-runtime bindings')
         now = time.time()
-        with self.transaction() as staged:
-            existing_by_sid = {}
-            for brow in self.conn.execute('SELECT id, runtime, session_id, target_ids FROM bindings WHERE id!=?', (binding_id,)).fetchall():
-                existing_by_sid[brow['session_id']] = brow['runtime']
-                if self.schema_version < 3:
-                    for tid in json.loads(brow['target_ids']):
-                        existing_by_sid[tid] = brow['runtime']
-            if self.schema_version >= 3:
-                for prow in self.conn.execute('SELECT session_id, runtime FROM binding_participants WHERE binding_id!=?', (binding_id,)).fetchall():
-                    existing_by_sid[prow['session_id']] = prow['runtime']
-            for participant in norm['participants']:
-                prev_rt = existing_by_sid.get(participant['session_id'])
-                if prev_rt and prev_rt != participant['runtime']:
-                    raise StoreError(
-                        f"session {participant['session_id']} is already bound under runtime {prev_rt} in this state root; "
-                        'use a distinct --state-dir'
-                    )
-            old = self.conn.execute('SELECT * FROM bindings WHERE id=?', (binding_id,)).fetchone()
-            if old:
-                current = self.binding(binding_id)
-                same = (current['runtime'] == runtime and current['session_id'] == session
-                        and current['target_ids'] == targets and current['participants'] == norm['participants'])
-                if same:
-                    if current['status'] == 'active':
-                        return current
-                    self.conn.execute("UPDATE bindings SET status='active',generation=generation+1,updated_at=? WHERE id=?", (now, binding_id))
-                    stray = self.conn.execute(
-                        "SELECT id FROM tasks WHERE supervisor_id=? AND status IN ('active','blocked')",
-                        (binding_id,),
-                    ).fetchall()
-                    for srow in stray:
-                        self._fence(srow['id'])
-                        self.conn.execute(
-                            "UPDATE tasks SET status='paused',revision=revision+1,generation=generation+1,updated_at=? WHERE id=?",
-                            (now, srow['id']),
-                        )
-                    self._stage_release(staged, [srow['id'] for srow in stray])
-                    self.audit('reattach', binding_id, {'session_id': session, 'target_ids': targets, 'tasks_remain_paused': True}, data.get('actor', 'operator'))
-                    return self.binding(binding_id)
-                raise StoreError('binding identity cannot change; register a distinct session separately')
-            self.conn.execute('INSERT INTO bindings VALUES(?,?,?,?,?,?,?,?)', (binding_id, runtime, session, json.dumps(targets), 'active', 1, now, now))
-            if self.schema_version >= 3:
+        result = None
+        try:
+            with self.transaction() as staged:
+                existing_by_sid = {}
+                for brow in self.conn.execute('SELECT id, runtime, session_id, target_ids FROM bindings WHERE id!=?', (binding_id,)).fetchall():
+                    existing_by_sid[brow['session_id']] = brow['runtime']
+                    if self.schema_version < 3:
+                        for tid in json.loads(brow['target_ids']):
+                            existing_by_sid[tid] = brow['runtime']
+                if self.schema_version >= 3:
+                    for prow in self.conn.execute('SELECT session_id, runtime FROM binding_participants WHERE binding_id!=?', (binding_id,)).fetchall():
+                        existing_by_sid[prow['session_id']] = prow['runtime']
                 for participant in norm['participants']:
-                    self.conn.execute('INSERT INTO binding_participants VALUES(?,?,?,?)',
-                                      (binding_id, participant['session_id'], participant['runtime'], participant['role']))
-            self.audit('bind', binding_id, {'session_id': session, 'target_ids': targets, 'participants': norm['participants']}, data.get('actor', 'operator'))
-            result = self.binding(binding_id)
+                    prev_rt = existing_by_sid.get(participant['session_id'])
+                    if prev_rt and prev_rt != participant['runtime']:
+                        raise StoreError(
+                            f"session {participant['session_id']} is already bound under runtime {prev_rt} in this state root; "
+                            'use a distinct --state-dir'
+                        )
+                old = self.conn.execute('SELECT * FROM bindings WHERE id=?', (binding_id,)).fetchone()
+                if old:
+                    current = self.binding(binding_id)
+                    same = (current['runtime'] == runtime and current['session_id'] == session
+                            and current['target_ids'] == targets and current['participants'] == norm['participants'])
+                    if same:
+                        if current['status'] == 'active':
+                            return current
+                        self.conn.execute("UPDATE bindings SET status='active',generation=generation+1,updated_at=? WHERE id=?", (now, binding_id))
+                        stray = self.conn.execute(
+                            "SELECT id FROM tasks WHERE supervisor_id=? AND status IN ('active','blocked')",
+                            (binding_id,),
+                        ).fetchall()
+                        for srow in stray:
+                            self._fence(srow['id'])
+                            self.conn.execute(
+                                "UPDATE tasks SET status='paused',revision=revision+1,generation=generation+1,updated_at=? WHERE id=?",
+                                (now, srow['id']),
+                            )
+                        self._stage_release(staged, [srow['id'] for srow in stray])
+                        self.audit('reattach', binding_id, {'session_id': session, 'target_ids': targets, 'tasks_remain_paused': True}, data.get('actor', 'operator'))
+                        result = self.binding(binding_id)
+                    else:
+                        raise StoreError('binding identity cannot change; register a distinct session separately')
+                else:
+                    self.conn.execute('INSERT INTO bindings VALUES(?,?,?,?,?,?,?,?)', (binding_id, runtime, session, json.dumps(targets), 'active', 1, now, now))
+                    if self.schema_version >= 3:
+                        for participant in norm['participants']:
+                            self.conn.execute('INSERT INTO binding_participants VALUES(?,?,?,?)',
+                                              (binding_id, participant['session_id'], participant['runtime'], participant['role']))
+                    self.audit('bind', binding_id, {'session_id': session, 'target_ids': targets, 'participants': norm['participants']}, data.get('actor', 'operator'))
+                    result = self.binding(binding_id)
+        except StateCommittedError as committed:
+            # result is already the committed binding read inside the same transaction, before the ledger's
+            # own bookkeeping failed: a caller never needs a second, fallible read to recover it.
+            committed.result = result
+            raise
         return result
 
     # ---- registry ----
@@ -522,6 +572,7 @@ class Store:
             raise StoreError(f'unknown task: {task_id}')
         result = dict(row)
         result.update(json.loads(result.pop('payload')))
+        _canonicalize_task_payload_ids(result)
         return result
 
     def _limits(self, value, mode, runtimes=None):
@@ -737,9 +788,25 @@ class Store:
         return 'held', None
 
     def _stage_claim(self, staged, task_id, payload):
+        """Every claim key staged here is canonical, whatever form a re-read payload's own target_ids has.
+        A task is re-staged from its stored payload on block, resume, reactivation, a dashboard reply and a
+        rejected challenge -- none of them re-validate target_ids the way task creation and an update do --
+        so a payload an earlier form of this code (or a foreign write) left in uppercase or hyphen-less form
+        must still become the one canonical claim key the ledger already compares, upserts and looks up by,
+        never a silently different key that lets two tasks both hold what the ledger would show as the same
+        target. A target id that cannot be canonicalized here is a malformed owner, refused outright."""
         if self.legacy:
             return
-        staged[task_id] = list(dict.fromkeys(payload['target_ids'])) if payload['mode'] == 'completion' else []
+        if payload['mode'] != 'completion':
+            staged[task_id] = []
+            return
+        canonical = []
+        for sid in payload['target_ids']:
+            c = _canonical_uuid(sid)
+            if c is None:
+                raise StoreError(f'task {task_id} names a malformed target id {sid!r}; cannot stage its claim')
+            canonical.append(c)
+        staged[task_id] = list(dict.fromkeys(canonical))
 
     def _stage_release(self, staged, task_ids):
         if self.legacy:
@@ -816,30 +883,35 @@ class Store:
         now = time.time()
         due = timestamp(data.get('next_run_at', now))
         baseline = baseline or {}
-        with self.transaction() as staged:
-            binding = self.binding(binding_id)
-            if binding['status'] != 'active':
-                raise StoreError('binding is detached')
-            payload = self._task_payload(data, binding)
-            payload['target_since'] = {sid: now for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']])}
-            if payload['mode'] == 'completion':
-                unread = [s for s in [binding['session_id'], *payload['target_ids']] if not baseline.get(s)]
-                if unread:
-                    raise StoreError('the token counter of ' + ', '.join(unread) + ' could not be read, so the spend limit could not be '
-                                     'measured: creation refused; run registry-scan, check each session is readable, and retry')
-            self._measurable(payload, binding)
-            self.conn.execute('INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)',
-                              (task_id, binding_id, 'active', 1, 1, due, interval, json.dumps(payload), now, now))
-            self._sync_items(task_id, payload['acceptance'])
-            self.conn.execute('INSERT INTO counters VALUES(?,?,?,?,?,?,?)', (task_id, 0, 0, 0, 0, 0, '{}'))
-            self._init_allowance_tracker(task_id, payload, binding)
-            for session, usage in baseline.items():
-                if usage:
-                    self.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task_id, session, json.dumps(usage)))
-            self.trigger(task_id, 'activated', {})
-            self.audit('task-create', task_id, payload, actor)
-            self._stage_claim(staged, task_id, payload)
-            result = self.task(task_id)
+        result = None
+        try:
+            with self.transaction() as staged:
+                binding = self.binding(binding_id)
+                if binding['status'] != 'active':
+                    raise StoreError('binding is detached')
+                payload = self._task_payload(data, binding)
+                payload['target_since'] = {sid: now for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']])}
+                if payload['mode'] == 'completion':
+                    unread = [s for s in [binding['session_id'], *payload['target_ids']] if not baseline.get(s)]
+                    if unread:
+                        raise StoreError('the token counter of ' + ', '.join(unread) + ' could not be read, so the spend limit could not be '
+                                         'measured: creation refused; run registry-scan, check each session is readable, and retry')
+                self._measurable(payload, binding)
+                self.conn.execute('INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)',
+                                  (task_id, binding_id, 'active', 1, 1, due, interval, json.dumps(payload), now, now))
+                self._sync_items(task_id, payload['acceptance'])
+                self.conn.execute('INSERT INTO counters VALUES(?,?,?,?,?,?,?)', (task_id, 0, 0, 0, 0, 0, '{}'))
+                self._init_allowance_tracker(task_id, payload, binding)
+                for session, usage in baseline.items():
+                    if usage:
+                        self.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task_id, session, json.dumps(usage)))
+                self.trigger(task_id, 'activated', {})
+                self.audit('task-create', task_id, payload, actor)
+                self._stage_claim(staged, task_id, payload)
+                result = self.task(task_id)
+        except StateCommittedError as committed:
+            committed.result = result
+            raise
         return result
 
     def _fence(self, task_id):
@@ -871,125 +943,131 @@ class Store:
         if not changes or set(changes) - allowed:
             raise StoreError('unknown or empty task changes')
         update_now = time.time()
-        with self.transaction() as staged:
-            old = self.task(task_id)
-            if old['revision'] != revision:
-                raise StoreError('revision conflict')
-            if old['status'] in TERMINAL:
-                raise StoreError('terminal task cannot be updated')
-            if old.get('contract') not in CURRENT_CONTRACTS:
-                raise StoreError(LEGACY)
-            merged = old | {'ask_first': old['ask_first_changes']} | changes
-            if 'operator_session_id' in changes and 'operator_channel' not in changes:
-                merged.pop('operator_channel', None)
-            elif 'operator_channel' in changes and 'operator_session_id' not in changes:
-                merged.pop('operator_session_id', None)
-            binding = self.binding(old['supervisor_id'])
-            if binding['status'] != 'active':
-                raise StoreError('binding is detached')
-            payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
-            old_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
-            new_payload = self._task_payload(merged, binding, task_id)
-            payload.update(new_payload)
-            if 'board_project' not in new_payload:
-                payload.pop('board_project', None)
-            self._measurable(payload, binding)
-            by_sid = binding.get('participant_runtimes', {})
-            target_since = dict(payload.get('target_since') or {
-                sid: old['created_at'] for sid in dict.fromkeys([binding['session_id'], *old['target_ids']])
-            })
-            target_since.setdefault(binding['session_id'], old['created_at'])
-            retired_spend = {key: (payload.get('retired_spend') or {}).get(key, 0) for key in USAGE}
-            retired_by_session = dict(payload.get('retired_by_session') or {})
-            retired_unknown = list(payload.get('retired_unknown') or [])
-            removed_targets = [sid for sid in old['target_ids'] if sid not in payload['target_ids'] and sid != binding['session_id']]
-            for sid in removed_targets:
-                target_since.pop(sid, None)
-                rt = by_sid.get(sid, binding['runtime'])
-                snap = self.session(sid, runtime=rt) or {}
-                unreadable = bool(snap.get('stale_since')) or 'usage' in snap.get('unknown', [])
+        result = None
+        try:
+            with self.transaction() as staged:
+                old = self.task(task_id)
+                if old['revision'] != revision:
+                    raise StoreError('revision conflict')
+                if old['status'] in TERMINAL:
+                    raise StoreError('terminal task cannot be updated')
+                if old.get('contract') not in CURRENT_CONTRACTS:
+                    raise StoreError(LEGACY)
+                merged = old | {'ask_first': old['ask_first_changes']} | changes
+                if 'operator_session_id' in changes and 'operator_channel' not in changes:
+                    merged.pop('operator_channel', None)
+                elif 'operator_channel' in changes and 'operator_session_id' not in changes:
+                    merged.pop('operator_session_id', None)
+                binding = self.binding(old['supervisor_id'])
+                if binding['status'] != 'active':
+                    raise StoreError('binding is detached')
+                payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
+                _canonicalize_task_payload_ids(payload)
+                old_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
+                new_payload = self._task_payload(merged, binding, task_id)
+                payload.update(new_payload)
+                if 'board_project' not in new_payload:
+                    payload.pop('board_project', None)
+                self._measurable(payload, binding)
+                by_sid = binding.get('participant_runtimes', {})
+                target_since = dict(payload.get('target_since') or {
+                    sid: old['created_at'] for sid in dict.fromkeys([binding['session_id'], *old['target_ids']])
+                })
+                target_since.setdefault(binding['session_id'], old['created_at'])
+                retired_spend = {key: (payload.get('retired_spend') or {}).get(key, 0) for key in USAGE}
+                retired_by_session = dict(payload.get('retired_by_session') or {})
+                retired_unknown = list(payload.get('retired_unknown') or [])
+                removed_targets = [sid for sid in old['target_ids'] if sid not in payload['target_ids'] and sid != binding['session_id']]
+                for sid in removed_targets:
+                    target_since.pop(sid, None)
+                    rt = by_sid.get(sid, binding['runtime'])
+                    snap = self.session(sid, runtime=rt) or {}
+                    unreadable = bool(snap.get('stale_since')) or 'usage' in snap.get('unknown', [])
 
-                def retire_unit(ident, unit_usage, unit_unreadable):
-                    brow = self.conn.execute('SELECT usage FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident)).fetchone()
-                    base = json.loads(brow['usage']) if brow else None
-                    if (unit_unreadable or not unit_usage or base is None) and ident not in retired_unknown:
-                        retired_unknown.append(ident)
-                    if unit_usage and base is not None:
-                        delta = {key: max(0, unit_usage[key] - base[key]) for key in USAGE}
-                        for key in USAGE:
-                            retired_spend[key] += delta[key]
-                        retired_by_session[ident] = retired_by_session.get(ident, 0) + delta['total']
-                    self.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident))
+                    def retire_unit(ident, unit_usage, unit_unreadable):
+                        brow = self.conn.execute('SELECT usage FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident)).fetchone()
+                        base = json.loads(brow['usage']) if brow else None
+                        if (unit_unreadable or not unit_usage or base is None) and ident not in retired_unknown:
+                            retired_unknown.append(ident)
+                        if unit_usage and base is not None:
+                            delta = {key: max(0, unit_usage[key] - base[key]) for key in USAGE}
+                            for key in USAGE:
+                                retired_spend[key] += delta[key]
+                            retired_by_session[ident] = retired_by_session.get(ident, 0) + delta['total']
+                        self.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident))
 
-                retire_unit(sid, snap.get('usage'), unreadable)
-                for wid, wrec in (snap.get('workers') or {}).items():
-                    retire_unit(wid, (wrec or {}).get('usage'), unreadable or 'workers' in snap.get('unknown', []))
-            for sid in payload['target_ids']:
-                if sid not in old['target_ids']:
-                    target_since[sid] = update_now
-            payload['target_since'] = target_since
-            if any(retired_spend.values()) or retired_by_session or retired_unknown:
-                payload['retired_spend'] = retired_spend
-                payload['retired_by_session'] = retired_by_session
-                payload['retired_unknown'] = retired_unknown
-            baseline_map = dict(baseline or {})
-            missing_spenders = []
-            for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']]):
-                if self.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task_id, sid)).fetchone():
-                    continue
-                usage = baseline_map.get(sid)
-                rt = by_sid.get(sid, binding['runtime'])
-                snap = self.session(sid, runtime=rt) or {}
-                if not usage and not snap.get('stale_since') and 'usage' not in snap.get('unknown', []) and snap.get('usage'):
-                    usage = snap['usage']
-                if usage:
-                    self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, sid, json.dumps(usage)))
+                    retire_unit(sid, snap.get('usage'), unreadable)
                     for wid, wrec in (snap.get('workers') or {}).items():
-                        wusage = baseline_map.get(wid) or (wrec or {}).get('usage')
-                        if wusage:
-                            self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, wid, json.dumps(wusage)))
-                elif payload['mode'] == 'completion':
-                    missing_spenders.append(sid)
-            if missing_spenders:
-                raise StoreError('the token counter of ' + ', '.join(missing_spenders) + ' could not be read, so the spend limit could not be measured: update refused')
-            interval = merged['interval_seconds']
-            if interval is not None:
-                number(interval, 'interval_seconds')
-            due = timestamp(merged['next_run_at'])
-            self._fence(task_id)
-            self.conn.execute('UPDATE tasks SET revision=revision+1,generation=generation+1,next_run_at=?,interval_seconds=?,payload=?,updated_at=? WHERE id=?',
-                              (due, interval, json.dumps(payload), update_now, task_id))
-            self._sync_items(task_id, payload['acceptance'])
-            new_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
-            if old_spend_unit != new_spend_unit:
-                state_now = self.counters(task_id)['state']
-                fired_clean = {k: v for k, v in (state_now.get('fired') or {}).items() if not k.startswith('spend-')}
-                if new_spend_unit == 'allowance_percent':
-                    self._init_allowance_tracker(task_id, payload, binding)
-                else:
-                    self._state(task_id, allowance=None)
-                new_lb = self.spend(self.task(task_id))['lower_bound'] or 0
-                self._state(task_id, fired=fired_clean, closure_spend=new_lb, spend_readable=True)
-            elif new_spend_unit == 'allowance_percent':
-                tracker = self.counters(task_id)['state'].get('allowance')
-                if not tracker:
-                    self._init_allowance_tracker(task_id, payload, binding)
-                elif 'target_ids' in changes:
-                    tracker = dict(tracker)
-                    spenders = list(dict.fromkeys([binding['session_id'], *payload['target_ids']]))
-                    tracker['readable'] = all(
-                        (snap := (self.session(sid, runtime=by_sid.get(sid, binding['runtime'])) or {})).get('allowance')
-                        and not snap.get('stale_since')
-                        and 'allowance' not in snap.get('unknown', [])
-                        for sid in spenders
-                    )
-                    self._state(task_id, allowance=tracker)
-            if old['status'] in ('active', 'blocked'):
-                self.trigger(task_id, 'task-updated', {'changes': sorted(changes)})
-            self.audit('task-update', task_id, changes, actor)
-            if old['status'] in ('active', 'blocked'):
-                self._stage_claim(staged, task_id, payload)
-            result = self.task(task_id)
+                        retire_unit(wid, (wrec or {}).get('usage'), unreadable or 'workers' in snap.get('unknown', []))
+                for sid in payload['target_ids']:
+                    if sid not in old['target_ids']:
+                        target_since[sid] = update_now
+                payload['target_since'] = target_since
+                if any(retired_spend.values()) or retired_by_session or retired_unknown:
+                    payload['retired_spend'] = retired_spend
+                    payload['retired_by_session'] = retired_by_session
+                    payload['retired_unknown'] = retired_unknown
+                baseline_map = dict(baseline or {})
+                missing_spenders = []
+                for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']]):
+                    if self.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task_id, sid)).fetchone():
+                        continue
+                    usage = baseline_map.get(sid)
+                    rt = by_sid.get(sid, binding['runtime'])
+                    snap = self.session(sid, runtime=rt) or {}
+                    if not usage and not snap.get('stale_since') and 'usage' not in snap.get('unknown', []) and snap.get('usage'):
+                        usage = snap['usage']
+                    if usage:
+                        self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, sid, json.dumps(usage)))
+                        for wid, wrec in (snap.get('workers') or {}).items():
+                            wusage = baseline_map.get(wid) or (wrec or {}).get('usage')
+                            if wusage:
+                                self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, wid, json.dumps(wusage)))
+                    elif payload['mode'] == 'completion':
+                        missing_spenders.append(sid)
+                if missing_spenders:
+                    raise StoreError('the token counter of ' + ', '.join(missing_spenders) + ' could not be read, so the spend limit could not be measured: update refused')
+                interval = merged['interval_seconds']
+                if interval is not None:
+                    number(interval, 'interval_seconds')
+                due = timestamp(merged['next_run_at'])
+                self._fence(task_id)
+                self.conn.execute('UPDATE tasks SET revision=revision+1,generation=generation+1,next_run_at=?,interval_seconds=?,payload=?,updated_at=? WHERE id=?',
+                                  (due, interval, json.dumps(payload), update_now, task_id))
+                self._sync_items(task_id, payload['acceptance'])
+                new_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
+                if old_spend_unit != new_spend_unit:
+                    state_now = self.counters(task_id)['state']
+                    fired_clean = {k: v for k, v in (state_now.get('fired') or {}).items() if not k.startswith('spend-')}
+                    if new_spend_unit == 'allowance_percent':
+                        self._init_allowance_tracker(task_id, payload, binding)
+                    else:
+                        self._state(task_id, allowance=None)
+                    new_lb = self.spend(self.task(task_id))['lower_bound'] or 0
+                    self._state(task_id, fired=fired_clean, closure_spend=new_lb, spend_readable=True)
+                elif new_spend_unit == 'allowance_percent':
+                    tracker = self.counters(task_id)['state'].get('allowance')
+                    if not tracker:
+                        self._init_allowance_tracker(task_id, payload, binding)
+                    elif 'target_ids' in changes:
+                        tracker = dict(tracker)
+                        spenders = list(dict.fromkeys([binding['session_id'], *payload['target_ids']]))
+                        tracker['readable'] = all(
+                            (snap := (self.session(sid, runtime=by_sid.get(sid, binding['runtime'])) or {})).get('allowance')
+                            and not snap.get('stale_since')
+                            and 'allowance' not in snap.get('unknown', [])
+                            for sid in spenders
+                        )
+                        self._state(task_id, allowance=tracker)
+                if old['status'] in ('active', 'blocked'):
+                    self.trigger(task_id, 'task-updated', {'changes': sorted(changes)})
+                self.audit('task-update', task_id, changes, actor)
+                if old['status'] in ('active', 'blocked'):
+                    self._stage_claim(staged, task_id, payload)
+                result = self.task(task_id)
+        except StateCommittedError as committed:
+            committed.result = result
+            raise
         return result
 
     def task_state(self, data):
@@ -1007,93 +1085,104 @@ class Store:
             raise StoreError('completion requires evidence and no remaining obligations')
         if action in ('fail', 'block') and not remaining:
             raise StoreError('failed or blocked task requires remaining obligations')
-        with self.transaction() as staged:
-            old = self.task(task_id)
-            if old['revision'] != revision:
-                raise StoreError('revision conflict')
-            if old['status'] in TERMINAL:
-                raise StoreError('terminal task cannot transition')
-            current = old.get('contract') in CURRENT_CONTRACTS
-            if not current and action in ('resume', 'block'):
-                raise StoreError(LEGACY)
-            if action == 'resume' and old['status'] not in ('paused', 'blocked'):
-                raise StoreError('only paused or blocked tasks can resume')
-            if self.binding(old['supervisor_id'])['status'] != 'active' and action in ('resume', 'block'):
-                raise StoreError(f'cannot {action} task on detached binding')
-            payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
-            payload.update(reason=reason, evidence=evidence, remaining=remaining)
-            park = None
-            parked = self.conn.execute("SELECT id,status,created_at FROM parks WHERE task_id=? AND status IN ('challenging','parked') ORDER BY created_at DESC", (task_id,)).fetchone() if current else None
-            is_dashboard = (payload.get('operator_channel') or {}).get('kind') == 'dashboard' or payload.get('operator_session_id') == 'dashboard'
-            return_to_park = False
-            if parked and action == 'resume':
-                if is_dashboard:
-                    if old['status'] == 'paused':
-                        return_to_park = True
+        result = None
+        try:
+            with self.transaction() as staged:
+                old = self.task(task_id)
+                if old['revision'] != revision:
+                    raise StoreError('revision conflict')
+                if old['status'] in TERMINAL:
+                    raise StoreError('terminal task cannot transition')
+                current = old.get('contract') in CURRENT_CONTRACTS
+                if not current and action in ('resume', 'block'):
+                    raise StoreError(LEGACY)
+                if action == 'resume' and old['status'] not in ('paused', 'blocked'):
+                    raise StoreError('only paused or blocked tasks can resume')
+                if self.binding(old['supervisor_id'])['status'] != 'active' and action in ('resume', 'block'):
+                    raise StoreError(f'cannot {action} task on detached binding')
+                payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
+                _canonicalize_task_payload_ids(payload)
+                payload.update(reason=reason, evidence=evidence, remaining=remaining)
+                park = None
+                parked = self.conn.execute("SELECT id,status,created_at FROM parks WHERE task_id=? AND status IN ('challenging','parked') ORDER BY created_at DESC", (task_id,)).fetchone() if current else None
+                is_dashboard = (payload.get('operator_channel') or {}).get('kind') == 'dashboard' or payload.get('operator_session_id') == 'dashboard'
+                return_to_park = False
+                if parked and action == 'resume':
+                    if is_dashboard:
+                        if old['status'] == 'paused':
+                            return_to_park = True
+                        else:
+                            raise StoreError('dashboard-channel parks resume only via POST /api/supervision/park-reply once parked')
                     else:
-                        raise StoreError('dashboard-channel parks resume only via POST /api/supervision/park-reply once parked')
-                else:
-                    # A park ends with the operator's words: an operator message newer than the park, read by the tick or cited here.
-                    authority, _ = modules()
-                    cited = authority.cites(data.get('cites'), 'cites', self.registered, required=False)
-                    if not any(not ref.startswith('config:') and (self.registry_message(ref)['at'] or 0) > parked['created_at'] for ref in cited):
-                        raise StoreError('the task is parked and waits for the operator: it resumes when the operator writes in an observed '
-                                         'session, or with a resume that cites an operator message newer than the park')
-            if current and action == 'block':
-                problems = []
-                park = self._park_checked(data.get('park'), old, problems)
-                if problems:
-                    raise StoreError('; '.join(problems))
-            if current and action == 'complete' and old['mode'] == 'completion':
-                problems = []
-                marks = self._marks(task_id, data.get('items'), problems, required=False)
-                if problems:
-                    raise StoreError('; '.join(problems))
-                self._close_items(task_id, marks, None)
-                still = [row[0] for row in self.conn.execute("SELECT id FROM items WHERE task_id=? AND status='open' ORDER BY id", (task_id,))]
-                if still:
-                    raise StoreError('completion requires every acceptance item closed with evidence; still open: ' + ', '.join(still))
-            self._fence(task_id)
-            next_status = 'blocked' if return_to_park else states[action]
-            self.conn.execute('UPDATE tasks SET status=?,revision=revision+1,generation=generation+1,payload=?,updated_at=? WHERE id=?',
-                              (next_status, json.dumps(payload), time.time(), task_id))
-            if current:
-                if action == 'block':
-                    self._park_insert(self.task(task_id), park, None, actor, blocked=True)
-                    self._stage_claim(staged, task_id, payload)
-                elif action == 'resume':
-                    if return_to_park:
-                        self.trigger(task_id, 'activated', {'resumed_to_park': parked['id']})
+                        # A park ends with the operator's words: an operator message newer than the park, read by the tick or cited here.
+                        authority, _ = modules()
+                        cited = authority.cites(data.get('cites'), 'cites', self.registered, required=False)
+                        if not any(not ref.startswith('config:') and (self.registry_message(ref)['at'] or 0) > parked['created_at'] for ref in cited):
+                            raise StoreError('the task is parked and waits for the operator: it resumes when the operator writes in an observed '
+                                             'session, or with a resume that cites an operator message newer than the park')
+                if current and action == 'block':
+                    problems = []
+                    park = self._park_checked(data.get('park'), old, problems)
+                    if problems:
+                        raise StoreError('; '.join(problems))
+                if current and action == 'complete' and old['mode'] == 'completion':
+                    problems = []
+                    marks = self._marks(task_id, data.get('items'), problems, required=False)
+                    if problems:
+                        raise StoreError('; '.join(problems))
+                    self._close_items(task_id, marks, None)
+                    still = [row[0] for row in self.conn.execute("SELECT id FROM items WHERE task_id=? AND status='open' ORDER BY id", (task_id,))]
+                    if still:
+                        raise StoreError('completion requires every acceptance item closed with evidence; still open: ' + ', '.join(still))
+                self._fence(task_id)
+                next_status = 'blocked' if return_to_park else states[action]
+                self.conn.execute('UPDATE tasks SET status=?,revision=revision+1,generation=generation+1,payload=?,updated_at=? WHERE id=?',
+                                  (next_status, json.dumps(payload), time.time(), task_id))
+                if current:
+                    if action == 'block':
+                        self._park_insert(self.task(task_id), park, None, actor, blocked=True)
+                        self._stage_claim(staged, task_id, payload)
+                    elif action == 'resume':
+                        if return_to_park:
+                            self.trigger(task_id, 'activated', {'resumed_to_park': parked['id']})
+                        else:
+                            if parked:
+                                self.conn.execute("UPDATE parks SET status='resumed' WHERE task_id=? AND status IN ('challenging','parked')", (task_id,))
+                                self.operator_spoke(task_id)
+                                self.conn.execute('UPDATE counters SET abandoned=0 WHERE task_id=?', (task_id,))
+                                self._state(task_id, reactivated_park=parked['id'], limit_grace=True, reactivation_results=0)
+                            self.trigger(task_id, 'activated', {'resumed': True})
+                        self._stage_claim(staged, task_id, payload)
                     else:
-                        if parked:
-                            self.conn.execute("UPDATE parks SET status='resumed' WHERE task_id=? AND status IN ('challenging','parked')", (task_id,))
-                            self.operator_spoke(task_id)
-                            self.conn.execute('UPDATE counters SET abandoned=0 WHERE task_id=?', (task_id,))
-                            self._state(task_id, reactivated_park=parked['id'], limit_grace=True, reactivation_results=0)
-                        self.trigger(task_id, 'activated', {'resumed': True})
-                    self._stage_claim(staged, task_id, payload)
-                else:
-                    self._stage_release(staged, [task_id])
-            self.audit('task-' + action, task_id, payload, actor)
-            result = self.task(task_id)
+                        self._stage_release(staged, [task_id])
+                self.audit('task-' + action, task_id, payload, actor)
+                result = self.task(task_id)
+        except StateCommittedError as committed:
+            committed.result = result
+            raise
         return result
 
     def detach(self, data):
         binding_id = text(data.get('id'), 'id')
         reason = text(data.get('reason'), 'reason')
         actor = text(data.get('actor', 'operator'), 'actor')
-        with self.transaction() as staged:
-            binding = self.binding(binding_id)
-            if binding['status'] == 'detached':
-                return binding
-            self.conn.execute("UPDATE bindings SET status='detached',generation=generation+1,updated_at=? WHERE id=?", (time.time(), binding_id))
-            ids = self.conn.execute("SELECT id FROM tasks WHERE supervisor_id=? AND status NOT IN ('completed','failed','cancelled')", (binding_id,)).fetchall()
-            for row in ids:
-                self._fence(row['id'])
-                self.conn.execute("UPDATE tasks SET status='paused',revision=revision+1,generation=generation+1,updated_at=? WHERE id=?", (time.time(), row['id']))
-            self.audit('detach', binding_id, {'reason': reason, 'underlying_sessions_cancelled': False}, actor)
-            self._stage_release(staged, [row['id'] for row in ids])
-            result = self.binding(binding_id)
+        result = None
+        try:
+            with self.transaction() as staged:
+                binding = self.binding(binding_id)
+                if binding['status'] == 'detached':
+                    return binding
+                self.conn.execute("UPDATE bindings SET status='detached',generation=generation+1,updated_at=? WHERE id=?", (time.time(), binding_id))
+                ids = self.conn.execute("SELECT id FROM tasks WHERE supervisor_id=? AND status NOT IN ('completed','failed','cancelled')", (binding_id,)).fetchall()
+                for row in ids:
+                    self._fence(row['id'])
+                    self.conn.execute("UPDATE tasks SET status='paused',revision=revision+1,generation=generation+1,updated_at=? WHERE id=?", (time.time(), row['id']))
+                self.audit('detach', binding_id, {'reason': reason, 'underlying_sessions_cancelled': False}, actor)
+                self._stage_release(staged, [row['id'] for row in ids])
+                result = self.binding(binding_id)
+        except StateCommittedError as committed:
+            committed.result = result
+            raise
         return result
 
     # ---- memory ----
@@ -1400,34 +1489,42 @@ class Store:
         park_id = text(park_id, 'park_id')
         body = text(body, 'body')
         now = time.time()
-        with self.transaction() as staged:
-            task = self.task(task_id)
-            if task.get('contract') not in CURRENT_CONTRACTS:
-                raise StoreError(LEGACY)
-            binding = self.binding(task['supervisor_id'])
-            if binding['status'] != 'active':
-                raise StoreError('cannot reply to park on detached binding')
-            if task['status'] != 'blocked':
-                raise StoreError(f'task {task_id} is {task["status"]}, not blocked on a park')
-            op_ch = task.get('operator_channel') or {}
-            if op_ch.get('kind') != 'dashboard' and task.get('operator_session_id') != 'dashboard':
-                raise StoreError(f'task {task_id} does not use a dashboard operator channel')
-            park = self.conn.execute(
-                'SELECT * FROM parks WHERE id=? AND task_id=?',
-                (park_id, task_id),
-            ).fetchone()
-            if park is None:
-                raise StoreError(f'park {park_id} is not an open park of task {task_id}')
-            if park['status'] == 'challenging':
-                raise StoreError(f'park {park_id} is undergoing challenge review; wait until it is parked')
-            if park['status'] != 'parked':
-                raise StoreError(f'park {park_id} is not an open park of task {task_id} (status: {park["status"]})')
-            entry = self._insert_dashboard_message(body, now)
-            self.operator_spoke(task_id)
-            self.reactivate(task_id, entry['ref'], staged=staged)
-            self.trigger(task_id, 'operator-message', {'session_id': 'dashboard', 'ref': entry['ref'], 'source': 'dashboard', 'park_id': park_id})
-            self.audit('dashboard-park-reply', park_id, {'task_id': task_id, 'ref': entry['ref']}, 'dashboard')
-            return {'task_id': task_id, 'park_id': park_id, 'ref': entry['ref'], 'status': 'active', 'session_id': 'dashboard'}
+        result = None
+        try:
+            with self.transaction() as staged:
+                task = self.task(task_id)
+                if task.get('contract') not in CURRENT_CONTRACTS:
+                    raise StoreError(LEGACY)
+                binding = self.binding(task['supervisor_id'])
+                if binding['status'] != 'active':
+                    raise StoreError('cannot reply to park on detached binding')
+                if task['status'] != 'blocked':
+                    raise StoreError(f'task {task_id} is {task["status"]}, not blocked on a park')
+                op_ch = task.get('operator_channel') or {}
+                if op_ch.get('kind') != 'dashboard' and task.get('operator_session_id') != 'dashboard':
+                    raise StoreError(f'task {task_id} does not use a dashboard operator channel')
+                park = self.conn.execute(
+                    'SELECT * FROM parks WHERE id=? AND task_id=?',
+                    (park_id, task_id),
+                ).fetchone()
+                if park is None:
+                    raise StoreError(f'park {park_id} is not an open park of task {task_id}')
+                if park['status'] == 'challenging':
+                    raise StoreError(f'park {park_id} is undergoing challenge review; wait until it is parked')
+                if park['status'] != 'parked':
+                    raise StoreError(f'park {park_id} is not an open park of task {task_id} (status: {park["status"]})')
+                entry = self._insert_dashboard_message(body, now)
+                self.operator_spoke(task_id)
+                self.reactivate(task_id, entry['ref'], staged=staged)
+                self.trigger(task_id, 'operator-message', {'session_id': 'dashboard', 'ref': entry['ref'], 'source': 'dashboard', 'park_id': park_id})
+                self.audit('dashboard-park-reply', park_id, {'task_id': task_id, 'ref': entry['ref']}, 'dashboard')
+                result = {'task_id': task_id, 'park_id': park_id, 'ref': entry['ref'], 'status': 'active', 'session_id': 'dashboard'}
+        except StateCommittedError as committed:
+            # The dashboard launch relies on this same attribute: a committed reply/reactivation whose
+            # ledger bookkeeping failed still has a result -- never a second, fallible read to recover one.
+            committed.result = result
+            raise
+        return result
 
     # ---- assessment results ----
 
