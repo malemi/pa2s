@@ -57,8 +57,9 @@ Ordered dependencies:
        read-only connection opened with an escaped SQLite URI, also when the
        owner is this same state root, so a change the current transaction has
        not committed can neither free nor grant a target. `free` needs
-       positive evidence: the owner's `state.sqlite3` does not exist, or it is
-       readable and shows that the task is absent, is not `active` or
+       positive evidence: the owner's `state.sqlite3` is confirmed absent (a
+       permission or other filesystem error is `unknown`), or it is readable
+       and shows that the task is absent, is not `active` or
        `blocked`, sits under a binding that is not `active`, is not a
        completion task, or carries a well-formed target list without that
        session. An unreadable database, an SQLite error or a malformed payload
@@ -74,9 +75,11 @@ Ordered dependencies:
        its target for another is refused as well: such a transfer takes two
        transactions.
      - *Order.* Each phase is one ledger transaction over the whole batch.
-       First, one committed `ledger.sqlite3` transaction refuses every target
-       whose recorded owner is `held` or `unknown` and upserts every claim the
-       final sets need, deleting nothing. Second, a new ledger
+       First, one committed `ledger.sqlite3` transaction keeps without an
+       ownership check every claim already recorded for this exact state root
+       and task, refuses every target recorded for a different owner that is
+       `held` or `unknown`, and upserts every claim the final sets need,
+       deleting nothing. Second, a new ledger
        `BEGIN IMMEDIATE` re-validates, inside that write lock, that every
        required claim still names this exact state root and task, and aborts
        when one was lost or cannot be verified; `state.sqlite3` commits while
@@ -208,8 +211,9 @@ Ordered dependencies:
   `test_dashboard_server.py`), including for M3a a failure injected at each
   ledger and state statement and commit, a process interrupted between the
   two ledger phases and after the state commit, two state roots claiming one
-  target concurrently, repeated staging for one task, and malformed or
-  unreadable owners; and for M4 the private-environment refusal with a
+  target concurrently, repeated staging for one task, malformed or
+  unreadable owners, and a task keeping a target it already holds across
+  update, block, resume, reactivation and dashboard reply; and for M4 the private-environment refusal with a
   globally importable `websockets` and the stale-module eviction. The
   complete `pytest tests shared/scripts/tests` run passes before the final
   review, plus full `tests/test_board_*.py`,
