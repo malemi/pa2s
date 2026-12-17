@@ -5,10 +5,10 @@ import os
 import time
 
 try:
-    from .store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StoreError, session_state, validate_binding, validate_task
+    from .store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, session_state
     from . import authority
 except ImportError:
-    from store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StoreError, session_state, validate_binding, validate_task
+    from store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, session_state
     import authority
 
 
@@ -167,8 +167,6 @@ def session_runtime(binding, task, session_id):
 
 def task_sessions(store, task):
     binding = store.binding(task['supervisor_id'])
-    validate_binding(binding)
-    validate_task(task)
     op_ch = task.get('operator_channel') or {}
     items = [binding['session_id'], *task['target_ids']]
     if op_ch.get('kind') != 'dashboard' and task.get('operator_session_id') != 'dashboard':
@@ -235,101 +233,107 @@ def raise_triggers(store, task, seen, now):
     db = store.conn
     task_id = task['id']
     binding, sessions = task_sessions(store, task)
-    with store.transaction() as staged:
-        spoke = None
-        for session_id in sessions:
-            for message in (seen.get(session_id) or {}).get('messages', []):
-                if message['origin'] == 'operator':
-                    spoke = message['ref']
-                    store.trigger(task_id, 'operator-message', {'session_id': session_id, 'ref': message['ref']})
-                elif message['origin'] == 'unknown':
-                    store.trigger(task_id, 'unknown-message', {'session_id': session_id, 'message_id': message['id']})
-        op_ch = task.get('operator_channel') or {}
-        is_dashboard = op_ch.get('kind') == 'dashboard' or task.get('operator_session_id') == 'dashboard'
-        if spoke and not is_dashboard:
-            store.operator_spoke(task_id)
-            if task['status'] == 'blocked' and binding['status'] == 'active':
-                store.reactivate(task_id, spoke, staged=staged)
-                task = store.task(task_id)
-        worker_baselines(store, task, seen)
-        if task['status'] != 'active':
-            return task
-        open_items = db.execute("SELECT count(*) FROM items WHERE task_id=? AND status='open'", (task_id,)).fetchone()[0]
-        for target in task['target_ids']:
-            result = seen.get(target)
-            if not result or result.get('failed'):
-                continue
-            for turn in result['ended']:
-                if open_items or task['mode'] == 'observation':
-                    store.trigger(task_id, 'turn-ended', {'session_id': target, 'turn_id': turn['id'], 'status': turn['status']})
-            if result['state'] != result['previous_state'] and not result.get('first'):
-                if result['state'] == 'waiting':
-                    store.trigger(task_id, 'target-waiting', {'session_id': target, 'flags': result['snapshot'].get('flags')})
-                elif result['state'] == 'unreachable':
-                    store.trigger(task_id, 'target-unreachable', {'session_id': target, 'status': result['snapshot'].get('status')})
-            for kind, delivery in result['deliveries']:
-                if kind == 'unresolved' and delivery['task_id'] == task_id and delivery['kind'] != 'wake':
-                    store.trigger(task_id, 'delivery-unresolved', {'session_id': target, 'client_id': delivery['client_id']})
-        for step in db.execute("SELECT * FROM steps WHERE task_id=? AND status='open'", (task_id,)).fetchall():
-            flags = json.loads(step['flags'])
-            elapsed = now - step['declared_at']
-            if elapsed >= step['estimate_seconds'] and not flags.get('overrun'):
-                flags['overrun'] = now
-                store.trigger(task_id, 'step-overrun', {'step': step['id'], 'session_id': step['session_id'],
-                                                        'estimate_seconds': step['estimate_seconds'], 'elapsed_seconds': int(elapsed)})
-            if task['mode'] == 'completion' and elapsed >= 2 * step['estimate_seconds'] and not flags.get('review'):
-                flags['review'] = now
-                store.review_request(task_id, 'convergence', 'step-overrun:' + step['id'])
-            db.execute('UPDATE steps SET flags=? WHERE task_id=? AND id=?', (json.dumps(flags), task_id, step['id']))
-        for wait in db.execute("SELECT * FROM waits WHERE task_id=? AND status='pending'", (task_id,)).fetchall():
-            condition = json.loads(wait['condition'])
-            met = (condition['kind'] == 'time' and now >= condition['at'] or condition['kind'] == 'file' and os.path.exists(condition['path'])
-                   or condition['kind'] == 'process' and not alive(condition['pid']))
-            if met or now >= wait['latest_at']:
-                db.execute('UPDATE waits SET status=?,resolved_at=? WHERE id=?', ('met' if met else 'expired', now, wait['id']))
-                store.trigger(task_id, 'wait-met' if met else 'wait-expired', {'wait': wait['id'], 'session_id': wait['session_id']})
-                if not met:
-                    db.execute('UPDATE counters SET no_closure=no_closure+1 WHERE task_id=?', (task_id,))
-        track_allowance(store, task, now)
-        spend = store.spend(task)
-        state = store.counters(task_id)['state']
-        fired = dict(state.get('fired') or {})
-        closures = db.execute("SELECT count(*) FROM closures WHERE task_id=? AND kind='item'", (task_id,)).fetchone()[0]
-        if state.get('closures_seen') != closures:
-            # An acceptance item closed: the measures taken since the last closure start again.
-            fired.pop('spend-since-closure', None)
-            fired.pop('time-since-closure', None)
-            store._state(task_id, closures_seen=closures, closure_spend=spend['lower_bound'] or 0)
+    try:
+        with store.transaction() as staged:
+            spoke = None
+            for session_id in sessions:
+                for message in (seen.get(session_id) or {}).get('messages', []):
+                    if message['origin'] == 'operator':
+                        spoke = message['ref']
+                        store.trigger(task_id, 'operator-message', {'session_id': session_id, 'ref': message['ref']})
+                    elif message['origin'] == 'unknown':
+                        store.trigger(task_id, 'unknown-message', {'session_id': session_id, 'message_id': message['id']})
+            op_ch = task.get('operator_channel') or {}
+            is_dashboard = op_ch.get('kind') == 'dashboard' or task.get('operator_session_id') == 'dashboard'
+            if spoke and not is_dashboard:
+                store.operator_spoke(task_id)
+                if task['status'] == 'blocked' and binding['status'] == 'active':
+                    store.reactivate(task_id, spoke, staged=staged)
+                    task = store.task(task_id)
+            worker_baselines(store, task, seen)
+            if task['status'] != 'active':
+                return task
+            open_items = db.execute("SELECT count(*) FROM items WHERE task_id=? AND status='open'", (task_id,)).fetchone()[0]
+            for target in task['target_ids']:
+                result = seen.get(target)
+                if not result or result.get('failed'):
+                    continue
+                for turn in result['ended']:
+                    if open_items or task['mode'] == 'observation':
+                        store.trigger(task_id, 'turn-ended', {'session_id': target, 'turn_id': turn['id'], 'status': turn['status']})
+                if result['state'] != result['previous_state'] and not result.get('first'):
+                    if result['state'] == 'waiting':
+                        store.trigger(task_id, 'target-waiting', {'session_id': target, 'flags': result['snapshot'].get('flags')})
+                    elif result['state'] == 'unreachable':
+                        store.trigger(task_id, 'target-unreachable', {'session_id': target, 'status': result['snapshot'].get('status')})
+                for kind, delivery in result['deliveries']:
+                    if kind == 'unresolved' and delivery['task_id'] == task_id and delivery['kind'] != 'wake':
+                        store.trigger(task_id, 'delivery-unresolved', {'session_id': target, 'client_id': delivery['client_id']})
+            for step in db.execute("SELECT * FROM steps WHERE task_id=? AND status='open'", (task_id,)).fetchall():
+                flags = json.loads(step['flags'])
+                elapsed = now - step['declared_at']
+                if elapsed >= step['estimate_seconds'] and not flags.get('overrun'):
+                    flags['overrun'] = now
+                    store.trigger(task_id, 'step-overrun', {'step': step['id'], 'session_id': step['session_id'],
+                                                            'estimate_seconds': step['estimate_seconds'], 'elapsed_seconds': int(elapsed)})
+                if task['mode'] == 'completion' and elapsed >= 2 * step['estimate_seconds'] and not flags.get('review'):
+                    flags['review'] = now
+                    store.review_request(task_id, 'convergence', 'step-overrun:' + step['id'])
+                db.execute('UPDATE steps SET flags=? WHERE task_id=? AND id=?', (json.dumps(flags), task_id, step['id']))
+            for wait in db.execute("SELECT * FROM waits WHERE task_id=? AND status='pending'", (task_id,)).fetchall():
+                condition = json.loads(wait['condition'])
+                met = (condition['kind'] == 'time' and now >= condition['at'] or condition['kind'] == 'file' and os.path.exists(condition['path'])
+                       or condition['kind'] == 'process' and not alive(condition['pid']))
+                if met or now >= wait['latest_at']:
+                    db.execute('UPDATE waits SET status=?,resolved_at=? WHERE id=?', ('met' if met else 'expired', now, wait['id']))
+                    store.trigger(task_id, 'wait-met' if met else 'wait-expired', {'wait': wait['id'], 'session_id': wait['session_id']})
+                    if not met:
+                        db.execute('UPDATE counters SET no_closure=no_closure+1 WHERE task_id=?', (task_id,))
+            track_allowance(store, task, now)
+            spend = store.spend(task)
             state = store.counters(task_id)['state']
-        readable = not spend['unknown']
-        if state.get('spend_readable', True) and not readable:
-            store.trigger(task_id, 'spend-unknown', {'sessions': spend['unknown']})
-        limit = task['limits'].get('spend')
-        measure = spend['lower_bound']
-        if limit and measure is not None:
-            for fraction in THRESHOLDS:
-                if measure >= fraction * limit['target'] and not fired.get(f'spend-{fraction}'):
-                    fired[f'spend-{fraction}'] = now
-                    store.trigger(task_id, 'spend-threshold', {'fraction': fraction, 'value': measure, 'unit': spend['unit'], 'at_least': bool(spend['unknown'])})
-                    if task['mode'] == 'completion' and fraction == 1.0:
-                        store.review_request(task_id, 'convergence', 'spend-target')
-            if task['mode'] == 'completion' and measure - (state.get('closure_spend') or 0) >= 0.5 * limit['target'] and not fired.get('spend-since-closure'):
-                fired['spend-since-closure'] = now
-                store.review_request(task_id, 'convergence', f'spend-since-closure:{closures}')
-        deadline = task['limits'].get('deadline_at')
-        if task['mode'] == 'completion' and deadline and not fired.get('time-since-closure'):
-            last = db.execute("SELECT max(at) FROM closures WHERE task_id=? AND kind='item'", (task_id,)).fetchone()[0] or task['created_at']
-            if now - last >= 0.5 * (deadline['value'] - task['created_at']):
-                fired['time-since-closure'] = now
-                store.review_request(task_id, 'convergence', f'time-since-closure:{closures}')
-        store._state(task_id, spend_readable=readable, fired=fired)
-        if not store.pending_triggers(task_id):
-            quiet = not db.execute("SELECT 1 FROM waits WHERE task_id=? AND status='pending'", (task_id,)).fetchone() and not db.execute(
-                "SELECT 1 FROM deliveries WHERE task_id=? AND state IN ('queued','uncertain')", (task_id,)).fetchone() and not db.execute(
-                f"SELECT 1 FROM executions WHERE task_id=? AND status IN ({','.join('?' * len(OPEN_EXECUTIONS))})", (task_id, *OPEN_EXECUTIONS)).fetchone()
-            last = db.execute('SELECT max(COALESCE(finished_at,scheduled_at)) FROM executions WHERE task_id=?', (task_id,)).fetchone()[0] or task['created_at']
-            if quiet and now - last >= task['limits']['heartbeat_seconds']:
-                store.trigger(task_id, 'heartbeat', {})
+            fired = dict(state.get('fired') or {})
+            closures = db.execute("SELECT count(*) FROM closures WHERE task_id=? AND kind='item'", (task_id,)).fetchone()[0]
+            if state.get('closures_seen') != closures:
+                # An acceptance item closed: the measures taken since the last closure start again.
+                fired.pop('spend-since-closure', None)
+                fired.pop('time-since-closure', None)
+                store._state(task_id, closures_seen=closures, closure_spend=spend['lower_bound'] or 0)
+                state = store.counters(task_id)['state']
+            readable = not spend['unknown']
+            if state.get('spend_readable', True) and not readable:
+                store.trigger(task_id, 'spend-unknown', {'sessions': spend['unknown']})
+            limit = task['limits'].get('spend')
+            measure = spend['lower_bound']
+            if limit and measure is not None:
+                for fraction in THRESHOLDS:
+                    if measure >= fraction * limit['target'] and not fired.get(f'spend-{fraction}'):
+                        fired[f'spend-{fraction}'] = now
+                        store.trigger(task_id, 'spend-threshold', {'fraction': fraction, 'value': measure, 'unit': spend['unit'], 'at_least': bool(spend['unknown'])})
+                        if task['mode'] == 'completion' and fraction == 1.0:
+                            store.review_request(task_id, 'convergence', 'spend-target')
+                if task['mode'] == 'completion' and measure - (state.get('closure_spend') or 0) >= 0.5 * limit['target'] and not fired.get('spend-since-closure'):
+                    fired['spend-since-closure'] = now
+                    store.review_request(task_id, 'convergence', f'spend-since-closure:{closures}')
+            deadline = task['limits'].get('deadline_at')
+            if task['mode'] == 'completion' and deadline and not fired.get('time-since-closure'):
+                last = db.execute("SELECT max(at) FROM closures WHERE task_id=? AND kind='item'", (task_id,)).fetchone()[0] or task['created_at']
+                if now - last >= 0.5 * (deadline['value'] - task['created_at']):
+                    fired['time-since-closure'] = now
+                    store.review_request(task_id, 'convergence', f'time-since-closure:{closures}')
+            store._state(task_id, spend_readable=readable, fired=fired)
+            if not store.pending_triggers(task_id):
+                quiet = not db.execute("SELECT 1 FROM waits WHERE task_id=? AND status='pending'", (task_id,)).fetchone() and not db.execute(
+                    "SELECT 1 FROM deliveries WHERE task_id=? AND state IN ('queued','uncertain')", (task_id,)).fetchone() and not db.execute(
+                    f"SELECT 1 FROM executions WHERE task_id=? AND status IN ({','.join('?' * len(OPEN_EXECUTIONS))})", (task_id, *OPEN_EXECUTIONS)).fetchone()
+                last = db.execute('SELECT max(COALESCE(finished_at,scheduled_at)) FROM executions WHERE task_id=?', (task_id,)).fetchone()[0] or task['created_at']
+                if quiet and now - last >= task['limits']['heartbeat_seconds']:
+                    store.trigger(task_id, 'heartbeat', {})
+    except StateCommittedError as committed:
+        # The operator-triggered reactivation above commits inside this same transaction: attach the task
+        # as it stands once reactivated, already read back during the commit, not a fallible re-read now.
+        committed.result = task
+        raise
     return task
 
 
@@ -346,14 +350,7 @@ def refresh(store, transport_for, session_ids, now, extra_runtime=None, key_by_r
     for task in tasks:
         if task.get('contract') not in CURRENT_CONTRACTS:
             continue
-        try:
-            binding, sessions = task_sessions(store, task)
-        except StoreError as error:
-            # A malformed ownership record is refused here, not tolerated: skip this one task's
-            # observation rather than let it block refresh for every other task this call covers.
-            with store.transaction():
-                store.audit('observation-unavailable', task['id'], {'error': str(error)}, 'scheduler')
-            continue
+        binding, sessions = task_sessions(store, task)
         if not wanted.intersection(sessions):
             continue
         involved.append((task, binding, sessions))

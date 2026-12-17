@@ -2174,7 +2174,12 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         Store method except the bare Store.reactivate() used directly, which has no caller of its own to
         carry a result), every StateCommittedError caught here must carry the real committed result,
         materialized inside the same transaction, never None -- proving the fix behind activate() using it
-        instead of a fallible re-read holds through the real ledger-triggered path, not only a mock."""
+        instead of a fallible re-read holds through the real ledger-triggered path, not only a mock. Once
+        the first N proves the state committed, every later N through the sweep's last injected one must
+        raise StateCommittedError too, not merely some N somewhere in the sweep: a fresh attempt that
+        raises an ordinary exception at any of those later, still-post-commit indices fails the sweep by
+        name, catching a raise site swapped for a generic one anywhere in that range, not only at its
+        last statement."""
         for conn_name in ('state', 'ledger'):
             n = 1
             first_state_committed_n = None
@@ -2196,8 +2201,17 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                             first_state_committed_n = n
                         if expect_committed_result:
                             self.assertIsNotNone(committed.result, f'{name}/{conn_name} N={n}: StateCommittedError.result was None')
-                    except Exception:
+                    except Exception as caught:
                         completed = False
+                        # Once an earlier N proved the state committed, state_committed stays true for
+                        # every larger N on this same deterministic statement sequence: a plain Exception
+                        # here, instead of StateCommittedError, at any post-commit index -- not merely
+                        # somewhere in the sweep -- would mean a raise site was swapped for an ordinary one
+                        # and this sweep stopped proving it.
+                        if first_state_committed_n is not None:
+                            self.fail(f'{name}/{conn_name} N={n}: expected StateCommittedError at this post-commit '
+                                     f'statement (committed first seen at N={first_state_committed_n}), got '
+                                     f'{type(caught).__name__}: {caught}')
                     finally:
                         if conn_name == 'state':
                             store.conn = live
@@ -2403,28 +2417,6 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 root_a.close()
                 root_b.close()
 
-    def test_m3_review4_p0_malformed_stored_binding_refuses_binds_collision_check(self):
-        """bind()'s collision check validates every existing binding it compares, not only the one being
-        created: a stored binding's session_id rewritten directly in a non-canonical form (upper case, or
-        without hyphens) is malformed, and is refused by name and field rather than silently matched (or
-        silently ignored) in the cross-runtime collision check -- and the same existing binding, read again
-        on its own reattach path (the same id, matching participants), is refused there too."""
-        for noncanonical_of in (str.upper, lambda s: s.replace('-', '')):
-            root = Store(Path(self.tmp.name) / ('s3-review4-malformed-binding-' + noncanonical_of(str(uuid.uuid4()))))
-            try:
-                sup = str(uuid.uuid4())
-                root.bind({'id': 'r1', 'supervisor': {'runtime': 'codex', 'session_id': sup}, 'targets': []})
-                root.conn.execute("UPDATE bindings SET session_id=? WHERE id='r1'", (noncanonical_of(sup),))
-                root.conn.execute("UPDATE binding_participants SET session_id=? WHERE binding_id='r1'", (noncanonical_of(sup),))
-                with self.assertRaisesRegex(StoreError, r'binding r1 field (session_id|participants\.session_id) is malformed'):
-                    root.bind({'id': 'r2', 'supervisor': {'runtime': 'claude', 'session_id': sup}, 'targets': []})
-                # The reattach path: binding r1 itself, read again by its own id with matching participants,
-                # is validated there too, not only when some other binding compares against it.
-                with self.assertRaisesRegex(StoreError, r'binding r1 field (session_id|participants\.session_id) is malformed'):
-                    root.bind({'id': 'r1', 'supervisor': {'runtime': 'codex', 'session_id': sup}, 'targets': []})
-            finally:
-                root.close()
-
     def test_m3_review4_p0_ledger_refuses_non_canonical_claim_keys_not_aliases(self):
         """commit_claim_sets() and holder() accept only an exactly canonical session id as a claim key and
         refuse, naming the key, rather than canonicalize one that is not: no alias resolution anywhere."""
@@ -2573,144 +2565,6 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             root.close()
 
-    def test_m3_review4_p0_each_ownership_operation_refuses_malformed_task_status_and_stops_still_work(self):
-        """Every operation the plan names as comparing or extending ownership refuses a task whose
-        target_ids was rewritten directly to a malformed form; reading status and every stop transition
-        (pause, cancel, fail, complete, detach) need no ownership field and keep working on the very same
-        malformed task, so it can always be stopped even though it can never be extended."""
-        def set_target_ids(store, task_id, target_ids):
-            row = store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
-            payload = json.loads(row[0])
-            payload['target_ids'] = target_ids
-            store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task_id))
-
-        def malformed_task(root, task_id, binding_id, tgt, mandate, status='active'):
-            binding_sup = root.binding(binding_id)['session_id']
-            root.create_task({
-                'id': task_id, 'supervisor_id': binding_id, 'mode': 'completion', 'target_ids': [tgt],
-                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
-                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
-                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
-            }, baseline={binding_sup: ZERO_USAGE, tgt: ZERO_USAGE})
-            set_target_ids(root, task_id, [tgt.upper()])
-            if status != 'active':
-                with root.transaction():
-                    root.conn.execute("UPDATE tasks SET status=? WHERE id=?", (status, task_id))
-
-        root = Store(Path(self.tmp.name) / 's3-review4-malformed-ops')
-        try:
-            sup = str(uuid.uuid4())
-
-            # update_task() refuses, validating before it merges the stored payload.
-            tgt1 = str(uuid.uuid4())
-            root.bind({'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
-                      'targets': [{'runtime': 'codex', 'session_id': tgt1}]})
-            m1 = root.record_dashboard_mandate_message('malformed ops 1')
-            malformed_task(root, 't1', 'b1', tgt1, m1)
-            with self.assertRaisesRegex(StoreError, 'field target_ids or mode is malformed'):
-                root.update_task({'id': 't1', 'revision': root.task('t1')['revision'], 'changes': {'instruction': 'retry'}})
-
-            # task_state() block refuses.
-            tgt2 = str(uuid.uuid4())
-            root.bind({'id': 'b2', 'supervisor': {'runtime': 'claude', 'session_id': str(uuid.uuid4())},
-                      'targets': [{'runtime': 'codex', 'session_id': tgt2}]})
-            m2 = root.record_dashboard_mandate_message('malformed ops 2')
-            malformed_task(root, 't2', 'b2', tgt2, m2)
-            with self.assertRaisesRegex(StoreError, 'field target_ids or mode is malformed'):
-                root.task_state({'id': 't2', 'revision': root.task('t2')['revision'], 'action': 'block', 'reason': 'x', 'remaining': ['Q']})
-
-            # task_state() resume refuses.
-            tgt3 = str(uuid.uuid4())
-            root.bind({'id': 'b3', 'supervisor': {'runtime': 'claude', 'session_id': str(uuid.uuid4())},
-                      'targets': [{'runtime': 'codex', 'session_id': tgt3}]})
-            m3 = root.record_dashboard_mandate_message('malformed ops 3')
-            malformed_task(root, 't3', 'b3', tgt3, m3, status='paused')
-            with self.assertRaisesRegex(StoreError, 'field target_ids or mode is malformed'):
-                root.task_state({'id': 't3', 'revision': root.task('t3')['revision'], 'action': 'resume', 'reason': 'x'})
-
-            # reactivate() refuses (called as record_dashboard_operator_reply() does).
-            tgt4 = str(uuid.uuid4())
-            root.bind({'id': 'b4', 'supervisor': {'runtime': 'claude', 'session_id': str(uuid.uuid4())},
-                      'targets': [{'runtime': 'codex', 'session_id': tgt4}]})
-            m4 = root.record_dashboard_mandate_message('malformed ops 4')
-            malformed_task(root, 't4', 'b4', tgt4, m4)
-            with self.assertRaisesRegex(StoreError, 'field target_ids or mode is malformed'):
-                with root.transaction() as staged:
-                    root.reactivate('t4', m4['ref'], staged)
-
-            # record_dashboard_operator_reply() refuses.
-            tgt5 = str(uuid.uuid4())
-            root.bind({'id': 'b5', 'supervisor': {'runtime': 'claude', 'session_id': str(uuid.uuid4())},
-                      'targets': [{'runtime': 'codex', 'session_id': tgt5}]})
-            m5 = root.record_dashboard_mandate_message('malformed ops 5')
-            malformed_task(root, 't5', 'b5', tgt5, m5)
-            # Block normally while still canonical (task_state() block itself needs a well-formed task),
-            # then corrupt the payload afterward -- status stays blocked with an open park, the way a real
-            # task's payload could be corrupted only after it was already parked.
-            set_target_ids(root, 't5', [tgt5])
-            root.task_state({'id': 't5', 'revision': root.task('t5')['revision'], 'action': 'block', 'reason': 'x', 'remaining': ['Q'],
-                             'park': {'reason': 'operator-input', 'completed': 'half', 'cites': [m5['ref']],
-                                      'questions': [{'matter': 'Q', 'options': ['Y', 'N'], 'recommendation': 'Y'}]}})
-            park_id = root.conn.execute("SELECT id FROM parks WHERE task_id='t5' ORDER BY created_at DESC").fetchone()[0]
-            with root.transaction():
-                root.conn.execute("UPDATE parks SET status='parked' WHERE id=?", (park_id,))
-            set_target_ids(root, 't5', [tgt5.upper()])
-            with self.assertRaisesRegex(StoreError, 'field target_ids or mode is malformed'):
-                root.record_dashboard_operator_reply('t5', park_id, 'reply')
-
-            # apply_challenge() (the park challenge) refuses.
-            tgt6 = str(uuid.uuid4())
-            root.bind({'id': 'b6', 'supervisor': {'runtime': 'claude', 'session_id': str(uuid.uuid4())},
-                      'targets': [{'runtime': 'codex', 'session_id': tgt6}]})
-            m6 = root.record_dashboard_mandate_message('malformed ops 6')
-            malformed_task(root, 't6', 'b6', tgt6, m6)
-            set_target_ids(root, 't6', [tgt6])
-            root.task_state({'id': 't6', 'revision': root.task('t6')['revision'], 'action': 'block', 'reason': 'x', 'remaining': ['Q'],
-                             'park': {'reason': 'operator-input', 'completed': 'half', 'cites': [m6['ref']],
-                                      'questions': [{'matter': 'Q', 'options': ['Y', 'N'], 'recommendation': 'Y'}]}})
-            park_id6 = root.conn.execute("SELECT id FROM parks WHERE task_id='t6' ORDER BY created_at DESC").fetchone()[0]
-            set_target_ids(root, 't6', [tgt6.upper()])
-            with root.transaction():
-                rev_id = root.review_request('t6', 'challenge', 'park', park_id=park_id6)
-            rev_row = dict(root.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
-            with self.assertRaisesRegex(StoreError, 'field target_ids or mode is malformed'):
-                review.apply_challenge(root, rev_row, root.task('t6'), {
-                    'constraint_is_operators': True, 'answerable': True, 'verdict': 'uphold', 'position': 'x', 'action': None,
-                })
-
-            # observe.task_sessions() (observation of a binding's sessions) refuses.
-            tgt7 = str(uuid.uuid4())
-            root.bind({'id': 'b7', 'supervisor': {'runtime': 'claude', 'session_id': str(uuid.uuid4())},
-                      'targets': [{'runtime': 'codex', 'session_id': tgt7}]})
-            m7 = root.record_dashboard_mandate_message('malformed ops 7')
-            malformed_task(root, 't7', 'b7', tgt7, m7)
-            with self.assertRaisesRegex(StoreError, 'field target_ids or mode is malformed'):
-                observe.task_sessions(root, root.task('t7'))
-
-            # bind()'s collision check refuses on an existing malformed binding.
-            root.conn.execute("UPDATE bindings SET session_id=? WHERE id='b7'", (sup.upper(),))
-            root.conn.execute("UPDATE binding_participants SET session_id=? WHERE binding_id='b7' AND role='supervisor'", (sup.upper(),))
-            with self.assertRaisesRegex(StoreError, r'field (session_id|participants\.session_id) is malformed'):
-                root.bind({'id': 'b8', 'supervisor': {'runtime': 'claude', 'session_id': str(uuid.uuid4())}, 'targets': []})
-
-            # Status reads and every stop transition keep working on a malformed task: t1 is still exactly
-            # as malformed as it started, and none of pause, cancel, fail or complete need its target_ids.
-            self.assertEqual(root.task('t1')['target_ids'], [tgt1.upper()])
-            root.task_state({'id': 't1', 'revision': root.task('t1')['revision'], 'action': 'pause', 'reason': 'x'})
-            self.assertEqual(root.task('t1')['status'], 'paused')
-            root.task_state({'id': 't2', 'revision': root.task('t2')['revision'], 'action': 'cancel', 'reason': 'x'})
-            self.assertEqual(root.task('t2')['status'], 'cancelled')
-            root.task_state({'id': 't3', 'revision': root.task('t3')['revision'], 'action': 'fail', 'reason': 'x', 'remaining': ['Q']})
-            self.assertEqual(root.task('t3')['status'], 'failed')
-            evidence_task = root.task('t4')
-            root.task_state({'id': 't4', 'revision': evidence_task['revision'], 'action': 'complete', 'reason': 'x', 'evidence': ['done'],
-                             'items': [{'id': 'A1', 'status': 'closed', 'evidence': ['done']}]})
-            self.assertEqual(root.task('t4')['status'], 'completed')
-            root.detach({'id': 'b5', 'reason': 'stop'})
-            self.assertEqual(root.binding('b5')['status'], 'detached')
-        finally:
-            root.close()
-
     def test_m3_review4_p1_removed_claude_target_with_two_workers_preserves_both_identifiers(self):
         """Worker identifiers are opaque and never run through any canonicalization: removing a Claude
         target that has two workers must retire both, distinctly, by their own real identifiers and their
@@ -2757,6 +2611,338 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             self.assertEqual(len(by_session), 3, 'root target plus both workers, each its own distinct entry')
         finally:
             root.close()
+
+    def test_m3_review5_ledger_full_scan_refuses_rewritten_key_for_a_different_target(self):
+        """commit_claim_sets() and holder() check every persisted claim key under their own write lock,
+        not only the ones a narrower SQL filter would fetch: a stored claim key rewritten directly (upper
+        case, or without hyphens) under a target no one here is even asking about is still caught and
+        refused, naming the key, when a second state root commits or looks up a claim for a completely
+        different, canonical target."""
+        for noncanonical_of in (str.upper, lambda s: s.replace('-', '')):
+            tgt_a = str(uuid.uuid4())
+            tgt_b = str(uuid.uuid4())
+            root_a = Store(Path(self.tmp.name) / ('s3-review5-scan-a-' + noncanonical_of(tgt_a)))
+            root_b = Store(Path(self.tmp.name) / ('s3-review5-scan-b-' + noncanonical_of(tgt_a)))
+            try:
+                sup_a = str(uuid.uuid4())
+                root_a.bind({'id': 'ra', 'supervisor': {'runtime': 'claude', 'session_id': sup_a},
+                            'targets': [{'runtime': 'codex', 'session_id': tgt_a}]})
+                ma = root_a.record_dashboard_mandate_message('scan a')
+                root_a.create_task({
+                    'id': 'ta', 'supervisor_id': 'ra', 'mode': 'completion', 'target_ids': [tgt_a],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Hold', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt_a}],
+                    'statements': [ma['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [ma['ref']]}},
+                }, baseline={sup_a: ZERO_USAGE, tgt_a: ZERO_USAGE})
+                # Rewrite the persisted claim key directly, under a different target entirely: a lookup
+                # keyed by tgt_b's own canonical form would never fetch this row by an exact-match filter.
+                root_a.ledger().conn.execute('UPDATE claims SET session_id=? WHERE session_id=?', (noncanonical_of(tgt_a), tgt_a))
+
+                sup_b = str(uuid.uuid4())
+                root_b.bind({'id': 'rb', 'supervisor': {'runtime': 'claude', 'session_id': sup_b},
+                            'targets': [{'runtime': 'codex', 'session_id': tgt_b}]})
+                mb = root_b.record_dashboard_mandate_message('scan b')
+                with self.assertRaisesRegex(StoreError, 'is not a canonical session id'):
+                    root_b.create_task({
+                        'id': 'tb', 'supervisor_id': 'rb', 'mode': 'completion', 'target_ids': [tgt_b],
+                        'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                        'instruction': 'Unrelated', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt_b}],
+                        'statements': [mb['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mb['ref']]}},
+                    }, baseline={sup_b: ZERO_USAGE, tgt_b: ZERO_USAGE})
+                self.assertIsNone(root_b.conn.execute("SELECT 1 FROM tasks WHERE id='tb'").fetchone(), 'nothing was committed')
+                with self.assertRaisesRegex(ledger_module.LedgerError, 'is not a canonical session id'):
+                    root_b.ledger().holder(tgt_b)
+            finally:
+                # The full scan refuses every later commit on this shared ledger while the malformed row
+                # stands, by design (an account-wide structure fails closed on any detected corruption
+                # until it is fixed): clean it up before this test's next iteration, or the next Store it
+                # opens, rather than let it brick an unrelated later test on the same shared ledger.
+                root_a.ledger().conn.execute('DELETE FROM claims WHERE session_id=?', (noncanonical_of(tgt_a),))
+                root_a.close()
+                root_b.close()
+
+    def test_m3_review5_first_contract_record_reads_as_free(self):
+        """A record of the first contract (schema 1, written before 'mode' existed at all) never held a
+        claim: _claim_alive() reads it as free, not unknown, so a real task elsewhere can claim a target
+        it names without being refused over a record that could never have claimed anything."""
+        s1_root = Path(self.tmp.name) / 's1-review5-first-contract'
+        _make_schema1_root(s1_root)
+        s1 = Store(s1_root)
+        try:
+            status, detail = s1._claim_alive(str(s1_root), 'old-task', TGT_SID)
+            self.assertEqual((status, detail), ('free', None))
+        finally:
+            s1.close()
+
+    def test_m3_review5_repeated_stored_target_staged_once_and_retired_once(self):
+        """A target stored twice, as an earlier release that did not dedupe on write could have left it,
+        is one target: _stage_claim() stages it once, and update_task() retires its baseline once when it
+        is removed, not once per duplicate -- which would otherwise mark an already-correctly-retired
+        target as unknown a second time."""
+        tgt = str(uuid.uuid4())
+        staged = {}
+        dummy = Store(Path(self.tmp.name) / 's3-review5-stage-dummy')
+        try:
+            dummy._stage_claim(staged, 't1', {'mode': 'completion', 'target_ids': [tgt, tgt]})
+            self.assertEqual(staged['t1'], [tgt], 'a repeated stored target is staged once')
+        finally:
+            dummy.close()
+
+        def set_target_ids(store, task_id, target_ids):
+            row = store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
+            payload = json.loads(row[0])
+            payload['target_ids'] = target_ids
+            store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task_id))
+
+        root = Store(Path(self.tmp.name) / 's3-review5-retire-repeated')
+        try:
+            sup = str(uuid.uuid4())
+            tgt_drop = str(uuid.uuid4())
+            tgt_keep = str(uuid.uuid4())
+            root.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                      'targets': [{'runtime': 'codex', 'session_id': tgt_drop}, {'runtime': 'codex', 'session_id': tgt_keep}]})
+            mandate = root.record_dashboard_mandate_message('retire repeated')
+            root.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt_drop, tgt_keep],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo',
+                'acceptance': [{'text': 'Done', 'owner': tgt_drop}, {'text': 'Also', 'owner': tgt_keep}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt_drop: ZERO_USAGE, tgt_keep: ZERO_USAGE})
+            # Rewrite the stored payload directly with the duplicate, as an earlier release that did not
+            # dedupe on write could have left it.
+            set_target_ids(root, 't1', [tgt_drop, tgt_drop, tgt_keep])
+            root.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (
+                tgt_drop, 'codex',
+                json.dumps({'status': 'idle', 'usage': {'total': 50, 'input': 50, 'cached_input': 0, 'output': 0}, 'workers': {}}),
+                None, time.time(), None,
+            ))
+            task = root.task('t1')
+            updated = root.update_task({
+                'id': 't1', 'revision': task['revision'],
+                'changes': {'target_ids': [tgt_keep], 'acceptance': [{'id': 'A2', 'text': 'Also', 'owner': tgt_keep}]},
+            }, baseline={tgt_keep: ZERO_USAGE})
+            by_session = updated.get('retired_by_session', {})
+            self.assertEqual(by_session.get(tgt_drop), 50, 'retired once, from baseline 0 to usage 50')
+            self.assertNotIn(tgt_drop, updated.get('retired_unknown', []),
+                             'the duplicate must not mark an already-retired target unknown a second time')
+            self.assertEqual(
+                root.conn.execute('SELECT count(*) FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt_drop)).fetchone()[0], 0,
+            )
+        finally:
+            root.close()
+
+    def test_m3_review5_nested_transaction_refused_on_each_connection(self):
+        """A transaction attempted on a connection that already has one open is refused immediately,
+        before any rollback handling runs, leaving the caller's own open transaction untouched: true for
+        both Store.transaction() and Ledger._transaction()."""
+        root = Store(Path(self.tmp.name) / 's3-review5-nested')
+        try:
+            with root.transaction():
+                with self.assertRaisesRegex(StoreError, 'nested transactions are refused'):
+                    with root.transaction():
+                        pass
+                self.assertTrue(root.conn.in_transaction, "the outer state transaction must be untouched")
+            ledger = root.ledger()
+            with ledger._transaction():
+                with self.assertRaisesRegex(ledger_module.LedgerError, 'nested transactions are refused'):
+                    with ledger._transaction():
+                        pass
+                self.assertTrue(ledger.conn.in_transaction, "the outer ledger transaction must be untouched")
+        finally:
+            root.close()
+
+    def test_m3_review5_keyboardinterrupt_preserved_before_and_after_state_commit(self):
+        """A KeyboardInterrupt (or SystemExit) -- not an Exception -- injected on the ledger connection is
+        never turned into StateCommittedError, whether it lands before the state ever commits (an
+        ordinary interruption: nothing committed, the open transaction rolled back) or after (the state
+        change is real, but the exception that cut the ledger's own bookkeeping short must still
+        propagate exactly as raised). Both write locks are free afterwards either way."""
+        def build(suffix):
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store = Store(Path(self.tmp.name) / ('s3-review5-kbi-' + suffix))
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = store.record_dashboard_mandate_message('kbi ' + suffix)
+            return store, sup, tgt, mandate
+
+        def attempt(store, sup, tgt, mandate, task_id):
+            store.create_task({
+                'id': task_id, 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+
+        # Discover the first ledger statement index whose failure lands after commit_state() already ran,
+        # the same way the statement sweep does, but with an ordinary RuntimeError first.
+        first_post_commit_n = None
+        n = 1
+        while first_post_commit_n is None:
+            store, sup, tgt, mandate = build(f'discover-{n}')
+            try:
+                live = store.ledger().conn
+                store._ledger.conn = FailOnCall(live, lambda sql: True, RuntimeError(f'discover boom N={n}'), n)
+                try:
+                    attempt(store, sup, tgt, mandate, 'td')
+                except StateCommittedError:
+                    first_post_commit_n = n
+                except Exception:
+                    pass
+                finally:
+                    store._ledger.conn = live
+            finally:
+                store.close()
+            n += 1
+            self.assertLess(n, 80, 'discovery did not find a post-commit ledger statement')
+
+        for label, stmt_n, pre_commit in (('pre-commit', 1, True), ('post-commit', first_post_commit_n + 1, False)):
+            store, sup, tgt, mandate = build(label)
+            try:
+                live = store.ledger().conn
+                boom = KeyboardInterrupt(f'{label} interrupt at N={stmt_n}')
+                store._ledger.conn = FailOnCall(live, lambda sql: True, boom, stmt_n)
+                try:
+                    with self.assertRaises(KeyboardInterrupt) as caught:
+                        attempt(store, sup, tgt, mandate, 'tk')
+                    self.assertIs(caught.exception, boom, f'{label}: the KeyboardInterrupt was not preserved as-is')
+                finally:
+                    store._ledger.conn = live
+                if pre_commit:
+                    self.assertIsNone(store.conn.execute("SELECT 1 FROM tasks WHERE id='tk'").fetchone(), f'{label}: nothing should be committed')
+                else:
+                    self.assertIsNotNone(store.conn.execute("SELECT 1 FROM tasks WHERE id='tk'").fetchone(), f'{label}: the state change did commit')
+                _assert_claims_invariant(self, store)
+                with store.transaction():
+                    pass
+                with store.ledger()._transaction():
+                    pass
+            finally:
+                store.close()
+
+    def test_m3_review5_cli_create_task_canonicalizes_operator_before_observation(self):
+        """cli.create_task() canonicalizes the operator session, not only target_ids, before any
+        observation: observe.baseline() reads operator_channel/operator_session_id straight out of data,
+        so an uppercase operator session under a cross-runtime binding must still be probed under its own
+        (not the supervisor's) runtime and observed under the one identity the task actually stores."""
+        store = Store(Path(self.tmp.name) / 's3-review5-cli-operator-runtime')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            op = str(uuid.uuid4())
+            store.bind({'id': 'lead', 'supervisor': {'runtime': 'codex', 'session_id': sup},
+                       'targets': [{'runtime': 'claude', 'session_id': tgt}, {'runtime': 'claude', 'session_id': op}]})
+            ref = self._register_message(store, op)
+            t_codex = FakeTransport('codex', {sup})
+            t_claude = FakeTransport('claude', {tgt, op})
+            transports = {'codex': t_codex, 'claude': t_claude}
+            t_for = lambda b: transports[b['runtime']]
+            spec = self._task_spec(ref, supervisor_id='lead', target_ids=[tgt], op_sid=op.upper())
+            created = supervision_cli.create_task(store, t_for, spec)
+            self.assertEqual(created['operator_session_id'], op)
+            self.assertTrue(any(c[:3] == ('observe', 'claude', op) for c in t_claude.calls),
+                            "the operator was not probed under its own (Claude) runtime, in canonical form")
+        finally:
+            store.close()
+
+    def test_m3_review5_observe_raise_triggers_reactivation_attaches_committed_result(self):
+        """observe.raise_triggers() reactivates a blocked task, inside its own store.transaction(), when
+        an operator spoke: a StateCommittedError raised on that same transaction's exit must carry the
+        reactivated task as its result, attached from inside the transaction, the way every other caller
+        of Store.reactivate() already does, not left None for a caller to re-read fallibly."""
+        def build(suffix):
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store = Store(Path(self.tmp.name) / ('s3-review5-triggers-' + suffix))
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = store.record_dashboard_mandate_message('triggers ' + suffix)
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'session', 'runtime': 'claude', 'session_id': sup}, 'operator_session_id': sup,
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            task = store.task('t1')
+            store.task_state({'id': 't1', 'revision': task['revision'], 'action': 'block', 'reason': 'setup',
+                              'remaining': ['Proceed?'],
+                              'park': {'reason': 'operator-input', 'completed': 'half', 'cites': [mandate['ref']],
+                                       'questions': [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}]}})
+            return store, sup
+
+        def attempt(store, sup):
+            task = store.task('t1')
+            seen = {sup: {'messages': [{'origin': 'operator', 'ref': 'op-manual-reactivate', 'id': 'm1'}]}}
+            return observe.raise_triggers(store, task, seen, time.time())
+
+        # Discover the first ledger statement whose failure lands after commit_state() already ran, the
+        # same way the other sweeps here do, with an ordinary RuntimeError first.
+        first_post_commit_n = None
+        n = 1
+        while first_post_commit_n is None:
+            store, sup = build(f'discover-{n}')
+            try:
+                live = store.ledger().conn
+                store._ledger.conn = FailOnCall(live, lambda sql: True, RuntimeError(f'discover boom N={n}'), n)
+                try:
+                    attempt(store, sup)
+                except StateCommittedError:
+                    first_post_commit_n = n
+                except Exception:
+                    pass
+                finally:
+                    store._ledger.conn = live
+            finally:
+                store.close()
+            n += 1
+            self.assertLess(n, 80, 'discovery did not find a post-commit ledger statement')
+
+        store, sup = build('real')
+        try:
+            live = store.ledger().conn
+            store._ledger.conn = FailOnCall(live, lambda sql: True, RuntimeError(f'real boom N={first_post_commit_n}'), first_post_commit_n)
+            try:
+                with self.assertRaises(StateCommittedError) as caught:
+                    attempt(store, sup)
+            finally:
+                store._ledger.conn = live
+            self.assertIsNotNone(caught.exception.result, 'StateCommittedError.result was None')
+            self.assertEqual(caught.exception.result['id'], 't1')
+            self.assertEqual(caught.exception.result['status'], 'active', 'the reactivated task, not the still-blocked one')
+        finally:
+            store.close()
+
+    def test_m3_review5_cli_rejects_duplicated_target_before_observation(self):
+        """cli.create_task() and cli.update_task_cli() reject a duplicated target before any observation,
+        not only once store.create_task()/update_task() re-validates after the fact: no transport call
+        for the duplicated target happens at all."""
+        store = Store(Path(self.tmp.name) / 's3-review5-cli-duplicate')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store.bind({'id': 'lead', 'supervisor': {'runtime': 'codex', 'session_id': sup},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            ref = self._register_message(store, sup)
+            t_codex = FakeTransport('codex', {sup, tgt})
+            t_for = lambda b: t_codex
+            spec = self._task_spec(ref, supervisor_id='lead', target_ids=[tgt, tgt.upper()], op_sid=sup)
+            with self.assertRaisesRegex(StoreError, 'must not list the same target twice'):
+                supervision_cli.create_task(store, t_for, spec)
+            self.assertFalse(any(c[0] == 'observe' for c in t_codex.calls), 'no observation before the duplicate was rejected')
+
+            task = store.create_task(
+                self._task_spec(ref, supervisor_id='lead', target_ids=[tgt], op_sid=sup),
+                baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE},
+            )
+            t_codex.calls.clear()
+            with self.assertRaisesRegex(StoreError, 'must not list the same target twice'):
+                supervision_cli.update_task_cli(store, t_for, {
+                    'id': task['id'], 'revision': task['revision'], 'changes': {'target_ids': [tgt, tgt.upper()]},
+                })
+            self.assertFalse(any(c[0] == 'observe' for c in t_codex.calls), 'no observation before the duplicate was rejected')
+        finally:
+            store.close()
 
     def test_m3_review2_p1_statement_level_fault_sweep_across_lifecycle_operations(self):
         self._rollback_failure_hits = 0

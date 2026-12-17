@@ -105,40 +105,6 @@ def _valid_task_targets(mode, target_ids):
     return all(_canonical_form(tid) for tid in target_ids)
 
 
-def validate_task(task):
-    """Raise StoreError naming the task and the field if its ownership record is malformed: an unknown
-    mode, a target_ids that is not a canonical, non-empty-for-completion list, or an acceptance item whose
-    non-null owner is not canonical. Called by every operation that compares or extends ownership before
-    it trusts this task's stored record; status reads and the stop transitions (pause, cancel, fail,
-    complete, detach) need no ownership field and never call it, so a malformed task can always be
-    stopped. Worker identifiers and the acceptance item's own id/text are untouched and unchecked -- they
-    are not ownership fields."""
-    task_id = task.get('id')
-    if not _valid_task_targets(task.get('mode'), task.get('target_ids')):
-        raise StoreError(f"task {task_id} field target_ids or mode is malformed: mode={task.get('mode')!r} target_ids={task.get('target_ids')!r}")
-    for entry in task.get('acceptance') or []:
-        owner = entry.get('owner') if isinstance(entry, dict) else None
-        if owner is not None and not _canonical_form(owner):
-            raise StoreError(f'task {task_id} field acceptance.owner is malformed: {owner!r}')
-
-
-def validate_binding(binding):
-    """Raise StoreError naming the binding and the field if its ownership record is malformed: a
-    session_id, a target_ids entry, or a participant's session_id that is not canonical. Called by every
-    operation that compares or extends ownership before it trusts this binding's stored record; status
-    reads never call it."""
-    binding_id = binding.get('id')
-    if not _canonical_form(binding.get('session_id')):
-        raise StoreError(f'binding {binding_id} field session_id is malformed: {binding.get("session_id")!r}')
-    for tid in binding.get('target_ids') or []:
-        if not _canonical_form(tid):
-            raise StoreError(f'binding {binding_id} field target_ids is malformed: {tid!r}')
-    for participant in binding.get('participants') or []:
-        sid = participant.get('session_id') if isinstance(participant, dict) else None
-        if not _canonical_form(sid):
-            raise StoreError(f'binding {binding_id} field participants.session_id is malformed: {sid!r}')
-
-
 def timestamp(value, name='next_run_at'):
     if isinstance(value, str):
         try:
@@ -405,7 +371,13 @@ class Store:
         """One state.sqlite3 transaction; a body that stages claims via `_stage_claim`/`_stage_release` commits
         them against the ledger as one coordinated batch (`Ledger.commit_claim_sets()`), ordered so the ledger
         never claims a target the state change did not also commit. See StateCommittedError for the one failure
-        mode that is not a plain rollback."""
+        mode that is not a plain rollback.
+
+        Refused immediately, before any rollback handling runs, when this connection is already inside a
+        transaction: a caller's own already-open transaction must never be touched by a nested attempt's
+        error handling."""
+        if self.conn.in_transaction:
+            raise StoreError('a transaction is already open on this connection; nested transactions are refused')
         staged = {}
         _, ledger_mod = modules()
         try:
@@ -439,9 +411,13 @@ class Store:
         try:
             ledger.commit_claim_sets(staged, str(self.root), self._claim_alive, commit_state)
         except BaseException as error:
+            # The open state transaction is rolled back on every exit, whatever error is in flight.
             if self.conn.in_transaction:
                 ledger_mod.rollback_or_close(self.conn, error)
-            if state_committed:
+            # But only an Exception is ever turned into the committed-outcome error: KeyboardInterrupt and
+            # SystemExit are not failures of the ledger's own bookkeeping to report as one, and must
+            # propagate exactly as raised, never wrapped.
+            if state_committed and isinstance(error, Exception):
                 raise StateCommittedError(
                     f"the state change for task(s) {', '.join(sorted(staged))} of {self.root} is committed; "
                     f'the ledger could not finish: {error}'
@@ -518,18 +494,12 @@ class Store:
             with self.transaction() as staged:
                 existing_by_sid = {}
                 for brow in self.conn.execute('SELECT id, runtime, session_id, target_ids FROM bindings WHERE id!=?', (binding_id,)).fetchall():
-                    if not _canonical_form(brow['session_id']):
-                        raise StoreError(f'binding {brow["id"]} field session_id is malformed: {brow["session_id"]!r}')
                     existing_by_sid[brow['session_id']] = brow['runtime']
                     if self.schema_version < 3:
                         for tid in json.loads(brow['target_ids']):
-                            if not _canonical_form(tid):
-                                raise StoreError(f'binding {brow["id"]} field target_ids is malformed: {tid!r}')
                             existing_by_sid[tid] = brow['runtime']
                 if self.schema_version >= 3:
-                    for prow in self.conn.execute('SELECT binding_id, session_id, runtime FROM binding_participants WHERE binding_id!=?', (binding_id,)).fetchall():
-                        if not _canonical_form(prow['session_id']):
-                            raise StoreError(f'binding {prow["binding_id"]} field participants.session_id is malformed: {prow["session_id"]!r}')
+                    for prow in self.conn.execute('SELECT session_id, runtime FROM binding_participants WHERE binding_id!=?', (binding_id,)).fetchall():
                         existing_by_sid[prow['session_id']] = prow['runtime']
                 for participant in norm['participants']:
                     prev_rt = existing_by_sid.get(participant['session_id'])
@@ -541,7 +511,6 @@ class Store:
                 old = self.conn.execute('SELECT * FROM bindings WHERE id=?', (binding_id,)).fetchone()
                 if old:
                     current = self.binding(binding_id)
-                    validate_binding(current)
                     same = (current['runtime'] == runtime and current['session_id'] == session
                             and current['target_ids'] == targets and current['participants'] == norm['participants'])
                     if same:
@@ -768,10 +737,14 @@ class Store:
 
         free needs positive evidence: the database is confirmed absent (ENOENT only; every other OSError,
         including ENOTDIR and EACCES, is unknown), or it is readable and shows the task absent, not
-        active/blocked, under a binding that is not active, or a valid observation task. Anything else —
-        an unreadable database, an SQLite error, a malformed payload, a mode that is neither completion nor
-        observation, or a completion task whose target_ids is not a nonempty list of valid session UUIDs —
-        is unknown."""
+        active/blocked, under a binding that is not active, a record of the first contract (the root's own
+        schema predates the mode/claim concept entirely, so no mode is ever present and no task under it
+        ever held a claim), or a valid observation task. Anything else — an unreadable database, an SQLite
+        error, a malformed payload, a mode that is neither completion nor observation, or a completion task
+        whose target_ids is not a nonempty list of canonical session ids — is unknown: an observation task
+        with a malformed target list is unknown too, not free, since the validator runs before the mode is
+        read, and a schema-2-or-later payload with 'mode' stripped by other means is unknown too, not the
+        first contract, since that is read from the root's own schema version, never the payload alone."""
         path = Path(state_root) / 'state.sqlite3'
         try:
             path.stat()
@@ -786,6 +759,7 @@ class Store:
             return 'unknown', f'{path} could not be opened: {error}'
         try:
             try:
+                other_schema_version = other.execute('PRAGMA user_version').fetchone()[0]
                 row = other.execute(
                     "SELECT t.status,b.status,t.payload FROM tasks t JOIN bindings b ON b.id=t.supervisor_id WHERE t.id=?",
                     (task_id,),
@@ -805,11 +779,17 @@ class Store:
         if not isinstance(payload, dict):
             return 'unknown', f'task {task_id} of {path} has a non-object payload'
         mode = payload.get('mode')
-        if mode == 'observation':
+        if mode is None and other_schema_version < 2:
+            # A record of the first contract: this root's own schema predates the mode/claim concept
+            # entirely, so no task it holds ever had a claim to begin with. Read from the database's own
+            # schema version, never the payload alone -- a payload with 'mode' stripped by other means,
+            # under a root whose schema does have modes, is a malformed record, not a first-contract one.
             return 'free', None
         targets = payload.get('target_ids')
         if not _valid_task_targets(mode, targets):
             return 'unknown', f'task {task_id} of {path} has a malformed mode or target_ids: mode={mode!r} target_ids={targets!r}'
+        if mode == 'observation':
+            return 'free', None
         if session_id is not None and session_id not in targets:
             return 'free', None
         return 'held', None
@@ -821,7 +801,7 @@ class Store:
         on block, resume, reactivation, a dashboard reply and a rejected challenge; none of them re-run
         _task_payload()'s own validation, so this is where a payload in any other form is caught. No alias
         resolution: a target id that is not already canonical is a malformed payload, not a key to fix up
-        here."""
+        here. A repeated target is valid and is staged once."""
         if self.legacy:
             return
         mode = payload.get('mode')
@@ -914,7 +894,6 @@ class Store:
                 binding = self.binding(binding_id)
                 if binding['status'] != 'active':
                     raise StoreError('binding is detached')
-                validate_binding(binding)
                 payload = self._task_payload(data, binding)
                 payload['target_since'] = {sid: now for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']])}
                 if payload['mode'] == 'completion':
@@ -979,7 +958,6 @@ class Store:
                     raise StoreError('terminal task cannot be updated')
                 if old.get('contract') not in CURRENT_CONTRACTS:
                     raise StoreError(LEGACY)
-                validate_task(old)
                 merged = old | {'ask_first': old['ask_first_changes']} | changes
                 if 'operator_session_id' in changes and 'operator_channel' not in changes:
                     merged.pop('operator_channel', None)
@@ -988,7 +966,6 @@ class Store:
                 binding = self.binding(old['supervisor_id'])
                 if binding['status'] != 'active':
                     raise StoreError('binding is detached')
-                validate_binding(binding)
                 payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
                 old_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
                 new_payload = self._task_payload(merged, binding, task_id)
@@ -1004,7 +981,11 @@ class Store:
                 retired_spend = {key: (payload.get('retired_spend') or {}).get(key, 0) for key in USAGE}
                 retired_by_session = dict(payload.get('retired_by_session') or {})
                 retired_unknown = list(payload.get('retired_unknown') or [])
-                removed_targets = [sid for sid in old['target_ids'] if sid not in payload['target_ids'] and sid != binding['session_id']]
+                # A duplicated target stored by an earlier release (one that did not dedupe on write) is
+                # one target: process it once so its baseline is retired once, not once per duplicate.
+                removed_targets = list(dict.fromkeys(
+                    sid for sid in old['target_ids'] if sid not in payload['target_ids'] and sid != binding['session_id']
+                ))
                 for sid in removed_targets:
                     target_since.pop(sid, None)
                     rt = by_sid.get(sid, binding['runtime'])
@@ -1125,12 +1106,8 @@ class Store:
                     raise StoreError(LEGACY)
                 if action == 'resume' and old['status'] not in ('paused', 'blocked'):
                     raise StoreError('only paused or blocked tasks can resume')
-                if action in ('resume', 'block'):
-                    validate_task(old)
-                    supervisor_binding = self.binding(old['supervisor_id'])
-                    validate_binding(supervisor_binding)
-                    if supervisor_binding['status'] != 'active':
-                        raise StoreError(f'cannot {action} task on detached binding')
+                if action in ('resume', 'block') and self.binding(old['supervisor_id'])['status'] != 'active':
+                    raise StoreError(f'cannot {action} task on detached binding')
                 payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
                 payload.update(reason=reason, evidence=evidence, remaining=remaining)
                 park = None
@@ -1474,7 +1451,6 @@ class Store:
         """An operator message makes a parked task active again, for one assessment that receives it. Called
         from inside a `with self.transaction() as staged:` block; the caller's transaction commits the claim."""
         task = self.task(task_id)
-        validate_task(task)
         park = self.conn.execute("SELECT id FROM parks WHERE task_id=? AND status IN ('challenging','parked') ORDER BY created_at DESC", (task_id,)).fetchone()
         self.conn.execute("UPDATE parks SET status='reactivated' WHERE task_id=? AND status IN ('challenging','parked')", (task_id,))
         self.conn.execute("UPDATE tasks SET status='active',revision=revision+1,updated_at=? WHERE id=? AND status='blocked'", (time.time(), task_id))
@@ -1526,11 +1502,9 @@ class Store:
                 task = self.task(task_id)
                 if task.get('contract') not in CURRENT_CONTRACTS:
                     raise StoreError(LEGACY)
-                validate_task(task)
                 binding = self.binding(task['supervisor_id'])
                 if binding['status'] != 'active':
                     raise StoreError('cannot reply to park on detached binding')
-                validate_binding(binding)
                 if task['status'] != 'blocked':
                     raise StoreError(f'task {task_id} is {task["status"]}, not blocked on a park')
                 op_ch = task.get('operator_channel') or {}

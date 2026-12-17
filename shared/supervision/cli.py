@@ -45,18 +45,20 @@ def create_task(store, transport_for, data, dry_run=False):
     if mode not in ('completion', 'observation'):
         raise StoreError('mode must be completion or observation')
     targets = [identity(x, 'target_id') for x in strings(data.get('target_ids', []), 'target_ids', nonempty=mode == 'completion')]
+    if len(set(targets)) != len(targets):
+        raise StoreError('target_ids must not list the same target twice')
     if not set(targets).issubset(binding['target_ids']):
         raise StoreError('task target is outside the exact binding')
     # Canonicalize before any observation: observe.baseline() below reads target_ids back out of data
     # itself (not the canonical `targets` just computed), and matches each one against binding's own
     # canonical participant_runtimes to pick its runtime; a target spelled differently here would silently
     # fall back to the supervisor's own runtime instead of the target's.
-    # Canonicalize before any observation: observe.baseline() below reads target_ids back out of data
-    # itself (not the canonical `targets` just computed), and matches each one against binding's own
-    # canonical participant_runtimes to pick its runtime; a target spelled differently here would silently
-    # fall back to the supervisor's own runtime instead of the target's.
     data = dict(data, target_ids=targets)
     op_sid, op_ch = store._operator_channel(data, binding)
+    # Canonicalize the operator session the same way: observe.baseline() below reads operator_channel (or
+    # operator_session_id) straight out of data, not the canonical op_sid/op_ch just computed, so a raw
+    # spelling here would be observed under an identity distinct from the one the task actually stores.
+    data = dict(data, operator_channel=op_ch)
     if data.get('board_project') is not None and store.schema_version < 3:
         raise StoreError('this state root uses schema 2 and does not support board_project: use a new state root (--state-dir)')
     if op_ch.get('kind') != 'dashboard' and op_sid not in [binding['session_id'], *binding['target_ids']]:
@@ -105,6 +107,8 @@ def update_task_cli(store, transport_for, data):
     effective_targets = old['target_ids']
     if 'target_ids' in changes:
         effective_targets = [identity(x, 'target_id') for x in strings(changes.get('target_ids'), 'target_ids', nonempty=old['mode'] == 'completion')]
+        if len(set(effective_targets)) != len(effective_targets):
+            raise StoreError('target_ids must not list the same target twice')
         if not set(effective_targets).issubset(binding['target_ids']):
             raise StoreError('task target is outside the exact binding')
     limits_ch = changes.get('limits') if isinstance(changes.get('limits'), dict) else {}

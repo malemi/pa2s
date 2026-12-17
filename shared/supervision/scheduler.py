@@ -121,14 +121,7 @@ class Scheduler:
         records = []
         workers_since_map = {}
         for task in tasks:
-            try:
-                binding, sessions = observe.task_sessions(self.store, task)
-            except StoreError as error:
-                # A malformed ownership record is refused here, not tolerated: observation of this one
-                # task is skipped, but it must never block observation of every other task this tick.
-                with self.store.transaction():
-                    self.store.audit('observation-unavailable', task['id'], {'error': str(error)}, 'scheduler')
-                continue
+            binding, sessions = observe.task_sessions(self.store, task)
             records.append((task, binding, sessions))
             for session_id in sessions:
                 if session_id == binding['session_id'] or session_id in task['target_ids']:

@@ -13,10 +13,10 @@ import time
 import uuid
 
 try:
-    from .store import StateCommittedError, StoreError, validate_binding, validate_task
+    from .store import StateCommittedError, StoreError
     from . import authority, control
 except ImportError:
-    from store import StateCommittedError, StoreError, validate_binding, validate_task
+    from store import StateCommittedError, StoreError
     import authority
     import control
 
@@ -228,9 +228,7 @@ def apply_challenge(store, review, task, verdict, now=None):
     try:
         with store.transaction() as staged:
             current_task = store.task(task['id'])
-            validate_task(current_task)
             binding = store.binding(current_task['supervisor_id'])
-            validate_binding(binding)
             park = db.execute('SELECT * FROM parks WHERE id=?', (review['park_id'],)).fetchone()
             if park is None or park['status'] != 'challenging':
                 return 'superseded'

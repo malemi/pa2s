@@ -126,6 +126,11 @@ class Ledger:
 
     @contextlib.contextmanager
     def _transaction(self):
+        """Refused immediately, before any rollback handling runs, when this connection is already inside
+        a transaction: a caller's own already-open transaction must never be touched by a nested attempt's
+        error handling."""
+        if self.conn.in_transaction:
+            raise LedgerError('a transaction is already open on this connection; nested transactions are refused')
         try:
             self.conn.execute('BEGIN IMMEDIATE')
             yield self.conn
@@ -155,6 +160,14 @@ class Ledger:
                     raise LedgerError(f'client id {client_id} is already recorded for session {row["session_id"]}; use a distinct client id')
                 return
             self.conn.execute('INSERT INTO messages VALUES(?,?,?,?,?,?)', (client_id, session_id, kind, state_root, task_id, at))
+
+    def _check_all_claim_keys(self):
+        """Every persisted claim key, not only the rows a caller's own SQL filter happens to match: a
+        malformed key under a target no one here is even asking about could otherwise escape every lookup
+        keyed by its canonical form entirely, letting two live owners of what is really the same target
+        coexist undetected. Raises, naming the key, at the first malformed one found."""
+        for row in self.conn.execute('SELECT session_id FROM claims'):
+            _session_id(row['session_id'], 'persisted claim key')
 
     def known(self, client_ids):
         ids = list(client_ids)
@@ -197,11 +210,13 @@ class Ledger:
                     raise LedgerError(f'two tasks in one transaction both end with target {sid}: {owner_of[sid]} and {task_id}')
                 owner_of[sid] = task_id
         with self._transaction():
+            self._check_all_claim_keys()
             existing = {}
             if owner_of:
                 placeholders = ','.join('?' * len(owner_of))
                 for r in self.conn.execute(f'SELECT session_id, state_root, task_id FROM claims WHERE session_id IN ({placeholders})', tuple(owner_of)):
-                    existing[_session_id(r['session_id'], 'persisted claim key')] = (r['state_root'], r['task_id'])
+                    # Already proven canonical by _check_all_claim_keys() above, inside this same lock.
+                    existing[r['session_id']] = (r['state_root'], r['task_id'])
             for sid, task_id in owner_of.items():
                 owner = existing.get(sid)
                 if owner is not None and (owner[0] != state_root or owner[1] != task_id):
@@ -220,6 +235,9 @@ class Ledger:
                 )
         try:
             self.conn.execute('BEGIN IMMEDIATE')
+            # Re-checked here too: phase 1 released its own write lock on commit, leaving a window before
+            # this one before another writer, however unlikely, could have left a malformed key behind.
+            self._check_all_claim_keys()
             for sid, task_id in owner_of.items():
                 row = self.conn.execute('SELECT state_root, task_id FROM claims WHERE session_id=?', (sid,)).fetchone()
                 if row is None or row['state_root'] != state_root or row['task_id'] != task_id:
@@ -228,7 +246,7 @@ class Ledger:
             for task_id, ids in sets.items():
                 wanted = set(ids)
                 rows = self.conn.execute('SELECT session_id FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id)).fetchall()
-                stale = [_session_id(r['session_id'], 'persisted claim key') for r in rows if r['session_id'] not in wanted]
+                stale = [r['session_id'] for r in rows if r['session_id'] not in wanted]
                 if stale:
                     placeholders = ','.join('?' * len(stale))
                     self.conn.execute(
@@ -243,6 +261,7 @@ class Ledger:
 
     def holder(self, session_id):
         session_id = _session_id(session_id)
+        self._check_all_claim_keys()
         row = self.conn.execute('SELECT session_id, state_root, task_id, at FROM claims WHERE session_id=?', (session_id,)).fetchone()
         return dict(row) if row is not None else None
 
