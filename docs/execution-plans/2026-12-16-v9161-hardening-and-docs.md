@@ -99,7 +99,9 @@ Ordered dependencies:
        covers all of them before supervision resumes: each live completion
        task is paused, which makes it hold nothing, and then resumed, which
        re-acquires its claims; a task whose resume is refused because another
-       live task holds a target stays paused until that conflict is resolved.
+       live task holds a target stays paused until that conflict is resolved,
+       and a task parked on a question in an operator session stays paused,
+       holding nothing, until a newer operator message permits its resume.
        M5 documents this in the release notes and in `docs/supervision.md`,
        with the exact commands verified through the CLI.
      - *One final claim set per task.* `Store.transaction()` in

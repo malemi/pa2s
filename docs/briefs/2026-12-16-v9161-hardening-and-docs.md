@@ -89,7 +89,9 @@ user documentation before cutting `v9.16.1`.
   the operator pause and then resume each live completion task in every such
   state root, so that it re-acquires its claims. A task whose resume is
   refused because another live task holds a target stays paused until that
-  conflict is resolved. Against a record altered by
+  conflict is resolved, and a task parked on a question in an operator
+  session stays paused, holding nothing, until a newer operator message
+  permits its resume. Against a record altered by
   other means the kit fails closed on target ownership only: the ownership
   check answers `unknown` for an owner whose mode or target list it cannot
   validate, claim staging refuses such a task, and the ledger refuses every
