@@ -120,15 +120,20 @@ user documentation before cutting `v9.16.1`.
 - Separate independent `final-review` (`reviewer` gate) returns `Verdict: APPROVED`
   against the commit preceding changelog/baseline release cuts under
   `doc-check.py --completion check`.
-- Release bar. `v9.16.1` is a patch to a feature the user guide marks as
-  experimental: it delivers the Scope fixes on the paths their regressions
-  exercise and is nowhere worse than `v9.16.0`. A review finding blocks the
-  release unless all three of the following hold, in which case it is recorded
-  as a nonblocking deferral: `v9.16.0` behaves the same way or worse in that
-  sequence; the sequence does not let two live tasks hold one target, or leave
-  a live task without its claim, from kit-written state or ordinary input; and
-  the finding is written into `docs/harness-backlog.md` with its reproduction,
-  so that the next supervision workstream starts from it.
+- Release bar. Every guarantee the Scope states, every Constraint and every
+  other Acceptance criterion is mandatory: a finding that shows one of them
+  failing blocks the release, whether or not a regression covers that
+  sequence. A finding about a defect outside those guarantees blocks too,
+  unless all of the following hold, in which case it is recorded as a
+  nonblocking deferral. First, `v9.16.0` and the patch are run from the same
+  starting state with the same input, event ordering and fault point, their
+  observable effects are compared one by one, and the patch is adverse in
+  none of them; an inconclusive comparison counts as adverse. Second, the
+  sequence does not let two live tasks hold one target, or leave a live task
+  without its claim, from kit-written state or ordinary input. Third, the
+  finding is written into `docs/harness-backlog.md` with its reproduction,
+  both comparison results and the reason it qualifies, so that the next
+  supervision workstream starts from it.
 
 ## Assumptions
 

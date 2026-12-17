@@ -236,8 +236,9 @@ Ordered dependencies:
      `docs/supervision.md`, `docs/harness-backlog.md`.
    - **Deferrals:** every finding a review defers under the brief's release
      bar is written into `docs/harness-backlog.md` under one dated heading for
-     this patch, with the file, the reproduction and the review that raised
-     it, before that review's verdict is recorded with the matching
+     this patch, with the file, the reproduction, the effect-by-effect
+     comparison against `v9.16.0`, the reason it qualifies and the review
+     that raised it, before that review's verdict is recorded with the matching
      nonblocking deferral.
    - **Finding 9:** Align `SKILL.md:16-19` (`agy`/`muse` under `~/.agents/skills/`,
      no `$ai-budget` on Codex), `pa2s-hero.svg:3`, `pa2s-pillars.svg:3,84-90`
