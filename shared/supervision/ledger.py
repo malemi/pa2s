@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import sys
 import time
 import urllib.parse
 import uuid
@@ -135,10 +136,12 @@ class Ledger:
             self.conn.execute('BEGIN IMMEDIATE')
             yield self.conn
             self.conn.execute('COMMIT')
-        except BaseException as error:
+        finally:
+            # One continuous try/finally over the whole lifetime, with no gap a KeyboardInterrupt or
+            # SystemExit (or anything else) could strike and leave the transaction open unrolled back.
             if self.conn.in_transaction:
+                error = sys.exc_info()[1] or LedgerError('transaction left open without a propagating exception')
                 rollback_or_close(self.conn, error)
-            raise
 
     def epoch(self):
         row = self.conn.execute("SELECT value FROM meta WHERE key='epoch'").fetchone()
@@ -254,10 +257,10 @@ class Ledger:
                         (state_root, task_id, *stale),
                     )
             self.conn.execute('COMMIT')
-        except BaseException as error:
+        finally:
             if self.conn.in_transaction:
+                error = sys.exc_info()[1] or LedgerError('transaction left open without a propagating exception')
                 rollback_or_close(self.conn, error)
-            raise
 
     def holder(self, session_id):
         session_id = _session_id(session_id)

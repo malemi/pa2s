@@ -227,6 +227,41 @@ class FailOnCall:
         return getattr(self._inner, name)
 
 
+class _CountCalls:
+    """Wrap a DB-API connection; add one to counter (a shared, mutable [int]) on every call, regardless of
+    its SQL, before delegating. Used with _WatchCommit on a different connection to find a commit boundary
+    by counting, independent of which exception type anything raises."""
+    def __init__(self, inner, counter):
+        self._inner = inner
+        self._counter = counter
+
+    def execute(self, sql, *args, **kwargs):
+        self._counter[0] += 1
+        return self._inner.execute(sql, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class _WatchCommit:
+    """Wrap a DB-API connection; the first time a COMMIT on it succeeds, record counter's current value
+    (a shared, mutable [int] some other connection's _CountCalls is advancing) into recorded (also a
+    shared, mutable [None | int])."""
+    def __init__(self, inner, counter, recorded):
+        self._inner = inner
+        self._counter = counter
+        self._recorded = recorded
+
+    def execute(self, sql, *args, **kwargs):
+        result = self._inner.execute(sql, *args, **kwargs)
+        if sql.strip().upper() == 'COMMIT' and self._recorded[0] is None:
+            self._recorded[0] = self._counter[0]
+        return result
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
 class FailAfterBeginAndRollback:
     """Wrap a DB-API connection: the first call right after a successful BEGIN IMMEDIATE raises err once,
     putting the attempt into a real mid-transaction failure regardless of how many statements (a revision
@@ -2174,12 +2209,15 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         Store method except the bare Store.reactivate() used directly, which has no caller of its own to
         carry a result), every StateCommittedError caught here must carry the real committed result,
         materialized inside the same transaction, never None -- proving the fix behind activate() using it
-        instead of a fallible re-read holds through the real ledger-triggered path, not only a mock. Once
-        the first N proves the state committed, every later N through the sweep's last injected one must
-        raise StateCommittedError too, not merely some N somewhere in the sweep: a fresh attempt that
-        raises an ordinary exception at any of those later, still-post-commit indices fails the sweep by
-        name, catching a raise site swapped for a generic one anywhere in that range, not only at its
-        last statement."""
+        instead of a fallible re-read holds through the real ledger-triggered path, not only a mock. The
+        commit boundary on the ledger connection -- how many of its statements complete before
+        Store.transaction()'s own commit_state() commits the state connection -- is found once per
+        operation by counting, independent of catching StateCommittedError at all: a fresh attempt that
+        raises an ordinary exception at any ledger statement after that boundary, the first one included,
+        fails the sweep by name, catching a raise site swapped for a generic one even at the very first
+        post-commit statement, which counting only from an already-observed StateCommittedError would
+        miss."""
+        ledger_commit_boundary = self._ledger_commit_boundary(build_store, attempt) if expect_ledger_commit else None
         for conn_name in ('state', 'ledger'):
             n = 1
             first_state_committed_n = None
@@ -2203,15 +2241,12 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                             self.assertIsNotNone(committed.result, f'{name}/{conn_name} N={n}: StateCommittedError.result was None')
                     except Exception as caught:
                         completed = False
-                        # Once an earlier N proved the state committed, state_committed stays true for
-                        # every larger N on this same deterministic statement sequence: a plain Exception
-                        # here, instead of StateCommittedError, at any post-commit index -- not merely
-                        # somewhere in the sweep -- would mean a raise site was swapped for an ordinary one
-                        # and this sweep stopped proving it.
-                        if first_state_committed_n is not None:
-                            self.fail(f'{name}/{conn_name} N={n}: expected StateCommittedError at this post-commit '
-                                     f'statement (committed first seen at N={first_state_committed_n}), got '
-                                     f'{type(caught).__name__}: {caught}')
+                        # The boundary found independently by counting, not by having already caught one:
+                        # a plain Exception at or past it means a raise site was swapped for a generic one,
+                        # whether that happened at the very first post-commit statement or any later one.
+                        if conn_name == 'ledger' and ledger_commit_boundary is not None and n > ledger_commit_boundary:
+                            self.fail(f'{name}/{conn_name} N={n}: expected StateCommittedError (commit boundary at '
+                                     f'N={ledger_commit_boundary}), got {type(caught).__name__}: {caught}')
                     finally:
                         if conn_name == 'state':
                             store.conn = live
@@ -2229,12 +2264,15 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 n += 1
                 self.assertLess(n, 80, f'{name}/{conn_name} sweep did not terminate within 80 statements')
             if conn_name == 'ledger' and expect_ledger_commit:
-                # Unconditional, not "only if we happened to see one": if StateCommittedError were ever
-                # replaced by a generic exception at its 19 raise sites, a fresh attempt at every N would
-                # still eventually complete with no exception at all once N passes the real statement
-                # count, and this whole check would silently never run -- exactly the gap that let a
-                # reviewer's across-the-board swap of all 19 raises still pass this sweep.
-                self.assertIsNotNone(first_state_committed_n, f'{name}/ledger sweep never raised StateCommittedError at all')
+                # Checked against the independently counted boundary, not merely "was one seen at all":
+                # if StateCommittedError were ever replaced by a generic exception at its raise sites, a
+                # fresh attempt at every N would still eventually complete with no exception at all once N
+                # passes the real statement count, which first_state_committed_n staying None here catches
+                # on its own, and a mismatch against the counted boundary catches a swap that still raises
+                # StateCommittedError somewhere, just not at every statement the boundary says it must.
+                self.assertEqual(first_state_committed_n, ledger_commit_boundary + 1,
+                                 f'{name}/ledger: first StateCommittedError at N={first_state_committed_n} does not '
+                                 f'match the independently counted commit boundary N={ledger_commit_boundary}')
                 # n is now the first N whose fresh attempt raised nothing at all: every statement from
                 # first_state_committed_n (commit_state() already ran) through n-1 was actually attempted,
                 # which includes the cleanup SELECT and the ledger's own final COMMIT (and, for an operation
@@ -2244,6 +2282,30 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                                         f'(N={first_state_committed_n}); the cleanup and final commit were not both tried')
             if self._sweep_rollback_failure(name, conn_name, build_store, attempt):
                 self._rollback_failure_hits += 1
+
+    def _ledger_commit_boundary(self, build_store, attempt):
+        """How many statements on a fresh attempt's ledger connection complete before
+        Store.transaction()'s own commit_state() commits the state connection, found by counting calls on
+        each connection -- never by catching StateCommittedError, which a swapped raise site could make
+        disappear without this probe noticing. A statement at or below this count is pre-commit; every one
+        after it, the first included, must turn a later fault into StateCommittedError."""
+        store = build_store('boundary-probe')
+        try:
+            counter = [0]
+            recorded = [None]
+            live_ledger = store.ledger().conn
+            live_state = store.conn
+            store._ledger.conn = _CountCalls(live_ledger, counter)
+            store.conn = _WatchCommit(live_state, counter, recorded)
+            try:
+                attempt(store)
+            finally:
+                store._ledger.conn = live_ledger
+                store.conn = live_state
+            self.assertIsNotNone(recorded[0], 'commit boundary probe: the state connection never committed')
+            return recorded[0]
+        finally:
+            store.close()
 
     def _sweep_rollback_failure(self, name, conn_name, build_store, attempt):
         """A failure on the connection's own error-path ROLLBACK, after a real mid-transaction failure that
@@ -2943,6 +3005,241 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             self.assertFalse(any(c[0] == 'observe' for c in t_codex.calls), 'no observation before the duplicate was rejected')
         finally:
             store.close()
+
+    def test_m3_review6_p0a_ledger_path_persisted_and_refused_on_conflicting_reopen(self):
+        """A state root created with an explicit ledger_path persists the ledger actually selected, not
+        always the environment default: reopened without the override it reads back and uses that same
+        recorded ledger (a second live task in the same root is still refused the first task's target,
+        not silently checked against an unrelated, empty default ledger), reopened with the same override
+        it is unaffected, and reopened with a different override it is refused outright."""
+        root_dir = Path(self.tmp.name) / 's3-review6-p0a'
+        explicit_ledger = Path(self.tmp.name) / 's3-review6-p0a-explicit-ledger.sqlite3'
+        store = Store(root_dir, ledger_path=explicit_ledger)
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = store.record_dashboard_mandate_message('p0a')
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            self.assertEqual(store.ledger_path, str(explicit_ledger.absolute()))
+        finally:
+            store.close()
+
+        reopened = Store(root_dir)
+        try:
+            self.assertEqual(reopened.ledger_path, str(explicit_ledger.absolute()), 'reopen without an override must read back the recorded ledger')
+            self.assertEqual(reopened.ledger().holder(tgt)['task_id'], 't1')
+            with self.assertRaisesRegex(StoreError, 'one completion task per target'):
+                reopened.create_task({
+                    'id': 't2', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Steal', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                    'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+                }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+        finally:
+            reopened.close()
+
+        reopened_same = Store(root_dir, ledger_path=explicit_ledger)
+        reopened_same.close()
+
+        different_ledger = Path(self.tmp.name) / 's3-review6-p0a-different-ledger.sqlite3'
+        with self.assertRaisesRegex(StoreError, 'conflicts with'):
+            Store(root_dir, ledger_path=different_ledger)
+
+    def test_m3_review6_p0b_payload_cannot_shadow_row_columns(self):
+        """Store.task() builds the task so the row's own columns always win over a same-named payload
+        key, however it got there: a stored payload carrying status, revision, id, supervisor_id,
+        generation, next_run_at, interval_seconds, created_at or updated_at must never make the task
+        look different from its own row, and update_task() must still stage a claim for an active task
+        whose payload carries a bogus status."""
+        root = Store(Path(self.tmp.name) / 's3-review6-p0b')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            root.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                      'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = root.record_dashboard_mandate_message('p0b')
+            root.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+
+            row = root.conn.execute('SELECT * FROM tasks WHERE id=?', ('t1',)).fetchone()
+            clean_payload = json.loads(row['payload'])
+            columns = {name: row[name] for name in row.keys() if name != 'payload'}
+            for column, real_value in columns.items():
+                with self.subTest(column=column):
+                    bogus = (real_value + 999) if isinstance(real_value, (int, float)) and not isinstance(real_value, bool) else 'bogus-' + str(real_value)
+                    payload = dict(clean_payload, **{column: bogus})
+                    root.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), 't1'))
+                    task = root.task('t1')
+                    self.assertEqual(task[column], real_value, f'payload key {column!r} shadowed the row column')
+            root.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(clean_payload), 't1'))
+
+            # The symptom named in the finding: a payload claiming status='paused' must not stop
+            # update_task() from staging a claim for a task its own row still says is active.
+            payload = dict(clean_payload, status='paused')
+            root.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), 't1'))
+            updated = root.update_task({'id': 't1', 'revision': root.task('t1')['revision'], 'changes': {'instruction': 'retry'}})
+            self.assertEqual(updated['status'], 'active')
+            self.assertEqual(root.ledger().holder(tgt)['task_id'], 't1')
+        finally:
+            root.close()
+
+    def test_m3_review6_p1c_async_exceptions_at_every_statement_leave_both_locks_free(self):
+        """KeyboardInterrupt or SystemExit injected at any statement of Store.transaction(), on either
+        connection, propagates exactly as raised -- never wrapped, never swallowed -- and leaves neither
+        write lock held: a trivial transaction on each connection, right after, with nothing closed by
+        the test in between, still commits."""
+        def build(suffix):
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store = Store(Path(self.tmp.name) / ('s3-review6-p1c-' + suffix))
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = store.record_dashboard_mandate_message('p1c ' + suffix)
+            return store, sup, tgt, mandate
+
+        def attempt(store, sup, tgt, mandate, task_id):
+            store.create_task({
+                'id': task_id, 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+
+        for exc_type in (KeyboardInterrupt, SystemExit):
+            for conn_name in ('state', 'ledger'):
+                n = 1
+                while True:
+                    store, sup, tgt, mandate = build(f'{exc_type.__name__}-{conn_name}-{n}')
+                    try:
+                        live = store.conn if conn_name == 'state' else store.ledger().conn
+                        boom = exc_type(f'{exc_type.__name__} at {conn_name} N={n}')
+                        wrapper = FailOnCall(live, lambda sql: True, boom, n)
+                        if conn_name == 'state':
+                            store.conn = wrapper
+                        else:
+                            store._ledger.conn = wrapper
+                        try:
+                            attempt(store, sup, tgt, mandate, f't-{n}')
+                            completed = True
+                        except exc_type as caught:
+                            completed = False
+                            self.assertIs(caught, boom, f'{exc_type.__name__}/{conn_name} N={n}: not preserved as-is')
+                        finally:
+                            if conn_name == 'state':
+                                store.conn = live
+                            else:
+                                store._ledger.conn = live
+                        with store.transaction():
+                            pass
+                        with store.ledger()._transaction():
+                            pass
+                    finally:
+                        store.close()
+                    if completed:
+                        break
+                    n += 1
+                    self.assertLess(n, 80, f'{exc_type.__name__}/{conn_name} sweep did not terminate within 80 statements')
+
+    def test_m3_review6_p1d_p1e_repeated_stored_target_through_update_removal_and_scheduler(self):
+        """A task created by an earlier release with a repeated target (v9.16.0-shaped: one that did not
+        dedupe target_ids on write) still accepts an instruction-only update, retires the target once
+        when it is removed, and is observed by the scheduler's closing-set and spend-ceiling
+        interruption exactly once per target, not once per duplicate."""
+        def set_target_ids(store, task_id, target_ids):
+            row = store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
+            payload = json.loads(row[0])
+            payload['target_ids'] = target_ids
+            store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task_id))
+
+        root = Store(Path(self.tmp.name) / 's3-review6-p1de')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            other_tgt = str(uuid.uuid4())
+            root.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                      'targets': [{'runtime': 'codex', 'session_id': tgt}, {'runtime': 'codex', 'session_id': other_tgt}]})
+            mandate = root.record_dashboard_mandate_message('p1de')
+            root.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            # A v9.16.0-shaped stored record: the same target listed twice, as a release that did not
+            # dedupe on write could have left it.
+            set_target_ids(root, 't1', [tgt, tgt])
+
+            # Instruction-only update must not reject the inherited duplicate.
+            task = root.task('t1')
+            self.assertEqual(task['target_ids'], [tgt], 'the read side must already see one distinct target')
+            updated = root.update_task({'id': 't1', 'revision': task['revision'], 'changes': {'instruction': 'retry'}})
+            self.assertEqual(updated['instruction'], 'retry')
+            self.assertEqual(updated['target_ids'], [tgt])
+
+            # Re-corrupt it the same way, then remove the target (replacing it with the binding's other
+            # one, since a completion task's target_ids cannot go empty): its baseline is retired once.
+            set_target_ids(root, 't1', [tgt, tgt])
+            root.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (
+                tgt, 'codex',
+                json.dumps({'status': 'idle', 'usage': {'total': 40, 'input': 40, 'cached_input': 0, 'output': 0}, 'workers': {}}),
+                None, time.time(), None,
+            ))
+            task = root.task('t1')
+            removed = root.update_task({
+                'id': 't1', 'revision': task['revision'],
+                'changes': {'target_ids': [other_tgt], 'acceptance': [{'text': 'Also', 'owner': other_tgt}]},
+            }, baseline={other_tgt: ZERO_USAGE})
+            self.assertEqual(removed.get('retired_by_session', {}).get(tgt), 40)
+        finally:
+            root.close()
+
+        # A fresh completion task, corrupted the same way, drives the scheduler's own reads directly.
+        root2 = Store(Path(self.tmp.name) / 's3-review6-p1de-sched')
+        try:
+            sup2 = str(uuid.uuid4())
+            tgt2 = str(uuid.uuid4())
+            root2.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup2},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt2}]})
+            mandate2 = root2.record_dashboard_mandate_message('p1de sched')
+            root2.create_task({
+                'id': 'ts', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt2],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt2}],
+                'statements': [mandate2['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate2['ref']]}},
+            }, baseline={sup2: ZERO_USAGE, tgt2: ZERO_USAGE})
+            set_target_ids(root2, 'ts', [tgt2, tgt2])
+            task_s = root2.task('ts')
+            sched = Scheduler(root2, transport=None, now=time.time())
+
+            # 'waiting' (status active with a flag) satisfies both: _closing_set() lists a waiting target,
+            # and running_turn gives _interrupt() a real turn to stop.
+            root2.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (
+                tgt2, 'codex', json.dumps({'status': 'active', 'flags': ['needs-input'], 'queue': [], 'unknown': [],
+                                           'running_turn': {'id': 'turn-1', 'started_at': 100}}), None, time.time(), None,
+            ))
+            with root2.transaction():
+                root2.conn.execute("INSERT INTO items VALUES(?,?,?,?,?,?,?)", ('ts', 'A2', tgt2, 'Close it', 'open', '[]', None))
+            members, working = sched._closing_set(task_s)
+            self.assertEqual(len(members), 1, 'the closing set must list the repeated target once, not once per duplicate')
+
+            t_codex = FakeTransport('codex', {sup2, tgt2})
+            sched.transport = {'codex': t_codex}
+            sched._interrupt(task_s)
+            interrupt_calls = [c for c in t_codex.calls if c[0] == 'interrupt']
+            self.assertEqual(len(interrupt_calls), 1, 'the spend-ceiling interruption must fire exactly once, not once per duplicate')
+        finally:
+            root2.close()
 
     def test_m3_review2_p1_statement_level_fault_sweep_across_lifecycle_operations(self):
         self._rollback_failure_hits = 0

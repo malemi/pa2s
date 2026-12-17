@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import subprocess
+import sys
 import time
 import urllib.parse
 import uuid
@@ -103,6 +104,18 @@ def _valid_task_targets(mode, target_ids):
     if mode == 'completion' and not target_ids:
         return False
     return all(_canonical_form(tid) for tid in target_ids)
+
+
+def _dedupe_stored_targets(payload):
+    """payload with target_ids deduped, first occurrence kept: a target repeated in a stored task record
+    (inherited from an earlier release that did not dedupe on write) is one target to every reader of the
+    stored record, not a caller-supplied duplicate for _task_payload() to refuse when it is merely
+    inherited through an update that never touched target_ids. Used wherever a task's stored payload is
+    read -- Store.task() and every raw payload read that a caller or _stage_claim() might see target_ids
+    from -- so every consumer sees the same, already-distinct list."""
+    if isinstance(payload, dict) and isinstance(payload.get('target_ids'), list):
+        return payload | {'target_ids': list(dict.fromkeys(payload['target_ids']))}
+    return payload
 
 
 def timestamp(value, name='next_run_at'):
@@ -284,6 +297,10 @@ class Store:
         self.legacy = False
         self.schema_version = SCHEMA_VERSION
         self._ledger = None
+        # The override this call was given, absolute and expanded, or None to mean "use the default":
+        # resolved once here, before any schema decision, so a fresh root persists the ledger it was
+        # actually given, not always the environment's default regardless of what the caller asked for.
+        requested_ledger = str(Path(ledger_path).expanduser().absolute()) if ledger_path is not None else None
         try:
             with self.transaction():
                 version = self.conn.execute('PRAGMA user_version').fetchone()[0]
@@ -303,7 +320,7 @@ class Store:
                                 output.write(self.path.read_bytes())
                                 output.flush()
                                 os.fsync(output.fileno())
-                    self._schema()
+                    self._schema(requested_ledger)
                     self.schema_version = SCHEMA_VERSION
                 elif version < 2:
                     # Schema 1 roots stay read/stop-only; schema 2 roots stay active for single-runtime tasks without migration.
@@ -311,9 +328,16 @@ class Store:
                     self.schema_version = version
                 else:
                     self.schema_version = version
-            self.ledger_path = None if self.legacy else (
-                str(Path(ledger_path).expanduser().absolute()) if ledger_path is not None else self.meta('ledger_path')
-            )
+            if self.legacy:
+                self.ledger_path = None
+            else:
+                recorded = self.meta('ledger_path')
+                if requested_ledger is not None and recorded is not None and requested_ledger != recorded:
+                    raise StoreError(
+                        f'ledger_path {requested_ledger} conflicts with {recorded}, the ledger this state root '
+                        'was created with; reopen without an override, or with the recorded path'
+                    )
+                self.ledger_path = requested_ledger if requested_ledger is not None else recorded
         except BaseException:
             self.conn.close()
             raise
@@ -327,7 +351,7 @@ class Store:
         if not directory and info.st_nlink != 1:
             raise StoreError(f'hard-linked state file refused: {path}')
 
-    def _schema(self):
+    def _schema(self, requested_ledger=None):
         _, ledger = modules()
         statements = [
             'CREATE TABLE bindings (id TEXT PRIMARY KEY, runtime TEXT NOT NULL, session_id TEXT NOT NULL UNIQUE, target_ids TEXT NOT NULL, status TEXT NOT NULL, generation INTEGER NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL)',
@@ -363,7 +387,11 @@ class Store:
         for table in ('audit', 'memory', 'observations', 'messages'):
             for action in ('UPDATE', 'DELETE'):
                 self.conn.execute(f"CREATE TRIGGER {table}_no_{action.lower()} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'append-only table'); END")
-        self.conn.execute('INSERT INTO meta VALUES(?,?)', ('ledger_path', str(ledger.default_path())))
+        # Record the ledger actually selected for this root, not always the environment's default: an
+        # explicit override at creation must be the one path every later reopen without an override reads
+        # back, or a second live task in the same root could end up checked against a different ledger
+        # than the one its first task's claim is actually in.
+        self.conn.execute('INSERT INTO meta VALUES(?,?)', ('ledger_path', requested_ledger if requested_ledger is not None else str(ledger.default_path())))
         self.conn.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
 
     @contextlib.contextmanager
@@ -383,48 +411,41 @@ class Store:
         try:
             self.conn.execute('BEGIN IMMEDIATE')
             yield staged
-        except BaseException as error:
-            if self.conn.in_transaction:
-                ledger_mod.rollback_or_close(self.conn, error)
-            raise
-        if not staged or self.legacy:
-            try:
+            if not staged or self.legacy:
                 self.conn.execute('COMMIT')
-            except BaseException as error:
-                if self.conn.in_transaction:
-                    ledger_mod.rollback_or_close(self.conn, error)
-                raise
-            return
-        try:
+                return
             ledger = self.ledger()
-        except BaseException as error:
-            if self.conn.in_transaction:
-                ledger_mod.rollback_or_close(self.conn, error)
-            raise
-        state_committed = False
+            state_committed = False
 
-        def commit_state():
-            nonlocal state_committed
-            self.conn.execute('COMMIT')
-            state_committed = True
+            def commit_state():
+                nonlocal state_committed
+                self.conn.execute('COMMIT')
+                state_committed = True
 
-        try:
-            ledger.commit_claim_sets(staged, str(self.root), self._claim_alive, commit_state)
-        except BaseException as error:
-            # The open state transaction is rolled back on every exit, whatever error is in flight.
+            try:
+                ledger.commit_claim_sets(staged, str(self.root), self._claim_alive, commit_state)
+            except BaseException as error:
+                # But only an Exception is ever turned into the committed-outcome error: KeyboardInterrupt
+                # and SystemExit are not failures of the ledger's own bookkeeping to report as one, and
+                # must propagate exactly as raised, never wrapped.
+                if state_committed and isinstance(error, Exception):
+                    raise StateCommittedError(
+                        f"the state change for task(s) {', '.join(sorted(staged))} of {self.root} is committed; "
+                        f'the ledger could not finish: {error}'
+                    ) from error
+                if isinstance(error, ledger_mod.LedgerError):
+                    raise StoreError('one completion task per target: ' + str(error)) from None
+                raise
+        finally:
+            # One continuous try/finally over the whole lifetime: the yielded body raising, BEGIN/COMMIT
+            # itself failing, ledger() failing to acquire, or commit_claim_sets() failing before its own
+            # commit_state() ran, all leave the state transaction open here, whatever the exception type
+            # (including KeyboardInterrupt and SystemExit) and wherever it struck -- there is no gap
+            # between separate try/except blocks for one to land in unrolled back. Nothing to do when
+            # commit_state() already ran: that COMMIT already closed the transaction.
             if self.conn.in_transaction:
+                error = sys.exc_info()[1] or StoreError('transaction left open without a propagating exception')
                 ledger_mod.rollback_or_close(self.conn, error)
-            # But only an Exception is ever turned into the committed-outcome error: KeyboardInterrupt and
-            # SystemExit are not failures of the ledger's own bookkeeping to report as one, and must
-            # propagate exactly as raised, never wrapped.
-            if state_committed and isinstance(error, Exception):
-                raise StateCommittedError(
-                    f"the state change for task(s) {', '.join(sorted(staged))} of {self.root} is committed; "
-                    f'the ledger could not finish: {error}'
-                ) from error
-            if isinstance(error, ledger_mod.LedgerError):
-                raise StoreError('one completion task per target: ' + str(error)) from None
-            raise
 
     def close(self):
         if self._ledger is not None:
@@ -570,9 +591,12 @@ class Store:
         row = self.conn.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
         if row is None:
             raise StoreError(f'unknown task: {task_id}')
-        result = dict(row)
-        result.update(json.loads(result.pop('payload')))
-        return result
+        columns = dict(row)
+        payload = _dedupe_stored_targets(json.loads(columns.pop('payload')))
+        # The row's own columns are authoritative: a payload key of the same name (however it got
+        # there) must never shadow id/supervisor_id/status/revision/generation/next_run_at/
+        # interval_seconds/created_at/updated_at, so merge the row last.
+        return payload | columns
 
     def _limits(self, value, mode, runtimes=None):
         authority, _ = modules()
@@ -966,7 +990,7 @@ class Store:
                 binding = self.binding(old['supervisor_id'])
                 if binding['status'] != 'active':
                     raise StoreError('binding is detached')
-                payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
+                payload = _dedupe_stored_targets(json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0]))
                 old_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
                 new_payload = self._task_payload(merged, binding, task_id)
                 payload.update(new_payload)
@@ -1108,7 +1132,7 @@ class Store:
                     raise StoreError('only paused or blocked tasks can resume')
                 if action in ('resume', 'block') and self.binding(old['supervisor_id'])['status'] != 'active':
                     raise StoreError(f'cannot {action} task on detached binding')
-                payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
+                payload = _dedupe_stored_targets(json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0]))
                 payload.update(reason=reason, evidence=evidence, remaining=remaining)
                 park = None
                 parked = self.conn.execute("SELECT id,status,created_at FROM parks WHERE task_id=? AND status IN ('challenging','parked') ORDER BY created_at DESC", (task_id,)).fetchone() if current else None
