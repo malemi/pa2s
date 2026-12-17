@@ -233,19 +233,29 @@ Ordered dependencies:
      `docs/assets/pa2s-hero.svg`, `docs/assets/pa2s-pillars.svg`,
      `docs/user-guide.md`, `docs/active-context.md`, `CHANGELOG.md`,
      `README.md`, `docs/index.html`, `docs/board-and-dashboard.md`,
-     `docs/supervision.md`, `docs/harness-backlog.md`.
-   - **Deferrals:** every finding a review defers under the brief's release
-     bar is written into `docs/harness-backlog.md` under one dated heading for
-     this patch, with the file, the reproduction, the effect-by-effect
-     comparison against `v9.16.0`, the reason it qualifies and the review
-     that raised it, before that review's verdict is recorded with the matching
-     nonblocking deferral.
-   - **Finding 9:** Align `SKILL.md:16-19` (`agy`/`muse` under `~/.agents/skills/`,
-     no `$ai-budget` on Codex), `pa2s-hero.svg:3`, `pa2s-pillars.svg:3,84-90`
-     (`MULTI-CLIENT.` with 5-client `board` + `Claude ↔ Codex` supervision),
-     `docs/user-guide.md:214` (token-only mixed-runtime limits), `CHANGELOG.md`,
-     and `docs/active-context.md` (~120-line living snapshot, preserving displaced
-     prose in `docs/active-context-archive.md` if needed).
+     `docs/supervision.md`; `docs/harness-backlog.md` is written by the lead
+     at each gate and reconciled here.
+   - **Deferrals (lead-owned, at every gate):** when a review defers a
+     finding under the brief's release bar, the lead writes it into
+     `docs/harness-backlog.md` under one dated heading for this patch — the
+     file, the reproduction, the effect-by-effect comparison against
+     `v9.16.0`, the reason it qualifies and the review that raised it — and
+     commits that entry before recording the review's verdict with the
+     matching nonblocking deferral. M5 only reconciles the backlog's wording
+     with the other documents. A deferral that changes content a gate has
+     already reviewed requires that review to be renewed and the affected
+     evidence refreshed.
+   - **Integration onto `main`:** the work lives on branch `v9161-hardening`
+     in its own worktree while another workstream commits to `main`. Before
+     the closure chain, `git fetch origin`, rebase the branch onto `main` so
+     that the other workstream's commits are preserved, reconcile the files
+     both edit, and rerun the complete suites on the rebased head; the
+     closure chain and the final review run on that head. After final
+     approval `main` is fast-forwarded to the branch. If `main` has moved
+     again by then, the branch is rebased again and every verification and
+     approval whose reviewed content changed is refreshed before the
+     fast-forward. `shared/scripts/release.sh` then runs from the checkout
+     that holds `main`, once its tracked tree is clean.
    - **Spend eligibility and prerequisites:** in `README.md`,
      `docs/index.html` and `docs/user-guide.md`, state spend-unit eligibility
      by the task's actual participants — the supervisor and the targets the
