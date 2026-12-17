@@ -676,21 +676,36 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         self.assertTrue(res_stop['stale_cleaned'])
         self.assertFalse(srv_json.exists())
 
-        # 7. Missing top-level websockets raises ModuleNotFoundError in find_spec; launch_supervision still checks runtime venv cleanly
+        # 7. Fail closed: a globally importable `websockets` is never accepted for a codex probe when
+        # supervision's own private runtime environment is absent (no fallback to the ambient interpreter).
         sup_missing_ws = Path(self.tmp.name) / 'sup-missing-ws'
         sup_missing_ws.mkdir(mode=0o700)
-        with mock.patch('importlib.util.find_spec', side_effect=ModuleNotFoundError("No module named 'websockets'")):
-            with self.assertRaisesRegex(dash_data.DashboardError, 'websockets==16.1 missing'):
-                dash_data.launch_supervision(
-                    {
-                        'state_dir': str(sup_missing_ws),
-                        'binding': base_req['binding'],
-                        'task': base_req['task'],
-                        'mandate_text': 'Ship cleanly within 50000 tokens.',
-                        'dry_run': True,
-                    },
-                    env={'XDG_STATE_HOME': str(self.xdg_state)},
-                )
+        fake_global_sp = Path(self.tmp.name) / 'fake-global-site-packages'
+        (fake_global_sp / 'websockets' / 'sync').mkdir(parents=True)
+        (fake_global_sp / 'websockets' / '__init__.py').write_text('')
+        (fake_global_sp / 'websockets' / 'sync' / '__init__.py').write_text('')
+        (fake_global_sp / 'websockets' / 'sync' / 'client.py').write_text('def unix_connect(*a, **k): pass\n')
+        stale_ws_modules = [m for m in list(sys.modules) if m == 'websockets' or m.startswith('websockets.')]
+        for k in stale_ws_modules:
+            sys.modules.pop(k, None)
+        try:
+            with mock.patch('sys.path', [str(fake_global_sp), *sys.path]):
+                self.assertIsNotNone(importlib.util.find_spec('websockets.sync.client'), 'fake global websockets must be importable for this test to prove anything')
+                with self.assertRaisesRegex(dash_data.DashboardError, 'websockets==16.1 missing'):
+                    dash_data.launch_supervision(
+                        {
+                            'state_dir': str(sup_missing_ws),
+                            'binding': base_req['binding'],
+                            'task': base_req['task'],
+                            'mandate_text': 'Ship cleanly within 50000 tokens.',
+                            'dry_run': True,
+                        },
+                        env={'XDG_STATE_HOME': str(self.xdg_state)},
+                    )
+        finally:
+            for k in [m for m in list(sys.modules) if m == 'websockets' or m.startswith('websockets.')]:
+                if str(fake_global_sp) in (getattr(sys.modules[k], '__file__', None) or ''):
+                    sys.modules.pop(k, None)
 
     def test_v9161_review_remediation_dashboard(self):
         # Covers Findings 1, 3, 7, 9, 10, and 11 from gpt-6.3-astra review
@@ -1298,6 +1313,164 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
             )
             node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
             self.assertIn('Spend: unknown (lower bound >= 3.5) / 10 allowance_percent [allowance]', node_run.stdout)
+
+    def test_v9161_overview_and_sections_tolerate_malformed_stored_fields(self):
+        # Defect 1 (corrected): a malformed board_project/harness.repo must be VISIBLE - a named error entry
+        # the API consumer can see (overview()['project_errors'], naming state_dir and task_id) - not silently
+        # dropped from the aggregate, while the task itself and every other section still render.
+        #
+        # Also checks the other stored JSON fields read on the same overview/section path for the same class
+        # of escape (a wrongly typed value raising out of the endpoint instead of degrading): payload.limits,
+        # payload.target_ids, payload.acceptance, payload.operator_channel, park.request, counters.state (via
+        # an allowance_percent spend limit, the only path that reads it), and a sessions.snapshot row.
+        sup_mod = dash_data._load_supervision_package()
+        SupStore = sup_mod['store'].Store
+
+        def base_payload(**overrides):
+            payload = {
+                'mode': 'observation', 'instruction': 'Obs', 'scope': 'Repo', 'target_ids': [TGT_SID],
+                'acceptance': [{'text': 'Obs'}], 'operator_channel': {'kind': 'dashboard'},
+                'operator_session_id': 'dashboard',
+            }
+            payload.update(overrides)
+            return payload
+
+        def make_root(label, payload, *, park_request=None, counters_state='{}', session_snapshot=None):
+            d = Path(self.tmp.name) / f'sup-field-{label}'
+            store = SupStore(d)
+            try:
+                task_id = f't-{label}'
+                store.bind({'id': f'b-{label}', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+                            'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+                with store.transaction():
+                    store.conn.execute(
+                        'INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)',
+                        (task_id, f'b-{label}', 'active', 1, 1, 0.0, 600, json.dumps(payload), 0.0, 0.0),
+                    )
+                    store.conn.execute('INSERT INTO counters VALUES(?,?,?,?,?,?,?)', (task_id, 0, 0, 0, 0, 0, counters_state))
+                    if park_request is not None:
+                        store.conn.execute(
+                            'INSERT INTO parks VALUES(?,?,?,?,?,?,?,?,?,?)',
+                            (f'p-{label}', task_id, None, 'operator-input', park_request, 'parked', '[]', None, 0.0, None),
+                        )
+                    if session_snapshot is not None:
+                        store.conn.execute(
+                            'INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?)',
+                            (TGT_SID, 'codex', session_snapshot, None, 0.0, None),
+                        )
+            finally:
+                store.close()
+            return d
+
+        cases = {}
+        for label, bad_value in (('bp-list', ['a', 'b']), ('bp-dict', {'x': 1}), ('bp-int', 7)):
+            cases[label] = (make_root(label, base_payload(board_project=bad_value)), 'project_error')
+        cases['limits'] = (make_root('limits', base_payload(limits='not-an-object')), 'root_error')
+        cases['target-ids'] = (make_root('target-ids', base_payload(target_ids=42)), 'root_error')
+        cases['acceptance'] = (make_root('acceptance', base_payload(acceptance='not-a-list')), 'healthy')
+        cases['op-channel'] = (make_root('op-channel', base_payload(operator_channel=['not', 'an', 'object'])), 'healthy')
+        cases['park-request'] = (make_root('park-request', base_payload(), park_request='{broken-json'), 'root_error')
+        cases['allowance-counters-state'] = (
+            make_root(
+                'allowance-counters-state',
+                base_payload(limits={'spend': {'unit': 'allowance_percent', 'target': 5, 'ceiling': 10}}),
+                counters_state=json.dumps({'allowance': 'not-an-object'}),
+            ),
+            'root_error',
+        )
+        cases['session-snapshot'] = (
+            make_root('session-snapshot', base_payload(), session_snapshot=json.dumps(['not', 'a', 'dict'])),
+            'root_error',
+        )
+
+        healthy_board = Path(self.tmp.name) / 'healthy-board-fields'
+        with _board_mod.BoardStore(healthy_board) as bstore:
+            bstore.veto(str(self.tmp.name), 'codex', TGT_SID, 'Board stays healthy during malformed fields')
+
+        srv = self._start_threaded_server(board_home=healthy_board, supervision_state_dirs=[d for d, _ in cases.values()])
+        headers = {'Authorization': f'Bearer {srv.state.auth_token}'}
+
+        st, _, ov_raw = _raw_http(srv.actual_port, 'GET', '/api/overview', headers=headers)
+        self.assertEqual(st, 200, ov_raw)
+        ov = json.loads(ov_raw)['result']
+        self.assertEqual(len(ov['board']['active_vetoes']), 1)
+
+        for label, (d, expected) in cases.items():
+            with self.subTest(label=label):
+                matched = [r for r in ov['supervision']['roots'] if Path(r['state_dir']).resolve() == d.resolve()]
+                self.assertEqual(len(matched), 1, label)
+                root = matched[0]
+                if expected == 'root_error':
+                    self.assertIn('error', root, label)
+                else:
+                    self.assertNotIn('error', root, label)
+                    self.assertEqual({t['id'] for t in root['tasks']}, {f't-{label}'}, label)
+
+        project_errors_by_task = {e['task_id']: e for e in ov['project_errors']}
+        for label, (d, expected) in cases.items():
+            if expected != 'project_error':
+                continue
+            self.assertIn(f't-{label}', project_errors_by_task, label)
+            entry = project_errors_by_task[f't-{label}']
+            self.assertEqual(Path(entry['state_dir']).resolve(), d.resolve(), label)
+            self.assertTrue(entry['error'], label)
+
+        # GET /api/supervision?project=... (a per-section read endpoint): the project filter forces
+        # canonicalization of the bad board_project, degrading only those roots, never the request.
+        st, _, sup_raw = _raw_http(srv.actual_port, 'GET', f'/api/supervision?project={self.tmp.name}', headers=headers)
+        self.assertEqual(st, 200, sup_raw)
+        sup_result = json.loads(sup_raw)['result']
+        for label in ('bp-list', 'bp-dict', 'bp-int'):
+            d, _ = cases[label]
+            matched = [r for r in sup_result['roots'] if Path(r['state_dir']).resolve() == d.resolve()]
+            self.assertEqual(len(matched), 1, label)
+            self.assertIn('error', matched[0], label)
+
+    def test_v9161_acceptance_caller_id_rejected_before_any_probe(self):
+        # Defect 2: a caller-supplied acceptance id on a brand-new task is a shape the store always rejects
+        # (a new task has no ids to reuse yet). The store's own preview_task validation must catch this
+        # before any transport probe, in both the preview (dry_run=True) and the launch (dry_run=False) path.
+        sup_dir = Path(self.tmp.name) / 'sup-acceptance-id'
+        called = []
+
+        class NoProbeTransport:
+            timeout = 10
+
+            def metadata(self, sid):
+                called.append(('metadata', sid))
+                raise AssertionError('metadata must not be probed on a task the store rejects on shape')
+
+            def observe(self, sid, cursor=None, workers_since=None):
+                called.append(('observe', sid))
+                raise AssertionError('observe must not be probed on a task the store rejects on shape')
+
+        binding = {
+            'id': 'b-acceptance-id',
+            'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+            'targets': [{'runtime': 'codex', 'session_id': TGT_SID}],
+        }
+        task_with_caller_id = {
+            'id': 't-acceptance-id', 'mode': 'completion', 'target_ids': [TGT_SID],
+            'instruction': 'Work', 'scope': 'Repo',
+            'acceptance': [{'id': 'A1', 'text': 'Done', 'owner': TGT_SID}],
+            'limits': {'spend': {'unit': 'tokens', 'target': 100, 'ceiling': 200}},
+        }
+
+        for dry_run in (True, False):
+            with self.assertRaisesRegex(dash_data.DashboardError, 'acceptance id'):
+                dash_data.launch_supervision(
+                    {
+                        'state_dir': str(sup_dir),
+                        'binding': binding,
+                        'task': task_with_caller_id,
+                        'mandate_text': '1000 tokens',
+                        'dry_run': dry_run,
+                    },
+                    transport_for=lambda rt: NoProbeTransport(),
+                    env=os.environ,
+                )
+        self.assertEqual(called, [])
+        self.assertFalse((sup_dir / 'state.sqlite3').exists())
 
 
 if __name__ == '__main__':

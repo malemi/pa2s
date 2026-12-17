@@ -185,6 +185,8 @@ def _load_supervision_package(env=None):
 def _canonical_project(project, env=None):
     if not project:
         return None
+    if not isinstance(project, str):
+        raise DashboardError(f'project must be a string, got {type(project).__name__}')
     mod = _load_board_store(env)
     if mod is not None and hasattr(mod, 'canonical_project'):
         return mod.canonical_project(project)
@@ -755,6 +757,7 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
     except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
         supervision = {'roots': [], 'open_parks': [], 'error': str(error)}
     project_set = set()
+    project_errors = []
     for p in recall['projects']:
         project_set.add(p['project_root'])
     for p in board.get('projects', []):
@@ -762,13 +765,21 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
     for r in supervision['roots']:
         for t in r.get('tasks', []):
             proj = t.get('board_project') or (t.get('harness') or {}).get('repo')
-            if proj:
-                project_set.add(_canonical_project(proj, env=env))
+            if not proj:
+                continue
+            try:
+                canon = _canonical_project(proj, env=env)
+            except (DashboardError, ValueError, TypeError) as error:
+                project_errors.append({'state_dir': r.get('state_dir'), 'task_id': t.get('id'), 'error': str(error)})
+                continue
+            if canon:
+                project_set.add(canon)
     return {
         'recall': recall,
         'board': board,
         'supervision': supervision,
         'projects': sorted(project_set),
+        'project_errors': project_errors,
         'client_coverage': CLIENT_COVERAGE_NOTE,
         'trust_boundary': TRUST_BOUNDARY_NOTE,
         'read_only': True,
@@ -1006,37 +1017,31 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     runtime_root = env_map.get('MRCALL_SUPERVISION_RUNTIME') or str(_kit_state_base(env_map) / 'supervision/runtime')
     if transport_for is None and 'codex' in norm['runtimes']:
         sp = runtime_mod.site_packages_dir(runtime_root) if (runtime_mod and hasattr(runtime_mod, 'site_packages_dir')) else None
-        if sp:
-            sp_real = str(Path(sp).resolve())
-            if sp in sys.path:
-                sys.path.remove(sp)
-            sys.path.insert(0, sp)
-            for mod_name in [k for k in list(sys.modules) if k == 'websockets' or k.startswith('websockets.')]:
-                mod_obj = sys.modules.get(mod_name)
-                mod_file = getattr(mod_obj, '__file__', None)
-                if not mod_file or not str(Path(mod_file).resolve()).startswith(sp_real + os.sep):
-                    sys.modules.pop(mod_name, None)
-            importlib.invalidate_caches()
+        setup_hint = f'run python3 "{mods["_dir"] / "runtime.py"}" setup'
+        if not sp:
+            # Fail closed: a codex probe only ever imports websockets from supervision's own prepared private
+            # environment. When that environment is absent, refuse here instead of falling through to whatever
+            # websockets the ambient interpreter can import globally.
+            raise DashboardError(f'supervision runtime is not prepared (websockets==16.1 missing); {setup_hint}')
+        sp_real = str(Path(sp).resolve())
+        if sp in sys.path:
+            sys.path.remove(sp)
+        sys.path.insert(0, sp)
+        for mod_name in [k for k in list(sys.modules) if k == 'websockets' or k.startswith('websockets.')]:
+            mod_obj = sys.modules.get(mod_name)
+            mod_file = getattr(mod_obj, '__file__', None)
+            if not mod_file or not str(Path(mod_file).resolve()).startswith(sp_real + os.sep):
+                sys.modules.pop(mod_name, None)
+        importlib.invalidate_caches()
         has_ws = False
         try:
             has_ws = importlib.util.find_spec('websockets.sync.client') is not None
         except ModuleNotFoundError:
             has_ws = False
         if not has_ws:
-            raise DashboardError('supervision runtime is not prepared (websockets==16.1 missing); run runtime.py setup')
+            raise DashboardError(f'supervision runtime is not prepared (websockets==16.1 missing); {setup_hint}')
 
     tr_fn = transport_for or (lambda rt: sched_mod.native_transport(runtime=rt))
-
-    # Non-spawning liveness check on each existing root session before any DB interaction
-    for participant in norm['participants']:
-        rt = participant['runtime']
-        sid = participant['session_id']
-        try:
-            meta = tr_fn(rt).metadata(sid)
-        except Exception as error:
-            raise DashboardError(f'live root session unavailable ({rt}:{sid}): {error}') from None
-        if meta.get('id') != sid or meta.get('parentThreadId') or meta.get('canAcceptDirectInput') is not True:
-            raise DashboardError(f'participant is not a live root session accepting direct input: {rt}:{sid}')
 
     existing_db = target_state / 'state.sqlite3'
     if existing_db.is_symlink():
@@ -1061,7 +1066,10 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
         finally:
             ro_conn.close()
 
-    # Validate full creation, spend baseline, ledger claims, and authority rendering inside an isolated temp copy first
+    # Validate full creation, spend baseline, ledger claims, and authority rendering inside an isolated temp copy first.
+    # The store's own shape validation (preview_task: acceptance, limits, harness, board_project, operator_channel -
+    # including the rule that a brand-new task never accepts a caller-supplied acceptance id) runs BEFORE the
+    # non-spawning liveness probe below, so no input the store rejects on shape ever reaches a probe.
     with tempfile.TemporaryDirectory(prefix='pa2s-launch-preview-') as tmpdir:
         stage_dir = Path(tmpdir) / 'stage'
         stage_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1079,6 +1087,19 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
             stage_binding = stage_store.bind(binding_data)
             stage_mandate = stage_store.record_dashboard_mandate_message(mandate_text)
             stage_spec = _prepare_task_spec(task_data, stage_binding['id'], stage_mandate['ref'])
+            stage_store.preview_task(stage_spec)
+
+            # Non-spawning liveness check on each existing root session, only after shape validation passed
+            for participant in norm['participants']:
+                rt = participant['runtime']
+                sid = participant['session_id']
+                try:
+                    meta = tr_fn(rt).metadata(sid)
+                except Exception as error:
+                    raise DashboardError(f'live root session unavailable ({rt}:{sid}): {error}') from None
+                if meta.get('id') != sid or meta.get('parentThreadId') or meta.get('canAcceptDirectInput') is not True:
+                    raise DashboardError(f'participant is not a live root session accepting direct input: {rt}:{sid}')
+
             stage_baseline = observe_mod.baseline(stage_store, lambda b: tr_fn(b['runtime']), stage_binding, stage_spec, time.time())
             stage_task = stage_store.create_task(stage_spec, baseline=stage_baseline)
             preview_authority = cli_mod.shown(stage_store, stage_task)
