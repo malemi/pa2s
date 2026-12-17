@@ -256,6 +256,12 @@ Ordered dependencies:
      approval whose reviewed content changed is refreshed before the
      fast-forward. `shared/scripts/release.sh` then runs from the checkout
      that holds `main`, once its tracked tree is clean.
+   - **Finding 9:** Align `SKILL.md:16-19` (`agy`/`muse` under `~/.agents/skills/`,
+     no `$ai-budget` on Codex), `pa2s-hero.svg:3`, `pa2s-pillars.svg:3,84-90`
+     (`MULTI-CLIENT.` with 5-client `board` + `Claude ↔ Codex` supervision),
+     `docs/user-guide.md:214` (token-only mixed-runtime limits), `CHANGELOG.md`,
+     and `docs/active-context.md` (~120-line living snapshot, preserving displaced
+     prose in `docs/active-context-archive.md` if needed).
    - **Spend eligibility and prerequisites:** in `README.md`,
      `docs/index.html` and `docs/user-guide.md`, state spend-unit eligibility
      by the task's actual participants — the supervisor and the targets the
