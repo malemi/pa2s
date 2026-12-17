@@ -79,6 +79,15 @@ user documentation before cutting `v9.16.1`.
 
 - Preserve backward compatibility for active Schema 1 and Schema 2 supervision
   state roots and keep `dashboard` / `board` / `supervision` strictly opt-in.
+- State roots and the account ledger are private files (`0700` directories,
+  `0600` files, owner- and link-checked) that only the kit writes. The
+  invariants of Scope item 2 are promised for records the kit wrote. Against a
+  record altered by other means the kit fails closed on target ownership only:
+  the ownership check answers `unknown` for an owner whose mode or target list
+  it cannot validate, claim staging refuses such a task, and the ledger
+  refuses a claim key that is not a canonical session id. It makes no further
+  promise about status reads, observation or spend accounting over such a
+  record.
 - Keep all local paths under `~/.config/mrcall-ai-kit/` and
   `~/.local/state/mrcall-ai-kit/` unchanged while public URLs target
   `malemi/pa2s`.
