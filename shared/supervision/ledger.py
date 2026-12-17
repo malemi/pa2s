@@ -82,7 +82,8 @@ class Ledger:
             yield self.conn
             self.conn.execute('COMMIT')
         except BaseException:
-            self.conn.execute('ROLLBACK')
+            if self.conn.in_transaction:
+                self.conn.execute('ROLLBACK')
             raise
 
     def epoch(self):
@@ -118,7 +119,9 @@ class Ledger:
         """Commit one final claim set per task across a whole `Store.transaction()` batch, coordinated with that
         transaction's own state.sqlite3 commit. `claim_sets` maps task_id to its final wanted session id list (an
         empty list releases that task). `alive(state_root, task_id, session_id)` reads a claim's recorded owner's
-        own committed state and returns 'held', 'free' or 'unknown'. `commit_state()` commits the caller's
+        own committed state and returns `(status, detail)`: status is 'held', 'free' or 'unknown', and detail
+        names the specific cause when status is 'unknown' (None otherwise), carried into any refusal raised
+        here so the error names the owner and why it could not be verified. `commit_state()` commits the caller's
         state.sqlite3 transaction; it runs exactly once, while this method's second ledger transaction holds its
         write lock, only after every required claim has been re-confirmed, and never runs again on retry.
 
@@ -151,10 +154,11 @@ class Ledger:
             for sid, task_id in owner_of.items():
                 owner = existing.get(sid)
                 if owner is not None and (owner[0] != state_root or owner[1] != task_id):
-                    status = alive(owner[0], owner[1], sid)
+                    status, detail = alive(owner[0], owner[1], sid)
                     if status != 'free':
+                        why = f'; {detail}' if detail else ''
                         raise LedgerError(
-                            f'session {sid} is held by task {owner[1]} of state root {owner[0]} ({status}); release it first'
+                            f'session {sid} is held by task {owner[1]} of state root {owner[0]} ({status}){why}; release it first'
                         )
             now = time.time()
             for sid, task_id in owner_of.items():

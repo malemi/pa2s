@@ -250,16 +250,15 @@ def apply_challenge(store, review, task, verdict, now=None):
                 positions.append({'verdict': 'uphold', 'position': 'Challenge rejection could not reactivate because task or binding is no longer blocked/active.'})
             elif current_task['mode'] == 'completion' and not store.legacy:
                 ledger = store.ledger()
-                conflict = next(
-                    (
-                        (sid, holder)
-                        for sid in current_task['target_ids']
-                        if (holder := ledger.holder(sid)) is not None
-                        and (holder['state_root'] != str(store.root) or holder['task_id'] != current_task['id'])
-                        and store._claim_alive(holder['state_root'], holder['task_id'], sid) != 'free'
-                    ),
-                    None,
-                )
+                conflict = None
+                for sid in current_task['target_ids']:
+                    holder = ledger.holder(sid)
+                    if holder is None or (holder['state_root'] == str(store.root) and holder['task_id'] == current_task['id']):
+                        continue
+                    status, _ = store._claim_alive(holder['state_root'], holder['task_id'], sid)
+                    if status != 'free':
+                        conflict = (sid, holder)
+                        break
                 if conflict is not None:
                     outcome = 'parked'
                     positions.append({

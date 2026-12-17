@@ -197,6 +197,9 @@ class CronTests(unittest.TestCase):
                 self.assertEqual(result['binding']['id'], 's')
                 self.assertEqual(store.binding('s')['status'], 'active')
                 self.assertEqual(fixture.writes, 1)
+                # The bind's ledger problem survives on the successful return instead of being dropped.
+                self.assertEqual(len(result.get('ledger_problems', [])), 1)
+                self.assertIn('bind', result['ledger_problems'][0])
             finally:
                 store.close()
 
@@ -284,6 +287,71 @@ class CronTests(unittest.TestCase):
                 self.assertNotIn(cron.start, fixture.content)
                 self.assertEqual(store.binding('a')['status'], 'detached')
                 self.assertEqual(store.binding('b')['status'], 'detached')
+            finally:
+                store.close()
+
+    def test_deactivate_attaches_ledger_problem_to_a_later_crontab_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'state')
+            try:
+                store.bind({'id': 'a', 'session_id': str(uuid.uuid4())})
+                fixture = CrontabFixture()
+                cron = Cron(store.root, runner=fixture)
+                cron.apply(True)  # install the owned block first, so disabling it attempts a real write
+
+                def refused(args, **kwargs):
+                    if args == ['crontab', '-']:
+                        return SimpleNamespace(returncode=1, stdout='', stderr='write refused')
+                    return fixture(args, **kwargs)
+
+                cron.runner = refused
+                real_detach = Store.detach
+
+                def detach_then_commit_fail(self, data):
+                    result = real_detach(self, data)
+                    raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+
+                with patch.object(Store, 'detach', detach_then_commit_fail):
+                    with self.assertRaisesRegex(StoreError, 'cannot install crontab') as caught:
+                        deactivate(store, cron)
+                # The detach's ledger problem is attached as the cause, not dropped by the later crontab
+                # write refusal.
+                self.assertIsInstance(caught.exception.__cause__, StateCommittedError)
+                self.assertIn('a', str(caught.exception.__cause__))
+                self.assertEqual(store.binding('a')['status'], 'detached')
+            finally:
+                store.close()
+
+    def test_deactivate_owned_attaches_ledger_problem_to_a_later_crontab_removal_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'state'
+            cli = Path(__file__).resolve().parents[1] / 'shared/supervision/cli.py'
+            fixture = CrontabFixture()
+            store = Store(root)
+            try:
+                store.bind({'id': 'a', 'session_id': str(uuid.uuid4())})
+            finally:
+                store.close()
+            Cron(root, cli_path=cli, runner=fixture).apply(True)
+            real_detach = Store.detach
+
+            def detach_then_commit_fail(self, data):
+                result = real_detach(self, data)
+                raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+
+            def refuse_write(args, **kwargs):
+                if args == ['crontab', '-']:
+                    return SimpleNamespace(returncode=1, stdout='', stderr='write refused')
+                return fixture(args, **kwargs)
+
+            with patch.object(Store, 'detach', detach_then_commit_fail):
+                with self.assertRaisesRegex(StoreError, 'owned cron removal failed') as caught:
+                    deactivate_owned(cli, refuse_write)
+            self.assertIsInstance(caught.exception.__cause__, StateCommittedError)
+            self.assertIn('a', str(caught.exception.__cause__))
+            store = Store(root)
+            try:
+                self.assertEqual(store.binding('a')['status'], 'detached')
             finally:
                 store.close()
 

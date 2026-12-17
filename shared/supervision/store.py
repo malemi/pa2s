@@ -58,6 +58,16 @@ def identity(value, name):
         raise StoreError(f'{name} must be an exact UUID') from None
 
 
+def _valid_uuid(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        uuid.UUID(value)
+        return True
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
 def timestamp(value, name='next_run_at'):
     if isinstance(value, str):
         try:
@@ -334,10 +344,20 @@ class Store:
                 self.conn.execute('ROLLBACK')
             raise
         if not staged or self.legacy:
-            self.conn.execute('COMMIT')
+            try:
+                self.conn.execute('COMMIT')
+            except BaseException:
+                if self.conn.in_transaction:
+                    self.conn.execute('ROLLBACK')
+                raise
             return
+        try:
+            ledger = self.ledger()
+        except BaseException:
+            if self.conn.in_transaction:
+                self.conn.execute('ROLLBACK')
+            raise
         _, ledger_mod = modules()
-        ledger = self.ledger()
         state_committed = False
 
         def commit_state():
@@ -468,7 +488,8 @@ class Store:
                     self.conn.execute('INSERT INTO binding_participants VALUES(?,?,?,?)',
                                       (binding_id, participant['session_id'], participant['runtime'], participant['role']))
             self.audit('bind', binding_id, {'session_id': session, 'target_ids': targets, 'participants': norm['participants']}, data.get('actor', 'operator'))
-        return self.binding(binding_id)
+            result = self.binding(binding_id)
+        return result
 
     # ---- registry ----
 
@@ -649,53 +670,62 @@ class Store:
         return payload
 
     def _claim_alive(self, state_root, task_id, session_id=None):
-        """held, free or unknown: whether state_root's own committed state.sqlite3 (read through a fresh
-        read-only connection, even when state_root is this very root, so an open transaction's uncommitted
-        writes never decide this) records task_id as active/blocked under an active binding and, when
-        session_id is given, as an active completion claim naming it. free needs positive evidence: the
-        database is confirmed absent, or it is readable and shows the task absent, not active/blocked, under
-        a binding that is not active, not a completion task, or a well-formed target list without session_id.
-        An unreadable database, an SQLite error or a malformed payload is unknown."""
+        """(status, detail): status is held, free or unknown — whether state_root's own committed
+        state.sqlite3 (read through a fresh read-only connection, even when state_root is this very root,
+        so an open transaction's uncommitted writes never decide this) records task_id as active/blocked
+        under an active binding and, when session_id is given, as an active completion claim naming it.
+        detail is None for held/free and names the specific cause when status is unknown, so a refusal can
+        report the owner and why it could not be verified.
+
+        free needs positive evidence: the database is confirmed absent (ENOENT only; every other OSError,
+        including ENOTDIR and EACCES, is unknown), or it is readable and shows the task absent, not
+        active/blocked, under a binding that is not active, or a valid observation task. Anything else —
+        an unreadable database, an SQLite error, a malformed payload, a mode that is neither completion nor
+        observation, or a completion task whose target_ids is not a nonempty list of valid session UUIDs —
+        is unknown."""
         path = Path(state_root) / 'state.sqlite3'
         try:
-            exists = path.is_file()
-        except OSError:
-            return 'unknown'
-        if not exists:
-            return 'free'
+            path.stat()
+        except FileNotFoundError:
+            return 'free', None
+        except OSError as error:
+            return 'unknown', f'{path} could not be confirmed absent: {error}'
         try:
             uri = 'file:' + urllib.parse.quote(str(path), safe='/') + '?mode=ro'
             other = sqlite3.connect(uri, uri=True, timeout=5)
-        except (sqlite3.Error, OSError):
-            return 'unknown'
+        except (sqlite3.Error, OSError) as error:
+            return 'unknown', f'{path} could not be opened: {error}'
         try:
             try:
                 row = other.execute(
                     "SELECT t.status,b.status,t.payload FROM tasks t JOIN bindings b ON b.id=t.supervisor_id WHERE t.id=?",
                     (task_id,),
                 ).fetchone()
-            except sqlite3.Error:
-                return 'unknown'
+            except sqlite3.Error as error:
+                return 'unknown', f'{path} could not be read: {error}'
         finally:
             other.close()
         if row is None:
-            return 'free'
+            return 'free', None
         if row[0] not in ('active', 'blocked') or row[1] != 'active':
-            return 'free'
+            return 'free', None
         try:
             payload = json.loads(row[2])
-        except (ValueError, TypeError):
-            return 'unknown'
+        except (ValueError, TypeError) as error:
+            return 'unknown', f'task {task_id} of {path} has a malformed payload: {error}'
         if not isinstance(payload, dict):
-            return 'unknown'
-        if payload.get('mode') != 'completion':
-            return 'free'
+            return 'unknown', f'task {task_id} of {path} has a non-object payload'
+        mode = payload.get('mode')
+        if mode == 'observation':
+            return 'free', None
+        if mode != 'completion':
+            return 'unknown', f'task {task_id} of {path} has an invalid mode {mode!r}'
         targets = payload.get('target_ids')
-        if not isinstance(targets, list) or any(not isinstance(x, str) for x in targets):
-            return 'unknown'
+        if not isinstance(targets, list) or not targets or any(not _valid_uuid(x) for x in targets):
+            return 'unknown', f'task {task_id} of {path} has a malformed target_ids {targets!r}'
         if session_id is not None and session_id not in targets:
-            return 'free'
-        return 'held'
+            return 'free', None
+        return 'held', None
 
     def _stage_claim(self, staged, task_id, payload):
         if self.legacy:
@@ -800,7 +830,8 @@ class Store:
             self.trigger(task_id, 'activated', {})
             self.audit('task-create', task_id, payload, actor)
             self._stage_claim(staged, task_id, payload)
-        return self.task(task_id)
+            result = self.task(task_id)
+        return result
 
     def _fence(self, task_id):
         now = time.time()
@@ -949,7 +980,8 @@ class Store:
             self.audit('task-update', task_id, changes, actor)
             if old['status'] in ('active', 'blocked'):
                 self._stage_claim(staged, task_id, payload)
-        return self.task(task_id)
+            result = self.task(task_id)
+        return result
 
     def task_state(self, data):
         task_id = text(data.get('id'), 'id')
@@ -1034,7 +1066,8 @@ class Store:
                 else:
                     self._stage_release(staged, [task_id])
             self.audit('task-' + action, task_id, payload, actor)
-        return self.task(task_id)
+            result = self.task(task_id)
+        return result
 
     def detach(self, data):
         binding_id = text(data.get('id'), 'id')
@@ -1051,7 +1084,8 @@ class Store:
                 self.conn.execute("UPDATE tasks SET status='paused',revision=revision+1,generation=generation+1,updated_at=? WHERE id=?", (time.time(), row['id']))
             self.audit('detach', binding_id, {'reason': reason, 'underlying_sessions_cancelled': False}, actor)
             self._stage_release(staged, [row['id'] for row in ids])
-        return self.binding(binding_id)
+            result = self.binding(binding_id)
+        return result
 
     # ---- memory ----
 

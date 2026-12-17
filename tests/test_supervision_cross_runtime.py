@@ -174,6 +174,28 @@ def _make_schema2_root(root):
     db_path.chmod(0o600)
 
 
+def _assert_claims_invariant(testcase, store):
+    """Read both databases directly: every active/blocked completion task under an active binding holds a
+    ledger claim for each of its targets, and no target is held by two live tasks."""
+    rows = store.conn.execute('SELECT id, status, supervisor_id, payload FROM tasks').fetchall()
+    seen = {}
+    for row in rows:
+        if row['status'] not in ('active', 'blocked'):
+            continue
+        payload = json.loads(row['payload'])
+        if payload.get('mode') != 'completion':
+            continue
+        binding_row = store.conn.execute('SELECT status FROM bindings WHERE id=?', (row['supervisor_id'],)).fetchone()
+        if binding_row is None or binding_row['status'] != 'active':
+            continue
+        for target in payload.get('target_ids') or []:
+            holder = store.ledger().holder(target)
+            testcase.assertIsNotNone(holder, f'task {row["id"]} target {target} has no ledger claim')
+            testcase.assertEqual(holder['task_id'], row['id'], f'target {target} is claimed by {holder["task_id"]}, not {row["id"]}')
+            testcase.assertNotIn(target, seen, f'target {target} is claimed by both {seen.get(target)} and {row["id"]}')
+            seen[target] = row['id']
+
+
 class SupervisionCrossRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1493,22 +1515,32 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 finally:
                     s_atom.conn = orig
 
+            # 2a0. Failure on phase 1's own BEGIN IMMEDIATE (a cold ledger's very first write lock for this
+            # batch): nothing to roll back, nothing committed anywhere.
+            inject_ledger(is_begin, 1, RuntimeError('phase1 begin boom'), lambda: widen(RuntimeError))
+            self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
+            self.assertIsNone(ld.holder(OTHER_TGT))
+            _assert_claims_invariant(self, s_atom)
+
             # 2a. Failure on phase 1's ownership-check SELECT: refused before any write anywhere.
             inject_ledger(starts('SELECT SESSION_ID, STATE_ROOT, TASK_ID FROM CLAIMS'), 1,
                            sqlite3.OperationalError('phase1 select boom'), lambda: widen(sqlite3.OperationalError))
             self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
             self.assertIsNone(ld.holder(OTHER_TGT))
+            _assert_claims_invariant(self, s_atom)
 
             # 2b. Failure on phase 1's upsert INSERT: rolls phase 1 back entirely.
             inject_ledger(starts('INSERT INTO CLAIMS'), 1, sqlite3.OperationalError('phase1 insert boom'),
                           lambda: widen(sqlite3.OperationalError))
             self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
             self.assertIsNone(ld.holder(OTHER_TGT))
+            _assert_claims_invariant(self, s_atom)
 
             # 2c. Failure on phase 1's own commit: same as 2a/2b, nothing committed anywhere.
             inject_ledger(is_commit, 1, RuntimeError('phase1 commit boom'), lambda: widen(RuntimeError))
             self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
             self.assertIsNone(ld.holder(OTHER_TGT))
+            _assert_claims_invariant(self, s_atom)
 
             # 2d. Process interrupted between the two ledger phases: phase 1 commits (OTHER_TGT upserted to
             # t-atom), then phase 2 never opens because its own BEGIN IMMEDIATE fails. state.sqlite3 rolls
@@ -1523,8 +1555,9 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 surplus = fresh_ledger.holder(OTHER_TGT)
                 self.assertIsNotNone(surplus)
                 self.assertEqual((surplus['state_root'], surplus['task_id']), (str(fresh.root), 't-atom'))
-                self.assertEqual(fresh._claim_alive(surplus['state_root'], surplus['task_id'], OTHER_TGT), 'free')
+                self.assertEqual(fresh._claim_alive(surplus['state_root'], surplus['task_id'], OTHER_TGT)[0], 'free')
                 self.assertEqual(fresh_ledger.holder(TGT_SID)['task_id'], 't-atom')
+                _assert_claims_invariant(self, fresh)
             finally:
                 fresh.close()
             s_atom = Store(atom_root)
@@ -1535,6 +1568,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             widen()
             self.assertEqual(sorted(s_atom.task('t-atom')['target_ids']), sorted([TGT_SID, OTHER_TGT]))
             self.assertEqual(ld.holder(OTHER_TGT)['task_id'], 't-atom')
+            _assert_claims_invariant(self, s_atom)
 
             # 2e. Failure on phase 2's revalidation SELECT: before-commit rollback from inside the second lock.
             def shrink(expect=None):
@@ -1551,6 +1585,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             inject_ledger(starts('SELECT STATE_ROOT, TASK_ID FROM CLAIMS WHERE SESSION_ID='), 1,
                           sqlite3.OperationalError('phase2 select boom'), lambda: shrink(sqlite3.OperationalError))
             self.assertEqual(sorted(s_atom.task('t-atom')['target_ids']), sorted([TGT_SID, OTHER_TGT]))
+            _assert_claims_invariant(self, s_atom)
 
             # 2f. Failure on state.sqlite3's own commit (inside commit_state, while phase 2 holds its lock):
             # rolls back state.sqlite3 and the open phase-2 ledger transaction; both targets stay held.
@@ -1558,6 +1593,49 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             self.assertEqual(sorted(s_atom.task('t-atom')['target_ids']), sorted([TGT_SID, OTHER_TGT]))
             self.assertEqual(ld.holder(OTHER_TGT)['task_id'], 't-atom')
             self.assertEqual(ld.holder(TGT_SID)['task_id'], 't-atom')
+            _assert_claims_invariant(self, s_atom)
+
+            def reopen_and_check_narrowed_and_stale_free():
+                s_atom.close()
+                fresh = Store(atom_root)
+                fresh_ledger = fresh.ledger()
+                try:
+                    self.assertEqual(fresh.task('t-atom')['target_ids'], [TGT_SID])
+                    stale = fresh_ledger.holder(OTHER_TGT)
+                    self.assertIsNotNone(stale)
+                    self.assertEqual(fresh._claim_alive(stale['state_root'], stale['task_id'], OTHER_TGT)[0], 'free')
+                    self.assertEqual(fresh_ledger.holder(TGT_SID)['task_id'], 't-atom')
+                    _assert_claims_invariant(self, fresh)
+                finally:
+                    fresh.close()
+
+            # 2f2. Process interrupted after the state commit, at the cleanup SELECT: commit_state()
+            # succeeds for real (t-atom narrows to [TGT_SID]), then the SELECT that lists this task's
+            # current claims (before computing what is stale) fails -- a caller must see this as
+            # StateCommittedError. Abandon and reopen both databases, then restore the widened state for
+            # the fault points that follow.
+            inject_ledger(starts('SELECT SESSION_ID FROM CLAIMS WHERE STATE_ROOT='), 1, RuntimeError('cleanup select boom'),
+                          lambda: shrink(store_module.StateCommittedError))
+            self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
+            reopen_and_check_narrowed_and_stale_free()
+            s_atom = Store(atom_root)
+            ld = s_atom.ledger()
+            widen()
+            self.assertEqual(sorted(s_atom.task('t-atom')['target_ids']), sorted([TGT_SID, OTHER_TGT]))
+            _assert_claims_invariant(self, s_atom)
+
+            # 2f3. Process interrupted after the state commit, at phase 2's own second (final) COMMIT:
+            # commit_state() and the cleanup DELETE both succeed for real, then that final COMMIT fails --
+            # it rolls back only the open ledger transaction, so the DELETE it contained is undone too and
+            # the now-stale OTHER_TGT claim survives exactly as in 2f2, read as free from fresh connections.
+            inject_ledger(is_commit, 2, RuntimeError('phase2 final commit boom'), lambda: shrink(store_module.StateCommittedError))
+            self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
+            reopen_and_check_narrowed_and_stale_free()
+            s_atom = Store(atom_root)
+            ld = s_atom.ledger()
+            widen()
+            self.assertEqual(sorted(s_atom.task('t-atom')['target_ids']), sorted([TGT_SID, OTHER_TGT]))
+            _assert_claims_invariant(self, s_atom)
 
             # 2g. Process interrupted after the state commit: commit_state() succeeds (t-atom narrows to
             # [TGT_SID] for real), then phase 2's own cleanup DELETE fails -- a caller must see this as
@@ -1566,17 +1644,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             # transaction's own cleanup prunes it.
             inject_ledger(starts('DELETE FROM CLAIMS'), 1, RuntimeError('cleanup boom'), lambda: shrink(store_module.StateCommittedError))
             self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
-            s_atom.close()
-            fresh = Store(atom_root)
-            fresh_ledger = fresh.ledger()
-            try:
-                self.assertEqual(fresh.task('t-atom')['target_ids'], [TGT_SID])
-                stale = fresh_ledger.holder(OTHER_TGT)
-                self.assertIsNotNone(stale)
-                self.assertEqual(fresh._claim_alive(stale['state_root'], stale['task_id'], OTHER_TGT), 'free')
-                self.assertEqual(fresh_ledger.holder(TGT_SID)['task_id'], 't-atom')
-            finally:
-                fresh.close()
+            reopen_and_check_narrowed_and_stale_free()
             s_atom = Store(atom_root)
             ld = s_atom.ledger()
 
@@ -1584,6 +1652,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             s_atom.task_state({'id': 't-atom', 'revision': s_atom.task('t-atom')['revision'], 'action': 'cancel', 'reason': 'done'})
             self.assertIsNone(ld.holder(TGT_SID))
             self.assertIsNone(ld.holder(OTHER_TGT))
+            _assert_claims_invariant(self, s_atom)
         finally:
             s_atom.close()
 
@@ -1648,7 +1717,9 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             race_b.close()
 
         # 2i. Repeated staging for one task keeps only the final set, and two tasks ending with the same
-        # target in one transaction are refused before anything commits.
+        # target in one transaction are refused before anything commits. Every manual `_stage_claim` call
+        # here is paired with the matching state payload update in the same transaction, so the two
+        # databases never diverge, and the cross-database invariant is checked after every attempt.
         batch_store = Store(Path(self.tmp.name) / 's3-batch')
         try:
             batch_store.bind({'id': 'bb', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
@@ -1660,12 +1731,23 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 'instruction': 'Batch 1', 'scope': 'Repo', 'acceptance': [{'text': 'Done 1', 'owner': TGT_SID}],
                 'statements': [mb['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mb['ref']]}},
             }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+            _assert_claims_invariant(self, batch_store)
 
+            def set_targets(task_id, target_ids):
+                row = batch_store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
+                payload = json.loads(row[0])
+                payload['target_ids'] = target_ids
+                batch_store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task_id))
+
+            # Repeated staging for one task keeps only the final set: TGT_SID is released, OTHER_TGT is
+            # claimed, and batch-1's own state payload is updated in the same transaction to match.
             with batch_store.transaction() as staged:
                 batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [TGT_SID]})
                 batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [OTHER_TGT]})
+                set_targets('batch-1', [OTHER_TGT])
             self.assertIsNone(batch_store.ledger().holder(TGT_SID))
             self.assertEqual(batch_store.ledger().holder(OTHER_TGT)['task_id'], 'batch-1')
+            _assert_claims_invariant(self, batch_store)
 
             batch_store.create_task({
                 'id': 'batch-2', 'supervisor_id': 'bb', 'mode': 'completion', 'target_ids': [TGT_SID],
@@ -1673,13 +1755,19 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 'instruction': 'Batch 2', 'scope': 'Repo', 'acceptance': [{'text': 'Done 2', 'owner': TGT_SID}],
                 'statements': [mb['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mb['ref']]}},
             }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+            _assert_claims_invariant(self, batch_store)
 
+            # Two tasks ending with the same target in one transaction are refused before anything commits;
+            # the state updates staged alongside roll back together with the claims.
             with self.assertRaisesRegex(StoreError, 'one completion task per target'):
                 with batch_store.transaction() as staged:
                     batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [TGT_SID]})
                     batch_store._stage_claim(staged, 'batch-2', {'mode': 'completion', 'target_ids': [TGT_SID]})
+                    set_targets('batch-1', [TGT_SID])
+                    set_targets('batch-2', [TGT_SID])
             self.assertEqual(batch_store.ledger().holder(OTHER_TGT)['task_id'], 'batch-1')
             self.assertEqual(batch_store.ledger().holder(TGT_SID)['task_id'], 'batch-2')
+            _assert_claims_invariant(self, batch_store)
 
             # A transaction that demotes one task off a target and acquires it for another is refused too,
             # even though the two tasks do not end with the same target: ownership is read from committed
@@ -1688,10 +1776,15 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 with batch_store.transaction() as staged:
                     batch_store._stage_claim(staged, 'batch-2', {'mode': 'completion', 'target_ids': []})
                     batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [OTHER_TGT, TGT_SID]})
+                    set_targets('batch-2', [])
+                    set_targets('batch-1', [OTHER_TGT, TGT_SID])
             self.assertEqual(batch_store.ledger().holder(TGT_SID)['task_id'], 'batch-2')
             self.assertEqual(batch_store.ledger().holder(OTHER_TGT)['task_id'], 'batch-1')
+            _assert_claims_invariant(self, batch_store)
+
             batch_store.task_state({'id': 'batch-1', 'revision': batch_store.task('batch-1')['revision'], 'action': 'cancel', 'reason': 'done'})
             batch_store.task_state({'id': 'batch-2', 'revision': batch_store.task('batch-2')['revision'], 'action': 'cancel', 'reason': 'done'})
+            _assert_claims_invariant(self, batch_store)
         finally:
             batch_store.close()
 
@@ -1707,10 +1800,19 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 'instruction': 'Own', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
                 'statements': [mo['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mo['ref']]}},
             }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
-            self.assertEqual(own_store._claim_alive(str(own_store.root), 'owner-t', TGT_SID), 'held')
+            status, detail = own_store._claim_alive(str(own_store.root), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'held')
+            self.assertIsNone(detail)
 
             # Confirmed absent: no state.sqlite3 at all under that root.
-            self.assertEqual(own_store._claim_alive(str(Path(self.tmp.name) / 'no-such-root'), 'owner-t', TGT_SID), 'free')
+            status, detail = own_store._claim_alive(str(Path(self.tmp.name) / 'no-such-root'), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'free')
+            self.assertIsNone(detail)
+
+            # ENOTDIR on the owner path: unknown, not free -- confirmed absent needs ENOENT specifically.
+            status, detail = own_store._claim_alive('/dev/null', 'owner-t', TGT_SID)
+            self.assertEqual(status, 'unknown')
+            self.assertIsNotNone(detail)
 
             # Permission error on the owner database: unknown, not free (skipped as root, which bypasses modes).
             db_path = own_root / 'state.sqlite3'
@@ -1718,24 +1820,66 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 original_mode = db_path.stat().st_mode
                 db_path.chmod(0o000)
                 try:
-                    self.assertEqual(own_store._claim_alive(str(own_root), 'owner-t', TGT_SID), 'unknown')
+                    status, detail = own_store._claim_alive(str(own_root), 'owner-t', TGT_SID)
+                    self.assertEqual(status, 'unknown')
+                    self.assertIsNotNone(detail)
                 finally:
                     db_path.chmod(stat.S_IMODE(original_mode))
 
+            def set_payload(payload_text):
+                raw = sqlite3.connect(db_path)
+                try:
+                    raw.execute("UPDATE tasks SET payload=? WHERE id='owner-t'", (payload_text,))
+                    raw.commit()
+                finally:
+                    raw.close()
+
             # Malformed payload: a task row whose payload is not valid JSON is unknown, not free.
-            raw = sqlite3.connect(db_path)
-            try:
-                raw.execute("UPDATE tasks SET payload='not json' WHERE id='owner-t'")
-                raw.commit()
-            finally:
-                raw.close()
-            self.assertEqual(own_store._claim_alive(str(own_root), 'owner-t', TGT_SID), 'unknown')
+            set_payload('not json')
+            status, detail = own_store._claim_alive(str(own_root), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'unknown')
+            self.assertIsNotNone(detail)
+
+            # Missing mode: unknown, not free.
+            set_payload(json.dumps({'target_ids': [TGT_SID]}))
+            status, detail = own_store._claim_alive(str(own_root), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'unknown')
+            self.assertIsNotNone(detail)
+
+            # Invalid mode: unknown, not free -- a real completion/observation value is required.
+            set_payload(json.dumps({'mode': 'bogus', 'target_ids': [TGT_SID]}))
+            status, detail = own_store._claim_alive(str(own_root), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'unknown')
+            self.assertIsNotNone(detail)
+
+            # A valid observation task is legitimately free, not unknown.
+            set_payload(json.dumps({'mode': 'observation', 'target_ids': [TGT_SID]}))
+            status, detail = own_store._claim_alive(str(own_root), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'free')
+            self.assertIsNone(detail)
+
+            # Empty target_ids on a completion task is itself malformed -- the store never creates such a
+            # row -- so it is unknown, not free, even without naming a session.
+            set_payload(json.dumps({'mode': 'completion', 'target_ids': []}))
+            status, detail = own_store._claim_alive(str(own_root), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'unknown')
+            self.assertIsNotNone(detail)
+            status, detail = own_store._claim_alive(str(own_root), 'owner-t')
+            self.assertEqual(status, 'unknown')
+
+            # An invalid UUID inside target_ids is unknown, not held or free.
+            set_payload(json.dumps({'mode': 'completion', 'target_ids': ['not-a-uuid']}))
+            status, detail = own_store._claim_alive(str(own_root), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'unknown')
+            self.assertIsNotNone(detail)
 
             # Unreadable database (not a valid SQLite file at all): unknown, not held.
             garbage_root = Path(self.tmp.name) / 's3-garbage-owner'
             garbage_root.mkdir(mode=0o700)
             (garbage_root / 'state.sqlite3').write_bytes(b'not a sqlite database')
-            self.assertEqual(own_store._claim_alive(str(garbage_root), 'owner-t', TGT_SID), 'unknown')
+            status, detail = own_store._claim_alive(str(garbage_root), 'owner-t', TGT_SID)
+            self.assertEqual(status, 'unknown')
+            self.assertIsNotNone(detail)
         finally:
             own_store.close()
 
@@ -1837,6 +1981,149 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             self.assertEqual(sp_rf['unknown'], ['allowance'])
         finally:
             s_sw.close()
+
+    def test_m3_review_p0a_transaction_leaves_connection_clean_on_cold_ledger_or_empty_commit_failure(self):
+        class FailOnCall:
+            def __init__(self, inner, match, err, n=1):
+                self._inner = inner
+                self._match = match
+                self._err = err
+                self._n = n
+                self._count = 0
+
+            def execute(self, sql, *args, **kwargs):
+                if self._match(sql):
+                    self._count += 1
+                    if self._count == self._n:
+                        raise self._err
+                return self._inner.execute(sql, *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        def is_commit(sql):
+            return sql.strip().upper() == 'COMMIT'
+
+        # A failed COMMIT when nothing was staged must not leave self.conn mid-transaction.
+        store = Store(Path(self.tmp.name) / 's3-p0a-empty')
+        try:
+            orig = store.conn
+            store.conn = FailOnCall(orig, is_commit, RuntimeError('empty commit boom'), 1)
+            try:
+                with self.assertRaisesRegex(RuntimeError, 'empty commit boom'):
+                    with store.transaction():
+                        pass
+            finally:
+                store.conn = orig
+            # The connection is immediately usable again: no "cannot start a transaction within a
+            # transaction" from a connection the fix left stuck mid-transaction.
+            with store.transaction():
+                pass
+            store.bind({'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+                        'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+        finally:
+            store.close()
+
+        # A failure while the ledger is opened for the first time inside transaction() (a cold ledger)
+        # must also leave self.conn clean.
+        store2 = Store(Path(self.tmp.name) / 's3-p0a-cold')
+        try:
+            store2.bind({'id': 'b2', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+                         'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+            m = store2.record_dashboard_mandate_message('cold ledger')
+            self.assertIsNone(store2._ledger)
+
+            def boom_ledger(path):
+                raise RuntimeError('cold ledger boom')
+
+            with mock.patch.object(ledger_module, 'Ledger', boom_ledger):
+                with self.assertRaisesRegex(RuntimeError, 'cold ledger boom'):
+                    store2.create_task({
+                        'id': 't-cold', 'supervisor_id': 'b2', 'mode': 'completion', 'target_ids': [TGT_SID],
+                        'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                        'instruction': 'Cold', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                        'statements': [m['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m['ref']]}},
+                    }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+            self.assertIsNone(store2._ledger)
+            # The connection is immediately usable again, and nothing from the failed attempt committed.
+            with store2.transaction():
+                pass
+            self.assertEqual(store2.conn.execute("SELECT count(*) FROM tasks WHERE id='t-cold'").fetchone()[0], 0)
+        finally:
+            store2.close()
+
+    def test_m3_review_p1c_results_materialized_before_commit_survive_post_commit_read_failure(self):
+        class FailAfterCommit:
+            """Wrap a DB-API connection; once a COMMIT has gone through, any further statement on it is a
+            bug -- the caller should already hold its result and never touch the connection again."""
+            def __init__(self, inner):
+                self._inner = inner
+                self._committed = False
+
+            def execute(self, sql, *args, **kwargs):
+                if self._committed:
+                    raise AssertionError('a statement ran on self.conn after COMMIT: ' + sql)
+                if sql.strip().upper() == 'COMMIT':
+                    self._committed = True
+                return self._inner.execute(sql, *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        def guarded(store, call):
+            orig = store.conn
+            store.conn = FailAfterCommit(orig)
+            try:
+                return call()
+            finally:
+                store.conn = orig
+
+        store = Store(Path(self.tmp.name) / 's3-p1c')
+        try:
+            binding = guarded(store, lambda: store.bind({
+                'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+                'targets': [{'runtime': 'codex', 'session_id': TGT_SID}],
+            }))
+            self.assertEqual(binding['id'], 'b1')
+            m = store.record_dashboard_mandate_message('p1c')
+            task = guarded(store, lambda: store.create_task({
+                'id': 't1', 'supervisor_id': 'b1', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                'statements': [m['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m['ref']]}},
+            }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE}))
+            self.assertEqual(task['id'], 't1')
+            updated = guarded(store, lambda: store.update_task({
+                'id': 't1', 'revision': task['revision'], 'changes': {'instruction': 'Work harder'},
+            }))
+            self.assertEqual(updated['instruction'], 'Work harder')
+            paused = guarded(store, lambda: store.task_state({
+                'id': 't1', 'revision': updated['revision'], 'action': 'pause', 'reason': 'p1c check',
+            }))
+            self.assertEqual(paused['status'], 'paused')
+            detached = guarded(store, lambda: store.detach({'id': 'b1', 'reason': 'p1c check'}))
+            self.assertEqual(detached['status'], 'detached')
+        finally:
+            store.close()
+
+    def test_m3_review_p1d_ledger_transaction_skips_rollback_when_already_rolled_back(self):
+        ledger_path = Path(self.tmp.name) / 's3-p1d' / 'ledger.sqlite3'
+        ld = ledger_module.Ledger(ledger_path)
+        try:
+            ld.conn.execute(
+                "CREATE TRIGGER messages_rollback_on_insert BEFORE INSERT ON messages "
+                "BEGIN SELECT RAISE(ROLLBACK, 'triggered rollback'); END"
+            )
+            # A statement that already rolled the transaction back must not be followed by a second,
+            # unguarded ROLLBACK that masks the original error with "cannot rollback - no transaction is
+            # active".
+            with self.assertRaisesRegex(sqlite3.Error, 'triggered rollback'):
+                ld.record('c1', TGT_SID, 'wake', '/state/root-a')
+            # The connection is immediately usable again.
+            ld.conn.execute('BEGIN IMMEDIATE')
+            ld.conn.execute('ROLLBACK')
+        finally:
+            ld.close()
 
 
 if __name__ == '__main__':

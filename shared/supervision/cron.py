@@ -12,6 +12,14 @@ except ImportError:
     from store import StateCommittedError, StoreError, normalize_binding_input
 
 
+def _ledger_problem_cause(ledger_problems):
+    """A chainable exception carrying accumulated ledger problems, or None when there are none: attach it as
+    `raise later_error from _ledger_problem_cause(ledger_problems)` so a later exception never drops them."""
+    if not ledger_problems:
+        return None
+    return StateCommittedError('; '.join(ledger_problems))
+
+
 class Cron:
     def __init__(self, state_dir, cli_path=None, interpreter=None, runner=None, env=None):
         self.state_dir = str(Path(state_dir).absolute())
@@ -165,12 +173,15 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
         return preview
     prev_row = store.conn.execute('SELECT status FROM bindings WHERE id=?', (norm['id'],)).fetchone()
     was_active = bool(prev_row and prev_row['status'] == 'active')
+    ledger_problems = []
     try:
         binding = store.bind(data)
-    except StateCommittedError:
+    except StateCommittedError as bind_committed:
         # The bind committed; the ledger's own bookkeeping around it is the only part that failed, so the
-        # binding is live and activation goes on with the record the commit actually produced.
+        # binding is live and activation goes on with the record the commit actually produced. The problem
+        # is kept, not dropped: it surfaces on a successful return and is attached to any later exception.
         binding = store.binding(norm['id'])
+        ledger_problems.append(f'bind: {bind_committed}')
     try:
         installed = cron.apply(True, **paths)
     except Exception as cron_error:
@@ -178,11 +189,16 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
             try:
                 store.detach({'id': binding['id'], 'reason': 'cron activation failed'})
             except StateCommittedError as detach_committed:
-                # The rollback itself committed; raise the original crontab error, not the rollback's own
-                # ledger problem, but keep that problem attached as the cause instead of losing it.
-                raise cron_error from detach_committed
+                # The rollback itself committed; keep that problem too, instead of losing it.
+                ledger_problems.append(f'detach: {detach_committed}')
+        cause = _ledger_problem_cause(ledger_problems)
+        if cause is not None:
+            raise cron_error from cause
         raise
-    return {'binding': binding, 'cron': installed}
+    result = {'binding': binding, 'cron': installed}
+    if ledger_problems:
+        result['ledger_problems'] = ledger_problems
+    return result
 
 
 def deactivate(store, cron=None, dry_run=False):
@@ -198,7 +214,13 @@ def deactivate(store, cron=None, dry_run=False):
                 # The detach committed; count this binding as detached and keep going, but do not drop
                 # the ledger's own problem around it.
                 ledger_problems.append(f'{store.root}:{binding["id"]}: {committed}')
-    result = cron.apply(False)
+    try:
+        result = cron.apply(False)
+    except Exception as cron_error:
+        cause = _ledger_problem_cause(ledger_problems)
+        if cause is not None:
+            raise cron_error from cause
+        raise
     if ledger_problems:
         result['ledger_problems'] = ledger_problems
     return result
@@ -306,7 +328,11 @@ def deactivate_owned(cli_path=None, runner=None, dry_run=False):
         rendered = ''.join(line for i, line in enumerate(lines) if i not in remove)
         write = runner(['crontab', '-'], input=rendered, text=True, capture_output=True, timeout=10)
         if write.returncode:
-            raise StoreError('bindings detached but owned cron removal failed; retain helpers: ' + write.stderr.strip())
+            error = StoreError('bindings detached but owned cron removal failed; retain helpers: ' + write.stderr.strip())
+            cause = _ledger_problem_cause(ledger_problems)
+            if cause is not None:
+                raise error from cause
+            raise error
     if ledger_problems:
         result['ledger_problems'] = ledger_problems
     return result
