@@ -49,26 +49,50 @@ Ordered dependencies:
      `shared/supervision/scheduler.py`, `shared/supervision/cli.py`,
      `tests/test_supervision_cross_runtime.py`.
    - **M3a — Coordinated two-DB claim ordering (Finding 2):**
-     - `Store.transaction()` in `shared/supervision/store.py` collects the
-       claim changes its body stages and applies them around the
-       `state.sqlite3` commit in a fixed order. First, one committed
-       `ledger.sqlite3` transaction refuses a target that another live task
-       holds and upserts every claim the new state needs, deleting nothing.
-       Second, a new ledger `BEGIN IMMEDIATE` re-validates, inside that write
-       lock, that every required claim still names this exact state root and
-       task, and aborts when one was lost or cannot be verified;
-       `state.sqlite3` commits while the lock is held, and only then are this
-       task's own claims that the new state no longer needs deleted and the
-       ledger committed.
-     - An error before the `state.sqlite3` commit completes rolls back
-       `state.sqlite3` and the open ledger transaction. An error after it
+     - *Ownership check.* `Store._claim_alive()` becomes the single
+       three-valued check — `held`, `free` or `unknown` — used by every
+       acquisition and by every reader of ledger claims, the challenge and
+       convergence delivery in `shared/supervision/review.py` included. It
+       reads the recorded owner's committed state through a separate
+       read-only connection opened with an escaped SQLite URI, also when the
+       owner is this same state root, so a change the current transaction has
+       not committed can neither free nor grant a target. `free` needs
+       positive evidence: the owner's `state.sqlite3` does not exist, or it is
+       readable and shows that the task is absent, is not `active` or
+       `blocked`, sits under a binding that is not `active`, is not a
+       completion task, or carries a well-formed target list without that
+       session. An unreadable database, an SQLite error or a malformed payload
+       is `unknown`: an acquisition is refused with an error that names the
+       owner and the cause, and a reader treats the target as held.
+     - *One final claim set per task.* `Store.transaction()` in
+       `shared/supervision/store.py` reduces the claim changes its body stages
+       to one final claim set per task: a release is the empty set, and a
+       later stage for a task replaces an earlier one, so repeated staging
+       never deletes a claim the final state needs. A transaction in which two
+       tasks end with the same target is refused. Because ownership is read
+       from committed state, a transaction that demotes one task and acquires
+       its target for another is refused as well: such a transfer takes two
+       transactions.
+     - *Order.* Each phase is one ledger transaction over the whole batch.
+       First, one committed `ledger.sqlite3` transaction refuses every target
+       whose recorded owner is `held` or `unknown` and upserts every claim the
+       final sets need, deleting nothing. Second, a new ledger
+       `BEGIN IMMEDIATE` re-validates, inside that write lock, that every
+       required claim still names this exact state root and task, and aborts
+       when one was lost or cannot be verified; `state.sqlite3` commits while
+       the lock is held, and only then are each task's own claims that its
+       final set no longer needs deleted and the ledger committed.
+     - *Failure.* An error before the `state.sqlite3` commit completes rolls
+       back `state.sqlite3` and the open ledger transaction. An error after it
        rolls back only the open ledger transaction, never `store.conn`, and
-       propagates. No compensation runs and no error is swallowed: the residue
-       of any failure or process death is only surplus claims that no live
-       task holds, each of which `Store._claim_alive()` reports as free once
-       its recorded owner no longer holds that target.
-     - Every reader of ledger claims treats a claim as held only when
-       `Store._claim_alive()` confirms it.
+       raises a distinct `StoreError` subclass stating that the state change
+       is committed, so a caller that undoes other work on failure can tell a
+       committed outcome from a failed one. No compensation runs and no error
+       is swallowed: the residue of any failure or process death is only
+       surplus claims that no live task holds, each of which the ownership
+       check reports as `free` once its recorded owner no longer holds that
+       target; a surplus row neither blocks an acquisition nor establishes
+       ownership.
      - All claim mutations stage through `_stage_claim()` and
        `_stage_release()`, including batch `detach()` and terminal
        `task_state()` exits.
@@ -132,20 +156,37 @@ Ordered dependencies:
    - **Private environment:** a Codex probe imports `websockets` only from
      supervision's prepared private environment and is refused with the setup
      instruction when that environment is absent.
+   - **Committed outcome (depends on M3a):** when task creation reports a
+     committed state whose claim cleanup failed, `launch_supervision()` keeps
+     the cron block and the binding it installed and reports the launch as
+     committed together with that error; regression tests cover an existing
+     binding and a newly attached one.
 
 5. **M5 — Public docs/SVGs, living-context shape, completion gate, and `v9.16.1` release**
    - *Owned files:* `shared/skills/pa2s-tutorial/SKILL.md`,
      `docs/assets/pa2s-hero.svg`, `docs/assets/pa2s-pillars.svg`,
-     `docs/user-guide.md`, `docs/active-context.md`, `CHANGELOG.md`.
+     `docs/user-guide.md`, `docs/active-context.md`, `CHANGELOG.md`,
+     `README.md`, `docs/index.html`, `docs/board-and-dashboard.md`.
    - **Finding 9:** Align `SKILL.md:16-19` (`agy`/`muse` under `~/.agents/skills/`,
      no `$ai-budget` on Codex), `pa2s-hero.svg:3`, `pa2s-pillars.svg:3,84-90`
      (`MULTI-CLIENT.` with 5-client `board` + `Claude ↔ Codex` supervision),
      `docs/user-guide.md:214` (token-only mixed-runtime limits), `CHANGELOG.md`,
      and `docs/active-context.md` (~120-line living snapshot, preserving displaced
      prose in `docs/active-context-archive.md` if needed).
+   - **Spend eligibility and prerequisites:** in `README.md`,
+     `docs/index.html` and `docs/user-guide.md`, state spend-unit eligibility
+     by the task's actual participants — the supervisor and the targets the
+     task selects — rather than by the binding: `tokens` only when they span
+     both runtimes, `tokens` or `currency` on one runtime, and
+     `allowance_percent` only when all of them are Codex. State that
+     dashboard supervision activation and park replies need the separately
+     installed `supervision` feature.
    - **Finding 10 & Phase 5 release order:**
-     1. Commit M3–M5 changes explicitly (`status` remains `active`), then run
-        independent milestone reviews (`M3`, `M4`, `M5`), `--completion attest`
+     1. Commit each milestone's changes explicitly (`status` remains `active`)
+        and run its independent milestone review before the milestone that
+        depends on it starts: `M3` before the `M4` work that consumes its
+        committed-outcome signal, and `M4` before `M5`. After the `M5` review
+        run `--completion attest`
         (`startup`, `impact`, `reconciliation`), `--completion mechanical`,
         `--completion focused` (preserving `content_unchanged: true`),
         `--completion snapshot`, `doc-critic` (`gate_kind: "critic"`), and
@@ -164,7 +205,14 @@ Ordered dependencies:
 
 - **Automated M3/M4 regressions:** dedicated test assertions covering every
   invariant in Findings 1–8 (`test_supervision_cross_runtime.py`,
-  `test_dashboard_server.py`) plus full `tests/test_board_*.py`,
+  `test_dashboard_server.py`), including for M3a a failure injected at each
+  ledger and state statement and commit, a process interrupted between the
+  two ledger phases and after the state commit, two state roots claiming one
+  target concurrently, repeated staging for one task, and malformed or
+  unreadable owners; and for M4 the private-environment refusal with a
+  globally importable `websockets` and the stale-module eviction. The
+  complete `pytest tests shared/scripts/tests` run passes before the final
+  review, plus full `tests/test_board_*.py`,
   `tests/test_dashboard_*.py`, `tests/test_supervision_*.py`,
   `shared/scripts/tests`, and all 21 `tests/test_*.sh` scripts (and `node` DOM
   execution of `ui.APP_JS`).
