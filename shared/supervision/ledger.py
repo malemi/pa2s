@@ -54,17 +54,20 @@ def _text(value, name):
 
 
 def _session_id(value, name='session_id'):
-    """The canonical (lowercase, hyphenated) string form of a claim session id. Every place a session id
-    becomes a claim key or is compared against one -- staging, the batch's de-duplication and two-owner
-    check, the lookup, upsert, re-validation and cleanup inside commit_claim_sets, and holder() -- goes
-    through this, never a raw string, so two forms of the same UUID (case or hyphens) are always the one
-    key. A value that cannot be canonicalized names a malformed owner, not a silently different key: this
-    raises rather than letting a bad id quietly become its own distinct claim."""
+    """value if it is already an exact canonical (lowercase, hyphenated) session id, else refused. Every
+    place a session id becomes a claim key or is compared against one -- staging, the batch's
+    de-duplication and two-owner check, the lookup, upsert, re-validation and cleanup inside
+    commit_claim_sets, a persisted key read back from the claims table, and holder() -- goes through this.
+    No alias resolution: a value that is not already exactly this form names a malformed owner, not a key
+    to fix up here, and is refused rather than silently treated as its own distinct claim."""
     text = _text(value, name)
     try:
-        return str(uuid.UUID(text))
+        canonical = str(uuid.UUID(text))
     except (ValueError, AttributeError, TypeError):
         raise LedgerError(f'{name} {text!r} is not a canonical session id') from None
+    if canonical != text:
+        raise LedgerError(f'{name} {text!r} is not a canonical session id')
+    return text
 
 
 def default_path():
@@ -123,8 +126,8 @@ class Ledger:
 
     @contextlib.contextmanager
     def _transaction(self):
-        self.conn.execute('BEGIN IMMEDIATE')
         try:
+            self.conn.execute('BEGIN IMMEDIATE')
             yield self.conn
             self.conn.execute('COMMIT')
         except BaseException as error:
@@ -198,7 +201,7 @@ class Ledger:
             if owner_of:
                 placeholders = ','.join('?' * len(owner_of))
                 for r in self.conn.execute(f'SELECT session_id, state_root, task_id FROM claims WHERE session_id IN ({placeholders})', tuple(owner_of)):
-                    existing[r['session_id']] = (r['state_root'], r['task_id'])
+                    existing[_session_id(r['session_id'], 'persisted claim key')] = (r['state_root'], r['task_id'])
             for sid, task_id in owner_of.items():
                 owner = existing.get(sid)
                 if owner is not None and (owner[0] != state_root or owner[1] != task_id):
@@ -215,8 +218,8 @@ class Ledger:
                     'ON CONFLICT(session_id) DO UPDATE SET state_root=excluded.state_root, task_id=excluded.task_id, at=excluded.at',
                     (sid, state_root, task_id, now),
                 )
-        self.conn.execute('BEGIN IMMEDIATE')
         try:
+            self.conn.execute('BEGIN IMMEDIATE')
             for sid, task_id in owner_of.items():
                 row = self.conn.execute('SELECT state_root, task_id FROM claims WHERE session_id=?', (sid,)).fetchone()
                 if row is None or row['state_root'] != state_root or row['task_id'] != task_id:
@@ -225,7 +228,7 @@ class Ledger:
             for task_id, ids in sets.items():
                 wanted = set(ids)
                 rows = self.conn.execute('SELECT session_id FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id)).fetchall()
-                stale = [r['session_id'] for r in rows if r['session_id'] not in wanted]
+                stale = [_session_id(r['session_id'], 'persisted claim key') for r in rows if r['session_id'] not in wanted]
                 if stale:
                     placeholders = ','.join('?' * len(stale))
                     self.conn.execute(

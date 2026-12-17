@@ -47,6 +47,15 @@ def create_task(store, transport_for, data, dry_run=False):
     targets = [identity(x, 'target_id') for x in strings(data.get('target_ids', []), 'target_ids', nonempty=mode == 'completion')]
     if not set(targets).issubset(binding['target_ids']):
         raise StoreError('task target is outside the exact binding')
+    # Canonicalize before any observation: observe.baseline() below reads target_ids back out of data
+    # itself (not the canonical `targets` just computed), and matches each one against binding's own
+    # canonical participant_runtimes to pick its runtime; a target spelled differently here would silently
+    # fall back to the supervisor's own runtime instead of the target's.
+    # Canonicalize before any observation: observe.baseline() below reads target_ids back out of data
+    # itself (not the canonical `targets` just computed), and matches each one against binding's own
+    # canonical participant_runtimes to pick its runtime; a target spelled differently here would silently
+    # fall back to the supervisor's own runtime instead of the target's.
+    data = dict(data, target_ids=targets)
     op_sid, op_ch = store._operator_channel(data, binding)
     if data.get('board_project') is not None and store.schema_version < 3:
         raise StoreError('this state root uses schema 2 and does not support board_project: use a new state root (--state-dir)')
@@ -114,8 +123,10 @@ def registry_scan(store, transport_for, data):
         raise StoreError('binding is detached; native reads refused')
     sessions = [binding['session_id'], *binding['target_ids']]
     operator = data.get('operator_session_id')
-    if operator is not None and identity(operator, 'operator_session_id') not in sessions:
-        sessions.append(operator)
+    if operator is not None:
+        operator = identity(operator, 'operator_session_id')
+        if operator not in sessions:
+            sessions.append(operator)
     op_rt = data.get('operator_runtime') or binding['runtime']
     by_sid = binding.get('participant_runtimes', {})
     extra_map = {}

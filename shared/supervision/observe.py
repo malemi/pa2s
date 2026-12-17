@@ -5,10 +5,10 @@ import os
 import time
 
 try:
-    from .store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StoreError, session_state
+    from .store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StoreError, session_state, validate_binding, validate_task
     from . import authority
 except ImportError:
-    from store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StoreError, session_state
+    from store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StoreError, session_state, validate_binding, validate_task
     import authority
 
 
@@ -167,6 +167,8 @@ def session_runtime(binding, task, session_id):
 
 def task_sessions(store, task):
     binding = store.binding(task['supervisor_id'])
+    validate_binding(binding)
+    validate_task(task)
     op_ch = task.get('operator_channel') or {}
     items = [binding['session_id'], *task['target_ids']]
     if op_ch.get('kind') != 'dashboard' and task.get('operator_session_id') != 'dashboard':
@@ -344,7 +346,14 @@ def refresh(store, transport_for, session_ids, now, extra_runtime=None, key_by_r
     for task in tasks:
         if task.get('contract') not in CURRENT_CONTRACTS:
             continue
-        binding, sessions = task_sessions(store, task)
+        try:
+            binding, sessions = task_sessions(store, task)
+        except StoreError as error:
+            # A malformed ownership record is refused here, not tolerated: skip this one task's
+            # observation rather than let it block refresh for every other task this call covers.
+            with store.transaction():
+                store.audit('observation-unavailable', task['id'], {'error': str(error)}, 'scheduler')
+            continue
         if not wanted.intersection(sessions):
             continue
         involved.append((task, binding, sessions))
