@@ -233,7 +233,12 @@ Ordered dependencies:
      `docs/assets/pa2s-hero.svg`, `docs/assets/pa2s-pillars.svg`,
      `docs/user-guide.md`, `docs/active-context.md`, `CHANGELOG.md`,
      `README.md`, `docs/index.html`, `docs/board-and-dashboard.md`,
-     `docs/supervision.md`.
+     `docs/supervision.md`, `docs/harness-backlog.md`.
+   - **Deferrals:** every finding a review defers under the brief's release
+     bar is written into `docs/harness-backlog.md` under one dated heading for
+     this patch, with the file, the reproduction and the review that raised
+     it, before that review's verdict is recorded with the matching
+     nonblocking deferral.
    - **Finding 9:** Align `SKILL.md:16-19` (`agy`/`muse` under `~/.agents/skills/`,
      no `$ai-budget` on Codex), `pa2s-hero.svg:3`, `pa2s-pillars.svg:3,84-90`
      (`MULTI-CLIENT.` with 5-client `board` + `Claude ↔ Codex` supervision),
