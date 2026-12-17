@@ -68,6 +68,17 @@ Ordered dependencies:
        owner and the cause, and a reader treats the target as held. The
        ledger's backfill readers open state databases through the same
        escaped URI.
+     - *Identity form.* Every session id the kit stores has passed
+       `identity()` since the first supervision release, so stored ids are
+       canonical by construction. Ids that enter from outside are
+       canonicalized and de-duplicated where they enter: `cli.py` before any
+       observation, `_task_payload()`, which refuses a target listed twice,
+       and `normalize_binding_input()`. A stored task record that carries a
+       session id in any other form, an unknown mode, or an empty completion
+       target list was not written by the kit and is malformed: the ownership
+       check answers `unknown` for it, claim staging refuses it, the ledger
+       accepts only canonical claim keys, and no code resolves two spellings
+       of one id. Stored records are not rewritten on load.
      - *One final claim set per task.* `Store.transaction()` in
        `shared/supervision/store.py` reduces the claim changes its body stages
        to one final claim set per task: a release is the empty set, and a
@@ -88,12 +99,18 @@ Ordered dependencies:
        when one was lost or cannot be verified; `state.sqlite3` commits while
        the lock is held, and only then are each task's own claims that its
        final set no longer needs deleted and the ledger committed.
-     - *Failure.* An error before the `state.sqlite3` commit completes rolls
-       back `state.sqlite3` and the open ledger transaction. An error after it
+     - *Failure.* Each `BEGIN` sits inside the handler that rolls it back, so
+       an exception raised as soon as a transaction opens leaves no lock held,
+       and whether the state is committed is read from the connection, not
+       from a flag set after the commit returns. An error before the
+       `state.sqlite3` commit completes rolls back `state.sqlite3` and the
+       open ledger transaction. A rollback that itself fails closes its
+       connection and raises one error naming both failures. An error after it
        rolls back only the open ledger transaction, never `store.conn`, and
        raises a distinct `StoreError` subclass stating that the state change
-       is committed, so a caller that undoes other work on failure can tell a
-       committed outcome from a failed one. No compensation runs and no error
+       is committed and carrying the committed result, so a caller that
+       undoes other work on failure can tell a committed outcome from a
+       failed one without a further read. No compensation runs and no error
        is swallowed: the residue of any failure or process death is only
        surplus claims that no live task holds, each of which the ownership
        check reports as `free` once its recorded owner no longer holds that
