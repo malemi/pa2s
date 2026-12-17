@@ -25,13 +25,17 @@ user documentation before cutting `v9.16.1`.
      (`create_task`, `update_task`, `task_state`
      `pause`/`block`/`resume`/`complete`/`fail`/`cancel`, `detach`,
      `reactivate`, and `record_dashboard_operator_reply`), coordinated two-DB
-     claim ordering between `state.sqlite3` and `ledger.sqlite3` (a target's
-     claim is committed to the ledger before the state that depends on it and
-     deleted only after the state that drops it; the state commit runs under
-     the ledger write lock once the acquired claims are confirmed; no error is
-     swallowed and no compensation runs, so any failure or process death
-     leaves at most a claim that no live task holds, which the next claimant
-     replaces), and invalidation of in-flight
+     claim ordering between `state.sqlite3` and `ledger.sqlite3` (under the
+     ledger write lock, a target's claim is validated against its recorded
+     owner and committed before the state that depends on it; that lock is
+     then re-acquired, every required claim is re-validated against this exact
+     state root and task, and the lock is held through the state commit, which
+     aborts when a claim was lost or cannot be verified; only this task's own
+     obsolete claims are deleted, and only after the state that drops them has
+     committed; no error is swallowed and no compensation runs, so any failure
+     or process death leaves only surplus claims, each reclaimable once its
+     recorded owner is confirmed to no longer hold that target), and
+     invalidation of in-flight
      convergence reviews during `_fence()` without target redirection when a
      verdict's target has been removed.
    - Cumulative `retired_spend` preservation with per-target `target_since`

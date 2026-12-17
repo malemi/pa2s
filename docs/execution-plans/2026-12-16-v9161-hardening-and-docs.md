@@ -54,16 +54,19 @@ Ordered dependencies:
        `state.sqlite3` commit in a fixed order. First, one committed
        `ledger.sqlite3` transaction refuses a target that another live task
        holds and upserts every claim the new state needs, deleting nothing.
-       Second, a new ledger `BEGIN IMMEDIATE` confirms that those claims still
-       belong to this task, `state.sqlite3` commits while that ledger write
-       lock is held, and only then are the claims the new state no longer
-       needs deleted and the ledger committed.
+       Second, a new ledger `BEGIN IMMEDIATE` re-validates, inside that write
+       lock, that every required claim still names this exact state root and
+       task, and aborts when one was lost or cannot be verified;
+       `state.sqlite3` commits while the lock is held, and only then are this
+       task's own claims that the new state no longer needs deleted and the
+       ledger committed.
      - An error before the `state.sqlite3` commit completes rolls back
        `state.sqlite3` and the open ledger transaction. An error after it
        rolls back only the open ledger transaction, never `store.conn`, and
        propagates. No compensation runs and no error is swallowed: the residue
-       of any failure or process death is a claim that no live task holds,
-       which `Store._claim_alive()` reports as free to the next claimant.
+       of any failure or process death is only surplus claims that no live
+       task holds, each of which `Store._claim_alive()` reports as free once
+       its recorded owner no longer holds that target.
      - Every reader of ledger claims treats a claim as held only when
        `Store._claim_alive()` confirms it.
      - All claim mutations stage through `_stage_claim()` and
