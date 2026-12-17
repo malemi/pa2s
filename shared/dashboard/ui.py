@@ -387,7 +387,11 @@ APP_JS = """(function () {
         trow.appendChild(el('span', 'badge', (t.runtimes || []).join(' <-> ')));
         trow.appendChild(el('span', '', t.id + ' — ' + (t.instruction || '')));
         if (t.spend) {
-          trow.appendChild(el('div', 'muted', 'Spend: ' + String(t.spend.lower_bound) + ' / ' + String(t.spend.ceiling) + ' ' + String(t.spend.unit)));
+          var spendKnown = (t.spend.value !== null && t.spend.value !== undefined);
+          var spendText = spendKnown
+            ? ('Spend: ' + String(t.spend.value) + ' / ' + String(t.spend.ceiling) + ' ' + String(t.spend.unit))
+            : ('Spend: unknown (lower bound >= ' + String(t.spend.lower_bound) + ') / ' + String(t.spend.ceiling) + ' ' + String(t.spend.unit) + ((t.spend.unknown && t.spend.unknown.length) ? ' [' + t.spend.unknown.join(', ') + ']' : ''));
+          trow.appendChild(el('div', 'muted', spendText));
         }
         box.appendChild(trow);
       });

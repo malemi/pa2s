@@ -131,7 +131,13 @@ class Cron:
             result = self.runner(['crontab', '-'], input=rendered, text=True, capture_output=True, timeout=10)
             if result.returncode:
                 raise StoreError('cannot install crontab: ' + result.stderr.strip())
-        return {'enabled': enabled, 'changed': rendered != existing, 'dry_run': dry_run, 'crontab': rendered}
+        return {'enabled': enabled, 'changed': rendered != existing, 'dry_run': dry_run, 'crontab': rendered, 'previous': existing}
+
+    def restore(self, previous):
+        result = self.runner(['crontab', '-'], input=previous, text=True, capture_output=True, timeout=10)
+        if result.returncode:
+            raise StoreError('cannot restore crontab: ' + result.stderr.strip())
+        return {'restored': True, 'crontab': previous}
 
 
 def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, claude_path=None):

@@ -1366,6 +1366,214 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             ex_store.close()
 
+    def test_v9161_m3_p0_p1_remediation(self):
+        import observe as observe_module
+
+        # 1. P0 Finding 1: detach -> block refused; reattach pauses stray tasks; apply_challenge reject cannot violate exclusivity
+        s_excl = Store(Path(self.tmp.name) / 's3-p0-excl')
+        try:
+            s_excl.bind({'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+            s_excl.bind({'id': 'b2', 'supervisor': {'runtime': 'claude', 'session_id': OTHER_SUP}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+            m1 = s_excl.record_dashboard_mandate_message('1000 tokens')
+            s_excl.create_task({
+                'id': 'tA', 'supervisor_id': 'b1', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work A', 'scope': 'Repo', 'acceptance': [{'text': 'Done A', 'owner': TGT_SID}],
+                'statements': [m1['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m1['ref']]}},
+            }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+            with s_excl.transaction():
+                park_a = s_excl.park('tA', 'operator-input', [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}], 'half')
+            s_excl.detach({'id': 'b1', 'reason': 'hold'})
+            with self.assertRaisesRegex(StoreError, 'detached'):
+                s_excl.task_state({
+                    'id': 'tA', 'revision': s_excl.task('tA')['revision'], 'action': 'block', 'reason': 'cannot',
+                    'remaining': ['Proceed?'],
+                    'park': {'reason': 'operator-input', 'completed': 'half', 'cites': [m1['ref']],
+                             'questions': [{'matter': 'Proceed?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}]},
+                })
+            # Force a stray blocked row under detached b1 to verify reattach pauses it cleanly
+            with s_excl.transaction():
+                s_excl.conn.execute("UPDATE tasks SET status='blocked' WHERE id='tA'")
+            s_excl.create_task({
+                'id': 'tB', 'supervisor_id': 'b2', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work B', 'scope': 'Repo', 'acceptance': [{'text': 'Done B', 'owner': TGT_SID}],
+                'statements': [m1['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m1['ref']]}},
+            }, baseline={OTHER_SUP: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+            s_excl.bind({'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+            self.assertEqual(s_excl.task('tA')['status'], 'paused')
+            # Challenge reject on park_a refuses reactivation when tA is paused (or when TGT_SID is held by tB)
+            with s_excl.transaction():
+                rev_id = s_excl.review_request('tA', 'challenge', 'park', park_id=park_a)
+            rev_row = dict(s_excl.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
+            outcome = review.apply_challenge(s_excl, rev_row, s_excl.task('tA'), {
+                'constraint_is_operators': False, 'answerable': True, 'verdict': 'reject', 'position': 'Try anyway', 'action': 'run',
+            }, 120.0)
+            self.assertEqual(outcome, 'parked')
+            self.assertEqual(s_excl.task('tA')['status'], 'paused')
+            self.assertEqual(s_excl.ledger().holder(TGT_SID)['task_id'], 'tB')
+            s_excl.task_state({'id': 'tB', 'revision': s_excl.task('tB')['revision'], 'action': 'cancel', 'reason': 'cleanup'})
+        finally:
+            s_excl.close()
+
+        # 2. P0 Finding 2: dual-DB fault injection on ledger COMMIT and state.sqlite3 COMMIT
+        class CommitFailConn:
+            def __init__(self, inner, err):
+                self._inner = inner
+                self._err = err
+                self.armed = True
+
+            def execute(self, sql, *args, **kwargs):
+                if self.armed and sql.strip().upper() == 'COMMIT':
+                    self.armed = False
+                    raise self._err
+                return self._inner.execute(sql, *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        s_atom = Store(Path(self.tmp.name) / 's3-p0-atom')
+        try:
+            s_atom.bind({'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+                         'targets': [{'runtime': 'codex', 'session_id': TGT_SID}, {'runtime': 'codex', 'session_id': OTHER_TGT}]})
+            m1 = s_atom.record_dashboard_mandate_message('1000 tokens')
+            t_base = s_atom.create_task({
+                'id': 't-atom', 'supervisor_id': 'b1', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                'statements': [m1['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m1['ref']]}},
+            }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+            # 2a. Failure on ledger COMMIT -> rolls back state.sqlite3 (t-atom keeps [TGT_SID])
+            ld = s_atom.ledger()
+            orig_ld_conn = ld.conn
+            ld.conn = CommitFailConn(orig_ld_conn, RuntimeError('ledger commit boom'))
+            try:
+                with self.assertRaisesRegex(RuntimeError, 'ledger commit boom'):
+                    s_atom.update_task({
+                        'id': 't-atom', 'revision': t_base['revision'],
+                        'changes': {'target_ids': [TGT_SID, OTHER_TGT], 'acceptance': [{'text': 'Done', 'owner': TGT_SID}]},
+                    }, baseline={OTHER_TGT: ZERO_USAGE})
+            finally:
+                ld.conn = orig_ld_conn
+            self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
+            self.assertIsNone(ld.holder(OTHER_TGT))
+
+            # 2b. Failure on state.sqlite3 COMMIT after ledger COMMIT -> compensating restore keeps ledger at [TGT_SID]
+            orig_st_conn = s_atom.conn
+            s_atom.conn = CommitFailConn(orig_st_conn, sqlite3.OperationalError('state commit boom'))
+            try:
+                with self.assertRaisesRegex(sqlite3.OperationalError, 'state commit boom'):
+                    s_atom.update_task({
+                        'id': 't-atom', 'revision': s_atom.task('t-atom')['revision'],
+                        'changes': {'target_ids': [TGT_SID, OTHER_TGT], 'acceptance': [{'text': 'Done', 'owner': TGT_SID}]},
+                    }, baseline={OTHER_TGT: ZERO_USAGE})
+            finally:
+                s_atom.conn = orig_st_conn
+            self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
+            self.assertIsNone(ld.holder(OTHER_TGT))
+            self.assertEqual(ld.holder(TGT_SID)['task_id'], 't-atom')
+        finally:
+            s_atom.close()
+
+        # 3. P1 Finding 3: update_task between collect() and apply_convergence() invalidates stale 'done' verdict
+        s_rev = Store(Path(self.tmp.name) / 's3-p1-race')
+        try:
+            s_rev.bind({'id': 'b-rev', 'supervisor': {'runtime': 'claude', 'session_id': OTHER_SUP}, 'targets': [{'runtime': 'codex', 'session_id': OTHER_TGT}]})
+            mr = s_rev.record_dashboard_mandate_message('1000 tokens')
+            t_r = s_rev.create_task({
+                'id': 't-race', 'supervisor_id': 'b-rev', 'mode': 'completion', 'target_ids': [OTHER_TGT],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': OTHER_TGT}],
+                'statements': [mr['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mr['ref']]}},
+            }, baseline={OTHER_SUP: ZERO_USAGE, OTHER_TGT: ZERO_USAGE})
+            with s_rev.transaction():
+                r_race = s_rev.review_request('t-race', 'convergence', 'step-bound')
+                s_rev.conn.execute("UPDATE reviews SET status='running', started_at=100.0 WHERE id=?", (r_race,))
+            rev_dir = s_rev.root / 'reviews' / r_race
+            rev_dir.mkdir(parents=True, exist_ok=True)
+            verdict_data = {'on_shortest_path': False, 'shortest_path': 'x', 'cut': [], 'touches_operator': False,
+                            'target': OTHER_TGT, 'intervention': 'Old gen intervention', 'question': None}
+            (rev_dir / 'verdict.json').write_text(json.dumps(verdict_data))
+            collected = review.collect(s_rev, dict(s_rev.conn.execute('SELECT * FROM reviews WHERE id=?', (r_race,)).fetchone()), t_r, 110.0)
+            self.assertFalse(collected.get('unavailable'))
+            # Fence after collect() before apply_convergence()
+            t_r2 = s_rev.update_task({'id': 't-race', 'revision': t_r['revision'], 'changes': {'instruction': 'New instruction'}})
+            r_done = dict(s_rev.conn.execute('SELECT * FROM reviews WHERE id=?', (r_race,)).fetchone())
+            self.assertEqual(r_done['status'], 'invalidated')
+            res_race = review.apply_convergence(s_rev, r_done, t_r2, collected, 112.0)
+            self.assertEqual(res_race, {'effect': 'none'})
+            self.assertIsNone(s_rev.counters('t-race')['state'].get('review_message'))
+        finally:
+            s_rev.close()
+
+        # 4. P1 Finding 4: unit switch resets spend-* & closure_spend; removing unreadable spender restores readable; readable=False -> unknown=['allowance']
+        s_sw = Store(Path(self.tmp.name) / 's3-p1-switch')
+        try:
+            sup_c = '88888888-8888-4888-8888-888888888888'
+            tgt_c1 = '99999999-9999-4999-8999-999999999991'
+            tgt_c2 = '99999999-9999-4999-8999-999999999992'
+            s_sw.bind({'id': 'b-sw', 'supervisor': {'runtime': 'codex', 'session_id': sup_c},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt_c1}, {'runtime': 'codex', 'session_id': tgt_c2}]})
+            msw = s_sw.record_dashboard_mandate_message('1000 tokens / 10 percent')
+            tr_sw = FakeTransport('codex', {sup_c, tgt_c1, tgt_c2})
+            tr_sw.states[sup_c]['allowance'] = {'used_percent': 10, 'resets_at': 9999999999, 'at': 100.0}
+            tr_sw.states[tgt_c1]['allowance'] = {'used_percent': 10, 'resets_at': 9999999999, 'at': 100.0}
+            tr_sw.states[tgt_c2].pop('allowance', None)
+            observe_module.refresh(s_sw, lambda b: tr_sw, [sup_c, tgt_c1, tgt_c2], 100.0)
+            t_sw = s_sw.create_task({
+                'id': 't-sw', 'supervisor_id': 'b-sw', 'mode': 'completion', 'target_ids': [tgt_c1],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt_c1}],
+                'statements': [msw['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 2000, 'cites': [msw['ref']]}},
+            }, baseline={sup_c: dict(tr_sw.states[sup_c]['usage']), tgt_c1: ZERO_USAGE})
+            tr_sw.states[tgt_c1]['usage'] = {'total': 600, 'input': 600, 'cached_input': 0, 'output': 0}
+            sched_sw = Scheduler(s_sw, transport={'codex': tr_sw}, now=110.0)
+            sched_sw._observe()
+            sched_sw._limits()
+            self.assertIn('spend-1.0', s_sw.counters('t-sw')['state'].get('fired', {}))
+            # Switch tokens -> allowance_percent: spend-* keys cleared & closure_spend reset to 0
+            t_sw = s_sw.update_task({
+                'id': 't-sw', 'revision': s_sw.task('t-sw')['revision'],
+                'changes': {'limits': {'spend': {'unit': 'allowance_percent', 'target': 5, 'ceiling': 10, 'cites': [msw['ref']]}}},
+            })
+            st_after = s_sw.counters('t-sw')['state']
+            self.assertFalse(any(k.startswith('spend-') for k in (st_after.get('fired') or {})))
+            self.assertEqual(st_after.get('closure_spend'), 0)
+            # Advance allowance by 6% (>= target 5) -> fresh spend-target convergence review requested
+            tr_sw.states[tgt_c1]['allowance'] = {'used_percent': 16, 'resets_at': 9999999999, 'at': 120.0}
+            sched_sw2 = Scheduler(s_sw, transport={'codex': tr_sw}, now=120.0)
+            sched_sw2._observe()
+            sched_sw2._limits()
+            self.assertIn('spend-1.0', s_sw.counters('t-sw')['state'].get('fired', {}))
+            # Add tgt_c2 with allowance + usage, drop its allowance reading -> readable=False, then remove tgt_c2 -> readable becomes True immediately
+            tr_sw.states[tgt_c2]['allowance'] = {'used_percent': 16, 'resets_at': 9999999999, 'at': 122.0}
+            for sid in (sup_c, tgt_c1, tgt_c2):
+                observe_module.observe_session(s_sw, tr_sw, sid, 'codex', 122.0)
+            s_sw.update_task(
+                {'id': 't-sw', 'revision': s_sw.task('t-sw')['revision'], 'changes': {'target_ids': [tgt_c1, tgt_c2]}},
+                baseline={tgt_c2: ZERO_USAGE},
+            )
+            tr_sw.states[tgt_c2].pop('allowance', None)
+            for sid in (sup_c, tgt_c1, tgt_c2):
+                observe_module.observe_session(s_sw, tr_sw, sid, 'codex', 125.0)
+            observe_module.track_allowance(s_sw, s_sw.task('t-sw'), 125.0)
+            sp_un = s_sw.spend(s_sw.task('t-sw'))
+            self.assertIsNone(sp_un['value'])
+            self.assertTrue(sp_un['unknown'])
+            s_sw.update_task({'id': 't-sw', 'revision': s_sw.task('t-sw')['revision'], 'changes': {'target_ids': [tgt_c1]}})
+            sp_clean = s_sw.spend(s_sw.task('t-sw'))
+            self.assertIsNotNone(sp_clean['value'])
+            # Direct readable=False fallback yields non-empty unknown=['allowance']
+            with s_sw.transaction():
+                alw_tr = dict(s_sw.counters('t-sw')['state']['allowance'])
+                alw_tr['readable'] = False
+                s_sw._state('t-sw', allowance=alw_tr)
+            sp_rf = s_sw.spend(s_sw.task('t-sw'))
+            self.assertIsNone(sp_rf['value'])
+            self.assertEqual(sp_rf['unknown'], ['allowance'])
+        finally:
+            s_sw.close()
+
 
 if __name__ == '__main__':
     unittest.main()

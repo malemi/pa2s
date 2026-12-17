@@ -139,7 +139,11 @@ class Ledger:
         for sid in wanted:
             row = self.conn.execute('SELECT state_root, task_id FROM claims WHERE session_id=?', (sid,)).fetchone()
             if row is not None and (row['state_root'] != state_root or row['task_id'] != task_id):
-                if alive(row['state_root'], row['task_id']):
+                try:
+                    is_alive = alive(row['state_root'], row['task_id'], sid)
+                except TypeError:
+                    is_alive = alive(row['state_root'], row['task_id'])
+                if is_alive:
                     raise LedgerError(
                         f'session {sid} is held by task {row["task_id"]} of state root {row["state_root"]}; release it first'
                     )
@@ -182,14 +186,36 @@ class Ledger:
 
     @contextlib.contextmanager
     def staged_replace_claims(self, session_ids, state_root, task_id, alive):
-        """Validate and stage claim replacements inside an uncommitted ledger transaction."""
+        """Validate and stage claim replacements inside an uncommitted ledger transaction; yields a compensating restore callback."""
         state_root = _text(state_root, 'state_root')
         task_id = _text(task_id, 'task_id')
         wanted = [_text(sid, 'session_id') for sid in dict.fromkeys(session_ids)]
         self.conn.execute('BEGIN IMMEDIATE')
         try:
+            snap_map = {}
+            for r in self.conn.execute('SELECT session_id, state_root, task_id, at FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id)):
+                snap_map[r['session_id']] = (r['session_id'], r['state_root'], r['task_id'], r['at'])
+            if wanted:
+                placeholders = ','.join('?' * len(wanted))
+                for r in self.conn.execute(f'SELECT session_id, state_root, task_id, at FROM claims WHERE session_id IN ({placeholders})', tuple(wanted)):
+                    snap_map[r['session_id']] = (r['session_id'], r['state_root'], r['task_id'], r['at'])
+            snapshot_rows = list(snap_map.values())
+
+            def _restore():
+                with self._transaction():
+                    self.conn.execute('DELETE FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id))
+                    if wanted:
+                        ph = ','.join('?' * len(wanted))
+                        self.conn.execute(f'DELETE FROM claims WHERE session_id IN ({ph})', tuple(wanted))
+                    for s_sid, s_root, s_tid, s_at in snapshot_rows:
+                        self.conn.execute(
+                            'INSERT INTO claims(session_id, state_root, task_id, at) VALUES(?,?,?,?) '
+                            'ON CONFLICT(session_id) DO UPDATE SET state_root=excluded.state_root, task_id=excluded.task_id, at=excluded.at',
+                            (s_sid, s_root, s_tid, s_at),
+                        )
+
             self._apply_replace_claims(wanted, state_root, task_id, alive)
-            yield self.conn
+            yield _restore
             self.conn.execute('COMMIT')
         except BaseException:
             if self.conn.in_transaction:
@@ -198,13 +224,30 @@ class Ledger:
 
     @contextlib.contextmanager
     def staged_release_many(self, state_root, task_ids):
-        """Stage claim releases for one or more tasks inside an uncommitted ledger transaction."""
+        """Stage claim releases for one or more tasks inside an uncommitted ledger transaction; yields a compensating restore callback."""
         state_root = _text(state_root, 'state_root')
         ids = [_text(tid, 'task_id') for tid in dict.fromkeys(task_ids) if tid]
         self.conn.execute('BEGIN IMMEDIATE')
         try:
+            snapshot_rows = []
+            if ids:
+                ph = ','.join('?' * len(ids))
+                for r in self.conn.execute(f'SELECT session_id, state_root, task_id, at FROM claims WHERE state_root=? AND task_id IN ({ph})', (state_root, *ids)):
+                    snapshot_rows.append((r['session_id'], r['state_root'], r['task_id'], r['at']))
+
+            def _restore():
+                if not snapshot_rows:
+                    return
+                with self._transaction():
+                    for s_sid, s_root, s_tid, s_at in snapshot_rows:
+                        self.conn.execute(
+                            'INSERT INTO claims(session_id, state_root, task_id, at) VALUES(?,?,?,?) '
+                            'ON CONFLICT(session_id) DO UPDATE SET state_root=excluded.state_root, task_id=excluded.task_id, at=excluded.at',
+                            (s_sid, s_root, s_tid, s_at),
+                        )
+
             self._apply_release_many(state_root, ids)
-            yield self.conn
+            yield _restore
             self.conn.execute('COMMIT')
         except BaseException:
             if self.conn.in_transaction:

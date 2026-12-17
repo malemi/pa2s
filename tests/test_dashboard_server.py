@@ -1115,6 +1115,190 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
             node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
             self.assertIn('Root unavailable:', node_run.stdout)
 
+    def test_v9161_m4_p1_remediation(self):
+        sup_mod = dash_data._load_supervision_package()
+        SupStore = sup_mod['store'].Store
+        sup_dir = self.xdg_state / 'mrcall-ai-kit/supervision'
+
+        # 1. Pre-probe acceptance=[{}], [None], foreign owner reject BEFORE calling transport.metadata()
+        called = []
+
+        class NoProbeTransport:
+            timeout = 10
+
+            def metadata(self, sid):
+                called.append(sid)
+                raise AssertionError('metadata must not be called on invalid acceptance')
+
+            def observe(self, sid, cursor=None, workers_since=None):
+                raise AssertionError('observe must not be called on invalid acceptance')
+
+        for bad_acc in ([{}], [None], [{'text': 'Done', 'owner': '99999999-9999-4999-8999-999999999999'}]):
+            with self.assertRaises(dash_data.DashboardError):
+                dash_data.launch_supervision({
+                    'state_dir': str(sup_dir),
+                    'binding': {'id': 'b-acc', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]},
+                    'task': {'id': 't-bad-acc', 'mode': 'completion', 'target_ids': [TGT_SID], 'instruction': 'Work', 'scope': 'Repo', 'acceptance': bad_acc},
+                    'mandate_text': '1000 tokens',
+                    'activate_cron': False,
+                }, transport_for=lambda rt: NoProbeTransport(), env=os.environ)
+        self.assertEqual(called, [])
+
+        # 2. P1 Finding 5: Cron modifying pre-existing crontab restores exact previous crontab on late failure; failing restore surfaces DashboardError
+        prior_crontab = '# keep unrelated line\n0 * * * * /bin/echo keep\n# mrcall-ai-kit:supervision:old:start\n* * * * * /bin/old\n# mrcall-ai-kit:supervision:old:end\n'
+
+        class RestorableFakeCron:
+            def __init__(self, state_dir, interp):
+                self.crontab = prior_crontab
+                self.restored_with = None
+                self.fail_restore = False
+
+            def apply(self, enable, dry_run=False, **kwargs):
+                new_cron = prior_crontab + '# updated\n'
+                if not dry_run:
+                    self.crontab = new_cron
+                return {'enabled': enable, 'changed': True, 'dry_run': dry_run, 'crontab': new_cron, 'previous': prior_crontab}
+
+            def restore(self, previous):
+                if self.fail_restore:
+                    raise sup_mod['store'].StoreError('crontab write failed')
+                self.restored_with = previous
+                self.crontab = previous
+                return {'restored': True, 'crontab': previous}
+
+        cron_holder = []
+
+        def make_restorable(*args, **kwargs):
+            fc = RestorableFakeCron(*args, **kwargs)
+            cron_holder.append(fc)
+            return fc
+
+        t_ok = FakeTransport('claude', {
+            SUP_SID: {'meta': {'id': SUP_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 100}}},
+            TGT_SID: {'meta': {'id': TGT_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 200}}},
+        })
+        real_record = SupStore.record_dashboard_mandate_message
+
+        sup_dir_fail = Path(self.tmp.name) / 'sup-restore-fail'
+
+        def fail_target_store(store_self, body):
+            if Path(store_self.root) in (sup_dir, sup_dir_fail):
+                raise RuntimeError('late mandate failure')
+            return real_record(store_self, body)
+
+        with mock.patch.object(SupStore, 'record_dashboard_mandate_message', autospec=True, side_effect=fail_target_store):
+            with self.assertRaisesRegex(RuntimeError, 'late mandate failure'):
+                dash_data.launch_supervision({
+                    'state_dir': str(sup_dir),
+                    'binding': {'id': 'b-restore', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]},
+                    'task': {
+                        'id': 't-restore', 'mode': 'completion', 'target_ids': [TGT_SID],
+                        'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                        'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000}},
+                    },
+                    'mandate_text': '1000 tokens',
+                    'activate_cron': True,
+                    'codex_path': '/bin/true',
+                    'claude_path': '/bin/true',
+                }, transport_for=lambda rt: t_ok, cron_factory=make_restorable, env=os.environ)
+        self.assertEqual(cron_holder[0].restored_with, prior_crontab)
+        self.assertEqual(cron_holder[0].crontab, prior_crontab)
+
+        def make_failing_restore(*args, **kwargs):
+            fc = RestorableFakeCron(*args, **kwargs)
+            fc.fail_restore = True
+            return fc
+
+        with mock.patch.object(SupStore, 'record_dashboard_mandate_message', autospec=True, side_effect=fail_target_store):
+            with self.assertRaisesRegex(dash_data.DashboardError, 'rollback failed'):
+                dash_data.launch_supervision({
+                    'state_dir': str(sup_dir_fail),
+                    'binding': {'id': 'b-restore2', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]},
+                    'task': {
+                        'id': 't-restore2', 'mode': 'completion', 'target_ids': [TGT_SID],
+                        'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                        'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000}},
+                    },
+                    'mandate_text': '1000 tokens',
+                    'activate_cron': True,
+                    'codex_path': '/bin/true',
+                    'claude_path': '/bin/true',
+                }, transport_for=lambda rt: t_ok, cron_factory=make_failing_restore, env=os.environ)
+
+        # 3. P1 Finding 6: Non-dict JSON payloads (null, [], {"limits": "bad"}) degrade gracefully on GET /api/overview
+        nondict_roots = []
+        for idx, raw_payload in enumerate(('null', '[]', '{"limits":"bad"}')):
+            nd_dir = Path(self.tmp.name) / f'nd-sup-{idx}'
+            nd_store = SupStore(nd_dir)
+            try:
+                nd_store.bind({'id': f'b-nd-{idx}', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+                m_nd = nd_store.record_dashboard_mandate_message('1000 tokens')
+                nd_store.create_task({
+                    'id': f't-nd-{idx}', 'supervisor_id': f'b-nd-{idx}', 'mode': 'observation', 'target_ids': [TGT_SID],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Obs', 'scope': 'Repo', 'acceptance': [{'text': 'Obs'}], 'statements': [m_nd['ref']],
+                })
+                with nd_store.transaction():
+                    nd_store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (raw_payload, f't-nd-{idx}'))
+            finally:
+                nd_store.close()
+            nondict_roots.append(nd_dir)
+
+        srv = self._start_threaded_server(supervision_state_dirs=nondict_roots)
+        st, _, ov_raw = _raw_http(srv.actual_port, 'GET', '/api/overview', headers={'Authorization': f'Bearer {srv.state.auth_token}'})
+        self.assertEqual(st, 200, ov_raw)
+        ov = json.loads(ov_raw)['result']
+        for nd_dir in nondict_roots:
+            matched = [r for r in ov['supervision']['roots'] if Path(r['state_dir']).resolve() == nd_dir.resolve()]
+            self.assertEqual(len(matched), 1)
+            self.assertIn('error', matched[0])
+
+        # 4. APP_JS renders Spend: unknown (lower bound >= ...) when value is null
+        node_bin = shutil.which('node')
+        if node_bin:
+            ov_ui = {
+                'client_coverage': {'note': 'coverage note'},
+                'trust_boundary': 'trust note',
+                'recall': {'projects': []},
+                'board': {'exists': False, 'active_vetoes': [], 'active_claims': [], 'entries': []},
+                'supervision': {
+                    'roots': [{
+                        'state_dir': '/tmp/sup-ui',
+                        'schema_version': 3,
+                        'tasks': [{
+                            'id': 't-unk', 'status': 'active', 'runtimes': ['codex'], 'instruction': 'Check unknown spend',
+                            'spend': {'unit': 'allowance_percent', 'value': None, 'lower_bound': 3.5, 'ceiling': 10, 'unknown': ['allowance']},
+                        }],
+                        'open_parks': [],
+                    }],
+                    'open_parks': [],
+                },
+            }
+            node_driver = (
+                "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
+                "const ov = " + json.dumps(ov_ui) + ";\n"
+                "function makeNode(tag) {\n"
+                "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
+                "    classList: {toggle(){}, add(){}, remove(){}},\n"
+                "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
+                "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
+                "    addEventListener(){}\n"
+                "  };\n"
+                "  return n;\n"
+                "}\n"
+                "const ids = {};\n"
+                "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn','project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body','preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid','launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result','launch-authority','recall-list','board-feed','supervision-list'].forEach(id => { ids[id] = makeNode('div'); });\n"
+                "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
+                "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
+                "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
+                "eval(appJs);\n"
+                "setTimeout(() => {\n"
+                "  console.log('SUP:' + collectText(ids['supervision-list']));\n"
+                "}, 20);\n"
+            )
+            node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
+            self.assertIn('Spend: unknown (lower bound >= 3.5) / 10 allowance_percent [allowance]', node_run.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

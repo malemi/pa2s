@@ -317,16 +317,28 @@ class Store:
         staged = []
         self.conn.execute('BEGIN IMMEDIATE')
         committed = False
+        restores = []
+        ledger_committed = False
         try:
-            with contextlib.ExitStack() as stack:
-                yield staged
-                for cm in staged:
-                    stack.enter_context(cm)
-                self.conn.execute('COMMIT')
-                committed = True
+            yield staged
+            if staged:
+                with contextlib.ExitStack() as stack:
+                    for cm in staged:
+                        restore = stack.enter_context(cm)
+                        if callable(restore):
+                            restores.append(restore)
+                ledger_committed = True
+            self.conn.execute('COMMIT')
+            committed = True
         except BaseException:
             if not committed and self.conn.in_transaction:
                 self.conn.execute('ROLLBACK')
+            if ledger_committed and not committed and restores:
+                for restore in reversed(restores):
+                    try:
+                        restore()
+                    except Exception:
+                        pass
             raise
 
     def close(self):
@@ -392,7 +404,7 @@ class Store:
         if self.schema_version < 3 and norm['cross_runtime']:
             raise StoreError('this state root uses schema 2 and supports single-runtime bindings only: use a new state root (--state-dir) for cross-runtime bindings')
         now = time.time()
-        with self.transaction():
+        with self.transaction() as staged:
             existing_by_sid = {}
             for brow in self.conn.execute('SELECT id, runtime, session_id, target_ids FROM bindings WHERE id!=?', (binding_id,)).fetchall():
                 existing_by_sid[brow['session_id']] = brow['runtime']
@@ -418,6 +430,17 @@ class Store:
                     if current['status'] == 'active':
                         return current
                     self.conn.execute("UPDATE bindings SET status='active',generation=generation+1,updated_at=? WHERE id=?", (now, binding_id))
+                    stray = self.conn.execute(
+                        "SELECT id FROM tasks WHERE supervisor_id=? AND status IN ('active','blocked')",
+                        (binding_id,),
+                    ).fetchall()
+                    for srow in stray:
+                        self._fence(srow['id'])
+                        self.conn.execute(
+                            "UPDATE tasks SET status='paused',revision=revision+1,generation=generation+1,updated_at=? WHERE id=?",
+                            (now, srow['id']),
+                        )
+                    self._stage_release(staged, [srow['id'] for srow in stray])
                     self.audit('reattach', binding_id, {'session_id': session, 'target_ids': targets, 'tasks_remain_paused': True}, data.get('actor', 'operator'))
                     return self.binding(binding_id)
                 raise StoreError('binding identity cannot change; register a distinct session separately')
@@ -607,9 +630,9 @@ class Store:
                 payload['board_project'] = board_project
         return payload
 
-    def _claim_alive(self, state_root, task_id):
-        """Whether another root's claim on a target still holds: its task is active or parked under an active binding."""
-        query = "SELECT t.status,b.status FROM tasks t JOIN bindings b ON b.id=t.supervisor_id WHERE t.id=?"
+    def _claim_alive(self, state_root, task_id, session_id=None):
+        """Whether another root's claim on a target still holds: its task is active/blocked completion targeting session_id under an active binding."""
+        query = "SELECT t.status,b.status,t.payload FROM tasks t JOIN bindings b ON b.id=t.supervisor_id WHERE t.id=?"
         if Path(state_root) == self.root:
             row = self.conn.execute(query, (task_id,)).fetchone()
         else:
@@ -624,16 +647,24 @@ class Store:
                     other.close()
             except sqlite3.Error:
                 return True
-        return bool(row) and row[0] in ('active', 'blocked') and row[1] == 'active'
+        if not row or row[0] not in ('active', 'blocked') or row[1] != 'active':
+            return False
+        if session_id is not None:
+            try:
+                payload = json.loads(row[2])
+            except (ValueError, TypeError):
+                return False
+            if not isinstance(payload, dict) or payload.get('mode') != 'completion' or session_id not in (payload.get('target_ids') or []):
+                return False
+        return True
 
     @contextlib.contextmanager
     def _wrap_claim_cm(self, cm):
+        _, ledger_mod = modules()
         try:
-            with cm:
-                yield
-        except StoreError:
-            raise
-        except Exception as error:
+            with cm as value:
+                yield value
+        except ledger_mod.LedgerError as error:
             raise StoreError('one completion task per target: ' + str(error)) from None
 
     def _stage_claim(self, staged, task_id, payload):
@@ -763,8 +794,15 @@ class Store:
         if not self.legacy:
             # Triggers a fenced assessment held go back to pending: the observation is still owed a judgment.
             self.conn.execute("UPDATE triggers SET execution_id=NULL WHERE task_id=? AND execution_id IN (SELECT id FROM executions WHERE task_id=? AND status IN ('pending','claimed','running','delivered','sending','uncertain','not-delivered','unhealthy'))", (task_id, task_id))
+            stale_done = list((self.counters(task_id)['state'].get('review_generations') or {}).keys())
+            if stale_done:
+                ph = ','.join('?' * len(stale_done))
+                self.conn.execute(
+                    f"UPDATE reviews SET status='invalidated', finished_at=? WHERE task_id=? AND kind='convergence' AND status='done' AND id IN ({ph})",
+                    (now, task_id, *stale_done),
+                )
             self.conn.execute("UPDATE reviews SET status='invalidated', finished_at=? WHERE task_id=? AND kind='convergence' AND status IN ('requested','running')", (now, task_id))
-            self._state(task_id, limit_grace=None, review_message=None)
+            self._state(task_id, limit_grace=None, review_message=None, review_generations={})
         self.conn.execute("UPDATE executions SET status='invalidated', finished_at=? WHERE task_id=? AND status IN ('pending','claimed','running','delivered','sending','uncertain','not-delivered','unhealthy')", (now, task_id))
 
     def update_task(self, data, baseline=None):
@@ -868,8 +906,29 @@ class Store:
                               (due, interval, json.dumps(payload), update_now, task_id))
             self._sync_items(task_id, payload['acceptance'])
             new_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
-            if new_spend_unit == 'allowance_percent' and (old_spend_unit != 'allowance_percent' or not self.counters(task_id)['state'].get('allowance')):
-                self._init_allowance_tracker(task_id, payload, binding)
+            if old_spend_unit != new_spend_unit:
+                state_now = self.counters(task_id)['state']
+                fired_clean = {k: v for k, v in (state_now.get('fired') or {}).items() if not k.startswith('spend-')}
+                if new_spend_unit == 'allowance_percent':
+                    self._init_allowance_tracker(task_id, payload, binding)
+                else:
+                    self._state(task_id, allowance=None)
+                new_lb = self.spend(self.task(task_id))['lower_bound'] or 0
+                self._state(task_id, fired=fired_clean, closure_spend=new_lb, spend_readable=True)
+            elif new_spend_unit == 'allowance_percent':
+                tracker = self.counters(task_id)['state'].get('allowance')
+                if not tracker:
+                    self._init_allowance_tracker(task_id, payload, binding)
+                elif 'target_ids' in changes:
+                    tracker = dict(tracker)
+                    spenders = list(dict.fromkeys([binding['session_id'], *payload['target_ids']]))
+                    tracker['readable'] = all(
+                        (snap := (self.session(sid, runtime=by_sid.get(sid, binding['runtime'])) or {})).get('allowance')
+                        and not snap.get('stale_since')
+                        and 'allowance' not in snap.get('unknown', [])
+                        for sid in spenders
+                    )
+                    self._state(task_id, allowance=tracker)
             if old['status'] in ('active', 'blocked'):
                 self.trigger(task_id, 'task-updated', {'changes': sorted(changes)})
             self.audit('task-update', task_id, changes, actor)
@@ -903,8 +962,8 @@ class Store:
                 raise StoreError(LEGACY)
             if action == 'resume' and old['status'] not in ('paused', 'blocked'):
                 raise StoreError('only paused or blocked tasks can resume')
-            if self.binding(old['supervisor_id'])['status'] != 'active' and action == 'resume':
-                raise StoreError('cannot resume detached binding')
+            if self.binding(old['supervisor_id'])['status'] != 'active' and action in ('resume', 'block'):
+                raise StoreError(f'cannot {action} task on detached binding')
             payload = json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0])
             payload.update(reason=reason, evidence=evidence, remaining=remaining)
             park = None
@@ -1120,6 +1179,8 @@ class Store:
                     unknown.append(session_id)
             tracker = self.counters(task['id'])['state'].get('allowance')
             bound = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
+            if tracker and not tracker.get('readable', True) and not unknown:
+                unknown.append('allowance')
             value = None if (not tracker or unknown or not tracker.get('readable', True)) else bound
         else:
             # What could be read is a lower bound: a counter never falls, so a ceiling the bound has reached is reached.
@@ -1540,6 +1601,10 @@ class Store:
             return None
         review_id = str(uuid.uuid4())
         self.conn.execute('INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?,?,?,?)', (review_id, task_id, kind, park_id, reason, 'requested', None, time.time(), None, None, None))
+        if kind == 'convergence':
+            gens = dict(self.counters(task_id)['state'].get('review_generations') or {})
+            gens[review_id] = self.task(task_id)['generation']
+            self._state(task_id, review_generations=gens)
         return review_id
 
     def execution_result(self, data):

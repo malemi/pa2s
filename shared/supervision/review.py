@@ -224,7 +224,9 @@ def apply_challenge(store, review, task, verdict, now=None):
     """Uphold or unavailable makes the park effective; the first rejection returns the task with the named action."""
     now = time.time() if now is None else now
     db = store.conn
-    with store.transaction():
+    with store.transaction() as staged:
+        current_task = store.task(task['id'])
+        binding = store.binding(current_task['supervisor_id'])
         park = db.execute('SELECT * FROM parks WHERE id=?', (review['park_id'],)).fetchone()
         if park is None or park['status'] != 'challenging':
             return 'superseded'
@@ -242,12 +244,35 @@ def apply_challenge(store, review, task, verdict, now=None):
             # A second rejection parks the task anyway and shows both positions.
             earlier = db.execute("SELECT positions FROM parks WHERE task_id=? AND status='rejected' ORDER BY created_at DESC", (task['id'],)).fetchone()
             positions = (json.loads(earlier['positions']) if earlier else []) + positions
+        if outcome == 'rejected':
+            if current_task['status'] != 'blocked' or binding['status'] != 'active':
+                outcome = 'parked'
+                positions.append({'verdict': 'uphold', 'position': 'Challenge rejection could not reactivate because task or binding is no longer blocked/active.'})
+            elif current_task['mode'] == 'completion' and not store.legacy:
+                ledger = store.ledger()
+                conflict = next(
+                    (
+                        (sid, holder)
+                        for sid in current_task['target_ids']
+                        if (holder := ledger.holder(sid)) is not None
+                        and (holder['state_root'] != str(store.root) or holder['task_id'] != current_task['id'])
+                        and store._claim_alive(holder['state_root'], holder['task_id'], sid)
+                    ),
+                    None,
+                )
+                if conflict is not None:
+                    outcome = 'parked'
+                    positions.append({
+                        'verdict': 'uphold',
+                        'position': f'Target session {conflict[0]} is now claimed by active task {conflict[1]["task_id"]}; keeping task parked.',
+                    })
         db.execute('UPDATE parks SET status=?,positions=?,effective_at=? WHERE id=?', (outcome, json.dumps(positions), now if outcome == 'parked' else None, park['id']))
         if outcome == 'rejected':
             # The challenge is a second opinion and a bounded delay: the task goes on with the action it named.
             db.execute("UPDATE tasks SET status='active',revision=revision+1,updated_at=? WHERE id=? AND status='blocked'", (now, task['id']))
             store._state(task['id'], allowed_action=verdict['action'])
             store.trigger(task['id'], 'park-rejected', {'park_id': park['id'], 'action': verdict['action'], 'position': verdict['position']})
+            store._stage_claim(staged, task['id'], current_task)
         store.audit('challenge-' + outcome, park['id'], {'task_id': task['id'], 'review_id': review['id']}, 'scheduler')
     return outcome
 
@@ -260,10 +285,19 @@ def apply_convergence(store, review, task, verdict, now=None):
     with store.transaction():
         current_rev = store.conn.execute('SELECT status FROM reviews WHERE id=?', (review['id'],)).fetchone()
         current_task = store.task(task['id'])
+        gens = dict(store.counters(task['id'])['state'].get('review_generations') or {})
+        expected_gen = gens.get(review['id'])
         if (current_rev is None or current_rev['status'] == 'invalidated'
+                or expected_gen != current_task['generation']
                 or current_task['status'] != 'active' or current_task['mode'] != 'completion'):
+            store.conn.execute("UPDATE reviews SET status='invalidated' WHERE id=? AND status='done'", (review['id'],))
+            if review['id'] in gens:
+                gens.pop(review['id'], None)
+                store._state(task['id'], review_generations=gens)
             store.audit('convergence-invalidated', review['id'], {'task_id': task['id']}, 'scheduler')
             return {'effect': 'none'}
+        gens.pop(review['id'], None)
+        store._state(task['id'], review_generations=gens)
         if verdict['on_shortest_path']:
             if review['reason'] == 'step-bound':
                 store.conn.execute('UPDATE counters SET step_closures=0,step_reviews=0 WHERE task_id=?', (task['id'],))

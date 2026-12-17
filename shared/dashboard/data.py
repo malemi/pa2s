@@ -337,7 +337,7 @@ def read_recall(project=None, env=None):
                     'session_count': len(sessions),
                     'sessions': sessions[:50],
                 })
-            except (sqlite3.Error, DashboardError, ValueError, KeyError, TypeError) as error:
+            except (sqlite3.Error, DashboardError, ValueError, KeyError, TypeError, AttributeError) as error:
                 projects.append({
                     'project_root': db_file.stem,
                     'db_path': str(db_file),
@@ -462,7 +462,7 @@ def read_board(board_home=None, project=None, recent_limit=30, env=None):
             'all_questions': all_questions,
             'recent_entries': [_board_row_to_dict(r) for r in recent_rows],
         }
-    except (sqlite3.Error, ValueError, KeyError, TypeError) as error:
+    except (sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
         raise DashboardError(f'unreadable board store {db_path}: {error}') from None
     finally:
         if conn is not None:
@@ -522,14 +522,29 @@ def discover_supervision_roots(extra_dirs=None, env=None):
 
 
 def _ro_task_spend(conn, schema_version, task_id, payload, binding):
-    limit = (payload.get('limits') or {}).get('spend') or {}
+    limits_obj = payload.get('limits')
+    if limits_obj is not None and not isinstance(limits_obj, dict):
+        raise ValueError('task limits must be a JSON object')
+    limit = (limits_obj or {}).get('spend')
+    if limit is not None and not isinstance(limit, dict):
+        raise ValueError('task limits.spend must be a JSON object')
+    limit = limit or {}
     unit = limit.get('unit') or 'tokens'
     if schema_version < 2:
         return {'unit': unit, 'value': None, 'lower_bound': None, 'ceiling': limit.get('ceiling'), 'target': limit.get('target'), 'unknown': []}
 
-    total = {key: (payload.get('retired_spend') or {}).get(key, 0) for key in _USAGE_KEYS}
-    by_session = dict(payload.get('retired_by_session') or {})
-    unknown = list(payload.get('retired_unknown') or [])
+    raw_rs = payload.get('retired_spend')
+    if raw_rs is not None and not isinstance(raw_rs, dict):
+        raise ValueError('retired_spend must be a JSON object')
+    raw_rbs = payload.get('retired_by_session')
+    if raw_rbs is not None and not isinstance(raw_rbs, dict):
+        raise ValueError('retired_by_session must be a JSON object')
+    raw_ru = payload.get('retired_unknown')
+    if raw_ru is not None and not isinstance(raw_ru, list):
+        raise ValueError('retired_unknown must be a list')
+    total = {key: (raw_rs or {}).get(key, 0) for key in _USAGE_KEYS}
+    by_session = dict(raw_rbs or {})
+    unknown = list(raw_ru or [])
     bases = {row['session_id']: json.loads(row['usage']) for row in conn.execute('SELECT session_id, usage FROM baselines WHERE task_id=?', (task_id,)).fetchall()}
 
     def add(ident, usage, unreadable):
@@ -573,7 +588,10 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
             if (not srow or srow['stale_since'] or 'allowance' in snap.get('unknown', []) or not snap.get('allowance')) and sid not in unknown:
                 unknown.append(sid)
         row = conn.execute('SELECT state FROM counters WHERE task_id=?', (task_id,)).fetchone()
-        tracker = json.loads(row['state']).get('allowance') if row and row['state'] else None
+        raw_cstate = json.loads(row['state']) if row and row['state'] else None
+        tracker = raw_cstate.get('allowance') if isinstance(raw_cstate, dict) else None
+        if tracker and not tracker.get('readable', True) and not unknown:
+            unknown.append('allowance')
         bound = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
         value = None if (not tracker or unknown or not tracker.get('readable', True)) else bound
     else:
@@ -632,7 +650,12 @@ def _read_supervision_root(root_path, project=None, env=None):
         open_parks = []
         for trow in conn.execute('SELECT * FROM tasks ORDER BY updated_at DESC, id').fetchall():
             payload = json.loads(trow['payload'])
-            proj = payload.get('board_project') or (payload.get('harness') or {}).get('repo')
+            if not isinstance(payload, dict):
+                raise ValueError('task payload must be a JSON object')
+            harness_obj = payload.get('harness')
+            if harness_obj is not None and not isinstance(harness_obj, dict):
+                raise ValueError('task harness must be a JSON object')
+            proj = payload.get('board_project') or (harness_obj or {}).get('repo')
             if target_proj and (not proj or _canonical_project(proj, env=env) != target_proj):
                 continue
             binding = bindings.get(trow['supervisor_id'], {'session_id': '', 'runtime': 'codex', 'participant_runtimes': {}})
@@ -683,7 +706,7 @@ def _read_supervision_root(root_path, project=None, env=None):
             'tasks': tasks,
             'open_parks': open_parks,
         }
-    except (sqlite3.Error, DashboardError, ValueError, KeyError, TypeError) as error:
+    except (sqlite3.Error, DashboardError, ValueError, KeyError, TypeError, AttributeError) as error:
         return {'state_dir': str(root_path), 'error': str(error), 'bindings': [], 'tasks': [], 'open_parks': []}
     finally:
         if conn is not None:
@@ -706,11 +729,11 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
     """Combined read-only PA²S overview across recall, board, and supervision."""
     try:
         recall = read_recall(project=project, env=env)
-    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
+    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
         recall = {'memory_home': str(default_memory_home(env)), 'project': project, 'projects': [], 'error': str(error)}
     try:
         board = read_board(board_home=board_home, project=project, env=env)
-    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
+    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
         base = default_board_home(env) if board_home is None else _abs_no_follow(board_home)
         board = {
             'path': str(base / 'board.sqlite3'),
@@ -729,7 +752,7 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
         }
     try:
         supervision = read_supervision(extra_dirs=supervision_state_dirs, project=project, env=env)
-    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
+    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
         supervision = {'roots': [], 'open_parks': [], 'error': str(error)}
     project_set = set()
     for p in recall['projects']:
@@ -950,6 +973,32 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     raw_acc = task_data.get('acceptance')
     if not isinstance(raw_acc, list) or not raw_acc:
         raise DashboardError('task.acceptance must be a non-empty list')
+    for idx, acc_item in enumerate(raw_acc):
+        if isinstance(acc_item, str):
+            if not acc_item.strip():
+                raise DashboardError(f'task.acceptance[{idx}] must not be empty')
+            if raw_mode == 'completion':
+                raise DashboardError('each acceptance item of a completion task names its owner among the targets')
+        elif isinstance(acc_item, dict):
+            if set(acc_item) - {'id', 'text', 'owner'}:
+                raise DashboardError('each acceptance item is an object with text, owner and optionally id')
+            if not isinstance(acc_item.get('text'), str) or not acc_item['text'].strip():
+                raise DashboardError(f'task.acceptance[{idx}].text must be a non-empty string')
+            owner = acc_item.get('owner')
+            if owner is not None:
+                if not isinstance(owner, str) or not owner.strip() or owner not in raw_tids:
+                    raise DashboardError('each acceptance item is owned by one of the task targets')
+            elif raw_mode == 'completion':
+                raise DashboardError('each acceptance item of a completion task names its owner among the targets')
+        else:
+            raise DashboardError('each acceptance item must be a string or object with text and owner')
+    raw_limits = task_data.get('limits')
+    if raw_limits is not None:
+        if not isinstance(raw_limits, dict):
+            raise DashboardError('task.limits must be a JSON object')
+        raw_spend = raw_limits.get('spend')
+        if raw_spend is not None and not isinstance(raw_spend, dict):
+            raise DashboardError('task.limits.spend must be a JSON object')
     raw_interval = task_data.get('interval_seconds', 600)
     if raw_interval is not None and (isinstance(raw_interval, bool) or not isinstance(raw_interval, int) or raw_interval < 1):
         raise DashboardError('task.interval_seconds must be a positive integer or null')
@@ -1079,6 +1128,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
         was_active = bool(prev_row and prev_row['status'] == 'active')
         cron_res = None
         cron_changed = False
+        prev_crontab = None
         if activate_cron:
             try:
                 cron_res = cron_mod.activate(
@@ -1094,7 +1144,9 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
                 if isinstance(error, store_mod.StoreError):
                     raise DashboardError(str(error)) from None
                 raise DashboardError('cron activation failed: ' + str(error)) from None
-            cron_changed = bool(not raw_cron_dry_run and (cron_res.get('cron') or {}).get('changed'))
+            cron_meta = cron_res.get('cron') or {}
+            cron_changed = bool(not raw_cron_dry_run and cron_meta.get('changed'))
+            prev_crontab = cron_meta.get('previous')
             binding = store.bind(binding_data) if raw_cron_dry_run else cron_res['binding']
         else:
             binding = store.bind(binding_data)
@@ -1112,17 +1164,23 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
             task = store.create_task(task_spec, baseline=baseline)
             authority_text = cli_mod.shown(store, task)
             return {'binding': binding, 'mandate': mandate, 'task': task, 'authority': authority_text, 'cron': cron_res}
-        except Exception:
+        except Exception as orig_error:
+            rb_errors = []
             if not was_active:
                 try:
                     store.detach({'id': binding['id'], 'reason': 'supervision launch rollback'})
-                except Exception:
-                    pass
+                except Exception as rb_err:
+                    rb_errors.append('binding detach rollback: ' + str(rb_err))
             if cron_changed:
                 try:
-                    cron_obj.apply(False)
-                except Exception:
-                    pass
+                    if prev_crontab is not None and hasattr(cron_obj, 'restore'):
+                        cron_obj.restore(prev_crontab)
+                    else:
+                        cron_obj.apply(False)
+                except Exception as rb_err:
+                    rb_errors.append('cron rollback: ' + str(rb_err))
+            if rb_errors:
+                raise DashboardError(f'{orig_error}; rollback failed: ' + '; '.join(rb_errors)) from orig_error
             raise
     except (store_mod.StoreError, sqlite3.Error) as error:
         raise DashboardError(str(error)) from None

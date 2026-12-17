@@ -213,7 +213,8 @@ These two features solve different problems on different clients:
 - **`supervisor` (experimental, Linux-only, feature `supervision`):**
   an external minute-level cron watcher acting as one PM over specialist
   sessions — enforcing spend ceilings (tokens-only on mixed Claude ↔ Codex tasks;
-  tokens, currency, or `allowance_percent` on same-runtime tasks), checking acceptance
+  tokens or currency on same-runtime tasks, plus `allowance_percent` on
+  Codex-only bindings), checking acceptance
   progress, respecting active board `veto` markers when linked to a project, and
   waking a supervisor model on stalls. **Live today:** same-runtime and
   cross-runtime **Claude Code ↔ Codex** bindings over already-running sessions;
