@@ -83,11 +83,23 @@ Ordered dependencies:
        closed on target ownership at three points only. The ownership check
        answers `unknown` unless the owner's task record has a known mode and
        a target list that is a list of canonical session ids, non-empty for a
-       completion task. Claim staging refuses a task whose mode or target
-       list fails that same validation. The ledger, under its write lock and
+       completion task; a record of the first contract, which carries no mode
+       and never held a claim, is `free`, and a repeated target is valid.
+       Claim staging refuses a task whose mode or target list fails that same
+       validation. The ledger, under its write lock and
        in `holder()`, refuses when any persisted claim key is not a canonical
        session id, naming the key. No code resolves two spellings of one id,
-       and stored records are not rewritten on load.
+       and stored records are not rewritten on load. A record deleted or
+       replaced by another well-formed record is outside any guarantee.
+     - *Starting point.* The ordering keeps a consistent root consistent; it
+       does not repair one. Releases up to `v9.16.0` released a task's old
+       claim when a target update failed while its state rolled back, which
+       leaves a live task without its claim. Re-staging a live completion
+       task — any accepted update of it, or pausing and resuming it —
+       re-acquires its claims or is refused when another live task holds a
+       target. M5 documents this one-time recovery in the release notes and
+       in `docs/supervision.md`, with the exact command verified through the
+       CLI.
      - *One final claim set per task.* `Store.transaction()` in
        `shared/supervision/store.py` reduces the claim changes its body stages
        to one final claim set per task: a release is the empty set, and a
@@ -216,7 +228,8 @@ Ordered dependencies:
    - *Owned files:* `shared/skills/pa2s-tutorial/SKILL.md`,
      `docs/assets/pa2s-hero.svg`, `docs/assets/pa2s-pillars.svg`,
      `docs/user-guide.md`, `docs/active-context.md`, `CHANGELOG.md`,
-     `README.md`, `docs/index.html`, `docs/board-and-dashboard.md`.
+     `README.md`, `docs/index.html`, `docs/board-and-dashboard.md`,
+     `docs/supervision.md`.
    - **Finding 9:** Align `SKILL.md:16-19` (`agy`/`muse` under `~/.agents/skills/`,
      no `$ai-budget` on Codex), `pa2s-hero.svg:3`, `pa2s-pillars.svg:3,84-90`
      (`MULTI-CLIENT.` with 5-client `board` + `Claude ↔ Codex` supervision),
