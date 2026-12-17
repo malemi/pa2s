@@ -241,26 +241,36 @@ class Ledger:
             # Re-checked here too: phase 1 released its own write lock on commit, leaving a window before
             # this one before another writer, however unlikely, could have left a malformed key behind.
             self._check_all_claim_keys()
-            for sid, task_id in owner_of.items():
-                row = self.conn.execute('SELECT state_root, task_id FROM claims WHERE session_id=?', (sid,)).fetchone()
-                if row is None or row['state_root'] != state_root or row['task_id'] != task_id:
-                    raise LedgerError(f'claim on session {sid} for task {task_id} of state root {state_root} was lost before it could be confirmed')
+            # Called rather than inlined here: each is a loop with its own nested condition, and keeping
+            # this try's own body to a sequence of plain calls leaves no inline loop/comprehension for an
+            # asynchronous exception to land inside, directly in this frame, between this try's own start
+            # and its finally below.
+            self._confirm_claims_still_held(state_root, owner_of)
             commit_state()
-            for task_id, ids in sets.items():
-                wanted = set(ids)
-                rows = self.conn.execute('SELECT session_id FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id)).fetchall()
-                stale = [r['session_id'] for r in rows if r['session_id'] not in wanted]
-                if stale:
-                    placeholders = ','.join('?' * len(stale))
-                    self.conn.execute(
-                        f'DELETE FROM claims WHERE state_root=? AND task_id=? AND session_id IN ({placeholders})',
-                        (state_root, task_id, *stale),
-                    )
+            self._delete_stale_claims(state_root, sets)
             self.conn.execute('COMMIT')
         finally:
             if self.conn.in_transaction:
                 error = sys.exc_info()[1] or LedgerError('transaction left open without a propagating exception')
                 rollback_or_close(self.conn, error)
+
+    def _confirm_claims_still_held(self, state_root, owner_of):
+        for sid, task_id in owner_of.items():
+            row = self.conn.execute('SELECT state_root, task_id FROM claims WHERE session_id=?', (sid,)).fetchone()
+            if row is None or row['state_root'] != state_root or row['task_id'] != task_id:
+                raise LedgerError(f'claim on session {sid} for task {task_id} of state root {state_root} was lost before it could be confirmed')
+
+    def _delete_stale_claims(self, state_root, sets):
+        for task_id, ids in sets.items():
+            wanted = set(ids)
+            rows = self.conn.execute('SELECT session_id FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id)).fetchall()
+            stale = [r['session_id'] for r in rows if r['session_id'] not in wanted]
+            if stale:
+                placeholders = ','.join('?' * len(stale))
+                self.conn.execute(
+                    f'DELETE FROM claims WHERE state_root=? AND task_id=? AND session_id IN ({placeholders})',
+                    (state_root, task_id, *stale),
+                )
 
     def holder(self, session_id):
         session_id = _session_id(session_id)

@@ -123,7 +123,16 @@ def launch(store, review, task, binding, codex_path='codex', claude_path='claude
             store.audit('review-unavailable', review['id'], {'task_id': task['id'], 'error': str(error)}, 'scheduler')
         return None
     with store.transaction():
-        store.conn.execute("UPDATE reviews SET status='running',pid=?,started_at=? WHERE id=?", (pid, now, review['id']))
+        cursor = store.conn.execute("UPDATE reviews SET status='running',pid=?,started_at=? WHERE id=? AND status='requested'", (pid, now, review['id']))
+        if cursor.rowcount == 0:
+            # A task update invalidated this review while the process above was already starting: the
+            # status this launch would set must never overwrite that invalidation with 'running'. The
+            # process just started gets no reader (collect() only looks at reviews still running or
+            # requested), so it is stopped here rather than left to run unobserved.
+            with contextlib_suppress():
+                os.killpg(pid, signal.SIGTERM)
+            store.audit('review-invalidated-during-launch', review['id'], {'task_id': task['id'], 'kind': review['kind'], 'pid': pid}, 'scheduler')
+            return None
         store.audit('review-launch', review['id'], {'task_id': task['id'], 'kind': review['kind'], 'reason': review['reason'], 'pid': pid}, 'scheduler')
     return pid
 
@@ -316,14 +325,17 @@ def apply_convergence(store, review, task, verdict, now=None):
         if not isinstance(body, str) or not body.strip():
             return {'effect': 'none'}
         req_target = verdict.get('target')
-        if isinstance(req_target, str) and req_target.strip():
-            if req_target not in current_task['target_ids']:
-                store.audit('convergence-target-removed', review['id'], {'task_id': task['id'], 'target': req_target}, 'scheduler')
-                return {'effect': 'none'}
-            target = req_target
-        else:
+        if req_target is None:
+            # The fallback to the first open item's owner is for JSON null only: an empty or
+            # whitespace-only string is a malformed target, not "none named", and is refused below
+            # exactly like a named target that is no longer one of the task's own.
             owner = store.conn.execute("SELECT owner FROM items WHERE task_id=? AND status='open' AND owner IS NOT NULL ORDER BY id", (task['id'],)).fetchone()
             target = owner[0] if owner else current_task['target_ids'][0]
+        elif isinstance(req_target, str) and req_target.strip() and req_target in current_task['target_ids']:
+            target = req_target
+        else:
+            store.audit('convergence-target-removed', review['id'], {'task_id': task['id'], 'target': req_target}, 'scheduler')
+            return {'effect': 'none'}
         text = body + '\nShortest path: ' + verdict['shortest_path'] + ('\nCut: ' + '; '.join(verdict['cut']) if verdict['cut'] else '')
         store._state(task['id'], review_message={'review_id': review['id'], 'target': target, 'text': text, 'generation': current_task['generation']})
         return {'effect': 'intervention', 'target': target}
@@ -366,6 +378,23 @@ def deliver(store, transport, task, now=None):
     message = authority.render(task, 'THE CONVERGENCE REVIEW', pending['text'], store.registry_message, store.spend(task),
                                'AI_KIT_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event, 'task_id': task['id'], 'review_id': pending['review_id']}))
     with store.transaction():
+        # Re-validated here, under the state lock, right up to dispatch: everything from task['status']
+        # at the top of this call through target_transport's own selection just above read a copy that
+        # could be as old as the caller's own observation pass, and a target removed from the task
+        # during that window must still never receive the intervention it no longer owns.
+        fresh_task = store.task(task['id'])
+        fresh_pending = store.counters(task['id'])['state'].get('review_message')
+        if fresh_pending != pending:
+            # Already consumed or replaced by a newer message of its own: nothing of this one is left
+            # to send or to refuse, and the replacement must not be touched.
+            return None
+        if (fresh_task['status'] != 'active' or fresh_task['mode'] != 'completion'
+                or pending.get('target') not in fresh_task['target_ids']
+                or (pending.get('generation') is not None and pending['generation'] != fresh_task['generation'])):
+            store._state(task['id'], review_message=None)
+            store.audit('review-message-refused', pending['review_id'],
+                        {'task_id': task['id'], 'error': 'stale review message or target removed from task'}, 'scheduler')
+            return 'not-delivered'
         store._state(task['id'], review_message=None)
     try:
         store.ledger().record(event, pending['target'], 'review', str(store.root), task['id'])

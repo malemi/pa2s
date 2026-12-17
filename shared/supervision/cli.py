@@ -79,8 +79,14 @@ def create_task(store, transport_for, data, dry_run=False):
         unread = [s for s in [binding['session_id'], *task['target_ids']] if not baseline.get(s)] if task['mode'] == 'completion' else []
         return {'dry_run': True, 'task': task, 'authority': shown(store, task), 'operator_session_id': task['operator_session_id'],
                 'unreadable_counters': unread}
+    # Rendered from a preview, before create_task() commits: a registry read failing while rendering the
+    # authority must never surface as this call having failed when the task it is about was, in fact,
+    # just created. The preview carries every field authority.render() reads (instruction, scope,
+    # acceptance, statements, limits); only row columns it never reads (status, revision, created_at)
+    # are missing from it.
+    rendered_authority = shown(store, store.preview_task(data))
     task = store.create_task(data, baseline=baseline)
-    return task | {'authority': shown(store, task)}
+    return task | {'authority': rendered_authority}
 
 
 def update_task_cli(store, transport_for, data):

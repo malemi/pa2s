@@ -93,7 +93,13 @@ class SupervisionStoreCLI(unittest.TestCase):
 
     def test_exact_bindings_and_private_files(self):
         first = self.bind()
-        self.assertEqual(self.bind(), first)
+        # reactivated reports what this one call did (True: it just activated this binding), not a
+        # property of the binding itself, so a second, no-op re-bind of the same, already-active data
+        # correctly reports it false while every persisted field stays the same.
+        second = self.bind()
+        self.assertEqual(first.get('reactivated'), True)
+        self.assertEqual(second.get('reactivated'), False)
+        self.assertEqual({k: v for k, v in second.items() if k != 'reactivated'}, {k: v for k, v in first.items() if k != 'reactivated'})
         self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
         for file in self.state.iterdir():
             self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)

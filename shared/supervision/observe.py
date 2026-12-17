@@ -5,10 +5,10 @@ import os
 import time
 
 try:
-    from .store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, session_state
+    from .store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, session_state, valid_allowance
     from . import authority
 except ImportError:
-    from store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, session_state
+    from store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, session_state, valid_allowance
     import authority
 
 
@@ -108,7 +108,12 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
         snapshot['last_turn'] = {'id': ended[-1]['id'], 'status': ended[-1]['status'], 'completed_at': ended[-1].get('completed_at')}
     if seen.get('usage'):
         snapshot['usage'] = seen['usage']
-    if 'allowance' in unknown or not seen.get('allowance'):
+    if 'allowance' in unknown or not valid_allowance(seen.get('allowance')):
+        # A scanner can hand back an allowance object with a non-numeric used_percent while still
+        # reporting it as present: treated here as unknown, the same as a reading the scanner itself
+        # flagged, since every consumer downstream does arithmetic on used_percent without checking.
+        if seen.get('allowance') and 'allowance' not in unknown:
+            unknown.append('allowance')
         snapshot.pop('allowance', None)
     else:
         snapshot['allowance'] = seen['allowance']
@@ -192,7 +197,7 @@ def track_allowance(store, task, now):
     readings = []
     for s in spenders:
         snapshot = store.session(s, runtime=session_runtime(binding, task, s)) or {}
-        if snapshot.get('stale_since') or 'allowance' in snapshot.get('unknown', []) or not snapshot.get('allowance'):
+        if snapshot.get('stale_since') or 'allowance' in snapshot.get('unknown', []) or not valid_allowance(snapshot.get('allowance')):
             if tracker is not None and tracker.get('readable', True):
                 store._state(task['id'], allowance=tracker | {'readable': False})
             return
@@ -200,13 +205,21 @@ def track_allowance(store, task, now):
     if not readings:
         return
     newest = max(readings, key=lambda reading: reading.get('at') or 0)
+    newest_at = newest.get('at') or 0
+    if tracker is not None and newest_at <= (tracker.get('at') or 0):
+        # No remaining spender's own reading is actually newer than what is already tracked -- the
+        # spender that held the newest one may simply have been removed from the task -- so a lower
+        # used_percent from an older reading never replaces a higher, already-accepted measurement.
+        if not tracker.get('readable', True):
+            store._state(task['id'], allowance=tracker | {'readable': True})
+        return
     if tracker is None:
-        tracker = {'base': newest['used_percent'], 'last': newest['used_percent'], 'resets_at': newest.get('resets_at'), 'carried': 0, 'readable': True}
+        tracker = {'base': newest['used_percent'], 'last': newest['used_percent'], 'resets_at': newest.get('resets_at'), 'at': newest_at, 'carried': 0, 'readable': True}
     elif newest.get('resets_at') and tracker.get('resets_at') and newest['resets_at'] > tracker['resets_at'] + 60:
-        tracker = {'base': 0, 'last': newest['used_percent'], 'resets_at': newest['resets_at'],
+        tracker = {'base': 0, 'last': newest['used_percent'], 'resets_at': newest['resets_at'], 'at': newest_at,
                    'carried': tracker['carried'] + tracker['last'] - tracker['base'], 'readable': True}
     else:
-        tracker = tracker | {'last': newest['used_percent'], 'readable': True}
+        tracker = tracker | {'last': newest['used_percent'], 'at': newest_at, 'readable': True}
     store._state(task['id'], allowance=tracker)
 
 
@@ -235,6 +248,11 @@ def raise_triggers(store, task, seen, now):
     binding, sessions = task_sessions(store, task)
     try:
         with store.transaction() as staged:
+            # Reloaded under the state lock, not the caller's own (possibly now stale) copies: a task
+            # whose operator channel was changed to dashboard, or whose binding was detached, since the
+            # caller read them must be decided on what they are now, not on what they were.
+            task = store.task(task_id)
+            binding = store.binding(task['supervisor_id'])
             spoke = None
             for session_id in sessions:
                 for message in (seen.get(session_id) or {}).get('messages', []):

@@ -175,8 +175,6 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
     preview = cron.apply(True, dry_run=True, **paths)
     if dry_run:
         return preview
-    prev_row = store.conn.execute('SELECT status FROM bindings WHERE id=?', (norm['id'],)).fetchone()
-    was_active = bool(prev_row and prev_row['status'] == 'active')
     ledger_problems = []
     try:
         try:
@@ -191,10 +189,15 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
             # later exception's own message, whatever that exception's type, so it is never lost on the way out.
             binding = bind_committed.result
             ledger_problems.append(f'bind: {bind_committed}')
+        # Decided from bind()'s own report of what it did inside its own write lock, not from a status
+        # read taken before it ran: a concurrent activation that wins the race between that earlier read
+        # and this call's own bind() must never be detached by the loser's own cron failure, and this
+        # call must roll back only an activation it just performed itself.
+        activated_here = bool(binding.get('reactivated'))
         try:
             installed = cron.apply(True, **paths)
         except Exception as cron_error:
-            if not was_active:
+            if activated_here:
                 try:
                     store.detach({'id': binding['id'], 'reason': 'cron activation failed'})
                 except StateCommittedError as detach_committed:

@@ -118,6 +118,17 @@ def _dedupe_stored_targets(payload):
     return payload
 
 
+def valid_allowance(allowance):
+    """True only if allowance is a dict whose used_percent is a real, finite number: a scanner can hand
+    back an allowance object with used_percent None (or otherwise non-numeric) while still reporting it
+    as present, and every consumer of an allowance reading -- admission, tracking and spend -- does
+    arithmetic on used_percent without checking first unless it goes through this."""
+    if not isinstance(allowance, dict):
+        return False
+    value = allowance.get('used_percent')
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def timestamp(value, name='next_run_at'):
     if isinstance(value, str):
         try:
@@ -280,6 +291,10 @@ class Store:
         for part in [self.root, *self.root.parents]:
             if part.is_symlink():
                 raise StoreError(f'symlink state path refused: {part}')
+        # Canonical identity after the symlink checks above, not whatever spelling the caller gave: a
+        # root given as temporary/../persistent must be the same identity as persistent, so removing the
+        # intermediate directory later never makes a still-live claim's own database read as absent.
+        self.root = self.root.resolve()
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._private(self.root, directory=True)
         self.path = self.root / 'state.sqlite3'
@@ -394,6 +409,31 @@ class Store:
         self.conn.execute('INSERT INTO meta VALUES(?,?)', ('ledger_path', requested_ledger if requested_ledger is not None else str(ledger.default_path())))
         self.conn.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
 
+    def _commit_staged_claims(self, ledger_mod, ledger, staged):
+        """Commit transaction()'s staged claims against the ledger, in a frame of its own rather than a
+        try/except nested inside the generator that calls this: see the call site's own comment for why."""
+        state_committed = False
+
+        def commit_state():
+            nonlocal state_committed
+            self.conn.execute('COMMIT')
+            state_committed = True
+
+        try:
+            ledger.commit_claim_sets(staged, str(self.root), self._claim_alive, commit_state)
+        except BaseException as error:
+            # But only an Exception is ever turned into the committed-outcome error: KeyboardInterrupt
+            # and SystemExit are not failures of the ledger's own bookkeeping to report as one, and
+            # must propagate exactly as raised, never wrapped.
+            if state_committed and isinstance(error, Exception):
+                raise StateCommittedError(
+                    f"the state change for task(s) {', '.join(sorted(staged))} of {self.root} is committed; "
+                    f'the ledger could not finish: {error}'
+                ) from error
+            if isinstance(error, ledger_mod.LedgerError):
+                raise StoreError('one completion task per target: ' + str(error)) from None
+            raise
+
     @contextlib.contextmanager
     def transaction(self):
         """One state.sqlite3 transaction; a body that stages claims via `_stage_claim`/`_stage_release` commits
@@ -415,27 +455,11 @@ class Store:
                 self.conn.execute('COMMIT')
                 return
             ledger = self.ledger()
-            state_committed = False
-
-            def commit_state():
-                nonlocal state_committed
-                self.conn.execute('COMMIT')
-                state_committed = True
-
-            try:
-                ledger.commit_claim_sets(staged, str(self.root), self._claim_alive, commit_state)
-            except BaseException as error:
-                # But only an Exception is ever turned into the committed-outcome error: KeyboardInterrupt
-                # and SystemExit are not failures of the ledger's own bookkeeping to report as one, and
-                # must propagate exactly as raised, never wrapped.
-                if state_committed and isinstance(error, Exception):
-                    raise StateCommittedError(
-                        f"the state change for task(s) {', '.join(sorted(staged))} of {self.root} is committed; "
-                        f'the ledger could not finish: {error}'
-                    ) from error
-                if isinstance(error, ledger_mod.LedgerError):
-                    raise StoreError('one completion task per target: ' + str(error)) from None
-                raise
+            # Called rather than nested inline: a try/except entered directly in this generator frame,
+            # right after it resumes past yield, can leave the finally below unreached if an asynchronous
+            # exception lands exactly on entry to that nested try -- a gap between the outer frame's own
+            # exception handling and the inner one's that a plain function call does not have.
+            self._commit_staged_claims(ledger_mod, ledger, staged)
         finally:
             # One continuous try/finally over the whole lifetime: the yielded body raising, BEGIN/COMMIT
             # itself failing, ledger() failing to acquire, or commit_claim_sets() failing before its own
@@ -536,7 +560,11 @@ class Store:
                             and current['target_ids'] == targets and current['participants'] == norm['participants'])
                     if same:
                         if current['status'] == 'active':
-                            return current
+                            # Found already active, by this check inside this call's own write lock: no
+                            # activation happened here just now, whoever last did it, so a caller deciding
+                            # whether to roll back an activation it is not sure is its own must not count
+                            # this as one.
+                            return current | {'reactivated': False}
                         self.conn.execute("UPDATE bindings SET status='active',generation=generation+1,updated_at=? WHERE id=?", (now, binding_id))
                         stray = self.conn.execute(
                             "SELECT id FROM tasks WHERE supervisor_id=? AND status IN ('active','blocked')",
@@ -550,7 +578,9 @@ class Store:
                             )
                         self._stage_release(staged, [srow['id'] for srow in stray])
                         self.audit('reattach', binding_id, {'session_id': session, 'target_ids': targets, 'tasks_remain_paused': True}, data.get('actor', 'operator'))
-                        result = self.binding(binding_id)
+                        # This call's own write lock just moved it from inactive to active: a caller
+                        # deciding whether to roll back an activation that is its own can rely on this.
+                        result = self.binding(binding_id) | {'reactivated': True}
                     else:
                         raise StoreError('binding identity cannot change; register a distinct session separately')
                 else:
@@ -560,7 +590,7 @@ class Store:
                             self.conn.execute('INSERT INTO binding_participants VALUES(?,?,?,?)',
                                               (binding_id, participant['session_id'], participant['runtime'], participant['role']))
                     self.audit('bind', binding_id, {'session_id': session, 'target_ids': targets, 'participants': norm['participants']}, data.get('actor', 'operator'))
-                    result = self.binding(binding_id)
+                    result = self.binding(binding_id) | {'reactivated': True}
         except StateCommittedError as committed:
             # result is already the committed binding read inside the same transaction, before the ledger's
             # own bookkeeping failed: a caller never needs a second, fallible read to recover it.
@@ -769,13 +799,25 @@ class Store:
         with a malformed target list is unknown too, not free, since the validator runs before the mode is
         read, and a schema-2-or-later payload with 'mode' stripped by other means is unknown too, not the
         first contract, since that is read from the root's own schema version, never the payload alone."""
-        path = Path(state_root) / 'state.sqlite3'
-        try:
-            path.stat()
-        except FileNotFoundError:
+        # A claim recorded under an old, non-canonical spelling of state_root (one containing an
+        # intermediate directory later removed, for instance) must never read as free on that account:
+        # the raw spelling is tried first, since that is the common, already-canonical case, and only
+        # when it is confirmed absent does the canonicalized form get a second, independent try before
+        # free is actually returned.
+        candidates = list(dict.fromkeys([Path(state_root), Path(state_root).resolve()]))
+        path = None
+        for candidate in candidates:
+            candidate_path = candidate / 'state.sqlite3'
+            try:
+                candidate_path.stat()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                return 'unknown', f'{candidate_path} could not be confirmed absent: {error}'
+            path = candidate_path
+            break
+        if path is None:
             return 'free', None
-        except OSError as error:
-            return 'unknown', f'{path} could not be confirmed absent: {error}'
         try:
             uri = 'file:' + urllib.parse.quote(str(path), safe='/') + '?mode=ro'
             other = sqlite3.connect(uri, uri=True, timeout=5)
@@ -867,7 +909,7 @@ class Store:
         runtimes = {by_sid.get(s, binding['runtime']) for s in spenders}
         if len(runtimes) > 1 or 'claude' in runtimes:
             raise StoreError('no allowance window is shared across mixed or Claude runtimes, so allowance_percent is refused: give the spend limit in tokens')
-        if not all((snap := (self.session(session, runtime=by_sid.get(session, binding['runtime'])) or {})).get('allowance')
+        if not all(valid_allowance((snap := (self.session(session, runtime=by_sid.get(session, binding['runtime'])) or {})).get('allowance'))
                    and not snap.get('stale_since') and 'allowance' not in snap.get('unknown', []) for session in spenders):
             raise StoreError('every spending session of this task must report an allowance window for allowance_percent; give the spend limit in tokens')
 
@@ -880,7 +922,7 @@ class Store:
         readings = []
         for sid in spenders:
             snap = self.session(sid, runtime=by_sid.get(sid, binding['runtime'])) or {}
-            if snap.get('allowance') and not snap.get('stale_since') and 'allowance' not in snap.get('unknown', []):
+            if valid_allowance(snap.get('allowance')) and not snap.get('stale_since') and 'allowance' not in snap.get('unknown', []):
                 readings.append(snap['allowance'])
         if not readings:
             return
@@ -889,6 +931,7 @@ class Store:
             'base': newest['used_percent'],
             'last': newest['used_percent'],
             'resets_at': newest.get('resets_at'),
+            'at': newest.get('at') or 0,
             'carried': 0,
             'readable': True,
         })
@@ -1085,7 +1128,7 @@ class Store:
                         tracker = dict(tracker)
                         spenders = list(dict.fromkeys([binding['session_id'], *payload['target_ids']]))
                         tracker['readable'] = all(
-                            (snap := (self.session(sid, runtime=by_sid.get(sid, binding['runtime'])) or {})).get('allowance')
+                            valid_allowance((snap := (self.session(sid, runtime=by_sid.get(sid, binding['runtime'])) or {})).get('allowance'))
                             and not snap.get('stale_since')
                             and 'allowance' not in snap.get('unknown', [])
                             for sid in spenders
@@ -1353,7 +1396,7 @@ class Store:
         if unit == 'allowance_percent':
             for session_id in dict.fromkeys([binding['session_id'], *task['target_ids']]):
                 snapshot = self.session(session_id, runtime=by_sid.get(session_id, binding['runtime'])) or {}
-                if (snapshot.get('stale_since') or 'allowance' in snapshot.get('unknown', []) or not snapshot.get('allowance')) and session_id not in unknown:
+                if (snapshot.get('stale_since') or 'allowance' in snapshot.get('unknown', []) or not valid_allowance(snapshot.get('allowance'))) and session_id not in unknown:
                     unknown.append(session_id)
             tracker = self.counters(task['id'])['state'].get('allowance')
             bound = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
