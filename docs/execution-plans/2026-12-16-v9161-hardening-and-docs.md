@@ -47,12 +47,13 @@ Ordered dependencies:
    - *Owned files:* `shared/supervision/ledger.py`, `shared/supervision/store.py`,
      `shared/supervision/review.py`, `shared/supervision/observe.py`,
      `shared/supervision/scheduler.py`, `shared/supervision/cli.py`,
-     `tests/test_supervision_cross_runtime.py`.
+     `shared/supervision/cron.py`, `tests/test_supervision_cross_runtime.py`,
+     `tests/test_supervision_ledger.py`, `tests/test_supervision_cron.py`.
    - **M3a — Coordinated two-DB claim ordering (Finding 2):**
      - *Ownership check.* `Store._claim_alive()` becomes the single
        three-valued check — `held`, `free` or `unknown` — used by every
-       acquisition and by every reader of ledger claims, the challenge and
-       convergence delivery in `shared/supervision/review.py` included. It
+       acquisition and by every reader of ledger claims, which is the park
+       challenge in `shared/supervision/review.py` (`apply_challenge()`). It
        reads the recorded owner's committed state through a separate
        read-only connection opened with an escaped SQLite URI, also when the
        owner is this same state root, so a change the current transaction has
@@ -64,7 +65,9 @@ Ordered dependencies:
        completion task, or carries a well-formed target list without that
        session. An unreadable database, an SQLite error or a malformed payload
        is `unknown`: an acquisition is refused with an error that names the
-       owner and the cause, and a reader treats the target as held.
+       owner and the cause, and a reader treats the target as held. The
+       ledger's backfill readers open state databases through the same
+       escaped URI.
      - *One final claim set per task.* `Store.transaction()` in
        `shared/supervision/store.py` reduces the claim changes its body stages
        to one final claim set per task: a release is the empty set, and a
@@ -95,7 +98,13 @@ Ordered dependencies:
        surplus claims that no live task holds, each of which the ownership
        check reports as `free` once its recorded owner no longer holds that
        target; a surplus row neither blocks an acquisition nor establishes
-       ownership.
+       ownership. In `shared/supervision/cron.py`, `activate()` goes on when
+       its bind is committed and raises the original crontab error when its
+       undoing detach is committed, and `deactivate_owned()` counts a
+       committed detach as detached and reports the ledger error at the end.
+     - The non-batch ledger claim methods (`claim()`, `release()`,
+       `replace_claims()`, `release_many()`) are removed: no production code
+       calls them and they assume a two-valued ownership answer.
      - All claim mutations stage through `_stage_claim()` and
        `_stage_release()`, including batch `detach()` and terminal
        `task_state()` exits.
@@ -155,7 +164,9 @@ Ordered dependencies:
    - **Finding 8:** Catch `(sqlite3.Error, DashboardError, ValueError, KeyError, TypeError)`
      across `_read_supervision_root()`, `read_recall()`, `read_board()`, and
      `overview()` so corrupt JSON or a wrongly typed stored value (such as a
-     non-string `board_project`) in any store degrades only that section.
+     non-string `board_project`) in any store degrades only that section; a
+     task whose project cannot be resolved is listed in the overview's
+     `project_errors` and shown in the browser UI.
    - **Private environment:** a Codex probe imports `websockets` only from
      supervision's prepared private environment and is refused with the setup
      instruction when that environment is absent.
