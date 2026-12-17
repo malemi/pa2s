@@ -7,9 +7,9 @@ import subprocess
 import sys
 
 try:
-    from .store import StoreError, normalize_binding_input
+    from .store import StateCommittedError, StoreError, normalize_binding_input
 except ImportError:
-    from store import StoreError, normalize_binding_input
+    from store import StateCommittedError, StoreError, normalize_binding_input
 
 
 class Cron:
@@ -165,12 +165,22 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
         return preview
     prev_row = store.conn.execute('SELECT status FROM bindings WHERE id=?', (norm['id'],)).fetchone()
     was_active = bool(prev_row and prev_row['status'] == 'active')
-    binding = store.bind(data)
+    try:
+        binding = store.bind(data)
+    except StateCommittedError:
+        # The bind committed; the ledger's own bookkeeping around it is the only part that failed, so the
+        # binding is live and activation goes on with the record the commit actually produced.
+        binding = store.binding(norm['id'])
     try:
         installed = cron.apply(True, **paths)
-    except Exception:
+    except Exception as cron_error:
         if not was_active:
-            store.detach({'id': binding['id'], 'reason': 'cron activation failed'})
+            try:
+                store.detach({'id': binding['id'], 'reason': 'cron activation failed'})
+            except StateCommittedError as detach_committed:
+                # The rollback itself committed; raise the original crontab error, not the rollback's own
+                # ledger problem, but keep that problem attached as the cause instead of losing it.
+                raise cron_error from detach_committed
         raise
     return {'binding': binding, 'cron': installed}
 
@@ -179,10 +189,19 @@ def deactivate(store, cron=None, dry_run=False):
     cron = cron or Cron(store.root)
     if dry_run:
         return cron.apply(False, dry_run=True)
+    ledger_problems = []
     for binding in store.status()['bindings']:
         if binding['status'] == 'active':
-            store.detach({'id': binding['id'], 'reason': 'supervision deactivated'})
-    return cron.apply(False)
+            try:
+                store.detach({'id': binding['id'], 'reason': 'supervision deactivated'})
+            except StateCommittedError as committed:
+                # The detach committed; count this binding as detached and keep going, but do not drop
+                # the ledger's own problem around it.
+                ledger_problems.append(f'{store.root}:{binding["id"]}: {committed}')
+    result = cron.apply(False)
+    if ledger_problems:
+        result['ledger_problems'] = ledger_problems
+    return result
 
 
 def _owned_state(command, cli_path, key):
@@ -261,6 +280,7 @@ def deactivate_owned(cli_path=None, runner=None, dry_run=False):
     if dry_run:
         return result
     detached = []
+    ledger_problems = []
     for state in states:
         if not (Path(state) / 'state.sqlite3').is_file():
             raise StoreError('owned cron state is missing; cron preserved; already detached states=' + repr(detached) + ': ' + state)
@@ -271,7 +291,12 @@ def deactivate_owned(cli_path=None, runner=None, dry_run=False):
         try:
             for binding in store.status()['bindings']:
                 if binding['status'] == 'active':
-                    store.detach({'id': binding['id'], 'reason': 'installed supervision CLI deactivated'})
+                    try:
+                        store.detach({'id': binding['id'], 'reason': 'installed supervision CLI deactivated'})
+                    except StateCommittedError as committed:
+                        # The detach committed; count this binding as detached and keep going, but do not
+                        # drop the ledger's own problem around it.
+                        ledger_problems.append(f'{state}:{binding["id"]}: {committed}')
             detached.append(state)
         except Exception as error:
             raise StoreError('deactivation failed; cron preserved; already detached states=' + repr(detached) + ': ' + str(error)) from error
@@ -282,4 +307,6 @@ def deactivate_owned(cli_path=None, runner=None, dry_run=False):
         write = runner(['crontab', '-'], input=rendered, text=True, capture_output=True, timeout=10)
         if write.returncode:
             raise StoreError('bindings detached but owned cron removal failed; retain helpers: ' + write.stderr.strip())
+    if ledger_problems:
+        result['ledger_problems'] = ledger_problems
     return result

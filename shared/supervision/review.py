@@ -256,7 +256,7 @@ def apply_challenge(store, review, task, verdict, now=None):
                         for sid in current_task['target_ids']
                         if (holder := ledger.holder(sid)) is not None
                         and (holder['state_root'] != str(store.root) or holder['task_id'] != current_task['id'])
-                        and store._claim_alive(holder['state_root'], holder['task_id'], sid)
+                        and store._claim_alive(holder['state_root'], holder['task_id'], sid) != 'free'
                     ),
                     None,
                 )

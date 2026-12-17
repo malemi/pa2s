@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from shared.supervision.cron import Cron, activate, deactivate, deactivate_owned
-from shared.supervision.store import Store, StoreError
+from shared.supervision.store import StateCommittedError, Store, StoreError
 
 
 class CrontabFixture:
@@ -176,6 +176,114 @@ class CronTests(unittest.TestCase):
                 deactivate(store, cron)
                 self.assertEqual(store.binding('s')['status'], 'detached')
                 self.assertNotIn(cron.start, fixture.content)
+            finally:
+                store.close()
+
+    def test_activate_continues_when_bind_commits_but_ledger_cleanup_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'state')
+            try:
+                fixture = CrontabFixture()
+                cron = Cron(store.root, runner=fixture)
+                binding_data = {'id': 's', 'session_id': str(uuid.uuid4())}
+                real_bind = store.bind
+
+                def bind_then_fail(data):
+                    result = real_bind(data)
+                    raise StateCommittedError(f"bind committed for {result['id']}; ledger cleanup failed: boom")
+
+                with patch.object(store, 'bind', side_effect=bind_then_fail):
+                    result = activate(store, NativeFixture(), binding_data, cron)
+                self.assertEqual(result['binding']['id'], 's')
+                self.assertEqual(store.binding('s')['status'], 'active')
+                self.assertEqual(fixture.writes, 1)
+            finally:
+                store.close()
+
+    def test_activate_rollback_detach_commits_raises_original_cron_error_with_cause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'state')
+            try:
+                def fail_write(args, **kwargs):
+                    if args == ['crontab', '-']:
+                        return SimpleNamespace(returncode=1, stdout='', stderr='install refused')
+                    return SimpleNamespace(returncode=0, stdout='', stderr='')
+                cron = Cron(store.root, runner=fail_write)
+                binding_data = {'id': 's', 'session_id': str(uuid.uuid4())}
+                real_detach = store.detach
+
+                def detach_then_fail(data):
+                    result = real_detach(data)
+                    raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+
+                with patch.object(store, 'detach', side_effect=detach_then_fail):
+                    with self.assertRaisesRegex(StoreError, 'cannot install crontab') as caught:
+                        activate(store, NativeFixture(), binding_data, cron)
+                self.assertIsInstance(caught.exception.__cause__, StateCommittedError)
+                self.assertEqual(store.binding('s')['status'], 'detached')
+            finally:
+                store.close()
+
+    def test_deactivate_owned_continues_past_one_committed_detach_and_reports_ledger_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'state'
+            cli = Path(__file__).resolve().parents[1] / 'shared/supervision/cli.py'
+            fixture = CrontabFixture()
+            baseline = fixture.content
+            store = Store(root)
+            try:
+                store.bind({'id': 'a', 'session_id': str(uuid.uuid4())})
+                store.bind({'id': 'b', 'session_id': str(uuid.uuid4())})
+            finally:
+                store.close()
+            Cron(root, cli_path=cli, runner=fixture).apply(True)
+            real_detach = Store.detach
+
+            def detach_patch(self, data):
+                result = real_detach(self, data)
+                if data['id'] == 'a':
+                    raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+                return result
+
+            with patch.object(Store, 'detach', detach_patch):
+                result = deactivate_owned(cli, fixture)
+            self.assertEqual(result['state_dirs'], [str(root)])
+            self.assertEqual(len(result.get('ledger_problems', [])), 1)
+            self.assertIn(str(root), result['ledger_problems'][0])
+            self.assertIn('a', result['ledger_problems'][0])
+            self.assertEqual(fixture.content, baseline)
+            store = Store(root)
+            try:
+                self.assertEqual(store.binding('a')['status'], 'detached')
+                self.assertEqual(store.binding('b')['status'], 'detached')
+            finally:
+                store.close()
+
+    def test_deactivate_continues_past_one_committed_detach_and_reports_ledger_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'state')
+            try:
+                store.bind({'id': 'a', 'session_id': str(uuid.uuid4())})
+                store.bind({'id': 'b', 'session_id': str(uuid.uuid4())})
+                fixture = CrontabFixture()
+                cron = Cron(store.root, runner=fixture)
+                cron.apply(True)
+                real_detach = Store.detach
+
+                def detach_patch(self, data):
+                    result = real_detach(self, data)
+                    if data['id'] == 'a':
+                        raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
+                    return result
+
+                with patch.object(Store, 'detach', detach_patch):
+                    result = deactivate(store, cron)
+                self.assertEqual(len(result.get('ledger_problems', [])), 1)
+                self.assertIn(str(store.root), result['ledger_problems'][0])
+                self.assertIn('a', result['ledger_problems'][0])
+                self.assertNotIn(cron.start, fixture.content)
+                self.assertEqual(store.binding('a')['status'], 'detached')
+                self.assertEqual(store.binding('b')['status'], 'detached')
             finally:
                 store.close()
 

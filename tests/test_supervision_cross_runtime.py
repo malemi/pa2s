@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1254,10 +1255,11 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             self.assertEqual(ex_store.task('t1')['status'], 'active')
             self.assertEqual(ex_store.ledger().holder(TGT_SID)['task_id'], 't1')
 
-            # 2. Dual-DB atomicity on SQLite error inside Store.transaction + detach rollback on staged_release_many error
-            with mock.patch.object(ledger_module.Ledger, 'staged_release_many', side_effect=RuntimeError('boom')):
+            # 2. Dual-DB atomicity on a failure inside the ledger's batch commit + detach rollback on it
+            with mock.patch.object(ledger_module.Ledger, 'commit_claim_sets', side_effect=RuntimeError('boom')):
                 with self.assertRaisesRegex(RuntimeError, 'boom'):
                     ex_store.detach({'id': 'b1', 'reason': 'atomic check'})
+            self.assertEqual(ex_store.binding('b1')['status'], 'active')
             self.assertEqual(ex_store.task('t1')['status'], 'active')
             self.assertEqual(ex_store.ledger().holder(TGT_SID)['task_id'], 't1')
 
@@ -1369,6 +1371,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
 
     def test_v9161_m3_p0_p1_remediation(self):
         import observe as observe_module
+        import store as store_module
 
         # 1. P0 Finding 1: detach -> block refused; reattach pauses stray tasks; apply_challenge reject cannot violate exclusivity
         s_excl = Store(Path(self.tmp.name) / 's3-p0-excl')
@@ -1417,64 +1420,324 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             s_excl.close()
 
-        # 2. P0 Finding 2: dual-DB fault injection on ledger COMMIT and state.sqlite3 COMMIT
-        class CommitFailConn:
-            def __init__(self, inner, err):
+        # 2. P0 Finding 2 / M3a: fault injection at each ledger and state statement and at each commit of the
+        # two-phase claim protocol, a process interrupted between the two ledger phases and after the state
+        # commit (simulated by abandoning and reopening both databases), and the resulting surplus-claim
+        # residue reading as free once its recorded owner no longer holds the target.
+        class FailOnCall:
+            """Wrap a DB-API connection; raise err on the n-th call (1-based) whose SQL satisfies match(sql)."""
+            def __init__(self, inner, match, err, n=1):
                 self._inner = inner
+                self._match = match
                 self._err = err
-                self.armed = True
+                self._n = n
+                self._count = 0
 
             def execute(self, sql, *args, **kwargs):
-                if self.armed and sql.strip().upper() == 'COMMIT':
-                    self.armed = False
-                    raise self._err
+                if self._match(sql):
+                    self._count += 1
+                    if self._count == self._n:
+                        raise self._err
                 return self._inner.execute(sql, *args, **kwargs)
 
             def __getattr__(self, name):
                 return getattr(self._inner, name)
 
-        s_atom = Store(Path(self.tmp.name) / 's3-p0-atom')
+        def is_commit(sql):
+            return sql.strip().upper() == 'COMMIT'
+
+        def is_begin(sql):
+            return sql.strip().upper() == 'BEGIN IMMEDIATE'
+
+        def starts(prefix):
+            return lambda sql: sql.strip().upper().startswith(prefix)
+
+        atom_root = Path(self.tmp.name) / 's3-p0-atom'
+        s_atom = Store(atom_root)
         try:
             s_atom.bind({'id': 'b1', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
                          'targets': [{'runtime': 'codex', 'session_id': TGT_SID}, {'runtime': 'codex', 'session_id': OTHER_TGT}]})
             m1 = s_atom.record_dashboard_mandate_message('1000 tokens')
-            t_base = s_atom.create_task({
+            s_atom.create_task({
                 'id': 't-atom', 'supervisor_id': 'b1', 'mode': 'completion', 'target_ids': [TGT_SID],
                 'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
                 'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
                 'statements': [m1['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [m1['ref']]}},
             }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
-            # 2a. Failure on ledger COMMIT -> rolls back state.sqlite3 (t-atom keeps [TGT_SID])
             ld = s_atom.ledger()
-            orig_ld_conn = ld.conn
-            ld.conn = CommitFailConn(orig_ld_conn, RuntimeError('ledger commit boom'))
-            try:
-                with self.assertRaisesRegex(RuntimeError, 'ledger commit boom'):
-                    s_atom.update_task({
-                        'id': 't-atom', 'revision': t_base['revision'],
-                        'changes': {'target_ids': [TGT_SID, OTHER_TGT], 'acceptance': [{'text': 'Done', 'owner': TGT_SID}]},
-                    }, baseline={OTHER_TGT: ZERO_USAGE})
-            finally:
-                ld.conn = orig_ld_conn
+
+            def widen(expect=None):
+                call = lambda: s_atom.update_task({
+                    'id': 't-atom', 'revision': s_atom.task('t-atom')['revision'],
+                    'changes': {'target_ids': [TGT_SID, OTHER_TGT], 'acceptance': [{'text': 'Done', 'owner': TGT_SID}]},
+                }, baseline={OTHER_TGT: ZERO_USAGE})
+                if expect is None:
+                    return call()
+                with self.assertRaises(expect):
+                    call()
+                return None
+
+            def inject_ledger(match, n, err, action):
+                orig = ld.conn
+                ld.conn = FailOnCall(orig, match, err, n)
+                try:
+                    return action()
+                finally:
+                    ld.conn = orig
+
+            def inject_state(match, n, err, action):
+                orig = s_atom.conn
+                s_atom.conn = FailOnCall(orig, match, err, n)
+                try:
+                    return action()
+                finally:
+                    s_atom.conn = orig
+
+            # 2a. Failure on phase 1's ownership-check SELECT: refused before any write anywhere.
+            inject_ledger(starts('SELECT SESSION_ID, STATE_ROOT, TASK_ID FROM CLAIMS'), 1,
+                           sqlite3.OperationalError('phase1 select boom'), lambda: widen(sqlite3.OperationalError))
             self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
             self.assertIsNone(ld.holder(OTHER_TGT))
 
-            # 2b. Failure on state.sqlite3 COMMIT after ledger COMMIT -> compensating restore keeps ledger at [TGT_SID]
-            orig_st_conn = s_atom.conn
-            s_atom.conn = CommitFailConn(orig_st_conn, sqlite3.OperationalError('state commit boom'))
-            try:
-                with self.assertRaisesRegex(sqlite3.OperationalError, 'state commit boom'):
-                    s_atom.update_task({
-                        'id': 't-atom', 'revision': s_atom.task('t-atom')['revision'],
-                        'changes': {'target_ids': [TGT_SID, OTHER_TGT], 'acceptance': [{'text': 'Done', 'owner': TGT_SID}]},
-                    }, baseline={OTHER_TGT: ZERO_USAGE})
-            finally:
-                s_atom.conn = orig_st_conn
+            # 2b. Failure on phase 1's upsert INSERT: rolls phase 1 back entirely.
+            inject_ledger(starts('INSERT INTO CLAIMS'), 1, sqlite3.OperationalError('phase1 insert boom'),
+                          lambda: widen(sqlite3.OperationalError))
             self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
             self.assertIsNone(ld.holder(OTHER_TGT))
+
+            # 2c. Failure on phase 1's own commit: same as 2a/2b, nothing committed anywhere.
+            inject_ledger(is_commit, 1, RuntimeError('phase1 commit boom'), lambda: widen(RuntimeError))
+            self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
+            self.assertIsNone(ld.holder(OTHER_TGT))
+
+            # 2d. Process interrupted between the two ledger phases: phase 1 commits (OTHER_TGT upserted to
+            # t-atom), then phase 2 never opens because its own BEGIN IMMEDIATE fails. state.sqlite3 rolls
+            # back to [TGT_SID], leaving a surplus ledger row; abandon and reopen both databases to confirm
+            # the ownership check reads that surplus as free from fresh connections, not the ones that saw it.
+            inject_ledger(is_begin, 2, RuntimeError('phase2 begin boom'), lambda: widen(RuntimeError))
+            self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
+            s_atom.close()
+            fresh = Store(atom_root)
+            fresh_ledger = fresh.ledger()
+            try:
+                surplus = fresh_ledger.holder(OTHER_TGT)
+                self.assertIsNotNone(surplus)
+                self.assertEqual((surplus['state_root'], surplus['task_id']), (str(fresh.root), 't-atom'))
+                self.assertEqual(fresh._claim_alive(surplus['state_root'], surplus['task_id'], OTHER_TGT), 'free')
+                self.assertEqual(fresh_ledger.holder(TGT_SID)['task_id'], 't-atom')
+            finally:
+                fresh.close()
+            s_atom = Store(atom_root)
+            ld = s_atom.ledger()
+
+            # A later legitimate claim succeeds despite the stale surplus row, because the ownership check
+            # reads it as free, and overwrites it for real.
+            widen()
+            self.assertEqual(sorted(s_atom.task('t-atom')['target_ids']), sorted([TGT_SID, OTHER_TGT]))
+            self.assertEqual(ld.holder(OTHER_TGT)['task_id'], 't-atom')
+
+            # 2e. Failure on phase 2's revalidation SELECT: before-commit rollback from inside the second lock.
+            def shrink(expect=None):
+                call = lambda: s_atom.update_task({
+                    'id': 't-atom', 'revision': s_atom.task('t-atom')['revision'],
+                    'changes': {'target_ids': [TGT_SID], 'acceptance': [{'text': 'Done', 'owner': TGT_SID}]},
+                })
+                if expect is None:
+                    return call()
+                with self.assertRaises(expect):
+                    call()
+                return None
+
+            inject_ledger(starts('SELECT STATE_ROOT, TASK_ID FROM CLAIMS WHERE SESSION_ID='), 1,
+                          sqlite3.OperationalError('phase2 select boom'), lambda: shrink(sqlite3.OperationalError))
+            self.assertEqual(sorted(s_atom.task('t-atom')['target_ids']), sorted([TGT_SID, OTHER_TGT]))
+
+            # 2f. Failure on state.sqlite3's own commit (inside commit_state, while phase 2 holds its lock):
+            # rolls back state.sqlite3 and the open phase-2 ledger transaction; both targets stay held.
+            inject_state(is_commit, 1, sqlite3.OperationalError('state commit boom'), lambda: shrink(sqlite3.OperationalError))
+            self.assertEqual(sorted(s_atom.task('t-atom')['target_ids']), sorted([TGT_SID, OTHER_TGT]))
+            self.assertEqual(ld.holder(OTHER_TGT)['task_id'], 't-atom')
             self.assertEqual(ld.holder(TGT_SID)['task_id'], 't-atom')
+
+            # 2g. Process interrupted after the state commit: commit_state() succeeds (t-atom narrows to
+            # [TGT_SID] for real), then phase 2's own cleanup DELETE fails -- a caller must see this as
+            # StateCommittedError, never a plain rollback. Abandon and reopen both databases: the committed
+            # narrower target list is intact, and the now-stale OTHER_TGT row reads as free until a later
+            # transaction's own cleanup prunes it.
+            inject_ledger(starts('DELETE FROM CLAIMS'), 1, RuntimeError('cleanup boom'), lambda: shrink(store_module.StateCommittedError))
+            self.assertEqual(s_atom.task('t-atom')['target_ids'], [TGT_SID])
+            s_atom.close()
+            fresh = Store(atom_root)
+            fresh_ledger = fresh.ledger()
+            try:
+                self.assertEqual(fresh.task('t-atom')['target_ids'], [TGT_SID])
+                stale = fresh_ledger.holder(OTHER_TGT)
+                self.assertIsNotNone(stale)
+                self.assertEqual(fresh._claim_alive(stale['state_root'], stale['task_id'], OTHER_TGT), 'free')
+                self.assertEqual(fresh_ledger.holder(TGT_SID)['task_id'], 't-atom')
+            finally:
+                fresh.close()
+            s_atom = Store(atom_root)
+            ld = s_atom.ledger()
+
+            # A later transaction's own cleanup prunes the stale row: cancelling releases everything.
+            s_atom.task_state({'id': 't-atom', 'revision': s_atom.task('t-atom')['revision'], 'action': 'cancel', 'reason': 'done'})
+            self.assertIsNone(ld.holder(TGT_SID))
+            self.assertIsNone(ld.holder(OTHER_TGT))
         finally:
             s_atom.close()
+
+        # 2h. Two state roots claiming one target concurrently, including the interleaving where the second
+        # root replaces the first root's reservation before the first root's second phase.
+        race_a = Store(Path(self.tmp.name) / 's3-race-a')
+        race_b = Store(Path(self.tmp.name) / 's3-race-b')
+        try:
+            race_a.bind({'id': 'ra', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+                        'targets': [{'runtime': 'codex', 'session_id': TGT_SID}, {'runtime': 'codex', 'session_id': OTHER_TGT}]})
+            race_b.bind({'id': 'rb', 'supervisor': {'runtime': 'claude', 'session_id': OTHER_SUP}, 'targets': [{'runtime': 'codex', 'session_id': OTHER_TGT}]})
+            mr_a = race_a.record_dashboard_mandate_message('race a')
+            mr_b = race_b.record_dashboard_mandate_message('race b')
+            t_a = race_a.create_task({
+                'id': 'race-a-t', 'supervisor_id': 'ra', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Race', 'scope': 'Repo', 'acceptance': [{'text': 'Watch', 'owner': TGT_SID}],
+                'statements': [mr_a['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mr_a['ref']]}},
+            }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+
+            def race_b_steals():
+                race_b.create_task({
+                    'id': 'race-b-t', 'supervisor_id': 'rb', 'mode': 'completion', 'target_ids': [OTHER_TGT],
+                    'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                    'instruction': 'Race', 'scope': 'Repo', 'acceptance': [{'text': 'Win', 'owner': OTHER_TGT}],
+                    'statements': [mr_b['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mr_b['ref']]}},
+                }, baseline={OTHER_SUP: ZERO_USAGE, OTHER_TGT: ZERO_USAGE})
+
+            class RaceOnSecondBegin:
+                def __init__(self, inner):
+                    self._inner = inner
+                    self._count = 0
+
+                def execute(self, sql, *a, **kw):
+                    if is_begin(sql):
+                        self._count += 1
+                        if self._count == 2:
+                            race_b_steals()
+                    return self._inner.execute(sql, *a, **kw)
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+            ld_a = race_a.ledger()
+            orig = ld_a.conn
+            ld_a.conn = RaceOnSecondBegin(orig)
+            try:
+                with self.assertRaisesRegex(StoreError, 'one completion task per target'):
+                    race_a.update_task({
+                        'id': 'race-a-t', 'revision': t_a['revision'],
+                        'changes': {'target_ids': [TGT_SID, OTHER_TGT],
+                                    'acceptance': [{'text': 'Watch', 'owner': TGT_SID}, {'text': 'Win2', 'owner': OTHER_TGT}]},
+                    }, baseline={OTHER_TGT: ZERO_USAGE})
+            finally:
+                ld_a.conn = orig
+            self.assertEqual(race_a.task('race-a-t')['target_ids'], [TGT_SID])
+            self.assertEqual(race_a.ledger().holder(OTHER_TGT)['task_id'], 'race-b-t')
+            race_a.task_state({'id': 'race-a-t', 'revision': race_a.task('race-a-t')['revision'], 'action': 'cancel', 'reason': 'done'})
+            race_b.task_state({'id': 'race-b-t', 'revision': race_b.task('race-b-t')['revision'], 'action': 'cancel', 'reason': 'done'})
+        finally:
+            race_a.close()
+            race_b.close()
+
+        # 2i. Repeated staging for one task keeps only the final set, and two tasks ending with the same
+        # target in one transaction are refused before anything commits.
+        batch_store = Store(Path(self.tmp.name) / 's3-batch')
+        try:
+            batch_store.bind({'id': 'bb', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID},
+                              'targets': [{'runtime': 'codex', 'session_id': TGT_SID}, {'runtime': 'codex', 'session_id': OTHER_TGT}]})
+            mb = batch_store.record_dashboard_mandate_message('batch')
+            batch_store.create_task({
+                'id': 'batch-1', 'supervisor_id': 'bb', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Batch 1', 'scope': 'Repo', 'acceptance': [{'text': 'Done 1', 'owner': TGT_SID}],
+                'statements': [mb['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mb['ref']]}},
+            }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+
+            with batch_store.transaction() as staged:
+                batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [TGT_SID]})
+                batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [OTHER_TGT]})
+            self.assertIsNone(batch_store.ledger().holder(TGT_SID))
+            self.assertEqual(batch_store.ledger().holder(OTHER_TGT)['task_id'], 'batch-1')
+
+            batch_store.create_task({
+                'id': 'batch-2', 'supervisor_id': 'bb', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Batch 2', 'scope': 'Repo', 'acceptance': [{'text': 'Done 2', 'owner': TGT_SID}],
+                'statements': [mb['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mb['ref']]}},
+            }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+
+            with self.assertRaisesRegex(StoreError, 'one completion task per target'):
+                with batch_store.transaction() as staged:
+                    batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [TGT_SID]})
+                    batch_store._stage_claim(staged, 'batch-2', {'mode': 'completion', 'target_ids': [TGT_SID]})
+            self.assertEqual(batch_store.ledger().holder(OTHER_TGT)['task_id'], 'batch-1')
+            self.assertEqual(batch_store.ledger().holder(TGT_SID)['task_id'], 'batch-2')
+
+            # A transaction that demotes one task off a target and acquires it for another is refused too,
+            # even though the two tasks do not end with the same target: ownership is read from committed
+            # state, so such a transfer takes two separate transactions.
+            with self.assertRaisesRegex(StoreError, 'one completion task per target'):
+                with batch_store.transaction() as staged:
+                    batch_store._stage_claim(staged, 'batch-2', {'mode': 'completion', 'target_ids': []})
+                    batch_store._stage_claim(staged, 'batch-1', {'mode': 'completion', 'target_ids': [OTHER_TGT, TGT_SID]})
+            self.assertEqual(batch_store.ledger().holder(TGT_SID)['task_id'], 'batch-2')
+            self.assertEqual(batch_store.ledger().holder(OTHER_TGT)['task_id'], 'batch-1')
+            batch_store.task_state({'id': 'batch-1', 'revision': batch_store.task('batch-1')['revision'], 'action': 'cancel', 'reason': 'done'})
+            batch_store.task_state({'id': 'batch-2', 'revision': batch_store.task('batch-2')['revision'], 'action': 'cancel', 'reason': 'done'})
+        finally:
+            batch_store.close()
+
+        # 2j. Malformed and unreadable owners, a confirmed absent owner database, and a permission error on it.
+        own_root = Path(self.tmp.name) / 's3-claim-alive'
+        own_store = Store(own_root)
+        try:
+            own_store.bind({'id': 'bo', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+            mo = own_store.record_dashboard_mandate_message('owner checks')
+            own_store.create_task({
+                'id': 'owner-t', 'supervisor_id': 'bo', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Own', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                'statements': [mo['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mo['ref']]}},
+            }, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+            self.assertEqual(own_store._claim_alive(str(own_store.root), 'owner-t', TGT_SID), 'held')
+
+            # Confirmed absent: no state.sqlite3 at all under that root.
+            self.assertEqual(own_store._claim_alive(str(Path(self.tmp.name) / 'no-such-root'), 'owner-t', TGT_SID), 'free')
+
+            # Permission error on the owner database: unknown, not free (skipped as root, which bypasses modes).
+            db_path = own_root / 'state.sqlite3'
+            if os.geteuid() != 0:
+                original_mode = db_path.stat().st_mode
+                db_path.chmod(0o000)
+                try:
+                    self.assertEqual(own_store._claim_alive(str(own_root), 'owner-t', TGT_SID), 'unknown')
+                finally:
+                    db_path.chmod(stat.S_IMODE(original_mode))
+
+            # Malformed payload: a task row whose payload is not valid JSON is unknown, not free.
+            raw = sqlite3.connect(db_path)
+            try:
+                raw.execute("UPDATE tasks SET payload='not json' WHERE id='owner-t'")
+                raw.commit()
+            finally:
+                raw.close()
+            self.assertEqual(own_store._claim_alive(str(own_root), 'owner-t', TGT_SID), 'unknown')
+
+            # Unreadable database (not a valid SQLite file at all): unknown, not held.
+            garbage_root = Path(self.tmp.name) / 's3-garbage-owner'
+            garbage_root.mkdir(mode=0o700)
+            (garbage_root / 'state.sqlite3').write_bytes(b'not a sqlite database')
+            self.assertEqual(own_store._claim_alive(str(garbage_root), 'owner-t', TGT_SID), 'unknown')
+        finally:
+            own_store.close()
 
         # 3. P1 Finding 3: update_task between collect() and apply_convergence() invalidates stale 'done' verdict
         s_rev = Store(Path(self.tmp.name) / 's3-p1-race')

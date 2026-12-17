@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import time
+import urllib.parse
 
 
 KINDS = ('wake', 'intervention', 'question', 'notice', 'review', 'interrupt', 'goal', 'backfill', 'board')
@@ -113,141 +114,72 @@ class Ledger:
         rows = self.conn.execute(f'SELECT client_id FROM messages WHERE client_id IN ({placeholders})', ids).fetchall()
         return {row['client_id'] for row in rows}
 
-    def claim(self, session_id, state_root, task_id, alive):
-        session_id = _text(session_id, 'session_id')
-        state_root = _text(state_root, 'state_root')
-        task_id = _text(task_id, 'task_id')
-        with self._transaction():
-            row = self.conn.execute('SELECT state_root, task_id FROM claims WHERE session_id=?', (session_id,)).fetchone()
-            if row is None:
-                self.conn.execute('INSERT INTO claims VALUES(?,?,?,?)', (session_id, state_root, task_id, time.time()))
-                return
-            if row['state_root'] == state_root and row['task_id'] == task_id:
-                return
-            if alive(row['state_root'], row['task_id']):
-                raise LedgerError(f'session {session_id} is held by task {row["task_id"]} of state root {row["state_root"]}; release it first')
-            self.conn.execute('UPDATE claims SET state_root=?,task_id=?,at=? WHERE session_id=?', (state_root, task_id, time.time(), session_id))
+    def commit_claim_sets(self, claim_sets, state_root, alive, commit_state):
+        """Commit one final claim set per task across a whole `Store.transaction()` batch, coordinated with that
+        transaction's own state.sqlite3 commit. `claim_sets` maps task_id to its final wanted session id list (an
+        empty list releases that task). `alive(state_root, task_id, session_id)` reads a claim's recorded owner's
+        own committed state and returns 'held', 'free' or 'unknown'. `commit_state()` commits the caller's
+        state.sqlite3 transaction; it runs exactly once, while this method's second ledger transaction holds its
+        write lock, only after every required claim has been re-confirmed, and never runs again on retry.
 
-    def release(self, state_root, task_id):
+        Phase 1 is one committed ledger transaction over the whole batch: it keeps without an ownership check every
+        claim already recorded for this exact state root and task, refuses every target recorded for a different
+        owner that is held or unknown, and upserts every claim the final sets need, deleting nothing. Phase 2 opens
+        a fresh write lock, re-validates that every required claim still names this exact state root and task,
+        calls `commit_state()` while that lock is held, and only then deletes each task's own claims its final set
+        no longer needs and commits. An error before `commit_state()` succeeds leaves nothing committed here; an
+        error after it leaves the ledger's own cleanup and final commit unfinished, which the caller must treat as
+        a committed state change with incomplete ledger bookkeeping, not as a failed one.
+        """
         state_root = _text(state_root, 'state_root')
-        task_id = _text(task_id, 'task_id')
+        sets = {}
+        for task_id, session_ids in claim_sets.items():
+            task_id = _text(task_id, 'task_id')
+            sets[task_id] = [_text(sid, 'session_id') for sid in dict.fromkeys(session_ids)]
+        owner_of = {}
+        for task_id, ids in sets.items():
+            for sid in ids:
+                if sid in owner_of and owner_of[sid] != task_id:
+                    raise LedgerError(f'two tasks in one transaction both end with target {sid}: {owner_of[sid]} and {task_id}')
+                owner_of[sid] = task_id
         with self._transaction():
-            self.conn.execute('DELETE FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id))
-
-    def _apply_replace_claims(self, wanted, state_root, task_id, alive):
-        now = time.time()
-        for sid in wanted:
-            row = self.conn.execute('SELECT state_root, task_id FROM claims WHERE session_id=?', (sid,)).fetchone()
-            if row is not None and (row['state_root'] != state_root or row['task_id'] != task_id):
-                try:
-                    is_alive = alive(row['state_root'], row['task_id'], sid)
-                except TypeError:
-                    is_alive = alive(row['state_root'], row['task_id'])
-                if is_alive:
-                    raise LedgerError(
-                        f'session {sid} is held by task {row["task_id"]} of state root {row["state_root"]}; release it first'
+            existing = {}
+            if owner_of:
+                placeholders = ','.join('?' * len(owner_of))
+                for r in self.conn.execute(f'SELECT session_id, state_root, task_id FROM claims WHERE session_id IN ({placeholders})', tuple(owner_of)):
+                    existing[r['session_id']] = (r['state_root'], r['task_id'])
+            for sid, task_id in owner_of.items():
+                owner = existing.get(sid)
+                if owner is not None and (owner[0] != state_root or owner[1] != task_id):
+                    status = alive(owner[0], owner[1], sid)
+                    if status != 'free':
+                        raise LedgerError(
+                            f'session {sid} is held by task {owner[1]} of state root {owner[0]} ({status}); release it first'
+                        )
+            now = time.time()
+            for sid, task_id in owner_of.items():
+                self.conn.execute(
+                    'INSERT INTO claims(session_id, state_root, task_id, at) VALUES(?,?,?,?) '
+                    'ON CONFLICT(session_id) DO UPDATE SET state_root=excluded.state_root, task_id=excluded.task_id, at=excluded.at',
+                    (sid, state_root, task_id, now),
+                )
+        self.conn.execute('BEGIN IMMEDIATE')
+        try:
+            for sid, task_id in owner_of.items():
+                row = self.conn.execute('SELECT state_root, task_id FROM claims WHERE session_id=?', (sid,)).fetchone()
+                if row is None or row['state_root'] != state_root or row['task_id'] != task_id:
+                    raise LedgerError(f'claim on session {sid} for task {task_id} of state root {state_root} was lost before it could be confirmed')
+            commit_state()
+            for task_id, ids in sets.items():
+                wanted = set(ids)
+                rows = self.conn.execute('SELECT session_id FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id)).fetchall()
+                stale = [r['session_id'] for r in rows if r['session_id'] not in wanted]
+                if stale:
+                    placeholders = ','.join('?' * len(stale))
+                    self.conn.execute(
+                        f'DELETE FROM claims WHERE state_root=? AND task_id=? AND session_id IN ({placeholders})',
+                        (state_root, task_id, *stale),
                     )
-        if wanted:
-            placeholders = ','.join('?' * len(wanted))
-            self.conn.execute(
-                f'DELETE FROM claims WHERE state_root=? AND task_id=? AND session_id NOT IN ({placeholders})',
-                (state_root, task_id, *wanted),
-            )
-        else:
-            self.conn.execute('DELETE FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id))
-        for sid in wanted:
-            self.conn.execute(
-                'INSERT INTO claims(session_id, state_root, task_id, at) VALUES(?,?,?,?) '
-                'ON CONFLICT(session_id) DO UPDATE SET state_root=excluded.state_root, task_id=excluded.task_id, at=excluded.at',
-                (sid, state_root, task_id, now),
-            )
-
-    def _apply_release_many(self, state_root, ids):
-        if not ids:
-            return
-        placeholders = ','.join('?' * len(ids))
-        self.conn.execute(f'DELETE FROM claims WHERE state_root=? AND task_id IN ({placeholders})', (state_root, *ids))
-
-    def release_many(self, state_root, task_ids):
-        state_root = _text(state_root, 'state_root')
-        ids = [_text(tid, 'task_id') for tid in dict.fromkeys(task_ids) if tid]
-        if not ids:
-            return
-        with self._transaction():
-            self._apply_release_many(state_root, ids)
-
-    def replace_claims(self, session_ids, state_root, task_id, alive):
-        """Atomically replace this task's claims: validate every new claim before modifying any row."""
-        state_root = _text(state_root, 'state_root')
-        task_id = _text(task_id, 'task_id')
-        wanted = [_text(sid, 'session_id') for sid in dict.fromkeys(session_ids)]
-        with self._transaction():
-            self._apply_replace_claims(wanted, state_root, task_id, alive)
-
-    @contextlib.contextmanager
-    def staged_replace_claims(self, session_ids, state_root, task_id, alive):
-        """Validate and stage claim replacements inside an uncommitted ledger transaction; yields a compensating restore callback."""
-        state_root = _text(state_root, 'state_root')
-        task_id = _text(task_id, 'task_id')
-        wanted = [_text(sid, 'session_id') for sid in dict.fromkeys(session_ids)]
-        self.conn.execute('BEGIN IMMEDIATE')
-        try:
-            snap_map = {}
-            for r in self.conn.execute('SELECT session_id, state_root, task_id, at FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id)):
-                snap_map[r['session_id']] = (r['session_id'], r['state_root'], r['task_id'], r['at'])
-            if wanted:
-                placeholders = ','.join('?' * len(wanted))
-                for r in self.conn.execute(f'SELECT session_id, state_root, task_id, at FROM claims WHERE session_id IN ({placeholders})', tuple(wanted)):
-                    snap_map[r['session_id']] = (r['session_id'], r['state_root'], r['task_id'], r['at'])
-            snapshot_rows = list(snap_map.values())
-
-            def _restore():
-                with self._transaction():
-                    self.conn.execute('DELETE FROM claims WHERE state_root=? AND task_id=?', (state_root, task_id))
-                    if wanted:
-                        ph = ','.join('?' * len(wanted))
-                        self.conn.execute(f'DELETE FROM claims WHERE session_id IN ({ph})', tuple(wanted))
-                    for s_sid, s_root, s_tid, s_at in snapshot_rows:
-                        self.conn.execute(
-                            'INSERT INTO claims(session_id, state_root, task_id, at) VALUES(?,?,?,?) '
-                            'ON CONFLICT(session_id) DO UPDATE SET state_root=excluded.state_root, task_id=excluded.task_id, at=excluded.at',
-                            (s_sid, s_root, s_tid, s_at),
-                        )
-
-            self._apply_replace_claims(wanted, state_root, task_id, alive)
-            yield _restore
-            self.conn.execute('COMMIT')
-        except BaseException:
-            if self.conn.in_transaction:
-                self.conn.execute('ROLLBACK')
-            raise
-
-    @contextlib.contextmanager
-    def staged_release_many(self, state_root, task_ids):
-        """Stage claim releases for one or more tasks inside an uncommitted ledger transaction; yields a compensating restore callback."""
-        state_root = _text(state_root, 'state_root')
-        ids = [_text(tid, 'task_id') for tid in dict.fromkeys(task_ids) if tid]
-        self.conn.execute('BEGIN IMMEDIATE')
-        try:
-            snapshot_rows = []
-            if ids:
-                ph = ','.join('?' * len(ids))
-                for r in self.conn.execute(f'SELECT session_id, state_root, task_id, at FROM claims WHERE state_root=? AND task_id IN ({ph})', (state_root, *ids)):
-                    snapshot_rows.append((r['session_id'], r['state_root'], r['task_id'], r['at']))
-
-            def _restore():
-                if not snapshot_rows:
-                    return
-                with self._transaction():
-                    for s_sid, s_root, s_tid, s_at in snapshot_rows:
-                        self.conn.execute(
-                            'INSERT INTO claims(session_id, state_root, task_id, at) VALUES(?,?,?,?) '
-                            'ON CONFLICT(session_id) DO UPDATE SET state_root=excluded.state_root, task_id=excluded.task_id, at=excluded.at',
-                            (s_sid, s_root, s_tid, s_at),
-                        )
-
-            self._apply_release_many(state_root, ids)
-            yield _restore
             self.conn.execute('COMMIT')
         except BaseException:
             if self.conn.in_transaction:
@@ -261,7 +193,8 @@ class Ledger:
 
     def _read_state_root(self, db_path):
         rows = []
-        conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=10)
+        uri = 'file:' + urllib.parse.quote(str(db_path), safe='/') + '?mode=ro'
+        conn = sqlite3.connect(uri, uri=True, timeout=10)
         try:
             for client_id, created_at, session_id in conn.execute(
                     'SELECT o.client_message_id, o.created_at, b.session_id FROM outbox o '
@@ -277,7 +210,8 @@ class Ledger:
 
     def _read_goals(self, db_path):
         rows = []
-        conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=10)
+        uri = 'file:' + urllib.parse.quote(str(db_path), safe='/') + '?mode=ro'
+        conn = sqlite3.connect(uri, uri=True, timeout=10)
         try:
             for client_id, document in conn.execute('SELECT id, document FROM outbox'):
                 session_id = json.loads(document)['session_id']

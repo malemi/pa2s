@@ -104,30 +104,6 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(store.known([]), set())
         store.close()
 
-    def test_claim_refuses_live_holder_replaces_dead_one_noop_for_same_task(self):
-        store = Ledger(self.root / 'ledger.sqlite3')
-        session = str(uuid.uuid4())
-        store.claim(session, '/state/root-a', 'task-1', alive=lambda sr, tid: True)
-        store.claim(session, '/state/root-a', 'task-1', alive=lambda sr, tid: (_ for _ in ()).throw(AssertionError('alive must not be called for a same-task claim')))
-        with self.assertRaises(LedgerError):
-            store.claim(session, '/state/root-b', 'task-2', alive=lambda sr, tid: True)
-        self.assertEqual(store.holder(session)['state_root'], '/state/root-a')
-        store.claim(session, '/state/root-b', 'task-2', alive=lambda sr, tid: False)
-        holder = store.holder(session)
-        self.assertEqual(holder['state_root'], '/state/root-b')
-        self.assertEqual(holder['task_id'], 'task-2')
-        store.close()
-
-    def test_release_frees_the_target(self):
-        store = Ledger(self.root / 'ledger.sqlite3')
-        session = str(uuid.uuid4())
-        store.claim(session, '/state/root-a', 'task-1', alive=lambda sr, tid: True)
-        store.release('/state/root-x', 'task-x')
-        self.assertIsNotNone(store.holder(session))
-        store.release('/state/root-a', 'task-1')
-        self.assertIsNone(store.holder(session))
-        store.close()
-
     def _write_state_root(self, directory, outbox_session, outbox_client_id, intervention_session, intervention_client_id):
         directory.mkdir(parents=True, exist_ok=True)
         db = directory / 'state.sqlite3'
@@ -196,6 +172,26 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(sha256(base / 'root1/state.sqlite3'), hash_root1)
         self.assertEqual(sha256(base / 'root2/state.sqlite3'), hash_root2)
         self.assertEqual(sha256(base / 'goals/state/goals.sqlite3'), hash_goals)
+
+    def test_backfill_escapes_special_characters_in_state_root_path(self):
+        base = self.root / 'state-base-special'
+        base.mkdir()
+        weird = base / 'r?o#o%t1'
+        wake_session, wake_client = str(uuid.uuid4()), str(uuid.uuid4())
+        intervention_session, intervention_client = str(uuid.uuid4()), str(uuid.uuid4())
+        self._write_state_root(weird, wake_session, wake_client, intervention_session, intervention_client)
+        goal_session, goal_client = str(uuid.uuid4()), str(uuid.uuid4())
+        self._write_goals(base / 'goals/state', goal_session, goal_client)
+
+        store = Ledger(self.root / 'ledger.sqlite3')
+        result = store.backfill(base)
+        self.assertEqual(result['roots'], 1)
+        self.assertEqual(result['unreadable'], [])
+        self.assertEqual(result['inserted'], 3)
+        self.assertEqual(store.known([wake_client, intervention_client, goal_client]), {wake_client, intervention_client, goal_client})
+        row = store.conn.execute('SELECT state_root FROM messages WHERE client_id=?', (wake_client,)).fetchone()
+        self.assertEqual(row['state_root'], str(weird))
+        store.close()
 
 
 if __name__ == '__main__':

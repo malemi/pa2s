@@ -9,6 +9,7 @@ import sqlite3
 import stat
 import subprocess
 import time
+import urllib.parse
 import uuid
 
 SCHEMA_VERSION = 3
@@ -28,6 +29,12 @@ FOUR = ('target {session} is {state} and owns an open acceptance item: close the
 
 class StoreError(ValueError):
     pass
+
+
+class StateCommittedError(StoreError):
+    """A Store.transaction() body's state.sqlite3 change committed, but the ledger could not finish its own
+    bookkeeping around it: a caller that undoes other work on failure must treat this as a committed outcome,
+    never a failed one, and must not retry or compensate the state change itself."""
 
 
 def text(value, name):
@@ -314,31 +321,42 @@ class Store:
 
     @contextlib.contextmanager
     def transaction(self):
-        staged = []
+        """One state.sqlite3 transaction; a body that stages claims via `_stage_claim`/`_stage_release` commits
+        them against the ledger as one coordinated batch (`Ledger.commit_claim_sets()`), ordered so the ledger
+        never claims a target the state change did not also commit. See StateCommittedError for the one failure
+        mode that is not a plain rollback."""
+        staged = {}
         self.conn.execute('BEGIN IMMEDIATE')
-        committed = False
-        restores = []
-        ledger_committed = False
         try:
             yield staged
-            if staged:
-                with contextlib.ExitStack() as stack:
-                    for cm in staged:
-                        restore = stack.enter_context(cm)
-                        if callable(restore):
-                            restores.append(restore)
-                ledger_committed = True
-            self.conn.execute('COMMIT')
-            committed = True
         except BaseException:
-            if not committed and self.conn.in_transaction:
+            if self.conn.in_transaction:
                 self.conn.execute('ROLLBACK')
-            if ledger_committed and not committed and restores:
-                for restore in reversed(restores):
-                    try:
-                        restore()
-                    except Exception:
-                        pass
+            raise
+        if not staged or self.legacy:
+            self.conn.execute('COMMIT')
+            return
+        _, ledger_mod = modules()
+        ledger = self.ledger()
+        state_committed = False
+
+        def commit_state():
+            nonlocal state_committed
+            self.conn.execute('COMMIT')
+            state_committed = True
+
+        try:
+            ledger.commit_claim_sets(staged, str(self.root), self._claim_alive, commit_state)
+        except BaseException as error:
+            if self.conn.in_transaction:
+                self.conn.execute('ROLLBACK')
+            if state_committed:
+                raise StateCommittedError(
+                    f"the state change for task(s) {', '.join(sorted(staged))} of {self.root} is committed; "
+                    f'the ledger could not finish: {error}'
+                ) from error
+            if isinstance(error, ledger_mod.LedgerError):
+                raise StoreError('one completion task per target: ' + str(error)) from None
             raise
 
     def close(self):
@@ -631,68 +649,65 @@ class Store:
         return payload
 
     def _claim_alive(self, state_root, task_id, session_id=None):
-        """Whether another root's claim on a target still holds: its task is active/blocked completion targeting session_id under an active binding."""
-        query = "SELECT t.status,b.status,t.payload FROM tasks t JOIN bindings b ON b.id=t.supervisor_id WHERE t.id=?"
-        if Path(state_root) == self.root:
-            row = self.conn.execute(query, (task_id,)).fetchone()
-        else:
-            path = Path(state_root) / 'state.sqlite3'
-            if not path.is_file():
-                return False
-            try:
-                other = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=5)
-                try:
-                    row = other.execute(query, (task_id,)).fetchone()
-                finally:
-                    other.close()
-            except sqlite3.Error:
-                return True
-        if not row or row[0] not in ('active', 'blocked') or row[1] != 'active':
-            return False
-        if session_id is not None:
-            try:
-                payload = json.loads(row[2])
-            except (ValueError, TypeError):
-                return False
-            if not isinstance(payload, dict) or payload.get('mode') != 'completion' or session_id not in (payload.get('target_ids') or []):
-                return False
-        return True
-
-    @contextlib.contextmanager
-    def _wrap_claim_cm(self, cm):
-        _, ledger_mod = modules()
+        """held, free or unknown: whether state_root's own committed state.sqlite3 (read through a fresh
+        read-only connection, even when state_root is this very root, so an open transaction's uncommitted
+        writes never decide this) records task_id as active/blocked under an active binding and, when
+        session_id is given, as an active completion claim naming it. free needs positive evidence: the
+        database is confirmed absent, or it is readable and shows the task absent, not active/blocked, under
+        a binding that is not active, not a completion task, or a well-formed target list without session_id.
+        An unreadable database, an SQLite error or a malformed payload is unknown."""
+        path = Path(state_root) / 'state.sqlite3'
         try:
-            with cm as value:
-                yield value
-        except ledger_mod.LedgerError as error:
-            raise StoreError('one completion task per target: ' + str(error)) from None
+            exists = path.is_file()
+        except OSError:
+            return 'unknown'
+        if not exists:
+            return 'free'
+        try:
+            uri = 'file:' + urllib.parse.quote(str(path), safe='/') + '?mode=ro'
+            other = sqlite3.connect(uri, uri=True, timeout=5)
+        except (sqlite3.Error, OSError):
+            return 'unknown'
+        try:
+            try:
+                row = other.execute(
+                    "SELECT t.status,b.status,t.payload FROM tasks t JOIN bindings b ON b.id=t.supervisor_id WHERE t.id=?",
+                    (task_id,),
+                ).fetchone()
+            except sqlite3.Error:
+                return 'unknown'
+        finally:
+            other.close()
+        if row is None:
+            return 'free'
+        if row[0] not in ('active', 'blocked') or row[1] != 'active':
+            return 'free'
+        try:
+            payload = json.loads(row[2])
+        except (ValueError, TypeError):
+            return 'unknown'
+        if not isinstance(payload, dict):
+            return 'unknown'
+        if payload.get('mode') != 'completion':
+            return 'free'
+        targets = payload.get('target_ids')
+        if not isinstance(targets, list) or any(not isinstance(x, str) for x in targets):
+            return 'unknown'
+        if session_id is not None and session_id not in targets:
+            return 'free'
+        return 'held'
 
     def _stage_claim(self, staged, task_id, payload):
-        if payload['mode'] != 'completion':
-            if not self.legacy:
-                staged.append(self.ledger().staged_release_many(str(self.root), [task_id]))
+        if self.legacy:
             return
-        staged.append(self._wrap_claim_cm(self.ledger().staged_replace_claims(payload['target_ids'], str(self.root), task_id, self._claim_alive)))
+        staged[task_id] = list(dict.fromkeys(payload['target_ids'])) if payload['mode'] == 'completion' else []
 
     def _stage_release(self, staged, task_ids):
-        if not self.legacy:
-            ids = [tid for tid in task_ids if tid]
-            if ids:
-                staged.append(self.ledger().staged_release_many(str(self.root), ids))
-
-    def _claim(self, task_id, payload):
-        if payload['mode'] != 'completion':
-            self.ledger().release(str(self.root), task_id)
+        if self.legacy:
             return
-        ledger = self.ledger()
-        try:
-            ledger.replace_claims(payload['target_ids'], str(self.root), task_id, self._claim_alive)
-        except Exception as error:
-            raise StoreError('one completion task per target: ' + str(error)) from None
-
-    def _release(self, task_id):
-        if not self.legacy:
-            self.ledger().release(str(self.root), task_id)
+        for tid in task_ids:
+            if tid:
+                staged[tid] = []
 
     def _sync_items(self, task_id, acceptance):
         kept = {entry['id'] for entry in acceptance}
@@ -1293,8 +1308,9 @@ class Store:
             return None
         return self._park_insert(task, {'reason': reason, 'request': {'questions': questions, 'completed': completed, 'cites': []}}, execution_id, actor)
 
-    def reactivate(self, task_id, reference, staged=None):
-        """An operator message makes a parked task active again, for one assessment that receives it."""
+    def reactivate(self, task_id, reference, staged):
+        """An operator message makes a parked task active again, for one assessment that receives it. Called
+        from inside a `with self.transaction() as staged:` block; the caller's transaction commits the claim."""
         task = self.task(task_id)
         park = self.conn.execute("SELECT id FROM parks WHERE task_id=? AND status IN ('challenging','parked') ORDER BY created_at DESC", (task_id,)).fetchone()
         self.conn.execute("UPDATE parks SET status='reactivated' WHERE task_id=? AND status IN ('challenging','parked')", (task_id,))
@@ -1302,10 +1318,7 @@ class Store:
         self._state(task_id, reactivated_park=park['id'] if park else None, limit_grace=True, reactivation_results=0)
         self.audit('task-reactivate', task_id, {'operator_message': reference, 'park': park['id'] if park else None}, 'scheduler')
         if task['status'] == 'blocked':
-            if staged is not None:
-                self._stage_claim(staged, task_id, task)
-            else:
-                self._claim(task_id, task)
+            self._stage_claim(staged, task_id, task)
 
     def operator_spoke(self, task_id):
         self.conn.execute('UPDATE counters SET no_closure=0,step_closures=0,step_reviews=0,rejections=0 WHERE task_id=?', (task_id,))
