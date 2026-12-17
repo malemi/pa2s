@@ -91,15 +91,17 @@ Ordered dependencies:
        session id, naming the key. No code resolves two spellings of one id,
        and stored records are not rewritten on load. A record deleted or
        replaced by another well-formed record is outside any guarantee.
-     - *Starting point.* The ordering keeps a consistent root consistent; it
-       does not repair one. Releases up to `v9.16.0` released a task's old
+     - *Starting point.* The ordering keeps a consistent account consistent;
+       it does not repair one. Releases up to `v9.16.0` released a task's old
        claim when a target update failed while its state rolled back, which
-       leaves a live task without its claim. Re-staging a live completion
-       task — any accepted update of it, or pausing and resuming it —
-       re-acquires its claims or is refused when another live task holds a
-       target. M5 documents this one-time recovery in the release notes and
-       in `docs/supervision.md`, with the exact command verified through the
-       CLI.
+       leaves a live task without its claim, and exclusivity spans every
+       state root that shares the ledger. The one-time recovery therefore
+       covers all of them before supervision resumes: each live completion
+       task is paused, which makes it hold nothing, and then resumed, which
+       re-acquires its claims; a task whose resume is refused because another
+       live task holds a target stays paused until that conflict is resolved.
+       M5 documents this in the release notes and in `docs/supervision.md`,
+       with the exact commands verified through the CLI.
      - *One final claim set per task.* `Store.transaction()` in
        `shared/supervision/store.py` reduces the claim changes its body stages
        to one final claim set per task: a release is the empty set, and a

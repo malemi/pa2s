@@ -82,11 +82,14 @@ user documentation before cutting `v9.16.1`.
 - State roots and the account ledger are private files (`0700` directories,
   `0600` files, owner- and link-checked) that only the kit writes. The
   invariants of Scope item 2 are promised for records the kit wrote, starting
-  from a state root whose live tasks all hold their claims. Releases up to
-  `v9.16.0` could leave a live task without its claim after a failed target
-  update; upgrading does not repair that by itself, and the release notes give
-  the one-time recovery, which re-stages each active or parked completion task
-  so that it re-acquires its claims or is refused. Against a record altered by
+  from an account in which every live task, across all state roots that share
+  the ledger, holds its claims. Releases up to `v9.16.0` could leave a live
+  task without its claim after a failed target update, and upgrading does not
+  repair that by itself: before supervision resumes, the release notes have
+  the operator pause and then resume each live completion task in every such
+  state root, so that it re-acquires its claims. A task whose resume is
+  refused because another live task holds a target stays paused until that
+  conflict is resolved. Against a record altered by
   other means the kit fails closed on target ownership only: the ownership
   check answers `unknown` for an owner whose mode or target list it cannot
   validate, claim staging refuses such a task, and the ledger refuses every
