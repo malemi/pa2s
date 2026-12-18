@@ -537,10 +537,9 @@ class Store:
             finally:
                 # One continuous try/finally over the whole lifetime: the yielded body raising, BEGIN/COMMIT
                 # itself failing, ledger() failing to acquire, or commit_claim_sets() failing before its own
-                # commit_state() ran, all leave the state transaction open here, whatever the exception type
-                # (including KeyboardInterrupt and SystemExit) and wherever it struck -- there is no gap
-                # between separate try/except blocks for one to land in unrolled back. Nothing to do when
-                # commit_state() already ran: that COMMIT already closed the transaction.
+                # commit_state() ran, all leave the state transaction open here, rolled back below or caught
+                # by the outer guard -- close_if_in_transaction() states the two cases this cannot cover.
+                # Nothing to do when commit_state() already ran: that COMMIT already closed the transaction.
                 if self.conn.in_transaction:
                     error = sys.exc_info()[1] or StoreError('transaction left open without a propagating exception')
                     ledger_mod.rollback_or_close(self.conn, error)

@@ -28,11 +28,21 @@ class RollbackFailed(RuntimeError):
 def close_if_in_transaction(conn):
     """The outer guard around a transaction's own cleanup: close conn when it is still inside a
     transaction after that cleanup ran or was interrupted before completing it, dropping whatever lock
-    it still held. A single asynchronous exception striking anywhere in the inner cleanup leaves this as
-    the only thing standing between it and a transaction left open; it cannot protect against a second
-    asynchronous exception landing inside itself, between the check below and close(). conn already
-    closed by the inner cleanup's own fallback raises checking .in_transaction, which this reads as
-    nothing left to do, not as a fault of its own."""
+    it still held.
+
+    Contract: one asynchronous exception delivered at any line of the transaction code leaves no
+    transaction open -- the inner cleanup rolls back (or closes conn when the rollback itself fails),
+    then this guard closes conn if it is still inside a transaction afterward. Two cases are bounded, not
+    excluded, because Python has no construct atomic against an asynchronous exception:
+    (a) one delivered inside the context-manager machinery itself, after the `with` body ends and before
+    the transaction's own generator is resumed (for example inside contextlib's own __exit__), leaves the
+    generator suspended and the transaction open until the interrupted call's exception is released; once
+    released, the interpreter closes the suspended generator and its own cleanup then rolls back.
+    (b) a second asynchronous exception delivered inside this guard itself, between the check below and
+    close(), leaves the transaction open until the process exits.
+
+    conn already closed by the inner cleanup's own fallback raises checking .in_transaction, which this
+    reads as nothing left to do, not as a fault of its own."""
     try:
         still_open = conn.in_transaction
     except sqlite3.ProgrammingError:
@@ -45,12 +55,17 @@ def rollback_or_close(conn, error):
     """Roll back conn's open transaction after error. Call only when conn.in_transaction is true -- a
     transaction that is already gone must not be rolled back again.
 
-    If the rollback itself fails, neither failure is hidden and no lock is left held: close conn instead --
-    a closed SQLite connection drops its transaction and any lock it holds, which matters for the shared
-    ledger's write lock in a long-lived process -- then raise RollbackFailed, chained from error, naming
-    both the original error and the rollback failure. If closing also fails, that failure is folded into
-    the same message too. Nothing is swallowed: conn is unusable afterwards (closed, or left as sqlite
-    leaves a connection whose own close() raised) and says so on its next use.
+    When error is an ordinary Exception: if the rollback itself fails, neither failure is hidden and no
+    lock is left held: close conn instead -- a closed SQLite connection drops its transaction and any
+    lock it holds, which matters for the shared ledger's write lock in a long-lived process -- then raise
+    RollbackFailed, chained from error, naming both the original error and the rollback failure. If
+    closing also fails, that failure is folded into the same message too. conn is unusable afterwards
+    (closed, or left as sqlite leaves a connection whose own close() raised) and says so on its next use.
+
+    When error is asynchronous (a BaseException that is not an Exception -- KeyboardInterrupt, SystemExit,
+    GeneratorExit), cleanup still runs the same way -- roll back, close conn too when the rollback fails --
+    but nothing replaces error: it is the one that propagates, with each failure met along the way named
+    on it via add_note() rather than folded into a different raised object.
 
     Returns normally, doing nothing further, when the rollback succeeds."""
     try:
@@ -59,13 +74,21 @@ def rollback_or_close(conn, error):
         # BaseException, not Exception: an interrupt (KeyboardInterrupt, SystemExit) landing inside the
         # ROLLBACK itself is not caught by "except Exception" and would otherwise propagate straight past
         # the close() below, leaving this connection's lock held. Closing always runs first regardless of
-        # what kind of failure the rollback hit; only an ordinary Exception is then wrapped into
-        # RollbackFailed -- an interrupt propagates as itself, same as everywhere else in this module.
+        # what kind of failure the rollback hit.
         try:
             conn.close()
         except Exception as close_error:
+            if not isinstance(error, Exception):
+                # error is asynchronous: nothing replaces it, whatever else failed on the way out.
+                error.add_note(f'rollback also failed: {rollback_error}')
+                error.add_note(f'closing the connection failed too: {close_error}')
+                raise error
             message = f'{error}; rollback also failed: {rollback_error}; closing the connection failed too: {close_error}'
             raise RollbackFailed(message) from error
+        if not isinstance(error, Exception):
+            # Same rule, rollback-only failure: error still propagates as itself, not as RollbackFailed.
+            error.add_note(f'rollback also failed: {rollback_error}')
+            raise error
         if isinstance(rollback_error, Exception):
             raise RollbackFailed(f'{error}; rollback also failed: {rollback_error}') from error
         raise
@@ -173,8 +196,9 @@ class Ledger:
                 yield self.conn
                 self.conn.execute('COMMIT')
             finally:
-                # One continuous try/finally over the whole lifetime, with no gap a KeyboardInterrupt or
-                # SystemExit (or anything else) could strike and leave the transaction open unrolled back.
+                # One continuous try/finally over the whole lifetime: an exception striking any other line
+                # here is rolled back below or caught by the outer guard -- close_if_in_transaction() states
+                # the two cases this cannot cover.
                 if self.conn.in_transaction:
                     error = sys.exc_info()[1] or LedgerError('transaction left open without a propagating exception')
                     rollback_or_close(self.conn, error)

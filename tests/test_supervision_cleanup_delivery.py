@@ -1,10 +1,12 @@
 """Fix-specific tests for three supervision hardening rules, kept apart from the general cross-runtime
-suite: a transaction's outer cleanup guard against a second, asynchronous interruption (ledger.py,
-store.py), a ledger/state path that refuses a symlink at its own leaf rather than opening its
-destination (ledger.py, store.py), and a convergence review's intervention sent at most once even when
-recording its delivery fails after a successful send (review.py).
+suite: a transaction's outer cleanup guard against a second, asynchronous interruption, and the two
+bounds that guard explicitly does not cover (ledger.py, store.py); a ledger/state path that refuses a
+symlink at its own leaf rather than opening its destination (ledger.py, store.py); and a convergence
+review's intervention sent at most once, and bound to the task generation its own first transaction
+validated, even when recording its delivery fails after a successful send (review.py).
 """
 import contextlib
+import gc
 import json
 import os
 from pathlib import Path
@@ -34,6 +36,52 @@ from supervision_fixture import World  # noqa: E402
 TARGET_FILES = {str(Path(store_module.__file__).resolve()), str(Path(ledger_module.__file__).resolve())}
 
 ZERO_USAGE = {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0}
+
+_module_tmp = None
+_module_saved_xdg = None
+
+
+def setUpModule():
+    """A second, module-wide guard around the per-test isolation every _IsolatedEnv.setUp() already does:
+    Store()/Ledger() without an explicit ledger_path fall back to XDG_STATE_HOME (or ~/.local/state), so
+    this module never resolves that default against the real account ledger even for code that runs
+    before a test's own setUp, or a construction this file's own tests do not isolate by hand."""
+    global _module_tmp, _module_saved_xdg
+    _module_tmp = tempfile.TemporaryDirectory()
+    _module_saved_xdg = os.environ.get('XDG_STATE_HOME')
+    os.environ['XDG_STATE_HOME'] = str(Path(_module_tmp.name) / '.local/state')
+
+
+def tearDownModule():
+    global _module_tmp, _module_saved_xdg
+    if _module_saved_xdg is None:
+        os.environ.pop('XDG_STATE_HOME', None)
+    else:
+        os.environ['XDG_STATE_HOME'] = _module_saved_xdg
+    if _module_tmp is not None:
+        _module_tmp.cleanup()
+    _module_tmp = None
+
+
+def _boom(inner, injected):
+    """A stand-in for a transaction's own suspended generator: resuming it (send/__next__, exactly what
+    contextlib's own __exit__ does to end a `with` block normally) raises injected instead of ever
+    reaching inner -- simulating an asynchronous exception delivered inside the context-manager
+    machinery itself, before the real generator is resumed. throw/close still reach inner, since those
+    are how the real generator's own cleanup is later triggered once the injected exception is released."""
+    class Boom:
+        def send(self, value):
+            raise injected
+
+        def __next__(self):
+            raise injected
+
+        def throw(self, *args, **kwargs):
+            return inner.throw(*args, **kwargs)
+
+        def close(self):
+            return inner.close()
+    return Boom()
 
 
 class _IsolatedEnv(unittest.TestCase):
@@ -223,6 +271,50 @@ class ReviewDeliverTwoPhaseTests(_IsolatedEnv):
         ).fetchall()
         self.assertTrue(refusal, 'the refusal must be audited')
 
+    def _pending_task_without_generation(self, targets=1):
+        """A pending review message exactly as a release before v9.16.0 added the field would have
+        written it -- no 'generation' key at all, not merely one set to None."""
+        world = World(self, targets=targets)
+        task = world.create()
+        with world.store.transaction():
+            world.store._state(task['id'], review_message={
+                'review_id': 'rev-1', 'target': world.target, 'text': 'Cut the extra work.',
+            })
+        return world, world.store.task(task['id'])
+
+    def test_review_deliver_generation_changed_between_the_two_transactions_without_its_own_field_ends_not_delivered(self):
+        world, task = self._pending_task_without_generation()
+        calls = {'n': 0}
+        original_transaction = world.store.transaction
+
+        @contextlib.contextmanager
+        def racing_transaction():
+            calls['n'] += 1
+            if calls['n'] == 2:
+                second = Store(world.store.root, ledger_path=world.store.ledger_path)
+                try:
+                    current = second.task(task['id'])
+                    second.update_task({'id': task['id'], 'revision': current['revision'], 'changes': {'instruction': 'Changed instruction'}})
+                finally:
+                    second.close()
+            with original_transaction() as staged:
+                yield staged
+
+        world.store.transaction = racing_transaction
+        try:
+            result = review.deliver(world.store, world.fake, task, time.time())
+        finally:
+            world.store.transaction = original_transaction
+        self.assertEqual(result, 'not-delivered')
+        self.assertEqual(world.fake.sent, [], 'a pending message with no generation of its own must still be bound to the one its first transaction validated')
+        rows = world.store.conn.execute('SELECT * FROM deliveries WHERE task_id=?', (task['id'],)).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['state'], 'not-delivered')
+        refusal = world.store.conn.execute(
+            "SELECT details FROM audit WHERE action='review-message-refused' AND entity_id=?", ('rev-1',)
+        ).fetchall()
+        self.assertTrue(refusal, 'the refusal must be audited')
+
     def test_review_deliver_process_stops_between_the_two_transactions_leaves_it_unresolved(self):
         world, task = self._pending_task()
         calls = {'n': 0}
@@ -314,28 +406,19 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
             finally:
                 fresh.close()
 
-    def _sweep(self, build, attempt, probe_paths, claim_roots, close_ctx, max_n, natural_exceptions=(), propagated_ok=None):
+    def _sweep(self, build, attempt, probe_paths, claim_roots, close_ctx, max_n, natural_exceptions=()):
         """build(n) -> ctx; attempt(ctx) runs the scenario's operation with no exception handling of its
         own, so every call, interrupted or not, propagates whatever it actually raises -- classified
         below, never swallowed inside attempt() itself (swallowing there could just as well hide an
         injected interrupt that a later failure happens to wrap, as scenario 4 showed empirically).
 
-        Once the injected KeyboardInterrupt's own line is reached (count[0] >= n), something must
-        propagate and account for it: by identity, or through propagated_ok(caught, injected) when
-        given. Below that line, the run took its natural course without ever being interrupted: it must
-        either return cleanly or raise one of natural_exceptions, the scenario's own, interrupt-free
-        outcome -- at which point every line this operation can ever reach has been swept, and the sweep
-        for this scenario is done, however short of max_n that took.
-
-        propagated_ok(caught, injected), when given, replaces the default exact-identity check for what
-        counts as "not swallowed": the rollback-fails scenario forces every ROLLBACK to fail with an
-        ordinary exception, so an interrupt striking before rollback_or_close ever runs is itself
-        legitimately wrapped into a RollbackFailed by that function's own documented chaining -- a real,
-        reported fault, not a swallowed one, just not the same object -- and the default identity check
-        does not hold for it."""
-        if propagated_ok is None:
-            def propagated_ok(caught, injected):
-                return caught is injected
+        Once the injected KeyboardInterrupt's own line is reached (count[0] >= n), it is asynchronous by
+        construction, so it must propagate by identity -- never wrapped into RollbackFailed or
+        StateCommittedError, whatever ordinary failure (a forced ROLLBACK failure among them) its own
+        cleanup met on the way. Below that line, the run took its natural course without ever being
+        interrupted: it must either return cleanly or raise one of natural_exceptions, the scenario's
+        own, interrupt-free outcome -- at which point every line this operation can ever reach has been
+        swept, and the sweep for this scenario is done, however short of max_n that took."""
         n = 1
         while n <= max_n:
             ctx = build(n)
@@ -363,7 +446,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
                 if count[0] >= n:
                     self.assertIsNotNone(caught, f'n={n}: injection reached (count={count[0]}) but attempt() still completed normally')
                     self.assertEqual(len(injected), 1, f'n={n}: expected exactly one injected interrupt')
-                    self.assertTrue(propagated_ok(caught, injected[0]), f'n={n}: {caught!r} does not account for the injected {injected[0]!r}')
+                    self.assertIs(caught, injected[0], f'n={n}: {caught!r} is not the injected interrupt itself')
                     exhausted = False
                 else:
                     self.assertTrue(caught is None or isinstance(caught, natural_exceptions),
@@ -490,18 +573,146 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
         to fail for real, forcing rollback_or_close()'s own close() fallback on both store.py's and
         ledger.py's cleanup -- exactly the "failing rollback" branch the contract names.
 
-        An interrupt striking before rollback_or_close ever runs is, by that function's own documented
-        behavior, wrapped into a RollbackFailed naming it, not propagated by identity -- see
-        propagated_ok below. One striking at or after the ROLLBACK attempt itself still propagates
-        exactly as raised, since the interrupt itself replaces that attempt before it fails.
+        An asynchronous exception always propagates as itself, whether it struck before
+        rollback_or_close ever ran (the body's own conflict detection) or at/after the ROLLBACK attempt
+        itself: the identity check in _sweep applies at every index, with no exception here. The
+        natural, uninterrupted run still ends in RollbackFailed -- the always-failing ROLLBACK turns the
+        conflict's own ordinary LedgerError into one even with no injection at all.
         """
         def build(n):
             return self._build_conflict(n, force_rollback_failure=True)
 
-        def propagated_ok(caught, injected):
-            if caught is injected:
-                return True
-            return isinstance(caught, (ledger_module.RollbackFailed, StoreError)) and str(injected) in str(caught)
-
         self._sweep(build, self._conflict_attempt, self._conflict_probe_paths, self._conflict_claim_roots, self._close_conflict,
-                    max_n=650, natural_exceptions=(ledger_module.RollbackFailed,), propagated_ok=propagated_ok)
+                    max_n=650, natural_exceptions=(ledger_module.RollbackFailed,))
+
+    def test_interrupt_after_state_commit_with_failing_ledger_rollback_propagates_itself(self):
+        """The review's own reproduction for fix 1: once commit_state() has already run inside
+        commit_claim_sets()'s second phase -- the state change itself committed -- an asynchronous
+        exception striking a later ledger statement (here _delete_stale_claims()'s own DELETE), with
+        that ledger connection's own ROLLBACK then failing too, must still propagate as the exact
+        interrupt object: never StateCommittedError (which would misreport a plain ledger bookkeeping
+        failure as one tied to this interrupt) and never RollbackFailed (which would discard it)."""
+        ctx = self._build_single(1)
+        store = ctx['store']
+        ledger_obj = store.ledger()
+        injected = KeyboardInterrupt('post-commit interrupt')
+        real_ledger_conn = ledger_obj.conn
+        ledger_obj.conn = _FailRollback(_FailOnSql(real_ledger_conn, 'DELETE FROM claims', injected, n=1))
+        try:
+            with self.assertRaises(KeyboardInterrupt) as caught:
+                store.update_task({
+                    'id': 't1', 'revision': store.task('t1')['revision'],
+                    'changes': {'target_ids': [ctx['tgt2']], 'acceptance': [{'text': 'Also', 'owner': ctx['tgt2']}]},
+                }, baseline={ctx['tgt2']: ZERO_USAGE})
+            self.assertIs(caught.exception, injected, 'the injected interrupt itself must propagate, not a wrapped StateCommittedError or RollbackFailed')
+            # commit_state() already ran before the later ledger statement was interrupted: the state
+            # change itself is committed even though the ledger's own bookkeeping is left incomplete.
+            self.assertEqual(store.task('t1')['target_ids'], [ctx['tgt2']])
+            # Both connections' own locks are released despite that incomplete ledger bookkeeping --
+            # the documented, accepted outcome of this method, never a held lock.
+            self._probe(ctx['store'].path)
+            self._probe(ctx['ledger_path'])
+        finally:
+            ledger_obj.conn = real_ledger_conn
+            self._close_single(ctx)
+
+
+# ---- Fix 1, bound (a): an exception inside the context-manager machinery before the generator resumes ----
+
+class ContextManagerExitBeforeResumeTests(_IsolatedEnv):
+    """close_if_in_transaction()'s own stated bound (a): an asynchronous exception delivered inside the
+    context-manager machinery itself -- after the `with` body ends and before the transaction's own
+    generator is resumed -- leaves the generator suspended and the transaction open until that
+    exception is released; once released, the interpreter closes the suspended generator and its own
+    cleanup then rolls back. Each test below drives a transaction's context manager by hand (`__enter__`
+    then `__exit__`, the same two calls a `with` statement makes) and, in place of contextlib's own
+    `next(self.gen)` resuming call, substitutes _boom() so the call raises the injected exception
+    directly instead of ever reaching the real generator -- exactly what happens when an interrupt
+    strikes inside contextlib's own machinery before that call reaches it."""
+
+    def test_ledger_transaction_bound_a_releases_once_the_exception_is_released(self):
+        ledger_path = Path(self.tmp.name) / 'ledger-bound-a.sqlite3'
+        ledger = ledger_module.Ledger(ledger_path)
+        cm = ledger._transaction()
+        cm.__enter__()
+        injected = KeyboardInterrupt('inside contextlib before resume')
+        cm.gen = _boom(cm.gen, injected)
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            cm.__exit__(None, None, None)
+        self.assertIs(caught.exception, injected, 'the asynchronous exception itself must propagate')
+        # Release it: nothing left holds the suspended generator once its only remaining references --
+        # cm and the now-traceback-free exception -- are gone, so the interpreter finalizes it, sending
+        # GeneratorExit at the suspended yield and running its own rollback cleanup.
+        del caught, cm, injected
+        gc.collect()
+        probe = sqlite3.connect(str(ledger_path), timeout=2)
+        try:
+            probe.execute('BEGIN IMMEDIATE')
+            probe.execute('COMMIT')
+        finally:
+            probe.close()
+        ledger.close()
+
+    def test_store_transaction_bound_a_releases_once_the_exception_is_released(self):
+        sup, tgt, tgt2 = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+        ledger_path = Path(self.tmp.name) / 'ledger-store-bound-a.sqlite3'
+        store = Store(Path(self.tmp.name) / 'state-store-bound-a', ledger_path=ledger_path)
+        store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                    'targets': [{'runtime': 'codex', 'session_id': tgt}, {'runtime': 'codex', 'session_id': tgt2}]})
+        mandate = store.record_dashboard_mandate_message('bound a')
+        store.create_task({
+            'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+            'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+            'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+            'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+        }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+
+        real_transaction = store.transaction
+        injected = KeyboardInterrupt('inside contextlib before resume')
+
+        def intercepting():
+            inner_cm = real_transaction()
+
+            class Intercepting:
+                def __enter__(self_):
+                    return inner_cm.__enter__()
+
+                def __exit__(self_, exc_type, exc_value, tb):
+                    if exc_type is not None:
+                        return inner_cm.__exit__(exc_type, exc_value, tb)
+                    # The normal-exit path only: substitute _boom() for the real generator exactly where
+                    # contextlib's own __exit__ is about to resume it with next(self.gen).
+                    inner_cm.gen = _boom(inner_cm.gen, injected)
+                    return inner_cm.__exit__(None, None, None)
+            return Intercepting()
+
+        store.transaction = intercepting
+        try:
+            with self.assertRaises(KeyboardInterrupt) as caught:
+                store.update_task({
+                    'id': 't1', 'revision': store.task('t1')['revision'],
+                    'changes': {'target_ids': [tgt2], 'acceptance': [{'text': 'Also', 'owner': tgt2}]},
+                }, baseline={tgt2: ZERO_USAGE})
+        finally:
+            store.transaction = real_transaction
+        self.assertIs(caught.exception, injected, 'the asynchronous exception itself must propagate')
+        del caught, injected
+        gc.collect()
+        for db_path in (store.path, ledger_path):
+            probe = sqlite3.connect(str(db_path), timeout=2)
+            try:
+                probe.execute('BEGIN IMMEDIATE')
+                probe.execute('COMMIT')
+            finally:
+                probe.close()
+        # The claim invariant: the interrupted update never committed, so the task's own stored row and
+        # the ledger's claim for it must both still show the original target, read fresh.
+        fresh = Store(store.root, ledger_path=ledger_path)
+        try:
+            self.assertEqual(fresh.task('t1')['target_ids'], [tgt], 'the interrupted update must never have committed')
+            holder = fresh.ledger().holder(tgt)
+            self.assertIsNotNone(holder, 'the original claim must still be the one on record')
+            self.assertEqual((holder['state_root'], holder['task_id']), (str(fresh.root), 't1'))
+        finally:
+            fresh.close()
+        store.close()

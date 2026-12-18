@@ -385,7 +385,10 @@ def deliver(store, transport, task, now=None):
     # First transaction: re-validate, then commit the pending message as gone for good and the delivery
     # row as dispatched (uncertain) before anything is actually sent. From here on a failure can delay
     # settling the delivery, but it can never cause a second send, since no retry ever finds a pending
-    # message to send again.
+    # message to send again. The task generation validated here is captured for the second transaction
+    # below to require unchanged, whether or not this pending message carries its own 'generation' --
+    # one written before that field existed must be bound to the generation it is actually validated
+    # against here, not left exempt from the check a task update between the two transactions needs.
     with store.transaction():
         fresh_task = store.task(task['id'])
         fresh_pending = store.counters(task['id'])['state'].get('review_message')
@@ -400,6 +403,7 @@ def deliver(store, transport, task, now=None):
             store.audit('review-message-refused', pending['review_id'],
                         {'task_id': task['id'], 'error': 'stale review message or target removed from task'}, 'scheduler')
             return 'not-delivered'
+        validated_generation = fresh_task['generation']
         store._state(task['id'], review_message=None)
         store.delivery_add(event, pending['target'], 'review', task['id'], None, message, 'uncertain',
                             task['limits']['delivery_latest_seconds'], None, now)
@@ -414,7 +418,7 @@ def deliver(store, transport, task, now=None):
         fresh_task = store.task(task['id'])
         if (fresh_task['status'] != 'active' or fresh_task['mode'] != 'completion'
                 or pending.get('target') not in fresh_task['target_ids']
-                or (pending.get('generation') is not None and pending['generation'] != fresh_task['generation'])):
+                or fresh_task['generation'] != validated_generation):
             store.delivery_add(event, pending['target'], 'review', task['id'], None, message, 'not-delivered',
                                 task['limits']['delivery_latest_seconds'], {'error': 'target removed before dispatch'}, now)
             store.audit('review-message-refused', pending['review_id'],
