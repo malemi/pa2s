@@ -753,7 +753,9 @@ class NativeTransport:
             if ok:
                 info = dict(info, inode=new_rollout['inode'], offset=new_rollout['offset'], usage=usage)
                 found_state[worker_id] = info
-            workers_out.append({'id': worker_id, 'created_at': info.get('created_at'), 'usage': info.get('usage')})
+            # fresh=False when this worker's own rollout could not be read this round: the usage
+            # carried here is then the last one successfully scanned, not a reading taken now.
+            workers_out.append({'id': worker_id, 'created_at': info.get('created_at'), 'usage': info.get('usage'), 'fresh': ok})
         return workers_out, {'dirs': dirs_state, 'found': found_state}, True
 
     @staticmethod

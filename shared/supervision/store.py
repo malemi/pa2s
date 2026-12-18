@@ -133,17 +133,69 @@ def _sane_number(value):
 
 
 def valid_allowance(allowance):
-    """True only if allowance is a dict whose used_percent, and whose resets_at when present, are each a
-    sane number: a scanner can hand back an allowance object with used_percent or resets_at of the wrong
-    type, non-finite, or absurdly large while still reporting it as present, and every consumer of an
-    allowance reading -- admission, tracking and spend -- does arithmetic on both without checking first
-    unless it goes through this."""
+    """True only if allowance is a dict whose used_percent, and whose resets_at and at when present, are
+    each a sane number: a scanner can hand back an allowance object with one of these of the wrong type,
+    non-finite, or absurdly large while still reporting it as present, and every consumer of an allowance
+    reading -- admission, tracking and spend -- does arithmetic on them without checking first unless it
+    goes through this."""
     if not isinstance(allowance, dict):
         return False
     if not _sane_number(allowance.get('used_percent')):
         return False
     resets_at = allowance.get('resets_at')
-    return resets_at is None or _sane_number(resets_at)
+    if resets_at is not None and not _sane_number(resets_at):
+        return False
+    at = allowance.get('at')
+    return at is None or _sane_number(at)
+
+
+def valid_usage(usage):
+    """True only if usage is a dict whose four cumulative counters are each a sane, non-negative number:
+    the one shape every arithmetic site over a usage dict in this subsystem requires before it is stored,
+    subtracted or treated as a baseline."""
+    if not isinstance(usage, dict):
+        return False
+    return all(_sane_number(usage.get(key)) and usage[key] >= 0 for key in USAGE)
+
+
+def usage_delta(usage, base):
+    """The per-key increase of usage over base, or None when either is not a valid usage: every
+    subtraction over usage dicts in this subsystem goes through this, never a raw usage[key]-base[key]
+    that a malformed reading or a malformed stored baseline would turn into a raised exception."""
+    if not valid_usage(usage) or not valid_usage(base):
+        return None
+    return {key: max(0, usage[key] - base[key]) for key in USAGE}
+
+
+def fresh_worker_record(record):
+    """True only when a stored worker record is both marked fresh by this subsystem's own freshness
+    tracking and carries a valid usage: a baseline is taken only from a reading this observation actually
+    confirmed, never from one inherited, absent or malformed. A record without the 'inherited' key (one
+    an earlier release wrote) is not fresh."""
+    return bool(record) and record.get('inherited') is False and valid_usage(record.get('usage'))
+
+
+TRACKER_FIELDS = ('base', 'last', 'carried', 'resets_at', 'at', 'readable')
+
+
+def normalize_tracker(tracker):
+    """A stored allowance tracker, sanitized for every reader before arithmetic: resets_at and at that
+    are not sane numbers count as absent, and 'measurable' is False when base, last or carried is not a
+    sane number, so a value a buggy release once wrote is a reported-unknown measurement everywhere,
+    never a crash. None when there is no tracker. The returned dict always carries 'measurable' for the
+    caller's own branching; a caller that re-stores a tracker takes only TRACKER_FIELDS from it, never
+    that key, so it is never written into the counters state."""
+    if not isinstance(tracker, dict):
+        return None
+    resets_at, at = tracker.get('resets_at'), tracker.get('at')
+    measurable = all(_sane_number(tracker.get(key)) for key in ('base', 'last', 'carried'))
+    return {
+        'base': tracker.get('base'), 'last': tracker.get('last'), 'carried': tracker.get('carried'),
+        'resets_at': resets_at if _sane_number(resets_at) else None,
+        'at': at if _sane_number(at) else None,
+        'readable': bool(tracker.get('readable', True)),
+        'measurable': measurable,
+    }
 
 
 def timestamp(value, name='next_run_at'):
@@ -952,7 +1004,9 @@ class Store:
             'base': newest['used_percent'],
             'last': newest['used_percent'],
             'resets_at': newest.get('resets_at'),
-            'at': newest.get('at') or 0,
+            # Absent, not coerced to 0: a missing 'at' is a state every reader already handles, and a
+            # synthesized 0 would wrongly out-rank a later, genuinely timestamped reading as newer.
+            'at': newest.get('at'),
             'carried': 0,
             'readable': True,
         })
@@ -985,7 +1039,9 @@ class Store:
                 payload = self._task_payload(data, binding)
                 payload['target_since'] = {sid: now for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']])}
                 if payload['mode'] == 'completion':
-                    unread = [s for s in [binding['session_id'], *payload['target_ids']] if not baseline.get(s)]
+                    # An entry that is not a valid usage counts as absent, same as a missing one: a
+                    # caller-supplied reading this malformed was never actually read.
+                    unread = [s for s in [binding['session_id'], *payload['target_ids']] if not valid_usage(baseline.get(s))]
                     if unread:
                         raise StoreError('the token counter of ' + ', '.join(unread) + ' could not be read, so the spend limit could not be '
                                          'measured: creation refused; run registry-scan, check each session is readable, and retry')
@@ -996,7 +1052,7 @@ class Store:
                 self.conn.execute('INSERT INTO counters VALUES(?,?,?,?,?,?,?)', (task_id, 0, 0, 0, 0, 0, '{}'))
                 self._init_allowance_tracker(task_id, payload, binding)
                 for session, usage in baseline.items():
-                    if usage:
+                    if valid_usage(usage):
                         self.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task_id, session, json.dumps(usage)))
                 self.trigger(task_id, 'activated', {})
                 self.audit('task-create', task_id, payload, actor)
@@ -1083,10 +1139,13 @@ class Store:
                     def retire_unit(ident, unit_usage, unit_unreadable):
                         brow = self.conn.execute('SELECT usage FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident)).fetchone()
                         base = json.loads(brow['usage']) if brow else None
-                        if (unit_unreadable or not unit_usage or base is None) and ident not in retired_unknown:
+                        # A malformed reading or a malformed stored baseline (one an earlier release
+                        # wrote from corrupt counters) never reaches the subtraction below: usage_delta()
+                        # returns None for either, and that is reported the same as unreadable, not raised.
+                        delta = usage_delta(unit_usage, base)
+                        if (unit_unreadable or delta is None) and ident not in retired_unknown:
                             retired_unknown.append(ident)
-                        if unit_usage and base is not None:
-                            delta = {key: max(0, unit_usage[key] - base[key]) for key in USAGE}
+                        if delta is not None:
                             for key in USAGE:
                                 retired_spend[key] += delta[key]
                             retired_by_session[ident] = retired_by_session.get(ident, 0) + delta['total']
@@ -1118,10 +1177,13 @@ class Store:
                 for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']]):
                     if self.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task_id, sid)).fetchone():
                         continue
+                    # An invalid caller-supplied reading counts as absent, same as a missing one.
                     usage = baseline_map.get(sid)
+                    if usage is not None and not valid_usage(usage):
+                        usage = None
                     rt = by_sid.get(sid, binding['runtime'])
                     snap = self.session(sid, runtime=rt) or {}
-                    readable = not snap.get('stale_since') and 'usage' not in snap.get('unknown', []) and snap.get('usage')
+                    readable = not snap.get('stale_since') and 'usage' not in snap.get('unknown', []) and valid_usage(snap.get('usage'))
                     # Only a fresh reading becomes a baseline: a stored snapshot observed before this
                     # session (re-)joined the task -- target_since[sid], set above for a re-entering or
                     # brand-new target -- must never be used as if it reflected usage from its current
@@ -1132,8 +1194,10 @@ class Store:
                         self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, sid, json.dumps(usage)))
                         for wid, wrec in (snap.get('workers') or {}).items():
                             wusage = baseline_map.get(wid)
-                            if wusage is None and not wrec.get('inherited'):
-                                wusage = (wrec or {}).get('usage')
+                            if wusage is not None and not valid_usage(wusage):
+                                wusage = None
+                            if wusage is None and fresh_worker_record(wrec):
+                                wusage = wrec.get('usage')
                             if wusage:
                                 self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, wid, json.dumps(wusage)))
                     elif payload['mode'] == 'completion' and not readable:
@@ -1163,19 +1227,21 @@ class Store:
                     new_lb = self.spend(self.task(task_id))['lower_bound'] or 0
                     self._state(task_id, fired=fired_clean, closure_spend=new_lb, spend_readable=True)
                 elif new_spend_unit == 'allowance_percent':
-                    tracker = self.counters(task_id)['state'].get('allowance')
+                    tracker = normalize_tracker(self.counters(task_id)['state'].get('allowance'))
                     if not tracker:
                         self._init_allowance_tracker(task_id, payload, binding)
                     elif 'target_ids' in changes:
-                        tracker = dict(tracker)
                         spenders = list(dict.fromkeys([binding['session_id'], *payload['target_ids']]))
-                        tracker['readable'] = all(
+                        readable = all(
                             valid_allowance((snap := (self.session(sid, runtime=by_sid.get(sid, binding['runtime'])) or {})).get('allowance'))
                             and not snap.get('stale_since')
                             and 'allowance' not in snap.get('unknown', [])
                             for sid in spenders
                         )
-                        self._state(task_id, allowance=tracker)
+                        # Re-stored through TRACKER_FIELDS only, not the normalized dict's 'measurable'
+                        # key: this also rewrites a malformed resets_at/at (one an earlier release wrote)
+                        # to absent the next time this tracker is touched.
+                        self._state(task_id, allowance={key: tracker[key] for key in TRACKER_FIELDS} | {'readable': readable})
                 if old['status'] in ('active', 'blocked'):
                     self.trigger(task_id, 'task-updated', {'changes': sorted(changes)})
                 self.audit('task-update', task_id, changes, actor)
@@ -1411,11 +1477,13 @@ class Store:
 
         def add(ident, usage, unreadable):
             base = bases.get(ident)
-            if (unreadable or not usage or base is None) and ident not in unknown:
+            # A malformed reading or a malformed stored baseline never reaches the subtraction below:
+            # usage_delta() returns None for either, reported unknown the same as a missing one.
+            delta = usage_delta(usage, base)
+            if (unreadable or delta is None) and ident not in unknown:
                 unknown.append(ident)
-            if not usage or base is None:
+            if delta is None:
                 return
-            delta = {key: max(0, usage[key] - base[key]) for key in USAGE}
             by_session[ident] = by_session.get(ident, 0) + delta['total']
             for key in USAGE:
                 total[key] += delta[key]
@@ -1440,11 +1508,13 @@ class Store:
                 snapshot = self.session(session_id, runtime=by_sid.get(session_id, binding['runtime'])) or {}
                 if (snapshot.get('stale_since') or 'allowance' in snapshot.get('unknown', []) or not valid_allowance(snapshot.get('allowance'))) and session_id not in unknown:
                     unknown.append(session_id)
-            tracker = self.counters(task['id'])['state'].get('allowance')
-            bound = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
-            if tracker and not tracker.get('readable', True) and not unknown:
+            tracker = normalize_tracker(self.counters(task['id'])['state'].get('allowance'))
+            # A tracker whose base/last/carried are not each a sane number (one a buggy release wrote)
+            # is unrecoverable here: reported unknown, never subtracted.
+            bound = None if not tracker or not tracker['measurable'] else tracker['carried'] + tracker['last'] - tracker['base']
+            if tracker and (not tracker['measurable'] or not tracker['readable']) and not unknown:
                 unknown.append('allowance')
-            value = None if (not tracker or unknown or not tracker.get('readable', True)) else bound
+            value = None if (not tracker or unknown or not tracker['measurable'] or not tracker['readable']) else bound
         else:
             # What could be read is a lower bound: a counter never falls, so a ceiling the bound has reached is reached.
             bound = total['total'] if unit == 'tokens' else value

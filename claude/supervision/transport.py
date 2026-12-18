@@ -543,6 +543,7 @@ class NativeTransport:
         result['turns'] = turns
         result['messages'] = messages if readable else []
         workers = dict(cursor.get('workers') or {})
+        fresh_workers = set()
         if workers_since is not None and len(found) == 1:
             base = found[0].parent / thread_id / 'subagents'
             try:
@@ -557,10 +558,14 @@ class NativeTransport:
                     if key not in workers and file.stat().st_mtime < workers_since:
                         continue
                     workers[key], _, _ = self._scan(file, workers.get(key), light=True)
+                    fresh_workers.add(key)
                 except (OSError, ValueError, DeliveryError):
                     if 'workers' not in unknown:
                         unknown.append('workers')
-            result['workers'] = [{'id': thread_id + '/' + key, 'created_at': entry.get('created_at'), 'usage': dict(entry['usage'])}
+            # fresh=False when this worker's own file could not be scanned this round: the usage kept
+            # here is then whatever the cursor already had, not a reading taken now.
+            result['workers'] = [{'id': thread_id + '/' + key, 'created_at': entry.get('created_at'), 'usage': dict(entry['usage']),
+                                  'fresh': key in fresh_workers}
                                  for key, entry in workers.items()]
         result['cursor'] = {'log': state if readable else state_in, 'workers': workers}
         result['unknown'] = unknown

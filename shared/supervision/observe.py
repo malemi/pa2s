@@ -5,10 +5,12 @@ import os
 import time
 
 try:
-    from .store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, session_state, valid_allowance
+    from .store import (CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, TRACKER_FIELDS, session_state,
+                        fresh_worker_record, normalize_tracker, valid_allowance, valid_usage, _sane_number)
     from . import authority
 except ImportError:
-    from store import CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, session_state, valid_allowance
+    from store import (CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, TRACKER_FIELDS, session_state,
+                       fresh_worker_record, normalize_tracker, valid_allowance, valid_usage, _sane_number)
     import authority
 
 
@@ -32,6 +34,12 @@ def classify(message, known, epoch):
 
 def reference(session_id, message_id):
     return 'op-' + hashlib.sha256((session_id + ':' + message_id).encode()).hexdigest()[:10]
+
+
+def _failure_message(error):
+    """The fact that this observation failed, as a non-empty string: the exception's own message, or its
+    type name when the exception (TimeoutError(), for instance) carries no message of its own."""
+    return str(error) or type(error).__name__
 
 
 def log(store, session_id, kind, data, now):
@@ -82,14 +90,15 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
     try:
         seen = transport.observe(session_id, cursor=cursor, workers_since=workers_since)
     except Exception as error:
+        failure = _failure_message(error)
         with store.transaction():
             if row is None:
                 db.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (session_id, runtime, json.dumps({'unknown': ['status']}), None, now, now))
             elif row['stale_since'] is None:
                 db.execute('UPDATE sessions SET stale_since=? WHERE session_id=? AND runtime=?', (now, session_id, runtime))
             if row is None or row['stale_since'] is None:
-                log(store, session_id, 'read-failed', {'error': str(error)}, now)
-        return {'session_id': session_id, 'failed': str(error), 'state': 'unknown', 'previous_state': before,
+                log(store, session_id, 'read-failed', {'error': failure}, now)
+        return {'session_id': session_id, 'failed': failure, 'state': 'unknown', 'previous_state': before,
                 'ended': [], 'messages': [], 'deliveries': [], 'snapshot': previous}
     unknown = list(seen.get('unknown') or [])
     snapshot = dict(previous)
@@ -106,8 +115,15 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
         snapshot['running_turn'] = None
     if ended:
         snapshot['last_turn'] = {'id': ended[-1]['id'], 'status': ended[-1]['status'], 'completed_at': ended[-1].get('completed_at')}
-    if seen.get('usage'):
-        snapshot['usage'] = seen['usage']
+    usage_seen = seen.get('usage')
+    if valid_usage(usage_seen):
+        snapshot['usage'] = usage_seen
+    elif usage_seen and 'usage' not in unknown:
+        # A scanner can hand back a usage object that is present but not a dict of four sane,
+        # non-negative counters: treated here as unknown, the same as a reading the scanner itself
+        # flagged, since every consumer downstream does arithmetic on it without checking first. The
+        # previous usage, if any, is kept (snapshot started as a copy of `previous`).
+        unknown.append('usage')
     if 'allowance' in unknown or not valid_allowance(seen.get('allowance')):
         # A scanner can hand back an allowance object with a non-numeric used_percent while still
         # reporting it as present: treated here as unknown, the same as a reading the scanner itself
@@ -117,22 +133,23 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
         snapshot.pop('allowance', None)
     else:
         snapshot['allowance'] = seen['allowance']
-    workers = dict(previous.get('workers') or {})
-    if 'workers' in unknown:
-        # The worker scan itself failed this read: every carried-forward record is inherited now, even
-        # one a strictly earlier, successful scan last marked fresh -- this session's own observed_at
-        # still advances on a read whose worker scan failed, so leaving an old record's flag alone would
-        # let a later baseline treat it as current when nothing about it was confirmed this time.
-        workers = {wid: dict(wrec, inherited=True) for wid, wrec in workers.items()}
-    else:
-        for worker in seen.get('workers') or []:
-            fresh_usage = worker.get('usage')
-            # inherited marks a record whose usage did not come from this read: this session's own
-            # observed_at still advances when that happens, so a baseline taken from the snapshot right
-            # after a worker rejoins a task could otherwise pick up a number that is not actually current,
-            # unlike the session's own usage, which update_task() already gates on observed_at.
-            workers[worker['id']] = {'usage': fresh_usage or (workers.get(worker['id']) or {}).get('usage'),
-                                     'created_at': worker.get('created_at'), 'inherited': not fresh_usage}
+    # Every carried-forward worker record is inherited first, whether or not this scan succeeded: this
+    # session's own observed_at still advances on a read whose worker scan failed or skipped a worker,
+    # so leaving an old record's flag alone would let a later baseline treat it as current when nothing
+    # about it was confirmed this time.
+    workers = {wid: dict(wrec, inherited=True) for wid, wrec in (previous.get('workers') or {}).items()}
+    # Every entry this scan actually returned is then applied, even when 'workers' is itself in
+    # unknown: a partial scan's readable entries are still readings. The transport says per entry
+    # whether it read that worker's usage this scan ('fresh'); an entry with no such key counts as
+    # fresh only if it carries a usage at all (older transports and test fakes). A usage that is not
+    # valid (R4) never makes an entry fresh, whatever the transport claims.
+    for worker in seen.get('workers') or []:
+        wid = worker['id']
+        worker_usage = worker.get('usage')
+        scanned = worker.get('fresh', bool(worker_usage))
+        fresh = bool(scanned) and valid_usage(worker_usage)
+        workers[wid] = {'usage': worker_usage if fresh else (workers.get(wid) or {}).get('usage'),
+                        'created_at': worker.get('created_at'), 'inherited': not fresh}
     snapshot['workers'] = workers
     after = session_state(snapshot)
     changed = []
@@ -206,37 +223,42 @@ def track_allowance(store, task, now):
     """Carry the allowance spend across a window reset: spend is the change in used percent."""
     binding = store.binding(task['supervisor_id'])
     spenders = list(dict.fromkeys([binding['session_id'], *task['target_ids']]))
-    tracker = store.counters(task['id'])['state'].get('allowance')
+    tracker = normalize_tracker(store.counters(task['id'])['state'].get('allowance'))
+    canonical = lambda t: {key: t[key] for key in TRACKER_FIELDS}
     readings = []
     for s in spenders:
         snapshot = store.session(s, runtime=session_runtime(binding, task, s)) or {}
         if snapshot.get('stale_since') or 'allowance' in snapshot.get('unknown', []) or not valid_allowance(snapshot.get('allowance')):
-            if tracker is not None and tracker.get('readable', True):
-                store._state(task['id'], allowance=tracker | {'readable': False})
+            if tracker is not None and tracker['readable']:
+                store._state(task['id'], allowance=canonical(tracker) | {'readable': False})
             return
         readings.append(snapshot['allowance'])
     if not readings:
         return
+    # The choice of the newest reading among spenders is unchanged: a missing 'at' simply never wins a tie.
     newest = max(readings, key=lambda reading: reading.get('at') or 0)
-    newest_at = newest.get('at') or 0
-    if tracker is not None and newest_at < (tracker.get('at') or 0):
-        # Strictly older only: equal or missing timestamps (both default to 0 via "or 0") must still let
-        # a changed reading through, the way this was always read before timestamps were tracked at all --
-        # only a reading this remaining spender's own clock actually places earlier than what is already
-        # tracked is rejected, since the spender that held the newest one may simply have been removed
-        # from the task, and a lower used_percent from a reading genuinely older never replaces a higher,
-        # already-accepted measurement.
-        if not tracker.get('readable', True):
-            store._state(task['id'], allowance=tracker | {'readable': True})
+    newest_at = newest.get('at')
+    tracker_at = tracker.get('at') if tracker is not None else None
+    # Rejected as older only when both timestamps are sane numbers and the reading's is strictly
+    # smaller: a missing timestamp on either side must never reject a changed reading.
+    if tracker is not None and _sane_number(tracker_at) and _sane_number(newest_at) and newest_at < tracker_at:
+        if not tracker['readable']:
+            store._state(task['id'], allowance=canonical(tracker) | {'readable': True})
         return
+    # The tracker's 'at' only moves forward: it keeps its current value when the accepted reading has none.
+    accepted_at = newest_at if _sane_number(newest_at) else tracker_at
     if tracker is None:
-        tracker = {'base': newest['used_percent'], 'last': newest['used_percent'], 'resets_at': newest.get('resets_at'), 'at': newest_at, 'carried': 0, 'readable': True}
-    elif newest.get('resets_at') and tracker.get('resets_at') and newest['resets_at'] > tracker['resets_at'] + 60:
-        tracker = {'base': 0, 'last': newest['used_percent'], 'resets_at': newest['resets_at'], 'at': newest_at,
-                   'carried': tracker['carried'] + tracker['last'] - tracker['base'], 'readable': True}
+        new_tracker = {'base': newest['used_percent'], 'last': newest['used_percent'], 'resets_at': newest.get('resets_at'),
+                       'at': accepted_at, 'carried': 0, 'readable': True}
+    elif tracker['measurable'] and newest.get('resets_at') and tracker['resets_at'] and newest['resets_at'] > tracker['resets_at'] + 60:
+        new_tracker = {'base': 0, 'last': newest['used_percent'], 'resets_at': newest['resets_at'], 'at': accepted_at,
+                       'carried': tracker['carried'] + tracker['last'] - tracker['base'], 'readable': True}
     else:
-        tracker = tracker | {'last': newest['used_percent'], 'at': newest_at, 'readable': True}
-    store._state(task['id'], allowance=tracker)
+        # A tracker whose base/last/carried are not each a sane number stays unrecoverable here (no
+        # arithmetic is attempted on them): only last/at/readable move, until a re-baselining path
+        # (a unit switch, or a target list change) creates a fresh tracker.
+        new_tracker = canonical(tracker) | {'last': newest['used_percent'], 'at': accepted_at, 'readable': True}
+    store._state(task['id'], allowance=new_tracker)
 
 
 def session_since(task, session_id):
@@ -259,11 +281,11 @@ def worker_baselines(store, task, seen):
             # is taken from it.
             continue
         snapshot = obs.get('snapshot') or {}
-        if (snapshot.get('usage') and 'usage' not in snapshot.get('unknown', [])
+        if (valid_usage(snapshot.get('usage')) and 'usage' not in snapshot.get('unknown', [])
                 and not store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], session_id)).fetchone()):
             store.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task['id'], session_id, json.dumps(snapshot['usage'])))
         for worker, record in (snapshot.get('workers') or {}).items():
-            if (not record.get('usage') or record.get('inherited')
+            if (not fresh_worker_record(record)
                     or store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], worker)).fetchone()):
                 continue
             later = record.get('created_at') is not None and record['created_at'] >= since
@@ -475,12 +497,12 @@ def baseline(store, transport, binding, data, now):
         rt = by_sid.get(session_id, binding['runtime'])
         obs = seen_rt.get((rt, session_id)) or {}
         snapshot = obs.get('snapshot') or {}
-        if obs.get('failed') or 'usage' in snapshot.get('unknown', []):
+        if obs.get('failed') or 'usage' in snapshot.get('unknown', []) or not valid_usage(snapshot.get('usage')):
             continue
-        usage[session_id] = snapshot.get('usage')
+        usage[session_id] = snapshot['usage']
         for worker, record in (snapshot.get('workers') or {}).items():
-            if not record.get('inherited'):
-                usage[worker] = record.get('usage')
+            if fresh_worker_record(record):
+                usage[worker] = record['usage']
     return usage
 
 
