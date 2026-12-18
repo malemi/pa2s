@@ -168,6 +168,7 @@ INDEX_HTML = """<!doctype html>
     <div class="grid">
       <section class="card">
         <h2>Supervision Parks &amp; Roots</h2>
+        <div id="project-errors-list"></div>
         <div id="supervision-list"></div>
       </section>
 
@@ -362,6 +363,21 @@ APP_JS = """(function () {
     });
   }
 
+  function renderProjectErrors(errors) {
+    var container = document.getElementById('project-errors-list');
+    clear(container);
+    if (!errors || !errors.length) return;
+    var box = el('div', 'entry');
+    box.appendChild(el('h3', '', 'Project Lookup Errors'));
+    errors.forEach(function (entry) {
+      var row = el('div', 'entry');
+      row.appendChild(el('span', 'badge', 'PROJECT ERROR'));
+      row.appendChild(el('span', '', (entry.state_dir || '') + ' / task ' + (entry.task_id || '') + ': ' + entry.error));
+      box.appendChild(row);
+    });
+    container.appendChild(box);
+  }
+
   function renderSupervision(sup) {
     var container = document.getElementById('supervision-list');
     clear(container);
@@ -467,6 +483,7 @@ APP_JS = """(function () {
       document.getElementById('trust-note').textContent = ov.trust_boundary;
       renderRecall(ov.recall);
       renderBoard(ov.board);
+      renderProjectErrors(ov.project_errors);
       renderSupervision(ov.supervision);
     } catch (err) {
       showGlobalError(err.message);

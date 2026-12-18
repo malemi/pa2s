@@ -1472,6 +1472,74 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         self.assertEqual(called, [])
         self.assertFalse((sup_dir / 'state.sqlite3').exists())
 
+    def test_v9161_ui_renders_project_errors_list(self):
+        # M4 Finding 8: overview()['project_errors'] must be visible in the UI (via textContent only,
+        # never innerHTML), and the container renders nothing - not even a placeholder - when the list
+        # is empty or absent.
+        node_bin = shutil.which('node')
+        self.assertIsNotNone(node_bin)
+        ids_list = (
+            "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn',"
+            "'project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body',"
+            "'preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid',"
+            "'launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result',"
+            "'launch-authority','recall-list','board-feed','project-errors-list','supervision-list']"
+        )
+
+        def render(ov):
+            node_driver = (
+                "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
+                "const ov = " + json.dumps(ov) + ";\n"
+                "function makeNode(tag) {\n"
+                "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
+                "    classList: {toggle(){}, add(){}, remove(){}},\n"
+                "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
+                "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
+                "    addEventListener(){}\n"
+                "  };\n"
+                "  return n;\n"
+                "}\n"
+                "const ids = {};\n"
+                + ids_list + ".forEach(id => { ids[id] = makeNode('div'); });\n"
+                "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
+                "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
+                "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
+                "eval(appJs);\n"
+                "setTimeout(() => {\n"
+                "  console.log('PROJERR:' + collectText(ids['project-errors-list']));\n"
+                "}, 20);\n"
+            )
+            node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
+            for line in node_run.stdout.splitlines():
+                if line.startswith('PROJERR:'):
+                    return line[len('PROJERR:'):]
+            return None
+
+        base_ov = {
+            'client_coverage': {'note': 'coverage note'},
+            'trust_boundary': 'trust note',
+            'recall': {'projects': []},
+            'board': {'exists': False, 'active_claims': [], 'active_holds': [], 'active_vetoes': [], 'open_questions': [], 'recent_entries': []},
+            'supervision': {'roots': [], 'open_parks': []},
+        }
+
+        with_errors = dict(base_ov, project_errors=[
+            {'state_dir': '/tmp/sup-badproj', 'task_id': 't-badproj', 'error': 'project must be a string, got list'},
+        ])
+        out = render(with_errors)
+        self.assertIsNotNone(out)
+        self.assertIn('/tmp/sup-badproj', out)
+        self.assertIn('t-badproj', out)
+        self.assertIn('project must be a string, got list', out)
+
+        empty = dict(base_ov, project_errors=[])
+        out_empty = render(empty)
+        self.assertEqual((out_empty or '').strip(), '')
+
+        missing = dict(base_ov)
+        out_missing = render(missing)
+        self.assertEqual((out_missing or '').strip(), '')
+
 
 if __name__ == '__main__':
     unittest.main()
