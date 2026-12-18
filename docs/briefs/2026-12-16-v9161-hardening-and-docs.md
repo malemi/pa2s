@@ -102,6 +102,25 @@ user documentation before cutting `v9.16.1`.
   is outside any guarantee, because file permissions do not establish
   authenticity, and the kit promises nothing further about status reads,
   observation or spend accounting over an altered record.
+- Spend is measured from cumulative counters that the native runtimes write
+  and the kit reads at intervals, so the spend guarantees of Scope item 2 are
+  bounded by what a reading establishes. A reading is valid when the
+  observation reporting it obtained it itself and every required counter is
+  a finite number within the allowed range for that counter, with cumulative
+  token counts non-negative.
+  A valid reading acquired for task creation or target insertion establishes
+  that participant's starting reading. Otherwise the starting reading is the
+  first valid reading independently acquired during its current
+  participation window. A worker confirmed to have been created during that
+  window starts at zero, so its first valid reading counts in full. Until a
+  session or worker has a starting reading, its spend is reported unknown,
+  and a latest reading the kit could not obtain or validate is reported as
+  unknown, never as a known value. The kit excludes increases attributable
+  to an exclusion interval and preserves every increase confirmed within a
+  participation window. Usage published late by the runtime or otherwise
+  indistinguishable across a boundary may cause undercounting or
+  overcounting. Only that attribution uncertainty qualifies for
+  consideration under the release bar.
 - Keep all local paths under `~/.config/mrcall-ai-kit/` and
   `~/.local/state/mrcall-ai-kit/` unchanged while public URLs target
   `malemi/pa2s`.
