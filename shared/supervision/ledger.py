@@ -25,6 +25,22 @@ class RollbackFailed(RuntimeError):
     rollback that never happened."""
 
 
+def close_if_in_transaction(conn):
+    """The outer guard around a transaction's own cleanup: close conn when it is still inside a
+    transaction after that cleanup ran or was interrupted before completing it, dropping whatever lock
+    it still held. A single asynchronous exception striking anywhere in the inner cleanup leaves this as
+    the only thing standing between it and a transaction left open; it cannot protect against a second
+    asynchronous exception landing inside itself, between the check below and close(). conn already
+    closed by the inner cleanup's own fallback raises checking .in_transaction, which this reads as
+    nothing left to do, not as a fault of its own."""
+    try:
+        still_open = conn.in_transaction
+    except sqlite3.ProgrammingError:
+        return
+    if still_open:
+        conn.close()
+
+
 def rollback_or_close(conn, error):
     """Roll back conn's open transaction after error. Call only when conn.in_transaction is true -- a
     transaction that is already gone must not be rolled back again.
@@ -102,8 +118,12 @@ class Ledger:
         for part in [parent, *parent.parents]:
             if part.is_symlink():
                 raise LedgerError(f'symlink ledger path refused: {part}')
-        self.path = self.path.resolve()
-        parent = self.path.parent
+        # Resolve the already-checked parent only, then re-attach the file name: resolving the leaf
+        # itself, as .resolve() on the full path would, follows a symlink there unchecked, opening its
+        # destination instead of refusing it -- the file name must still reach the symlink checks and
+        # O_NOFOLLOW open below exactly as given.
+        parent = parent.resolve()
+        self.path = parent / self.path.name
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._private(parent, directory=True)
         for suffix in ('', '-wal', '-shm', '-journal'):
@@ -148,15 +168,20 @@ class Ledger:
         if self.conn.in_transaction:
             raise LedgerError('a transaction is already open on this connection; nested transactions are refused')
         try:
-            self.conn.execute('BEGIN IMMEDIATE')
-            yield self.conn
-            self.conn.execute('COMMIT')
+            try:
+                self.conn.execute('BEGIN IMMEDIATE')
+                yield self.conn
+                self.conn.execute('COMMIT')
+            finally:
+                # One continuous try/finally over the whole lifetime, with no gap a KeyboardInterrupt or
+                # SystemExit (or anything else) could strike and leave the transaction open unrolled back.
+                if self.conn.in_transaction:
+                    error = sys.exc_info()[1] or LedgerError('transaction left open without a propagating exception')
+                    rollback_or_close(self.conn, error)
         finally:
-            # One continuous try/finally over the whole lifetime, with no gap a KeyboardInterrupt or
-            # SystemExit (or anything else) could strike and leave the transaction open unrolled back.
-            if self.conn.in_transaction:
-                error = sys.exc_info()[1] or LedgerError('transaction left open without a propagating exception')
-                rollback_or_close(self.conn, error)
+            # Outer guard: an asynchronous exception landing inside the inner finally above, before its
+            # own ROLLBACK runs, can leave this still open even after that finally returns.
+            close_if_in_transaction(self.conn)
 
     def epoch(self):
         row = self.conn.execute("SELECT value FROM meta WHERE key='epoch'").fetchone()
@@ -252,22 +277,27 @@ class Ledger:
                     (sid, state_root, task_id, now),
                 )
         try:
-            self.conn.execute('BEGIN IMMEDIATE')
-            # Re-checked here too: phase 1 released its own write lock on commit, leaving a window before
-            # this one before another writer, however unlikely, could have left a malformed key behind.
-            self._check_all_claim_keys()
-            # Called rather than inlined here: each is a loop with its own nested condition, and keeping
-            # this try's own body to a sequence of plain calls leaves no inline loop/comprehension for an
-            # asynchronous exception to land inside, directly in this frame, between this try's own start
-            # and its finally below.
-            self._confirm_claims_still_held(state_root, owner_of)
-            commit_state()
-            self._delete_stale_claims(state_root, sets)
-            self.conn.execute('COMMIT')
+            try:
+                self.conn.execute('BEGIN IMMEDIATE')
+                # Re-checked here too: phase 1 released its own write lock on commit, leaving a window before
+                # this one before another writer, however unlikely, could have left a malformed key behind.
+                self._check_all_claim_keys()
+                # Called rather than inlined here: each is a loop with its own nested condition, and keeping
+                # this try's own body to a sequence of plain calls leaves no inline loop/comprehension for an
+                # asynchronous exception to land inside, directly in this frame, between this try's own start
+                # and its finally below.
+                self._confirm_claims_still_held(state_root, owner_of)
+                commit_state()
+                self._delete_stale_claims(state_root, sets)
+                self.conn.execute('COMMIT')
+            finally:
+                if self.conn.in_transaction:
+                    error = sys.exc_info()[1] or LedgerError('transaction left open without a propagating exception')
+                    rollback_or_close(self.conn, error)
         finally:
-            if self.conn.in_transaction:
-                error = sys.exc_info()[1] or LedgerError('transaction left open without a propagating exception')
-                rollback_or_close(self.conn, error)
+            # Outer guard, same as _transaction()'s own: catches an asynchronous exception striking the
+            # inner finally above before its own ROLLBACK runs.
+            close_if_in_transaction(self.conn)
 
     def _confirm_claims_still_held(self, state_root, owner_of):
         for sid, task_id in owner_of.items():

@@ -522,27 +522,35 @@ class Store:
         staged = {}
         _, ledger_mod = modules()
         try:
-            self.conn.execute('BEGIN IMMEDIATE')
-            yield staged
-            if not staged or self.legacy:
-                self.conn.execute('COMMIT')
-                return
-            ledger = self.ledger()
-            # Called rather than nested inline: a try/except entered directly in this generator frame,
-            # right after it resumes past yield, can leave the finally below unreached if an asynchronous
-            # exception lands exactly on entry to that nested try -- a gap between the outer frame's own
-            # exception handling and the inner one's that a plain function call does not have.
-            self._commit_staged_claims(ledger_mod, ledger, staged)
+            try:
+                self.conn.execute('BEGIN IMMEDIATE')
+                yield staged
+                if not staged or self.legacy:
+                    self.conn.execute('COMMIT')
+                    return
+                ledger = self.ledger()
+                # Called rather than nested inline: a try/except entered directly in this generator frame,
+                # right after it resumes past yield, can leave the finally below unreached if an asynchronous
+                # exception lands exactly on entry to that nested try -- a gap between the outer frame's own
+                # exception handling and the inner one's that a plain function call does not have.
+                self._commit_staged_claims(ledger_mod, ledger, staged)
+            finally:
+                # One continuous try/finally over the whole lifetime: the yielded body raising, BEGIN/COMMIT
+                # itself failing, ledger() failing to acquire, or commit_claim_sets() failing before its own
+                # commit_state() ran, all leave the state transaction open here, whatever the exception type
+                # (including KeyboardInterrupt and SystemExit) and wherever it struck -- there is no gap
+                # between separate try/except blocks for one to land in unrolled back. Nothing to do when
+                # commit_state() already ran: that COMMIT already closed the transaction.
+                if self.conn.in_transaction:
+                    error = sys.exc_info()[1] or StoreError('transaction left open without a propagating exception')
+                    ledger_mod.rollback_or_close(self.conn, error)
         finally:
-            # One continuous try/finally over the whole lifetime: the yielded body raising, BEGIN/COMMIT
-            # itself failing, ledger() failing to acquire, or commit_claim_sets() failing before its own
-            # commit_state() ran, all leave the state transaction open here, whatever the exception type
-            # (including KeyboardInterrupt and SystemExit) and wherever it struck -- there is no gap
-            # between separate try/except blocks for one to land in unrolled back. Nothing to do when
-            # commit_state() already ran: that COMMIT already closed the transaction.
-            if self.conn.in_transaction:
-                error = sys.exc_info()[1] or StoreError('transaction left open without a propagating exception')
-                ledger_mod.rollback_or_close(self.conn, error)
+            # Outer guard around the inner try/finally above, not a nested try entered right after yield
+            # (the pattern the comment above protects against): an asynchronous exception landing inside
+            # that inner finally, before its own ROLLBACK runs, can leave the transaction open even after
+            # it returns. This cannot protect against a second asynchronous exception landing inside
+            # itself, between the check and close().
+            ledger_mod.close_if_in_transaction(self.conn)
 
     def close(self):
         if self._ledger is not None:

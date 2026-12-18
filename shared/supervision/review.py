@@ -382,13 +382,11 @@ def deliver(store, transport, task, now=None):
     event = str(uuid.uuid4())
     message = authority.render(task, 'THE CONVERGENCE REVIEW', pending['text'], store.registry_message, store.spend(task),
                                'AI_KIT_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event, 'task_id': task['id'], 'review_id': pending['review_id']}))
+    # First transaction: re-validate, then commit the pending message as gone for good and the delivery
+    # row as dispatched (uncertain) before anything is actually sent. From here on a failure can delay
+    # settling the delivery, but it can never cause a second send, since no retry ever finds a pending
+    # message to send again.
     with store.transaction():
-        # Re-validated here, under the state lock, right up to dispatch -- and the lock is held across
-        # the ledger record, the send and the delivery record below too, not released in between: a task
-        # update needing this same lock (update_task()'s own store.transaction()) either already landed
-        # before this re-read or has to wait until the send below is over, so it can never slip into the
-        # window between validation and dispatch and have its target removal miss the message that
-        # window used to still let through.
         fresh_task = store.task(task['id'])
         fresh_pending = store.counters(task['id'])['state'].get('review_message')
         if fresh_pending != pending:
@@ -403,9 +401,30 @@ def deliver(store, transport, task, now=None):
                         {'task_id': task['id'], 'error': 'stale review message or target removed from task'}, 'scheduler')
             return 'not-delivered'
         store._state(task['id'], review_message=None)
+        store.delivery_add(event, pending['target'], 'review', task['id'], None, message, 'uncertain',
+                            task['limits']['delivery_latest_seconds'], None, now)
+    # Second transaction, held across the ledger record and the send, not released in between: a task
+    # update needing this same lock (update_task()'s own store.transaction()) either already landed
+    # before this re-read or has to wait until the send below is over, so it can never slip into the
+    # window between validation and dispatch and have its target removal miss the message that window
+    # used to still let through. Anything failing after the send rolls this transaction back and
+    # propagates, leaving the delivery row uncertain for observe_session()'s own reconciliation to settle
+    # later from the target's history -- never a second send, since the pending message is already gone.
+    with store.transaction():
+        fresh_task = store.task(task['id'])
+        if (fresh_task['status'] != 'active' or fresh_task['mode'] != 'completion'
+                or pending.get('target') not in fresh_task['target_ids']
+                or (pending.get('generation') is not None and pending['generation'] != fresh_task['generation'])):
+            store.delivery_add(event, pending['target'], 'review', task['id'], None, message, 'not-delivered',
+                                task['limits']['delivery_latest_seconds'], {'error': 'target removed before dispatch'}, now)
+            store.audit('review-message-refused', pending['review_id'],
+                        {'task_id': task['id'], 'error': 'stale review message or target removed from task'}, 'scheduler')
+            return 'not-delivered'
         try:
             store.ledger().record(event, pending['target'], 'review', str(store.root), task['id'])
         except Exception as error:
+            store.delivery_add(event, pending['target'], 'review', task['id'], None, message, 'not-delivered',
+                                task['limits']['delivery_latest_seconds'], {'error': str(error)}, now)
             store.audit('review-message-refused', pending['review_id'], {'task_id': task['id'], 'error': str(error)}, 'scheduler')
             return 'not-delivered'
         try:
