@@ -47,8 +47,12 @@ Ordered dependencies:
    - *Owned files:* `shared/supervision/ledger.py`, `shared/supervision/store.py`,
      `shared/supervision/review.py`, `shared/supervision/observe.py`,
      `shared/supervision/scheduler.py`, `shared/supervision/cli.py`,
-     `shared/supervision/cron.py`, `tests/test_supervision_cross_runtime.py`,
-     `tests/test_supervision_ledger.py`, `tests/test_supervision_cron.py`.
+     `shared/supervision/cron.py`, `codex/supervision/transport.py`,
+     `claude/supervision/transport.py`, `shared/session_scan.py`,
+     `tests/test_supervision_cross_runtime.py`,
+     `tests/test_supervision_ledger.py`, `tests/test_supervision_cron.py`,
+     `tests/test_supervision_spend_readings.py`,
+     `tests/test_supervision_cleanup_delivery.py`.
    - **M3a — Coordinated two-DB claim ordering (Finding 2):**
      - *Ownership check.* `Store._claim_alive()` becomes the single
        three-valued check — `held`, `free` or `unknown` — used by every
@@ -133,11 +137,22 @@ Ordered dependencies:
        returning: an exception raised by that statement means nothing was
        committed, whether SQLite rolled the transaction back itself or left
        it open to be rolled back, and it is reported as an ordinary failure.
-       An exception delivered asynchronously between two statements is a
-       process interruption: an open state transaction is rolled back on
-       every exit, the exception propagates as it is and is never turned into
-       the committed-outcome error, and the claim invariant still holds, because only surplus claims can remain; the kit installs
-       no signal handler that raises into a store transaction. An error before the
+       An exception delivered asynchronously, such as the `KeyboardInterrupt`
+       of a signal, is a process interruption: the kit installs no signal
+       handler that raises into a store transaction, and its commands end
+       when one arrives. It propagates as itself: it is never turned into the
+       committed-outcome error or replaced by a rollback failure, which is
+       attached to it as a note. The claim invariant still holds, because
+       only surplus claims can remain. One such exception delivered at any
+       line of the transaction code leaves no transaction open: the rollback
+       handling runs, and an outer guard closes the connection when that
+       handling was itself interrupted. Python has no construct that is
+       atomic against an asynchronous exception, so two cases are bounded
+       rather than excluded. An interruption during context-manager
+       dispatch can leave a transaction open until the suspended generator
+       completes cleanup, the connection closes or the process exits. A
+       second interruption during cleanup can likewise leave a transaction
+       open until connection close or process exit. An error before the
        `state.sqlite3` commit completes rolls back `state.sqlite3` and the
        open ledger transaction. A rollback that itself fails closes its
        connection and raises one error naming both failures. An error after it
@@ -183,8 +198,36 @@ Ordered dependencies:
        per added/removed target in `Store.update_task()`.
      - Use `observe.session_since(task, session_id)` in
        `observe.worker_baselines()`, `observe.refresh()`, and
-       `Scheduler._observe()` so worker tokens spent while a target was excluded
-       never count after re-insertion.
+       `Scheduler._observe()`. Exclude increases attributable to an
+       exclusion interval and preserve every increase confirmed during
+       participation, subject to the brief's rule for usage
+       indistinguishable across a boundary.
+     - Every baseline capture applies the reading rule of the brief's
+       Constraints through one helper: a baseline comes only from a reading
+       its own observation obtained, numerically valid, and acquired at or
+       after the window's start. Start the creation window at its launch
+       observation. A valid reading acquired specifically for the current
+       insertion establishes the starting reading and window start. A newer
+       observation supplies the latest counter without replacing that
+       starting reading. Otherwise use the first valid reading independently
+       acquired during the current window. The caller supplies the reading
+       acquired for this insertion, its acquisition time and the task
+       revision against which the insertion began. Reject a revision
+       conflict. An intervening scheduler update that preserves the revision
+       does not invalidate the reading. A worker confirmed to have been created during the window
+       starts at zero. A counter of a latest reading that is itself valid
+       advances the last known usage even when another counter of that
+       reading is not, so the lower bound keeps every confirmed increase. A session or
+       worker without a baseline reads unknown, and a session or worker
+       whose latest reading is unavailable or invalid is reported unknown
+       by both spend readers, `Store.spend()` and
+       `shared/dashboard/data.py:_ro_task_spend()`, while its last known
+       usage stays in the lower bound. Usage arithmetic goes through one helper
+       that returns nothing instead of raising on a non-numeric counter,
+       and a transport's cached reading is dropped when the file it came
+       from is replaced. Table-driven tests in
+       `tests/test_supervision_spend_readings.py` cover the combinations of
+       observation outcome, worker reading and participation phase.
    - **M3e — `allowance_percent` baselining & unknown handling (Finding 5):**
      - Initialize `counters.state['allowance']` in `Store._init_allowance_tracker()`
        on `create_task()` and when `update_task()` switches spend units to
@@ -303,7 +346,16 @@ Ordered dependencies:
   canonical id, a `COMMIT` that SQLite rolls back by itself, a nested
   transaction, a duplicated target stored by an earlier release, and a task
   keeping a target it already holds across update, block, resume,
-  reactivation and dashboard reply; and for M4 the private-environment refusal with a
+  reactivation and dashboard reply. For a single interruption in
+  transaction code, verify exception identity, rollback-failure notes and
+  independent writer access to both databases. Only ordinary failures invoke
+  the committed-outcome protocol. Test sessions and workers through valid
+  baseline, confirmed increase, missing or invalid reading, and retirement,
+  and an insertion with a second observation and a scheduler assessment
+  claim between the acquisition of its reading and the task update.
+  Both spend readers retain the confirmed increase in the lower bound and
+  report unknown while the latest reading is unavailable or invalid. For M4
+  the private-environment refusal with a
   globally importable `websockets` and the stale-module eviction. The
   complete `pytest tests shared/scripts/tests` run passes before the final
   review, plus full `tests/test_board_*.py`,
