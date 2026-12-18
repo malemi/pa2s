@@ -198,9 +198,11 @@ Install with `--features doc-harness,memory,board,dashboard` to add:
 - **Local operator dashboard (`127.0.0.1`, dormant by default):** a stdlib
   Python web server with an ephemeral RAM auth token (`SameSite=Strict` cookie +
   CSRF checks). It gives you one browser control room over per-project `recall`
-  handoffs, live `board` feed, `supervision` spend counters, non-spawning
+  handoffs and live `board` feed. `supervision` spend counters, non-spawning
   supervision activation over already-running sessions, and browser replies to
-  parked questions.
+  parked questions also need the kit installed with `--features supervision`;
+  without it the dashboard reports its supervision section as unavailable
+  and refuses those actions.
 
 ### `/orchestrator` vs. cross-runtime `supervisor`
 
@@ -213,8 +215,9 @@ These two features solve different problems on different clients:
 - **`supervisor` (experimental, Linux-only, feature `supervision`):**
   an external minute-level cron watcher acting as one PM over specialist
   sessions — enforcing spend ceilings (tokens-only on mixed Claude ↔ Codex tasks;
-  tokens or currency on same-runtime tasks, plus `allowance_percent` on
-  Codex-only bindings), checking acceptance
+  tokens or currency on same-runtime tasks, plus `allowance_percent` when
+  every participant of a task — its supervisor plus its selected targets — is
+  Codex), checking acceptance
   progress, respecting active board `veto` markers when linked to a project, and
   waking a supervisor model on stalls. **Live today:** same-runtime and
   cross-runtime **Claude Code ↔ Codex** bindings over already-running sessions;
