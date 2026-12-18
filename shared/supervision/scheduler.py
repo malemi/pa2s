@@ -280,12 +280,15 @@ class Scheduler:
             # A park that waits for its second reading gets one challenge.
             for park in db.execute("SELECT p.id,p.task_id FROM parks p WHERE p.status='challenging' AND NOT EXISTS(SELECT 1 FROM reviews r WHERE r.park_id=p.id)").fetchall():
                 self.store.review_request(park['task_id'], 'challenge', 'park', park['id'])
-        # A challenge whose review already committed as done but whose park never got the chance to
-        # apply it (a ledger fault mid-application, for instance, right after collect() committed the
-        # verdict) is retried here from the review's own stored verdict, not re-collected: apply_challenge()
-        # is itself safe to call again, since it refuses outright once the park is no longer 'challenging'.
+        # A challenge whose review already committed as done or unavailable but whose park never got the
+        # chance to apply it (a ledger fault mid-application, for instance, right after collect() or the
+        # park UPDATE below committed) is retried here from the review's own stored verdict, not
+        # re-collected: apply_challenge() is itself safe to call again, since it refuses outright once the
+        # park is no longer 'challenging'. Unavailable is included, not only done: without it, a park left
+        # 'challenging' by a failed apply of an unavailable verdict never gets retried, and
+        # dashboard_park_reply() refuses it as still under challenge review forever.
         for row in db.execute(
-            "SELECT r.* FROM reviews r JOIN parks p ON p.id=r.park_id WHERE r.kind='challenge' AND r.status='done' AND p.status='challenging'"
+            "SELECT r.* FROM reviews r JOIN parks p ON p.id=r.park_id WHERE r.kind='challenge' AND r.status IN ('done','unavailable') AND p.status='challenging'"
         ).fetchall():
             entry = dict(row)
             task = self.store.task(entry['task_id'])

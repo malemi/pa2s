@@ -118,8 +118,13 @@ def launch(store, review, task, binding, codex_path='codex', claude_path='claude
             pass
     except OSError as error:
         with store.transaction():
-            store.conn.execute("UPDATE reviews SET status='unavailable',started_at=?,finished_at=?,verdict=? WHERE id=?",
+            # Conditional on 'requested' too, like the launch success path below: a concurrent update
+            # that already invalidated this review before Popen even raised must not have that
+            # invalidation overwritten back to 'unavailable' here.
+            cursor = store.conn.execute("UPDATE reviews SET status='unavailable',started_at=?,finished_at=?,verdict=? WHERE id=? AND status='requested'",
                                (now, now, json.dumps({'unavailable': 'cannot launch: ' + str(error)}), review['id']))
+            if cursor.rowcount == 0:
+                return None
             store.audit('review-unavailable', review['id'], {'task_id': task['id'], 'error': str(error)}, 'scheduler')
         return None
     with store.transaction():
@@ -378,10 +383,12 @@ def deliver(store, transport, task, now=None):
     message = authority.render(task, 'THE CONVERGENCE REVIEW', pending['text'], store.registry_message, store.spend(task),
                                'AI_KIT_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event, 'task_id': task['id'], 'review_id': pending['review_id']}))
     with store.transaction():
-        # Re-validated here, under the state lock, right up to dispatch: everything from task['status']
-        # at the top of this call through target_transport's own selection just above read a copy that
-        # could be as old as the caller's own observation pass, and a target removed from the task
-        # during that window must still never receive the intervention it no longer owns.
+        # Re-validated here, under the state lock, right up to dispatch -- and the lock is held across
+        # the ledger record, the send and the delivery record below too, not released in between: a task
+        # update needing this same lock (update_task()'s own store.transaction()) either already landed
+        # before this re-read or has to wait until the send below is over, so it can never slip into the
+        # window between validation and dispatch and have its target removal miss the message that
+        # window used to still let through.
         fresh_task = store.task(task['id'])
         fresh_pending = store.counters(task['id'])['state'].get('review_message')
         if fresh_pending != pending:
@@ -396,19 +403,17 @@ def deliver(store, transport, task, now=None):
                         {'task_id': task['id'], 'error': 'stale review message or target removed from task'}, 'scheduler')
             return 'not-delivered'
         store._state(task['id'], review_message=None)
-    try:
-        store.ledger().record(event, pending['target'], 'review', str(store.root), task['id'])
-    except Exception as error:
-        with store.transaction():
+        try:
+            store.ledger().record(event, pending['target'], 'review', str(store.root), task['id'])
+        except Exception as error:
             store.audit('review-message-refused', pending['review_id'], {'task_id': task['id'], 'error': str(error)}, 'scheduler')
-        return 'not-delivered'
-    try:
-        detail = target_transport.send(pending['target'], event, message, allow_busy=True)
-        state = {'delivered': 'queued', 'not-delivered': 'not-delivered'}.get(detail.get('status'), 'uncertain')
-    except Exception as error:
-        detail = {'error': str(error)}
-        state = 'uncertain' if getattr(error, 'uncertain', True) else 'not-delivered'
-    with store.transaction():
+            return 'not-delivered'
+        try:
+            detail = target_transport.send(pending['target'], event, message, allow_busy=True)
+            state = {'delivered': 'queued', 'not-delivered': 'not-delivered'}.get(detail.get('status'), 'uncertain')
+        except Exception as error:
+            detail = {'error': str(error)}
+            state = 'uncertain' if getattr(error, 'uncertain', True) else 'not-delivered'
         store.delivery_add(event, pending['target'], 'review', task['id'], None, message, state, task['limits']['delivery_latest_seconds'], detail, now)
         store.conn.execute('INSERT INTO memory VALUES(?,?,?,?,?,?,?,?,?)', (str(uuid.uuid4()), binding['id'], task['id'], 'intervention', pending['text'],
                            'convergence review ' + pending['review_id'], json.dumps([event]), now, None))

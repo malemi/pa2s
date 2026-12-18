@@ -26,7 +26,7 @@ from control import intervene, reconcile_intervention, session_read  # noqa: E40
 from control import notice as send_notice  # noqa: E402
 from cron import Cron, activate, deactivate_owned  # noqa: E402
 from scheduler import Scheduler, reconcile_execution, transport_read  # noqa: E402
-from store import LEGACY, SCHEMA_VERSION, StateCommittedError, Store, StoreError  # noqa: E402
+from store import LEGACY, SCHEMA_VERSION, StateCommittedError, Store, StoreError, valid_allowance  # noqa: E402
 import ledger as ledger_module  # noqa: E402
 import review  # noqa: E402
 import observe  # noqa: E402
@@ -3099,6 +3099,47 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_m3_review8_p1_scheduler_retries_unavailable_challenge_whose_park_still_awaits_application(self):
+        """A challenge review that committed as unavailable, whose park was never actually moved out of
+        'challenging' (a ledger fault mid-apply_challenge(), for instance, right after collect() committed
+        the unavailable status), is retried on the next tick exactly like a committed-done one: the park
+        reaches a terminal outcome instead of staying challenging forever, which would otherwise refuse a
+        dashboard reply to it indefinitely."""
+        store = Store(Path(self.tmp.name) / 's3-review8-p1-retry-unavailable-challenge')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = store.record_dashboard_mandate_message('p1 retry unavailable')
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            task = store.task('t1')
+            store.task_state({'id': 't1', 'revision': task['revision'], 'action': 'block', 'reason': 'x', 'remaining': ['Q'],
+                              'park': {'reason': 'operator-input', 'completed': 'half', 'cites': [mandate['ref']],
+                                       'questions': [{'matter': 'Q', 'options': ['Y', 'N'], 'recommendation': 'Y'}]}})
+            park_id = store.conn.execute("SELECT id FROM parks WHERE task_id='t1' ORDER BY created_at DESC").fetchone()[0]
+            with store.transaction():
+                store.conn.execute("UPDATE parks SET status='challenging' WHERE id=?", (park_id,))
+                rev_id = store.review_request('t1', 'challenge', 'park', park_id=park_id)
+            with store.transaction():
+                # collect()'s own shape for an unavailable verdict: status='unavailable', verdict column
+                # left NULL (nothing to apply from, by design -- apply_challenge() falls back to
+                # {'unavailable': True} when this column is NULL).
+                store.conn.execute("UPDATE reviews SET status='unavailable',finished_at=? WHERE id=?", (time.time(), rev_id))
+            self.assertEqual(store.conn.execute('SELECT status FROM parks WHERE id=?', (park_id,)).fetchone()[0], 'challenging')
+
+            sched = Scheduler(store, transport=None, now=time.time())
+            sched._reviews()
+
+            park_status = store.conn.execute('SELECT status FROM parks WHERE id=?', (park_id,)).fetchone()[0]
+            self.assertNotEqual(park_status, 'challenging', 'a committed-unavailable challenge must still be applied, not left stuck forever')
+        finally:
+            store.close()
+
     def test_m3_review7_p1_raise_triggers_reloads_task_before_deciding_dashboard_reactivation(self):
         """observe.raise_triggers() reloads task and binding inside its own transaction before deciding
         whether an operator message reactivates a blocked task: a task whose operator channel was
@@ -3175,6 +3216,48 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_m3_review8_p1_review_launch_oserror_does_not_overwrite_invalidated_status(self):
+        """review.launch()'s own OSError handler (Popen itself failing to start the process at all) does
+        not overwrite an invalidated review's status with 'unavailable': conditional on 'requested', like
+        the success path just below it, not an unconditional UPDATE."""
+        store = Store(Path(self.tmp.name) / 's3-review8-p1-launch-oserror-race')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = store.record_dashboard_mandate_message('p1 launch oserror race')
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            task = store.task('t1')
+            with store.transaction():
+                rev_id = store.review_request('t1', 'convergence', 'step-overrun:x')
+            # Invalidated (as a concurrent task update's _fence() would do) before launch() even tries
+            # Popen, simulating the race landing before the OSError itself fires.
+            with store.transaction():
+                store.conn.execute("UPDATE reviews SET status='invalidated' WHERE id=?", (rev_id,))
+            review_row = dict(store.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
+            binding = store.binding('r1')
+            old_env = os.environ.get('MRCALL_SUPERVISION_REVIEW_COMMAND')
+            # A nonexistent executable: Popen() itself raises OSError (FileNotFoundError) before any
+            # process starts, reaching launch()'s except OSError branch directly.
+            os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = json.dumps(['/no/such/review-runner-binary'])
+            try:
+                pid = review.launch(store, review_row, task, binding, now=time.time())
+            finally:
+                if old_env is None:
+                    os.environ.pop('MRCALL_SUPERVISION_REVIEW_COMMAND', None)
+                else:
+                    os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = old_env
+            self.assertIsNone(pid)
+            self.assertEqual(store.conn.execute('SELECT status FROM reviews WHERE id=?', (rev_id,)).fetchone()[0], 'invalidated',
+                             "launch()'s OSError handler must not overwrite an invalidation with 'unavailable'")
+        finally:
+            store.close()
+
     def test_m3_review7_p1_review_deliver_revalidates_target_removed_before_dispatch(self):
         """review.deliver() re-validates membership and generation under the state lock right up to
         dispatch, not from checks made before transport selection alone: a target removed from the task
@@ -3232,6 +3315,66 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             # to send" -- but the property that matters is the same either way: never sent.
             self.assertIsNone(result)
             self.assertEqual(transport.sent, [], 'the removed target must never receive the intervention')
+        finally:
+            store.close()
+
+    def test_m3_review8_p1_review_deliver_serializes_dispatch_against_task_updates(self):
+        """review.deliver() holds the state lock across the ledger record, the send and the delivery
+        record, not only the re-validation before them: a concurrent update_task() -- on an independent
+        connection to the same root, attempted while the send is actually in flight -- cannot complete
+        until this transaction is over, so it can never land in the old window between validation and
+        dispatch and have its target removal miss the message that window used to still let through."""
+        store = Store(Path(self.tmp.name) / 's3-review8-p1-deliver-serialized')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            tgt2 = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
+                       'targets': [{'runtime': 'codex', 'session_id': tgt}, {'runtime': 'codex', 'session_id': tgt2}]})
+            mandate = store.record_dashboard_mandate_message('p1 deliver serialized')
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            store.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (
+                tgt, 'codex', json.dumps({'status': 'idle', 'queue': [], 'unknown': []}), None, time.time(), None,
+            ))
+            task = store.task('t1')
+            with store.transaction():
+                store._state('t1', review_message={'review_id': 'rev-y', 'target': tgt, 'text': 'Do it', 'generation': task['generation']})
+            task = store.task('t1')
+
+            outcome = {}
+            # Opened and its own busy_timeout shortened up front, before the racing window: Store.__init__
+            # runs its own version-check transaction, which would otherwise itself contend for the lock
+            # under the (still 10-second) default and make this test slow without exercising anything new.
+            second = Store(store.root)
+            second.conn.execute('PRAGMA busy_timeout=200')
+
+            class RacingTransport:
+                def send(self, session_id, event_id, message, allow_busy=True):
+                    try:
+                        other_task = second.task('t1')
+                        second.update_task({
+                            'id': 't1', 'revision': other_task['revision'],
+                            'changes': {'target_ids': [tgt2], 'acceptance': [{'text': 'Done', 'owner': tgt2}]},
+                        }, baseline={tgt2: ZERO_USAGE})
+                        outcome['concurrent_update'] = 'succeeded'
+                    except sqlite3.OperationalError as error:
+                        outcome['concurrent_update'] = str(error)
+                    return {'status': 'delivered'}
+
+            try:
+                result = review.deliver(store, RacingTransport(), task, time.time())
+            finally:
+                second.close()
+            self.assertIn('locked', outcome.get('concurrent_update', ''),
+                          'a concurrent update_task() attempted while send() is in flight must be blocked by '
+                          'the state lock deliver() still holds, not free to run and remove the target first')
+            self.assertEqual(result, 'queued')
+            self.assertEqual(store.task('t1')['target_ids'], [tgt], 'the blocked concurrent update must never have taken effect')
         finally:
             store.close()
 
@@ -3302,6 +3445,37 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_m3_review8_p1_valid_allowance_rejects_bad_resets_at_and_oversized_percent(self):
+        """valid_allowance() rejects a string resets_at and an oversized integer used_percent without
+        itself raising: a string resets_at raises TypeError in a later comparison (track_allowance()'s
+        own resets_at > resets_at + 60), and an oversized int raises OverflowError converting to a float
+        (math.isfinite() itself does this for an int too large), either of which would otherwise leave
+        spend apparently readable instead of reporting the reading as unknown."""
+        self.assertFalse(valid_allowance({'used_percent': 10, 'resets_at': 'tomorrow'}), 'a non-numeric resets_at must be rejected, not raise')
+        self.assertFalse(valid_allowance({'used_percent': 10 ** 400}), 'an oversized used_percent must be rejected, not raise OverflowError')
+        self.assertFalse(valid_allowance({'used_percent': 10, 'resets_at': 10 ** 400}), 'an oversized resets_at must be rejected, not raise OverflowError')
+        self.assertTrue(valid_allowance({'used_percent': 10, 'resets_at': 123456}))
+        self.assertTrue(valid_allowance({'used_percent': 10}), 'resets_at is optional and its absence alone must not fail validation')
+
+        store = Store(Path(self.tmp.name) / 's3-review8-p1-allowance-bad-resets-at')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'codex', 'session_id': sup}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+
+            class BadResetsAtTransport:
+                def observe(self, session_id, cursor=None, workers_since=None):
+                    return {'status': 'idle', 'flags': [], 'can_accept_input': True, 'queue': [], 'turns': [],
+                            'messages': [], 'usage': {'total': 10, 'input': 10, 'cached_input': 0, 'output': 0},
+                            'allowance': {'used_percent': 10, 'resets_at': 'not-a-timestamp'}, 'workers': [], 'unknown': []}
+
+            observe.observe_session(store, BadResetsAtTransport(), tgt, 'codex', time.time())
+            snap = store.session(tgt, runtime='codex')
+            self.assertNotIn('allowance', snap, 'a non-numeric resets_at must never be stored as a real reading')
+            self.assertIn('allowance', snap.get('unknown', []), 'and must be reported unknown instead, not reach arithmetic downstream')
+        finally:
+            store.close()
+
     def test_m3_review7_p1_track_allowance_keeps_newest_reading_after_its_spender_is_removed(self):
         """observe.track_allowance() keeps the newest accepted reading's used_percent even once the
         spender that held it is no longer part of the task: a lower used_percent from an older reading
@@ -3348,6 +3522,50 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             observe.track_allowance(store, task, time.time())
             tracker = store.counters('t1')['state']['allowance']
             self.assertEqual(tracker['last'], 6, 'the newest accepted reading must not be dropped by an older one on a remaining spender')
+        finally:
+            store.close()
+
+    def test_m3_review8_p1_track_allowance_accepts_a_changed_reading_with_indistinguishable_timestamp(self):
+        """Only a reading strictly older than what is already tracked is rejected: one with a missing or
+        equal timestamp to the tracked reading's own must still be accepted when its used_percent has
+        changed, the way this was read before timestamps were tracked at all -- a reading of 10% then 30%
+        with indistinguishable timestamps must move spend from 10 to 30, not stay stuck at 10."""
+        store = Store(Path(self.tmp.name) / 's3-review8-p1-allowance-indistinguishable-timestamp')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'codex', 'session_id': sup}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = store.record_dashboard_mandate_message('p1 allowance indistinguishable timestamp')
+            zero = {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0}
+            # Both sessions report the same used_percent at each step: with every 'at' missing, which of
+            # the two a tie-broken max() happens to pick must never matter to this test's own assertion.
+            for sid in (sup, tgt):
+                store.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (
+                    sid, 'codex', json.dumps({'status': 'idle', 'usage': zero, 'allowance': {'used_percent': 10}}),
+                    None, time.time(), None,
+                ))
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'allowance_percent', 'target': 50, 'ceiling': 90, 'cites': [mandate['ref']]}},
+            }, baseline={sup: zero, tgt: zero})
+            task = store.task('t1')
+            observe.track_allowance(store, task, time.time())
+            tracker = store.counters('t1')['state']['allowance']
+            self.assertEqual(tracker['last'], 10)
+
+            # The next reading, used_percent changed to 30 for both, gives neither session a
+            # distinguishable timestamp either -- 'at' is absent from both readings, exactly as absent
+            # as it was above.
+            for sid in (sup, tgt):
+                store.conn.execute('UPDATE sessions SET snapshot=? WHERE session_id=? AND runtime=?', (
+                    json.dumps({'status': 'idle', 'usage': zero, 'allowance': {'used_percent': 30}}), sid, 'codex',
+                ))
+            task = store.task('t1')
+            observe.track_allowance(store, task, time.time())
+            tracker = store.counters('t1')['state']['allowance']
+            self.assertEqual(tracker['last'], 30, 'a changed reading must be accepted when timestamps are missing or equal, not rejected as not strictly newer')
         finally:
             store.close()
 
@@ -3585,6 +3803,131 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_m3_review8_p1_observe_session_marks_carried_workers_inherited_when_scan_fails(self):
+        """A worker scan that fails on a read ('workers' in unknown) must mark every carried-forward
+        worker record inherited, even one a strictly earlier, successful scan last marked fresh: the
+        session's own observed_at still advances on such a read, so a baseline taken afterward must never
+        treat that worker's stale usage as if this read had actually confirmed it."""
+        store = Store(Path(self.tmp.name) / 's3-review8-p1-worker-scan-fails')
+        try:
+            class Transport:
+                def __init__(self):
+                    self.calls = 0
+
+                def observe(self, session_id, cursor=None, workers_since=None):
+                    self.calls += 1
+                    base = {'status': 'idle', 'usage': {'total': 10, 'input': 10, 'cached_input': 0, 'output': 0}}
+                    if self.calls == 1:
+                        return base | {'unknown': [], 'workers': [{'id': 'w1', 'usage': {'total': 20, 'input': 20, 'cached_input': 0, 'output': 0}, 'created_at': 1.0}]}
+                    return base | {'unknown': ['workers']}
+
+            tr = Transport()
+            sid = str(uuid.uuid4())
+            observe.observe_session(store, tr, sid, 'codex', time.time())
+            snap = store.session(sid, runtime='codex')
+            self.assertFalse(snap['workers']['w1']['inherited'], 'the first, genuinely fresh scan must not be marked inherited')
+            observe.observe_session(store, tr, sid, 'codex', time.time())
+            snap = store.session(sid, runtime='codex')
+            self.assertTrue(snap['workers']['w1']['inherited'],
+                            "a worker whose scan failed this read must be marked inherited, not left at the last successful read's flag")
+            self.assertEqual(snap['workers']['w1']['usage']['total'], 20, "the carried usage value itself is kept, only the flag changes")
+        finally:
+            store.close()
+
+    def test_m3_review8_p1_worker_baselines_skips_a_failed_observation_entirely(self):
+        """worker_baselines() takes no baseline -- for the session or for any of its workers -- from an
+        observation that did not actually succeed: a failed read's own result carries only the previous,
+        possibly stale snapshot, which is never something this tick obtained."""
+        store = Store(Path(self.tmp.name) / 's3-review8-p1-worker-baselines-failed-obs')
+        try:
+            sup = str(uuid.uuid4())
+            tgt = str(uuid.uuid4())
+            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
+            mandate = store.record_dashboard_mandate_message('p1 worker baselines failed obs')
+            store.create_task({
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
+                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+            # tgt's baseline removed afterward, as if it had just re-entered and none has been captured yet.
+            store.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt))
+            task = store.task('t1')
+            failed_seen = {tgt: {'failed': 'boom, read refused', 'snapshot': {
+                'usage': {'total': 80, 'input': 80, 'cached_input': 0, 'output': 0}, 'unknown': [],
+                'workers': {'w1': {'usage': {'total': 40, 'input': 40, 'cached_input': 0, 'output': 0}, 'created_at': 1.0, 'inherited': False}},
+            }}}
+            observe.worker_baselines(store, task, failed_seen)
+            self.assertEqual(store.conn.execute('SELECT count(*) FROM baselines WHERE task_id=? AND session_id IN (?,?)', ('t1', tgt, 'w1')).fetchone()[0], 0,
+                             'a failed observation must set no baseline at all, for the session or for its worker, even though its carried snapshot shows usage and an unflagged worker')
+        finally:
+            store.close()
+
+    def test_m3_review8_p1_rollback_or_close_releases_lock_when_rollback_itself_is_interrupted(self):
+        """rollback_or_close() closes the connection -- releasing its lock -- even when the ROLLBACK
+        statement itself is interrupted, not only when it fails with an ordinary exception: catching
+        only Exception would let a KeyboardInterrupt or SystemExit landing inside ROLLBACK skip the
+        close() entirely, since neither is an Exception subclass. The interrupt itself, not a wrapped
+        RollbackFailed, is what must propagate -- the same as everywhere else in this module."""
+        class FakeConn:
+            def __init__(self):
+                self.closed = False
+
+            def execute(self, sql, *a, **kw):
+                raise KeyboardInterrupt('interrupted during rollback')
+
+            def close(self):
+                self.closed = True
+
+        conn = FakeConn()
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            ledger_module.rollback_or_close(conn, RuntimeError('original mid-transaction failure'))
+        self.assertTrue(conn.closed, 'the connection must be closed (releasing its lock) even when the rollback itself is interrupted')
+        self.assertEqual(str(caught.exception), 'interrupted during rollback',
+                         'the interrupt itself must propagate, not get wrapped into RollbackFailed like an ordinary rollback failure')
+
+        # An ordinary exception on rollback is unaffected: still wrapped into RollbackFailed, as before.
+        class FakeConnOrdinary(FakeConn):
+            def execute(self, sql, *a, **kw):
+                raise RuntimeError('ordinary rollback failure')
+
+        conn2 = FakeConnOrdinary()
+        with self.assertRaises(ledger_module.RollbackFailed) as caught2:
+            ledger_module.rollback_or_close(conn2, RuntimeError('original mid-transaction failure'))
+        self.assertTrue(conn2.closed)
+        self.assertIn('ordinary rollback failure', str(caught2.exception))
+
+    def test_m3_review8_p1_store_root_normalized_before_symlink_check(self):
+        """A state root spelled with an unresolved ".." through a symlinked intermediate directory (as
+        "/no-such-component/../bin/probe" reaches /bin on a system where /bin is a symlink to /usr/bin)
+        must still be refused: normalizing lexically before the symlink check, not merely making the
+        path absolute, so a real symlink a ".." would otherwise route around is never left unchecked for
+        .resolve() to follow unverified."""
+        base = Path(self.tmp.name) / 's3-review8-p1-symlink-normpath'
+        base.mkdir(parents=True)
+        real_target = base / 'real-target'
+        real_target.mkdir()
+        link = base / 'link-like-bin'
+        link.symlink_to(real_target)
+        unnormalized = base / 'no-such-component' / '..' / 'link-like-bin' / 'probe'
+        with self.assertRaisesRegex(StoreError, 'symlink state path refused'):
+            Store(unnormalized)
+        self.assertFalse((real_target / 'probe').exists(), 'creation must never have landed through the symlink')
+
+    def test_m3_review8_p1_ledger_path_normalized_before_symlink_check(self):
+        """The same normalize-then-check-then-resolve order as store.py's own state root, applied to the
+        ledger's own path."""
+        base = Path(self.tmp.name) / 's3-review8-p1-ledger-symlink-normpath'
+        base.mkdir(parents=True)
+        real_target = base / 'real-target'
+        real_target.mkdir()
+        link = base / 'link-like-bin'
+        link.symlink_to(real_target)
+        unnormalized = base / 'no-such-component' / '..' / 'link-like-bin' / 'ledger.sqlite3'
+        with self.assertRaisesRegex(ledger_module.LedgerError, 'symlink ledger path refused'):
+            ledger_module.Ledger(unnormalized)
+        self.assertFalse((real_target / 'ledger.sqlite3').exists(), 'creation must never have landed through the symlink')
+
     def test_m3_review6_p0a_ledger_path_persisted_and_refused_on_conflicting_reopen(self):
         """A state root created with an explicit ledger_path persists the ledger actually selected, not
         always the environment default: reopened without the override it reads back and uses that same
@@ -3790,22 +4133,47 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             store, tgt2 = build(f'n{n}')
             try:
                 count = [0]
+                injected = []
 
-                def tracer(frame, event, arg, n=n, count=count):
+                def tracer(frame, event, arg, n=n, count=count, injected=injected):
                     if event == 'line' and str(Path(frame.f_code.co_filename).resolve()) in target_files:
                         count[0] += 1
                         if count[0] == n:
-                            raise KeyboardInterrupt(f'line interrupt at n={n}')
+                            error = KeyboardInterrupt(f'line interrupt at n={n}')
+                            injected.append(error)
+                            raise error
                     return tracer
 
                 sys.settrace(tracer)
+                caught = None
                 try:
                     attempt(store, tgt2)
                     completed = True
-                except BaseException:
+                except BaseException as error:
                     completed = False
+                    caught = error
                 finally:
                     sys.settrace(None)
+                if count[0] >= n:
+                    # The injection actually fired at this index (count reached n at some point): a
+                    # mutation that swallows it somewhere -- letting attempt() return as if nothing
+                    # happened, or re-raising a different exception of its own -- must not pass as if
+                    # this index had nothing to interrupt. Exactly one KeyboardInterrupt is ever raised
+                    # per attempt (count only increases, so count[0]==n fires once), and the one that
+                    # propagates out of attempt() must be that exact object, not a substitute.
+                    self.assertFalse(completed, f'n={n}: the injection reached count={count[0]} (>= n) but '
+                                     'attempt() still completed normally -- the raised KeyboardInterrupt must have been swallowed')
+                    self.assertEqual(len(injected), 1, f'n={n}: expected exactly one injected interrupt, got {len(injected)}')
+                    self.assertIs(caught, injected[0], f'n={n}: a different exception object propagated than '
+                                 'the one the tracer actually raised -- it must never be re-wrapped or substituted')
+                else:
+                    # n exceeds the real total number of traced lines: the operation genuinely finished
+                    # before ever reaching the injection point, not because anything was swallowed.
+                    self.assertTrue(completed, f'n={n}: the tracer never reached n ({count[0]} lines traced) yet attempt() still raised')
+                # Both databases' own write locks, and whichever of the two rollback paths the caught
+                # exception's unwinding actually went through (state's own, or the ledger's), must be
+                # free again: either of these would hang on the connection's busy_timeout and then raise
+                # "database is locked" if rollback_or_close left either held.
                 with store.transaction():
                     pass
                 with store.ledger()._transaction():

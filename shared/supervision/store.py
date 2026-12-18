@@ -118,15 +118,32 @@ def _dedupe_stored_targets(payload):
     return payload
 
 
+def _sane_number(value):
+    """True only if value is a real number usable in ordinary arithmetic: not a bool, finite, and within
+    a range that keeps it from overflowing when mixed with a float elsewhere (math.isfinite() itself
+    raises OverflowError on a plain int too large to convert to a float, so that is caught here, not left
+    to surface as an uncaught exception downstream; a non-numeric value, a string resets_at among them,
+    fails the isinstance check before any arithmetic is attempted)."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and -1e15 < value < 1e15
+    except OverflowError:
+        return False
+
+
 def valid_allowance(allowance):
-    """True only if allowance is a dict whose used_percent is a real, finite number: a scanner can hand
-    back an allowance object with used_percent None (or otherwise non-numeric) while still reporting it
-    as present, and every consumer of an allowance reading -- admission, tracking and spend -- does
-    arithmetic on used_percent without checking first unless it goes through this."""
+    """True only if allowance is a dict whose used_percent, and whose resets_at when present, are each a
+    sane number: a scanner can hand back an allowance object with used_percent or resets_at of the wrong
+    type, non-finite, or absurdly large while still reporting it as present, and every consumer of an
+    allowance reading -- admission, tracking and spend -- does arithmetic on both without checking first
+    unless it goes through this."""
     if not isinstance(allowance, dict):
         return False
-    value = allowance.get('used_percent')
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not _sane_number(allowance.get('used_percent')):
+        return False
+    resets_at = allowance.get('resets_at')
+    return resets_at is None or _sane_number(resets_at)
 
 
 def timestamp(value, name='next_run_at'):
@@ -287,7 +304,11 @@ def session_state(snapshot):
 
 class Store:
     def __init__(self, state_dir=None, ledger_path=None):
-        self.root = Path(state_dir or default_state_dir()).absolute()
+        # Lexically normalized before any symlink check, not merely made absolute: an un-normalized
+        # "/no-such-component/../bin/probe" walks parents that never include /bin itself, so a real,
+        # possibly symlinked /bin stays invisible to the loop below and the later .resolve() can follow
+        # it unchecked. normpath collapses the ".." purely as text, with no filesystem access of its own.
+        self.root = Path(os.path.normpath(str(Path(state_dir or default_state_dir()).absolute())))
         for part in [self.root, *self.root.parents]:
             if part.is_symlink():
                 raise StoreError(f'symlink state path refused: {part}')

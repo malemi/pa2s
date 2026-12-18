@@ -118,14 +118,21 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
     else:
         snapshot['allowance'] = seen['allowance']
     workers = dict(previous.get('workers') or {})
-    for worker in seen.get('workers') or []:
-        fresh_usage = worker.get('usage')
-        # inherited marks a record whose usage did not come from this read: this session's own
-        # observed_at still advances when that happens, so a baseline taken from the snapshot right
-        # after a worker rejoins a task could otherwise pick up a number that is not actually current,
-        # unlike the session's own usage, which update_task() already gates on observed_at.
-        workers[worker['id']] = {'usage': fresh_usage or (workers.get(worker['id']) or {}).get('usage'),
-                                 'created_at': worker.get('created_at'), 'inherited': not fresh_usage}
+    if 'workers' in unknown:
+        # The worker scan itself failed this read: every carried-forward record is inherited now, even
+        # one a strictly earlier, successful scan last marked fresh -- this session's own observed_at
+        # still advances on a read whose worker scan failed, so leaving an old record's flag alone would
+        # let a later baseline treat it as current when nothing about it was confirmed this time.
+        workers = {wid: dict(wrec, inherited=True) for wid, wrec in workers.items()}
+    else:
+        for worker in seen.get('workers') or []:
+            fresh_usage = worker.get('usage')
+            # inherited marks a record whose usage did not come from this read: this session's own
+            # observed_at still advances when that happens, so a baseline taken from the snapshot right
+            # after a worker rejoins a task could otherwise pick up a number that is not actually current,
+            # unlike the session's own usage, which update_task() already gates on observed_at.
+            workers[worker['id']] = {'usage': fresh_usage or (workers.get(worker['id']) or {}).get('usage'),
+                                     'created_at': worker.get('created_at'), 'inherited': not fresh_usage}
     snapshot['workers'] = workers
     after = session_state(snapshot)
     changed = []
@@ -212,10 +219,13 @@ def track_allowance(store, task, now):
         return
     newest = max(readings, key=lambda reading: reading.get('at') or 0)
     newest_at = newest.get('at') or 0
-    if tracker is not None and newest_at <= (tracker.get('at') or 0):
-        # No remaining spender's own reading is actually newer than what is already tracked -- the
-        # spender that held the newest one may simply have been removed from the task -- so a lower
-        # used_percent from an older reading never replaces a higher, already-accepted measurement.
+    if tracker is not None and newest_at < (tracker.get('at') or 0):
+        # Strictly older only: equal or missing timestamps (both default to 0 via "or 0") must still let
+        # a changed reading through, the way this was always read before timestamps were tracked at all --
+        # only a reading this remaining spender's own clock actually places earlier than what is already
+        # tracked is rejected, since the spender that held the newest one may simply have been removed
+        # from the task, and a lower used_percent from a reading genuinely older never replaces a higher,
+        # already-accepted measurement.
         if not tracker.get('readable', True):
             store._state(task['id'], allowance=tracker | {'readable': True})
         return
@@ -241,7 +251,14 @@ def worker_baselines(store, task, seen):
     binding = store.binding(task['supervisor_id'])
     for session_id in dict.fromkeys([binding['session_id'], *task['target_ids']]):
         since = session_since(task, session_id)
-        snapshot = (seen.get(session_id) or {}).get('snapshot') or {}
+        obs = seen.get(session_id) or {}
+        if obs.get('failed'):
+            # This observation did not actually obtain a reading: its snapshot is only the previous,
+            # possibly stale one carried forward, not something this tick confirmed -- the same guard
+            # baseline() already applies -- so no baseline, for the session or for any of its workers,
+            # is taken from it.
+            continue
+        snapshot = obs.get('snapshot') or {}
         if (snapshot.get('usage') and 'usage' not in snapshot.get('unknown', [])
                 and not store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], session_id)).fetchone()):
             store.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task['id'], session_id, json.dumps(snapshot['usage'])))

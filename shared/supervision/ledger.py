@@ -39,13 +39,20 @@ def rollback_or_close(conn, error):
     Returns normally, doing nothing further, when the rollback succeeds."""
     try:
         conn.execute('ROLLBACK')
-    except Exception as rollback_error:
-        message = f'{error}; rollback also failed: {rollback_error}'
+    except BaseException as rollback_error:
+        # BaseException, not Exception: an interrupt (KeyboardInterrupt, SystemExit) landing inside the
+        # ROLLBACK itself is not caught by "except Exception" and would otherwise propagate straight past
+        # the close() below, leaving this connection's lock held. Closing always runs first regardless of
+        # what kind of failure the rollback hit; only an ordinary Exception is then wrapped into
+        # RollbackFailed -- an interrupt propagates as itself, same as everywhere else in this module.
         try:
             conn.close()
         except Exception as close_error:
-            message += f'; closing the connection failed too: {close_error}'
-        raise RollbackFailed(message) from error
+            message = f'{error}; rollback also failed: {rollback_error}; closing the connection failed too: {close_error}'
+            raise RollbackFailed(message) from error
+        if isinstance(rollback_error, Exception):
+            raise RollbackFailed(f'{error}; rollback also failed: {rollback_error}') from error
+        raise
 
 
 def _text(value, name):
@@ -85,10 +92,18 @@ class Ledger:
         self.path = Path(path)
         if not self.path.is_absolute():
             raise LedgerError('ledger path must be absolute; pass an absolute path')
+        # Lexically normalized before any symlink check, not the literal spelling given: an un-normalized
+        # "/no-such-component/../bin/probe" walks parents that never include /bin itself, so a real,
+        # possibly symlinked /bin stays invisible to the loop below. normpath collapses the ".." purely
+        # as text, with no filesystem access of its own; resolving afterwards is then safe, since every
+        # component just walked is confirmed not a symlink.
+        self.path = Path(os.path.normpath(str(self.path)))
         parent = self.path.parent
         for part in [parent, *parent.parents]:
             if part.is_symlink():
                 raise LedgerError(f'symlink ledger path refused: {part}')
+        self.path = self.path.resolve()
+        parent = self.path.parent
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._private(parent, directory=True)
         for suffix in ('', '-wal', '-shm', '-journal'):
