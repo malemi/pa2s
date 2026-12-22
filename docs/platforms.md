@@ -44,7 +44,8 @@ On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `
   for Claude Code and Codex, `--runtime`/`--session-id` for other clients).
   Optional `--features dashboard` installs `$KIT_GLOBAL/dashboard` on
   `127.0.0.1` (`SameSite=Strict`, ephemeral token, CSRF/Host/Origin checks).
-  Supervision activation and park replies require the separate `supervision` feature.
+  The dashboard alone can read existing supervision tasks and recorded spend.
+  Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature.
   Dashboard checks block remote and cross-origin browser access and establish
   provenance for well-behaved runs, not cryptographic isolation from a same-UID
   agent with shell access or (per RFC 6265 §8.5 cookie host-scoping) untrusted

@@ -298,6 +298,6 @@ zero directories or databases until the first write.
 Reach for it when you want a loopback-only browser UI (`127.0.0.1`) joining
 `recall` hand-offs, live board feeds, supervision parks/spend, and a
 non-spawning cross-runtime launcher over already-live Claude Code and Codex root
-sessions. Spend, activation and replies to parked questions require the separate
-`supervision` feature. Install with `--features dashboard` and start explicitly with
+sessions. The dashboard alone can read existing supervision tasks and recorded spend.
+Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. Install with `--features dashboard` and start explicitly with
 `~/.config/mrcall-ai-kit/dashboard start`.

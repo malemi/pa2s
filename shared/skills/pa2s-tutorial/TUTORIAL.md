@@ -142,7 +142,7 @@ Restart OpenCode after changing tiers.
 1. **Shared local `board`** (opt-in feature `board`):
    Every client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed notes, record scope claims, link handoffs, and raise or lift `HOLD` / `VETO` gates in an owner-only local SQLite store.
 2. **Local operator dashboard (`127.0.0.1`)** (opt-in feature `dashboard`, dormant by default):
-   Start it from your terminal for an ephemeral-token browser control room showing `recall` handoffs, live `board` feed and, with the separate `supervision` feature, spend, non-spawning supervision previews/activation over already-running sessions, and one-click replies to parked questions.
+   Start it from your terminal for an ephemeral-token browser control room showing `recall` handoffs and the live `board` feed. The dashboard alone can read existing supervision tasks and recorded spend. Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature.
 3. **PM supervisor vs. in-session orchestrator:**
    - **`supervisor`** (experimental, Linux-only, feature `supervision`): checks progress and board vetoes over running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
    - **`/orchestrator`** (OpenCode with `orchestration,workers`): an in-session lead driving `build`, `plan`, `execute`, `verify`, `debugger`, and `reviewer` inside one OpenCode workspace.

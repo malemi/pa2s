@@ -199,11 +199,10 @@ Install with `--features doc-harness,memory,board,dashboard` to add:
 - **Local operator dashboard (`127.0.0.1`, dormant by default):** a stdlib
   Python web server with an ephemeral RAM auth token (`SameSite=Strict` cookie +
   CSRF checks). It gives you one browser control room over per-project `recall`
-  handoffs and live `board` feed. `supervision` spend counters, non-spawning
-  supervision activation over already-running sessions, and browser replies to
-  parked questions also need the kit installed with `--features supervision`;
-  without it the dashboard reports its supervision section as unavailable
-  and refuses those actions.
+  handoffs and the live `board` feed. The dashboard alone can read existing
+  supervision tasks and recorded spend.
+  Binding previews, supervision activation and replies to parked questions
+  require the separate `supervision` feature.
 
 ### `/orchestrator` vs. cross-runtime `supervisor`
 

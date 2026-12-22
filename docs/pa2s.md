@@ -123,8 +123,9 @@ to connect heterogeneous sessions through three local layers:
 - **Cross-runtime `supervisor` (experimental, Linux-only):** one PM lead watching
   already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
 - **Local `127.0.0.1` operator dashboard (dormant by default):** an ephemeral-token
-  browser control room showing `recall` handoffs, live `board` feed,
-  and, with the separate `supervision` feature, spend, previews, activation and replies to parked questions. *(Inside a single OpenCode workspace, **`/orchestrator`**
+  browser control room showing `recall` handoffs and the live `board` feed.
+  The dashboard alone can read existing supervision tasks and recorded spend.
+  Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. *(Inside a single OpenCode workspace, **`/orchestrator`**
   runs an in-session engineering lead directly.)*
 
 [Explore every command](https://github.com/malemi/pa2s/blob/main/docs/commands.md)

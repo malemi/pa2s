@@ -76,7 +76,7 @@ review into dedicated role agents driven by one canonical policy
 
 ## 5. Multi-session collaboration & supervision
 
-Dashboard supervision activation, spend summaries and replies to parked questions require the separate `supervision` feature. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
+The dashboard alone can read existing supervision tasks and recorded spend. Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
 
 | Capability | Invoke as | Supported clients | What it does | Feature |
 |---|---|---|---|---|
