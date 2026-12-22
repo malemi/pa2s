@@ -1399,7 +1399,7 @@ class Store:
             raise
         return result
 
-    def detach(self, data):
+    def detach(self, data, *, rollback_generation=None):
         binding_id = text(data.get('id'), 'id')
         reason = text(data.get('reason'), 'reason')
         actor = text(data.get('actor', 'operator'), 'actor')
@@ -1407,6 +1407,11 @@ class Store:
         try:
             with self.transaction() as staged:
                 binding = self.binding(binding_id)
+                if rollback_generation is not None:
+                    if binding['generation'] != rollback_generation or self.conn.execute(
+                        "SELECT 1 FROM tasks WHERE supervisor_id=? AND status IN ('active','blocked')", (binding_id,)
+                    ).fetchone():
+                        return binding
                 if binding['status'] == 'detached':
                     return binding
                 self.conn.execute("UPDATE bindings SET status='detached',generation=generation+1,updated_at=? WHERE id=?", (time.time(), binding_id))

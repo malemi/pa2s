@@ -199,7 +199,8 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
         except Exception as cron_error:
             if activated_here:
                 try:
-                    store.detach({'id': binding['id'], 'reason': 'cron activation failed'})
+                    store.detach({'id': binding['id'], 'reason': 'cron activation failed'},
+                                 rollback_generation=binding['generation'])
                 except StateCommittedError as detach_committed:
                     # The rollback itself committed; keep that problem too, instead of losing it.
                     ledger_problems.append(f'detach: {detach_committed}')

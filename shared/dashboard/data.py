@@ -1,5 +1,6 @@
 """Read-only data aggregation and authenticated mutation helpers for PA²S dashboard."""
-from contextlib import closing
+from contextlib import closing, contextmanager
+import errno
 import importlib.util
 import json
 import math
@@ -7,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -655,6 +657,27 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
     }
 
 
+def _validate_park(park):
+    request = park['request']
+    if not isinstance(request, dict) or not isinstance(park['positions'], list):
+        raise DashboardError('park request must be an object and positions must be a list')
+    questions = request.get('questions', [])
+    if not isinstance(questions, list) or not all(isinstance(q, dict) for q in questions):
+        raise DashboardError('park questions must be a list of objects')
+
+    def validate_fields(item, list_field, text_fields):
+        values = item.get(list_field, [])
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise DashboardError(f'park {list_field} must be a list of strings')
+        for field in text_fields:
+            if item.get(field) is not None and not isinstance(item[field], str):
+                raise DashboardError(f'park {field} must be a string')
+
+    validate_fields(request, 'cites', ('completed', 'item'))
+    for question in questions:
+        validate_fields(question, 'options', ('matter', 'recommendation'))
+
+
 def _read_supervision_root(root_path, project=None, env=None):
     db_path = Path(root_path) / 'state.sqlite3'
     if not db_path.exists() and not db_path.is_symlink():
@@ -714,6 +737,7 @@ def _read_supervision_root(root_path, project=None, env=None):
                     p = dict(prow)
                     p['request'] = json.loads(p['request'])
                     p['positions'] = json.loads(p['positions'])
+                    _validate_park(p)
                     p['state_dir'] = str(root_path)
                     task_parks.append(p)
                     if p['status'] in ('challenging', 'parked'):
@@ -938,7 +962,7 @@ def _prepare_task_spec(task_data, binding_id, ref):
     spec['supervisor_id'] = binding_id
     if 'operator_channel' not in spec:
         spec['operator_channel'] = {'kind': 'dashboard'}
-        spec['operator_session_id'] = 'dashboard'
+        spec.setdefault('operator_session_id', 'dashboard')
     elif isinstance(spec.get('operator_channel'), dict) and spec['operator_channel'].get('kind') == 'dashboard' and 'operator_session_id' not in spec:
         spec['operator_session_id'] = 'dashboard'
     if 'statements' not in spec:
@@ -1000,6 +1024,18 @@ def _prepare_codex_probe(runtime_mod, runtime_root, mods):
         raise DashboardError(f'supervision runtime is not prepared (websockets==16.1 missing); {setup_hint}')
 
 
+@contextmanager
+def _launch_lock():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as lock:
+        try:
+            lock.bind(f'\0mrcall-ai-kit.dashboard.launch.{os.getuid()}')
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE:
+                raise DashboardError('another dashboard launch is in progress for this user') from None
+            raise
+        yield
+
+
 def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None, cron_factory=None, board_home=None):
     """Launch or dry-run preview cross-runtime supervision over live root sessions (never spawns clients)."""
     mods = _load_supervision_package(env)
@@ -1038,8 +1074,9 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
         raise DashboardError('binding and task must be JSON objects')
 
     try:
+        json.dumps(payload, allow_nan=False, ensure_ascii=False).encode('utf-8')
         norm = store_mod.normalize_binding_input(binding_data)
-    except store_mod.StoreError as error:
+    except (store_mod.StoreError, TypeError, ValueError, RecursionError) as error:
         raise DashboardError(str(error)) from None
 
     _nonempty_str(task_data.get('id'), 'task.id')
@@ -1152,6 +1189,11 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
             if 'next_run_at' in stage_spec:
                 store_mod.timestamp(stage_spec['next_run_at'])
             validated = stage_store.preview_task(stage_spec)
+            spend = validated['limits'].get('spend')
+            if spend and spend['unit'] == 'allowance_percent':
+                participants = stage_store._participating_runtimes(stage_binding, validated['target_ids'])
+                if participants != ['codex']:
+                    raise DashboardError('allowance_percent requires all spending sessions to use Codex')
             if transport_for is None and ('codex' in norm['runtimes'] or validated['operator_channel'].get('runtime') == 'codex'):
                 _prepare_codex_probe(runtime_mod, runtime_root, mods)
                 codex_ready = True
@@ -1210,85 +1252,97 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
             raise DashboardError(str(error)) from None
 
     ledger_override = env_map.get('MRCALL_SUPERVISION_LEDGER') if not existing_db.is_file() else None
-    store = store_mod.Store(target_state, ledger_path=ledger_override)
     try:
-        ledger_problems = []
-        cron_res = None
-        cron_changed = False
-        prev_crontab = None
-        if activate_cron:
-            try:
-                cron_res = cron_mod.activate(
-                    store,
-                    tr_fn,
-                    binding_data,
-                    cron=cron_obj,
-                    dry_run=raw_cron_dry_run,
-                    codex_path=payload.get('codex_path'),
-                    claude_path=payload.get('claude_path'),
-                )
-            except Exception as error:
-                if isinstance(error, store_mod.StoreError):
-                    raise DashboardError(str(error)) from None
-                raise DashboardError('cron activation failed: ' + str(error)) from None
-            cron_meta = cron_res.get('cron') or {}
-            cron_changed = bool(not raw_cron_dry_run and cron_meta.get('changed'))
-            prev_crontab = cron_meta.get('previous')
-            ledger_problems.extend(cron_res.get('ledger_problems', []))
-        if activate_cron and not raw_cron_dry_run:
-            binding = cron_res['binding']
-        else:
-            try:
-                binding = store.bind(binding_data)
-            except store_mod.StateCommittedError as committed:
-                binding = committed.result
-                ledger_problems.append(f'bind: {committed}')
-        try:
-            baseline = observe_mod.baseline(store, lambda b: tr_fn(b['runtime']), binding, validated, time.time())
-            if validated['mode'] == 'completion':
-                unread = [s for s in [binding['session_id'], *validated['target_ids']] if not baseline.get(s)]
-                if unread:
-                    raise store_mod.StoreError(
-                        'the token counter of ' + ', '.join(unread) + ' could not be read, so the spend limit could not be measured: creation refused'
-                    )
-            store._measurable(validated, binding)
-            mandate = store.record_dashboard_mandate_message(mandate_text)
-            task_spec = _prepare_task_spec(task_data, binding['id'], mandate['ref'])
-            try:
-                task = store.create_task(task_spec, baseline=baseline)
-            except store_mod.StateCommittedError as committed:
-                task = committed.result
-                ledger_problems.append(f'task creation: {committed}')
-        except Exception as orig_error:
-            rb_errors = []
-            if binding['reactivated']:
-                try:
-                    store.detach({'id': binding['id'], 'reason': 'supervision launch rollback'})
-                except Exception as rb_err:
-                    rb_errors.append('binding detach rollback: ' + str(rb_err))
-            if cron_changed:
-                try:
-                    if prev_crontab is not None and hasattr(cron_obj, 'restore'):
-                        cron_obj.restore(prev_crontab)
-                    else:
-                        cron_obj.apply(False)
-                except Exception as rb_err:
-                    rb_errors.append('cron rollback: ' + str(rb_err))
-            if rb_errors or ledger_problems:
-                details = [str(orig_error), *ledger_problems]
-                if rb_errors:
-                    details.append('rollback failed: ' + '; '.join(rb_errors))
-                raise DashboardError('; '.join(details)) from orig_error
-            raise
-        result = {'committed': True, 'binding': binding, 'mandate': mandate, 'task': task, 'cron': cron_res}
-        if ledger_problems:
-            result['ledger_problems'] = ledger_problems
-        try:
-            result['authority'] = cli_mod.shown(store, task)
-        except Exception as error:
-            result.update(authority=None, authority_error=str(error))
-        return result
+        with _launch_lock(), closing(store_mod.Store(target_state, ledger_path=ledger_override)) as store:
+            return _launch_task(store, mods, binding_data, task_data, validated, mandate_text, payload, tr_fn, cron_obj)
     except (store_mod.StoreError, sqlite3.Error) as error:
         raise DashboardError(str(error)) from None
-    finally:
-        store.close()
+
+
+def _launch_task(store, mods, binding_data, task_data, validated, mandate_text, payload, tr_fn, cron_obj):
+    store_mod = mods['store']
+    observe_mod = mods['observe']
+    cli_mod = mods['cli']
+    cron_mod = mods['cron']
+    activate_cron = payload.get('activate_cron', False)
+    raw_cron_dry_run = payload.get('cron_dry_run', False)
+    ledger_problems = []
+    cron_res = None
+    cron_changed = False
+    prev_crontab = None
+    if activate_cron:
+        try:
+            cron_res = cron_mod.activate(
+                store,
+                tr_fn,
+                binding_data,
+                cron=cron_obj,
+                dry_run=raw_cron_dry_run,
+                codex_path=payload.get('codex_path'),
+                claude_path=payload.get('claude_path'),
+            )
+        except Exception as error:
+            if isinstance(error, store_mod.StoreError):
+                raise DashboardError(str(error)) from None
+            raise DashboardError('cron activation failed: ' + str(error)) from None
+        cron_meta = cron_res.get('cron') or {}
+        cron_changed = bool(not raw_cron_dry_run and cron_meta.get('changed'))
+        prev_crontab = cron_meta.get('previous')
+        ledger_problems.extend(cron_res.get('ledger_problems', []))
+    if activate_cron and not raw_cron_dry_run:
+        binding = cron_res['binding']
+    else:
+        try:
+            binding = store.bind(binding_data)
+        except store_mod.StateCommittedError as committed:
+            binding = committed.result
+            ledger_problems.append(f'bind: {committed}')
+    try:
+        baseline = observe_mod.baseline(store, lambda b: tr_fn(b['runtime']), binding, validated, time.time())
+        if validated['mode'] == 'completion':
+            unread = [s for s in [binding['session_id'], *validated['target_ids']] if not baseline.get(s)]
+            if unread:
+                raise store_mod.StoreError(
+                    'the token counter of ' + ', '.join(unread) + ' could not be read, so the spend limit could not be measured: creation refused'
+                )
+        store._measurable(validated, binding)
+        mandate = store.record_dashboard_mandate_message(mandate_text)
+        task_spec = _prepare_task_spec(task_data, binding['id'], mandate['ref'])
+        try:
+            task = store.create_task(task_spec, baseline=baseline)
+        except store_mod.StateCommittedError as committed:
+            task = committed.result
+            ledger_problems.append(f'task creation: {committed}')
+    except Exception as orig_error:
+        rb_errors = []
+        if binding['reactivated']:
+            try:
+                detached = store.detach({'id': binding['id'], 'reason': 'supervision launch rollback'},
+                                        rollback_generation=binding['generation'])
+                if detached['status'] == 'active':
+                    cron_changed = False
+                    rb_errors.append('binding retained because another operation uses it')
+            except Exception as rb_err:
+                rb_errors.append('binding detach rollback: ' + str(rb_err))
+        if cron_changed:
+            try:
+                if prev_crontab is not None and hasattr(cron_obj, 'restore'):
+                    cron_obj.restore(prev_crontab)
+                else:
+                    cron_obj.apply(False)
+            except Exception as rb_err:
+                rb_errors.append('cron rollback: ' + str(rb_err))
+        if rb_errors or ledger_problems:
+            details = [str(orig_error), *ledger_problems]
+            if rb_errors:
+                details.append('rollback failed: ' + '; '.join(rb_errors))
+            raise DashboardError('; '.join(details)) from orig_error
+        raise
+    result = {'committed': True, 'binding': binding, 'mandate': mandate, 'task': task, 'cron': cron_res}
+    if ledger_problems:
+        result['ledger_problems'] = ledger_problems
+    try:
+        result['authority'] = cli_mod.shown(store, task)
+    except Exception as error:
+        result.update(authority=None, authority_error=str(error))
+    return result

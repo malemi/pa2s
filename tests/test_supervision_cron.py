@@ -228,6 +228,39 @@ class CronTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_failed_activation_preserves_another_activation_or_live_task(self):
+        for other in ('generation', 'task'):
+            with self.subTest(other=other), tempfile.TemporaryDirectory() as tmp:
+                store = Store(Path(tmp) / 'state')
+                binding = {'id': 'binding', 'session_id': str(uuid.uuid4())}
+
+                def fail_write(args, **kwargs):
+                    if args == ['crontab', '-l']:
+                        return SimpleNamespace(returncode=0, stdout='', stderr='')
+                    concurrent = Store(store.root)
+                    try:
+                        if other == 'generation':
+                            concurrent.detach({'id': 'binding', 'reason': 'replace'})
+                            concurrent.bind(binding)
+                        else:
+                            concurrent.create_task({
+                                'id': 'other', 'supervisor_id': 'binding', 'mode': 'observation',
+                                'operator_channel': {'kind': 'dashboard'}, 'acceptance': ['Done'],
+                                'instruction': 'Observe', 'scope': 'Repo',
+                            })
+                    finally:
+                        concurrent.close()
+                    return SimpleNamespace(returncode=1, stdout='', stderr='install refused')
+
+                try:
+                    with self.assertRaisesRegex(StoreError, 'install refused'):
+                        activate(store, NativeFixture(), binding, Cron(store.root, runner=fail_write))
+                    self.assertEqual(store.binding('binding')['status'], 'active')
+                    if other == 'task':
+                        self.assertEqual(store.task('other')['status'], 'active')
+                finally:
+                    store.close()
+
     def test_activate_rollback_detach_commits_raises_original_cron_error_with_cause(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp) / 'state')
@@ -240,8 +273,8 @@ class CronTests(unittest.TestCase):
                 binding_data = {'id': 's', 'session_id': str(uuid.uuid4())}
                 real_detach = store.detach
 
-                def detach_then_fail(data):
-                    result = real_detach(data)
+                def detach_then_fail(data, **kwargs):
+                    result = real_detach(data, **kwargs)
                     raise StateCommittedError(f"detach committed for {result['id']}; ledger cleanup failed: boom")
 
                 with patch.object(store, 'detach', side_effect=detach_then_fail):

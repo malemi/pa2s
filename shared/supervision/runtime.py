@@ -40,15 +40,31 @@ def validate(root, creating=False):
         raise StoreError('supervision runtime is not prepared; run runtime.py setup')
 
 
-def ready(root):
+def _prepared_site(root):
     python = root / 'bin/python'
     if not python.exists():
-        return False
+        return None
     result = subprocess.run([str(python), '-I', '-c',
-                             "import importlib.metadata; from websockets.sync.client import unix_connect; "
-                             "assert importlib.metadata.version('websockets') == '16.1'"],
-                            capture_output=True, timeout=15)
-    return result.returncode == 0
+                             "import importlib.metadata, sys, sysconfig; from pathlib import Path; "
+                             "site = Path(sysconfig.get_path('purelib')).resolve(); "
+                             "assert site.is_relative_to(Path(sys.argv[1]).resolve()); "
+                             "assert all((site / name).is_file() and (site / name).resolve().is_relative_to(site) "
+                             "for name in ('websockets/__init__.py', 'websockets/sync/__init__.py', 'websockets/sync/client.py')); "
+                             "from websockets.sync.client import unix_connect; import websockets.sync.client; "
+                             "assert importlib.metadata.version('websockets') == '16.1'; "
+                             "assert Path(websockets.sync.client.__file__).resolve().is_relative_to(site); "
+                             "print(site)", str(root)],
+                            capture_output=True, text=True, timeout=15)
+    if result.returncode:
+        return None
+    site = Path(result.stdout.strip())
+    if not site.is_absolute() or not site.is_relative_to(root.resolve()) or not site.is_dir():
+        return None
+    return str(site)
+
+
+def ready(root):
+    return _prepared_site(root) is not None
 
 
 def python_interpreter(root=None):
@@ -67,12 +83,7 @@ def site_packages_dir(root=None):
         validate(target, creating=False)
     except StoreError:
         return None
-    if not ready(target):
-        return None
-    for candidate in sorted((target / 'lib').glob('python*/site-packages')):
-        if candidate.is_dir():
-            return str(candidate)
-    return None
+    return _prepared_site(target)
 
 
 def main(argv=None):

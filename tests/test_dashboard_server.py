@@ -12,6 +12,7 @@ import tempfile
 import threading
 import types
 import unittest
+import venv
 from unittest import mock
 
 sys.dont_write_bytecode = True
@@ -1370,6 +1371,13 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         cases['acceptance'] = (make_root('acceptance', base_payload(acceptance='not-a-list')), 'healthy')
         cases['op-channel'] = (make_root('op-channel', base_payload(operator_channel=['not', 'an', 'object'])), 'healthy')
         cases['park-request'] = (make_root('park-request', base_payload(), park_request='{broken-json'), 'root_error')
+        for label, request in (
+            ('questions', {'questions': 7}),
+            ('question-null', {'questions': [None]}),
+            ('options', {'questions': [{'options': 'bad'}]}),
+            ('cites', {'cites': 'bad'}),
+        ):
+            cases[label] = (make_root(label, base_payload(), park_request=json.dumps(request)), 'root_error')
         cases['allowance-counters-state'] = (
             make_root(
                 'allowance-counters-state',
@@ -1484,6 +1492,139 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                 )
         self.assertEqual(called, [])
         self.assertFalse((sup_dir / 'state.sqlite3').exists())
+
+    def test_runtime_ignores_stale_site_packages_outside_private_environment(self):
+        mods = dash_data._load_supervision_package()
+        runtime = self.home / 'runtime'
+        mods['runtime'].validate(runtime, creating=True)
+        venv.EnvBuilder(with_pip=False).create(runtime)
+        site = runtime / f'lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages'
+        external = self.home / 'external'
+        for directory in (site, external):
+            pkg = directory / 'websockets'
+            (pkg / 'sync').mkdir(parents=True)
+            (pkg / '__init__.py').touch()
+            (pkg / 'sync/__init__.py').touch()
+            (pkg / 'sync/client.py').write_text('def unix_connect(): pass\n')
+            metadata = directory / 'websockets-16.1.dist-info'
+            metadata.mkdir()
+            (metadata / 'METADATA').write_text('Name: websockets\nVersion: 16.1\n')
+        stale = runtime / 'lib/python3.0/site-packages'
+        stale.parent.mkdir()
+        stale.symlink_to(external, target_is_directory=True)
+        with mock.patch('sys.path', [str(external), *sys.path]), mock.patch.dict(sys.modules):
+            dash_data._prepare_codex_probe(mods['runtime'], runtime, mods)
+            self.assertTrue(Path(sys.modules['websockets'].__file__).is_relative_to(site))
+        site.rename(runtime / 'saved-site')
+        site.symlink_to(external, target_is_directory=True)
+        with self.assertRaisesRegex(dash_data.DashboardError, 'runtime.py.*setup'):
+            dash_data._prepare_codex_probe(mods['runtime'], runtime, mods)
+
+    def test_preview_and_launch_refuse_unmeasurable_or_unserializable_tasks_before_probes(self):
+        root = self.home / 'sup'
+        transport = mock.Mock()
+        transport.metadata.side_effect = lambda sid: {'id': sid, 'canAcceptDirectInput': True}
+        transport.observe.return_value = {'usage': {'total': 10, 'input': 10, 'cached_input': 0, 'output': 0}}
+        srv = self._start_threaded_server(supervision_state_dirs=[root], transport_for=lambda rt: transport)
+        binding = {'id': 'binding', 'runtime': 'claude', 'session_id': SUP_SID, 'target_ids': [TGT_SID]}
+        task = {'id': 'task', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                'limits': {'spend': {'unit': 'tokens', 'target': 1, 'ceiling': 2}}}
+        for action in ('preview', 'launch'):
+            for invalid in (
+                {'limits': {'spend': {'unit': 'allowance_percent', 'target': 1, 'ceiling': 2}}},
+                {'harness': {'repo': str(ROOT), 'git_dir': str(ROOT / '.git'), 'task_id': 'task', 'custom': float('inf')}},
+                {'actor': '\ud800'},
+                {'operator_session_id': ['x']},
+            ):
+                with self.subTest(action=action, invalid=invalid):
+                    transport.reset_mock()
+                    payload = dict(state_dir=str(root), binding=binding, task=task | invalid, mandate_text='Work')
+                    status, _, response = _raw_http(
+                        srv.actual_port, 'POST', '/api/supervision/' + action,
+                        headers={'Authorization': f'Bearer {srv.state.auth_token}'},
+                        body=json.dumps(payload).replace('Infinity', '1e999'),
+                    )
+                    self.assertEqual(status, 400, response)
+                    transport.metadata.assert_not_called()
+                    transport.observe.assert_not_called()
+                    self.assertFalse(root.exists())
+
+    def test_overlapping_launch_is_refused_before_it_can_share_a_binding(self):
+        mods = dash_data._load_supervision_package()
+        root = self.home / 'sup'
+        transport = FakeTransport('claude', {
+            sid: {'meta': {'id': sid, 'canAcceptDirectInput': True},
+                  'obs': {'usage': {'total': 10, 'input': 10, 'cached_input': 0, 'output': 0}}}
+            for sid in (SUP_SID, TGT_SID)
+        })
+        srv = self._start_threaded_server(supervision_state_dirs=[root], transport_for=lambda rt: transport)
+        binding = {'id': 'binding', 'runtime': 'claude', 'session_id': SUP_SID, 'target_ids': [TGT_SID]}
+        task = {'id': 'task', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                'limits': {'spend': {'unit': 'tokens', 'target': 1, 'ceiling': 2}}}
+        payload = dict(state_dir=str(root), binding=binding, task=task, mandate_text='Work')
+
+        def launch():
+            return _raw_http(srv.actual_port, 'POST', '/api/supervision/launch',
+                             headers={'Authorization': f'Bearer {srv.state.auth_token}'}, body=json.dumps(payload))
+
+        baseline = mods['observe'].baseline
+        nested = []
+
+        def overlap(store, *args, **kwargs):
+            if store.root == root and not nested:
+                nested.append(None)
+                nested[0] = launch()
+            return baseline(store, *args, **kwargs)
+
+        with mock.patch.object(mods['observe'], 'baseline', overlap):
+            status, _, response = launch()
+        self.assertEqual(status, 200, response)
+        self.assertEqual(nested[0][0], 400)
+        self.assertIn('another dashboard launch', nested[0][2])
+        store = mods['store'].Store(root)
+        try:
+            self.assertEqual(store.binding('binding')['status'], 'active')
+            self.assertEqual(store.task('task')['status'], 'active')
+            self.assertEqual(store.ledger().holder(TGT_SID)['task_id'], 'task')
+        finally:
+            store.close()
+
+        store = mods['store'].Store(root)
+        try:
+            store.detach({'id': 'binding', 'reason': 'prepare CLI race'})
+        finally:
+            store.close()
+        task['id'] = 'contested'
+        cron = mock.Mock()
+        cron.apply.return_value = {'changed': True, 'previous': 'keep'}
+
+        def cli_wins(store, *args, **kwargs):
+            if store.root == root and not nested:
+                nested.append(True)
+                other = mods['store'].Store(root)
+                try:
+                    ref = other.record_dashboard_mandate_message('Work')['ref']
+                    spec = dash_data._prepare_task_spec(task, 'binding', ref)
+                    mods['cli'].create_task(other, lambda b: transport, spec)
+                finally:
+                    other.close()
+            return baseline(store, *args, **kwargs)
+
+        nested.clear()
+        with mock.patch.object(mods['observe'], 'baseline', cli_wins):
+            with self.assertRaisesRegex(dash_data.DashboardError, 'binding retained'):
+                dash_data.launch_supervision(dict(payload, activate_cron=True, claude_path='/bin/true'),
+                                             transport_for=lambda rt: transport, cron_factory=lambda *_: cron)
+        cron.restore.assert_not_called()
+        store = mods['store'].Store(root)
+        try:
+            self.assertEqual(store.binding('binding')['status'], 'active')
+            self.assertEqual(store.task('contested')['status'], 'active')
+            self.assertEqual(store.ledger().holder(TGT_SID)['task_id'], 'contested')
+        finally:
+            store.close()
 
     def test_launch_distinguishes_ledger_cleanup_from_creation_failure(self):
         mods = dash_data._load_supervision_package()
