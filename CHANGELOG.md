@@ -31,6 +31,9 @@ question returns it to blocked until answered in the dashboard.
 - Spend retains confirmed target and worker increases across replacement.
   Missing or invalid readings report unknown with a lower bound. Late
   readings can overcount or undercount usage across participation boundaries.
+  For currency, the CLI and dashboard retain cached and uncached increases
+  separately and price unclassified input at the cheaper rate. Removing a
+  target preserves the lower bound and any uncertainty.
 - Copy and symlink dashboard installs respect feature selection. Board
   writes require `board`. An explicit `MRCALL_KIT_HOME` takes precedence
   for optional packages. Direct checkout runs use packages under `shared/`.

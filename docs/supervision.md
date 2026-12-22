@@ -131,6 +131,13 @@ The CLI and dashboard report unknown spend (`value: null`, with `unknown`
 naming the gaps) for a missing baseline or unavailable, stale or invalid
 latest reading. Confirmed usage remains in `lower_bound`.
 
+For `currency`, the CLI and dashboard track confirmed increases in cached
+and uncached input separately for each session and worker. Only a reading
+that reports both input and cached input establishes uncached input.
+Until a complete reading resolves the split, the lower bound prices any
+additional confirmed input at the cheaper of the two rates. Removing a
+target preserves that lower bound and any remaining uncertainty.
+
 On Codex, a worker is found under either rollout name
 the client gives it — the live `rollout-*.jsonl` or, once the client has
 rotated and compressed it, `rollout-*.jsonl.zst` — and its usage is read
