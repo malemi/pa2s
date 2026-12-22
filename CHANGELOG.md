@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.16.1 — 2026-12-22
+
 **One-time supervision recovery for upgrades from v9.16.0 or earlier.**
 A failed target update can leave a live task without a claim. Before
 restarting supervision, use the upgraded CLI in **every state root sharing
