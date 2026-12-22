@@ -49,10 +49,6 @@ _TEMPLATE_NORMS = {
 }
 
 
-def _here():
-    return Path(__file__).resolve()
-
-
 def _abs_no_follow(raw_path):
     """Normalize a path cleanly without dereferencing symlinks."""
     return Path(os.path.abspath(os.path.expanduser(str(raw_path))))
@@ -136,22 +132,11 @@ def _load_package(pkg_name, pkg_dir, submodules):
 
 def _kit_roots(env=None):
     env = os.environ if env is None else env
-    roots = []
+    root = _abs_no_follow(_INSTALL_ROOT) if _INSTALL_ROOT is not None else _abs_no_follow(__file__).parents[1]
     kit_home = env.get('MRCALL_KIT_HOME')
     if kit_home:
-        roots.append(_abs_no_follow(kit_home))
-    if _INSTALL_ROOT is not None:
-        roots.append(_abs_no_follow(_INSTALL_ROOT))
-    roots.append(_abs_no_follow(__file__).parents[1])
-    roots.append(_here().parents[1])
-    out = []
-    seen = set()
-    for root in roots:
-        key = str(root)
-        if key not in seen:
-            seen.add(key)
-            out.append(root)
-    return out
+        return list(dict.fromkeys([_abs_no_follow(kit_home), root]))
+    return [root]
 
 
 def _load_board_store(env=None):
