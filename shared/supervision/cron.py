@@ -1,8 +1,11 @@
+from contextlib import contextmanager, nullcontext
+import errno
 import hashlib
 import os
 from pathlib import Path
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 
@@ -10,6 +13,24 @@ try:
     from .store import StateCommittedError, StoreError, normalize_binding_input
 except ImportError:
     from store import StateCommittedError, StoreError, normalize_binding_input
+
+
+@contextmanager
+def mutation_lock(held=None):
+    address = f'\0mrcall-ai-kit.supervision.cron.{os.getuid()}'.encode()
+    if held is not None:
+        if held.getsockname() != address:
+            raise StoreError('invalid supervision cron lock')
+        yield held
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as lock:
+        try:
+            lock.bind(address)
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE:
+                raise StoreError('another dashboard launch or supervision cron change is in progress for this user') from None
+            raise
+        yield lock
 
 
 def _with_ledger_problems(error, ledger_problems):
@@ -139,7 +160,11 @@ class Cron:
             raise StoreError('cannot read crontab: ' + read.stderr.strip())
         return read.stdout if read.returncode == 0 else ''
 
-    def apply(self, enabled, dry_run=False, codex_path=None, claude_path=None):
+    def apply(self, enabled, dry_run=False, codex_path=None, claude_path=None, *, _lock=None):
+        with nullcontext() if dry_run else mutation_lock(_lock):
+            return self._apply(enabled, dry_run, codex_path, claude_path)
+
+    def _apply(self, enabled, dry_run, codex_path, claude_path):
         existing = self._read()
         rendered = self.render(existing, enabled, codex_path, claude_path)
         if not dry_run and rendered != existing:
@@ -159,7 +184,11 @@ class Cron:
                 return ''.join(lines[:start]), ''.join(lines[start:index + 1]), ''.join(lines[index + 1:])
         return content, '', ''
 
-    def restore(self, previous, installed):
+    def restore(self, previous, installed, *, _lock=None):
+        with mutation_lock(_lock):
+            return self._restore(previous, installed)
+
+    def _restore(self, previous, installed):
         current = self._read()
         prefix, block, suffix = self._block_parts(current)
         _, old_block, _ = self._block_parts(previous)
@@ -183,7 +212,12 @@ class Cron:
         return {'restored': True, 'crontab': restored}
 
 
-def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, claude_path=None):
+def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, claude_path=None, *, _lock=None):
+    with nullcontext() if dry_run else mutation_lock(_lock) as lock:
+        return _activate(store, transport, data, cron, dry_run, codex_path, claude_path, lock)
+
+
+def _activate(store, transport, data, cron, dry_run, codex_path, claude_path, lock):
     store.current()
     norm = normalize_binding_input(data)
     if store.schema_version < 3 and norm['cross_runtime']:
@@ -226,7 +260,7 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
         # call must roll back only an activation it just performed itself.
         activated_here = bool(binding.get('reactivated'))
         try:
-            installed = cron.apply(True, **paths)
+            installed = cron.apply(True, _lock=lock, **paths)
         except Exception as cron_error:
             if activated_here:
                 try:
@@ -248,6 +282,11 @@ def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, 
 
 
 def deactivate(store, cron=None, dry_run=False):
+    with nullcontext() if dry_run else mutation_lock() as lock:
+        return _deactivate(store, cron, dry_run, lock)
+
+
+def _deactivate(store, cron, dry_run, lock):
     cron = cron or Cron(store.root)
     if dry_run:
         return cron.apply(False, dry_run=True)
@@ -261,7 +300,7 @@ def deactivate(store, cron=None, dry_run=False):
                     # The detach committed; count this binding as detached and keep going, but do not drop
                     # the ledger's own problem around it.
                     ledger_problems.append(f'{store.root}:{binding["id"]}: {committed}')
-        result = cron.apply(False)
+        result = cron.apply(False, _lock=lock)
     except Exception as error:
         # Whatever raised here -- a non-committed detach failure or any exception from cron.apply, not only
         # the crontab refusal it may itself raise -- carries the accumulated ledger problems in its own
@@ -311,6 +350,11 @@ def _owned_state(command, cli_path, key):
 
 
 def deactivate_owned(cli_path=None, runner=None, dry_run=False):
+    with nullcontext() if dry_run else mutation_lock():
+        return _deactivate_owned(cli_path, runner, dry_run)
+
+
+def _deactivate_owned(cli_path, runner, dry_run):
     try:
         from .store import Store
     except ImportError:

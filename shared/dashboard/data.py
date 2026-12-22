@@ -1,6 +1,5 @@
 """Read-only data aggregation and authenticated mutation helpers for PA²S dashboard."""
-from contextlib import closing, contextmanager
-import errno
+from contextlib import closing
 import importlib.util
 import json
 import math
@@ -8,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import sqlite3
 import stat
 import subprocess
@@ -1024,18 +1022,6 @@ def _prepare_codex_probe(runtime_mod, runtime_root, mods):
         raise DashboardError(f'supervision runtime is not prepared (websockets==16.1 missing); {setup_hint}')
 
 
-@contextmanager
-def _launch_lock():
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as lock:
-        try:
-            lock.bind(f'\0mrcall-ai-kit.dashboard.launch.{os.getuid()}')
-        except OSError as error:
-            if error.errno == errno.EADDRINUSE:
-                raise DashboardError('another dashboard launch is in progress for this user') from None
-            raise
-        yield
-
-
 def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None, cron_factory=None, board_home=None):
     """Launch or dry-run preview cross-runtime supervision over live root sessions (never spawns clients)."""
     mods = _load_supervision_package(env)
@@ -1253,13 +1239,13 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
 
     ledger_override = env_map.get('MRCALL_SUPERVISION_LEDGER') if not existing_db.is_file() else None
     try:
-        with _launch_lock(), closing(store_mod.Store(target_state, ledger_path=ledger_override)) as store:
-            return _launch_task(store, mods, binding_data, task_data, validated, mandate_text, payload, tr_fn, cron_obj)
+        with cron_mod.mutation_lock() as lock, closing(store_mod.Store(target_state, ledger_path=ledger_override)) as store:
+            return _launch_task(store, mods, binding_data, task_data, validated, mandate_text, payload, tr_fn, cron_obj, lock)
     except (store_mod.StoreError, sqlite3.Error) as error:
         raise DashboardError(str(error)) from None
 
 
-def _launch_task(store, mods, binding_data, task_data, validated, mandate_text, payload, tr_fn, cron_obj):
+def _launch_task(store, mods, binding_data, task_data, validated, mandate_text, payload, tr_fn, cron_obj, lock):
     store_mod = mods['store']
     observe_mod = mods['observe']
     cli_mod = mods['cli']
@@ -1277,6 +1263,7 @@ def _launch_task(store, mods, binding_data, task_data, validated, mandate_text, 
                 tr_fn,
                 binding_data,
                 cron=cron_obj,
+                _lock=lock,
                 dry_run=raw_cron_dry_run,
                 codex_path=payload.get('codex_path'),
                 claude_path=payload.get('claude_path'),
@@ -1327,9 +1314,9 @@ def _launch_task(store, mods, binding_data, task_data, validated, mandate_text, 
         if cron_changed:
             try:
                 if prev_crontab is not None and hasattr(cron_obj, 'restore'):
-                    cron_obj.restore(prev_crontab, cron_meta.get('crontab'))
+                    cron_obj.restore(prev_crontab, cron_meta.get('crontab'), _lock=lock)
                 else:
-                    cron_obj.apply(False)
+                    cron_obj.apply(False, _lock=lock)
             except Exception as rb_err:
                 rb_errors.append('cron rollback: ' + str(rb_err))
         if rb_errors or ledger_problems:

@@ -1175,7 +1175,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                     self.crontab = new_cron
                 return {'enabled': enable, 'changed': True, 'dry_run': dry_run, 'crontab': new_cron, 'previous': prior_crontab}
 
-            def restore(self, previous, installed):
+            def restore(self, previous, installed, **kwargs):
                 if self.fail_restore:
                     raise sup_mod['store'].StoreError('crontab write failed')
                 self.restored_with = previous
@@ -1626,7 +1626,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         finally:
             store.close()
 
-    def test_launch_rollback_preserves_concurrent_cli_cron_install(self):
+    def test_launch_serializes_cli_cron_changes_through_rollback(self):
         mods = dash_data._load_supervision_package()
         root = self.home / 'launch'
         other = mods['store'].Store(self.home / 'cli')
@@ -1643,22 +1643,33 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         original = '0 * * * * /bin/true\n'
         content = original
 
+        attempts = []
+        competing = dict(binding, id='other', session_id=NON_ROOT_SID, target_ids=[])
+
+        def compete(store, candidate, phase):
+            with self.assertRaisesRegex(mods['store'].StoreError, 'in progress'):
+                mods['cron'].activate(store, transport, competing, cron=candidate)
+            attempts.append(phase)
+
         def runner(args, **kwargs):
             nonlocal content
             if args == ['crontab', '-']:
+                if kwargs['input'] == original:
+                    compete(other, other_cron, 'rollback write')
                 content = kwargs['input']
             return subprocess.CompletedProcess(args, 0, content, '')
 
         cron = mods['cron'].Cron(root, runner=runner)
         other_cron = mods['cron'].Cron(other.root, runner=runner)
         baseline = mods['observe'].baseline
+        transport.sessions[NON_ROOT_SID] = {'meta': {'id': NON_ROOT_SID, 'canAcceptDirectInput': True}}
 
         def overlap(store, *args, **kwargs):
             if store.root != root:
                 return baseline(store, *args, **kwargs)
-            mods['cron'].activate(other, transport, binding, cron=other_cron)
-            self.assertIn(cron.start, content)
-            self.assertIn(other_cron.start, content)
+            self.assertEqual(cron.render(content, True), content)
+            compete(store, cron, 'same root')
+            compete(other, other_cron, 'other root')
             return {}
 
         with mock.patch.object(mods['observe'], 'baseline', overlap):
@@ -1667,8 +1678,12 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                     dict(state_dir=str(root), binding=binding, task=task, mandate_text='Work', activate_cron=True),
                     transport_for=lambda rt: transport, cron_factory=lambda *_: cron,
                 )
+        self.assertEqual(attempts, ['same root', 'other root', 'rollback write'])
+        self.assertEqual(content, original)
+        self.assertEqual(other.status()['bindings'], [])
+        mods['cron'].activate(other, transport, competing, cron=other_cron)
         self.assertEqual(content, other_cron.render(original, True))
-        self.assertEqual(other.binding('binding')['status'], 'active')
+        self.assertEqual(other.binding('other')['status'], 'active')
 
     def test_launch_distinguishes_ledger_cleanup_from_creation_failure(self):
         mods = dash_data._load_supervision_package()
@@ -1733,7 +1748,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                         if fault == 'creation':
                             with self.assertRaisesRegex(dash_data.DashboardError, 'ledger fault'):
                                 dash_data.launch_supervision(request, **options)
-                            cron.restore.assert_called_once_with('keep', None)
+                            cron.restore.assert_called_once_with('keep', None, _lock=mock.ANY)
                         else:
                             result = dash_data.launch_supervision(request, **options)
                             self.assertTrue(result['committed'])

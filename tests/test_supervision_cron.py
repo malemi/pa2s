@@ -242,6 +242,47 @@ class CronTests(unittest.TestCase):
             cron.restore(prior, installed)
         self.assertEqual(fixture.content, replaced)
 
+    def test_second_activation_cannot_adopt_a_failing_activation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'state')
+            binding = {'id': 'binding', 'session_id': str(uuid.uuid4())}
+            fixture = CrontabFixture()
+            competing = Cron(store.root, runner=fixture)
+            cli = Path(__file__).resolve().parents[1] / 'shared/supervision/cli.py'
+            attempts = []
+
+            def fail_write(args, **kwargs):
+                if args == ['crontab', '-l']:
+                    return fixture(args, **kwargs)
+                for call in (
+                    lambda: activate(store, NativeFixture(), binding, competing),
+                    lambda: deactivate(store, competing),
+                    lambda: competing.apply(True),
+                    lambda: competing.restore('', ''),
+                ):
+                    with self.assertRaisesRegex(StoreError, 'in progress'):
+                        call()
+                result = subprocess.run(
+                    [sys.executable, str(cli), 'deactivate-owned'], capture_output=True, text=True,
+                    env=dict(os.environ, PATH=tmp), timeout=10,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('in progress', json.loads(result.stdout)['error'])
+                attempts.append('busy')
+                return SimpleNamespace(returncode=1, stdout='', stderr='install refused')
+
+            try:
+                with self.assertRaisesRegex(StoreError, 'install refused'):
+                    activate(store, NativeFixture(), binding, Cron(store.root, runner=fail_write))
+                self.assertEqual(attempts, ['busy'])
+                self.assertEqual(fixture.writes, 0)
+                self.assertEqual(store.binding('binding')['status'], 'detached')
+                activate(store, NativeFixture(), binding, competing)
+                self.assertEqual(store.binding('binding')['status'], 'active')
+                self.assertEqual(fixture.writes, 1)
+            finally:
+                store.close()
+
     def test_failed_activation_preserves_another_activation_or_live_task(self):
         for other in ('generation', 'task'):
             with self.subTest(other=other), tempfile.TemporaryDirectory() as tmp:
