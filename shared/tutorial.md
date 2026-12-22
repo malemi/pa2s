@@ -148,6 +148,8 @@ rules are written once in `shared/roles/` and composed into each definition by
 `shared/scripts/build-agents.py`; a gate fails if a shipped file and its source
 disagree.
 
+Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-harness`. Codex also includes `plan` and inherits the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
+
 Reach for one when the work is substantial and self-contained, and a fresh
 context is worth more than the cost of briefing it. Never for a trivial local
 edit: the briefing costs more than doing it.
@@ -214,8 +216,8 @@ OpenCode 2 remain unverified.
 
 Reach for it when a question depends on what was actually said or decided
 earlier — a correction, a rejected alternative, a reason — not only on what
-the current documents say now. A private, per-machine store holds every
-session a maintainer ran against this project in Claude Code, Codex and
+the current documents say now. A private, per-machine store indexes available
+sessions against this project in Claude Code, Codex and
 OpenCode, read from the clients' own session files and prompt histories, so a
 session in one client can recall what happened in another.
 
@@ -260,6 +262,8 @@ resume` or anywhere else a checkpoint is read.
 <!-- capability: supervision | proof: skills/supervisor/SKILL.md | covers: supervisor -->
 ## Persistent supervision — Codex/Claude sessions and their workers
 
+This feature is experimental and Linux-only. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
+
 Reach for it when existing sessions need recurring checks against the result
 and acceptance you entrusted to them. The dedicated supervisor reads changes,
 retains decisions and failures in SQLite, and sends bounded corrective messages
@@ -294,5 +298,6 @@ zero directories or databases until the first write.
 Reach for it when you want a loopback-only browser UI (`127.0.0.1`) joining
 `recall` hand-offs, live board feeds, supervision parks/spend, and a
 non-spawning cross-runtime launcher over already-live Claude Code and Codex root
-sessions. Install with `--features dashboard` and start explicitly with
+sessions. Spend, activation and replies to parked questions require the separate
+`supervision` feature. Install with `--features dashboard` and start explicitly with
 `~/.config/mrcall-ai-kit/dashboard start`.

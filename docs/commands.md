@@ -10,7 +10,7 @@ Commands use `/` on Claude Code and OpenCode, and `$` skills on Codex.
 Antigravity (`agy`) and Muse Code (`muse`) discover shared skills from `~/.agents/skills/`.
 
 > Prefer learning by doing? Open your coding agent and type **`"I want to do a pa2s tutorial"`**.
-> It launches [`pa2s-tutorial`](../shared/skills/pa2s-tutorial/SKILL.md)
+> It launches [`pa2s-tutorial`](https://github.com/malemi/pa2s/blob/main/shared/skills/pa2s-tutorial/SKILL.md)
 > and walks you through PA²S one lesson at a time.
 
 ---
@@ -23,10 +23,12 @@ Antigravity (`agy`) and Muse Code (`muse`) discover shared skills from `~/.agent
 | **`ai-resume`** | `/ai-resume [ID\|NAME]` | `$ai-resume [ID\|NAME]` | — | `/ai-resume [ID\|NAME]` | Finds the project's latest other session automatically (no ID needed) across enabled clients, or targets a specific ID prefix / name, and continues from `Next`. | `memory` *(default)* |
 | **`recall`** | Ask naturally or `recall` skill | Ask naturally or `$recall` | — | Ask naturally or `/recall` | Searches your private local project history (prompts, answers, handoffs) across enabled clients. Never pushes transcripts to Git. | `memory` *(default)* |
 
+The OpenCode handoff commands have been tested with a fixture provider only.
+
 When automatic memory hooks are enabled (`recall on` during or after install),
 turns are captured continuously, context is restored after compaction, and growth
 checkpoints trigger automatically in supported clients (Claude Code; Codex
-auto-checkpoint is opt-in, manual `$ai-new` is always reliable). `agy` and `muse`
+auto-checkpoint is opt-in, use `$ai-new` for a manual handoff). `agy` and `muse`
 have no `recall` readers or runtime hooks on `main`.
 
 ---
@@ -54,6 +56,8 @@ have no `recall` readers or runtime hooks on `main`.
 
 ## 4. Dedicated role agents & offline `/ai-budget`
 
+Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-harness`. Codex also includes `plan` and inherits the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
+
 PA²S separates implementation, debugging, verification, planning, and adversarial
 review into dedicated role agents driven by one canonical policy
 (`shared/roles/requirements.json`) and pre-rendered offline budget tiers
@@ -62,8 +66,8 @@ review into dedicated role agents driven by one canonical policy
 | Role / Command | How it is used | Model selection policy | Clients | Feature |
 |---|---|---|---|---|
 | **`execute`** | Implements decided changes cleanly. | `satisfice` (pre-rendered on Claude Code / OpenCode; Codex inherits session model). | Claude Code, Codex, OpenCode | `doc-harness` / `workers` |
-| **`debugger`** | Traces failing data function by function to the first divergence without editing product code. | `maximise` (pre-rendered on Claude Code / OpenCode; Codex inherits session model). | Claude Code, Codex, OpenCode | `doc-harness` / `workers` |
-| **`verify`** | Independently checks runtime behavior and truth claims. | `maximise` (never below `execute`). | Claude Code, Codex, OpenCode | `doc-harness` / `workers` |
+| **`debugger`** | Traces failing data function by function to the first divergence without editing product code. | `maximise` (pre-rendered on Claude Code / OpenCode; Codex inherits session model). | Claude Code, Codex, OpenCode | `doc-harness` or OpenCode `workers` |
+| **`verify`** | Independently checks runtime behavior and truth claims. | `maximise` on Claude Code and OpenCode. Codex inherits the session model.. | Claude Code, Codex, OpenCode | `doc-harness` / `workers` |
 | **`plan`** | Produces milestone plans from an approved brief (read-only). | `maximise` (pre-rendered on OpenCode; Codex inherits session model). | Codex, OpenCode (`orchestration`) | `doc-harness` / `orchestration` |
 | **`reviewer`** | Judges briefs, plans, milestones, and final delivery (`APPROVED` / `REVISE`). | `maximise` (pre-rendered on Claude Code / OpenCode; Codex inherits session model). | Claude Code, Codex, OpenCode (`orchestration`) | `doc-harness` / `orchestration` |
 | **`ai-budget`** | `/ai-budget [low\|medium\|high]` (or `~/.config/mrcall-ai-kit/ai-budget.py`). | Offline switcher inspecting or changing pre-rendered Claude Code and OpenCode role files; Codex roles inherit the session model. | Claude Code, OpenCode | `doc-harness` *(default)* |
@@ -72,12 +76,14 @@ review into dedicated role agents driven by one canonical policy
 
 ## 5. Multi-session collaboration & supervision
 
+Dashboard supervision activation, spend summaries and replies to parked questions require the separate `supervision` feature. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
+
 | Capability | Invoke as | Supported clients | What it does | Feature |
 |---|---|---|---|---|
 | **`board`** | `board` skill (or local `board` CLI) | Claude Code, Codex, `agy`, OpenCode, Muse Code | Owner-only local message board (`~/.local/state/mrcall-ai-kit/board/`, `0700`/`0600`) for attributed notes, task claims, handoff links, and `HOLD`/`VETO` markers across all 5 clients. | `board` *(opt-in)* |
-| **Local Dashboard** | Local `127.0.0.1` web UI (`~/.config/mrcall-ai-kit/dashboard`) | Watches all `recall`, `board`, and `supervision` state | Opt-in, ephemeral-token local browser view showing per-project `recall` handoffs, live `board` feed, `supervision` token/currency spend, non-spawning supervision launcher over already-running sessions, and browser replies to parked questions ([dashboard details](board-and-dashboard.md)). | `dashboard` *(opt-in, dormant)* |
+| **Local Dashboard** | Local `127.0.0.1` web UI (`~/.config/mrcall-ai-kit/dashboard`) | Watches all `recall`, `board`, and `supervision` state | Opt-in, ephemeral-token local browser view showing per-project `recall` handoffs, live `board` feed, spend summaries, non-spawning supervision launcher over already-running sessions, and browser replies to parked questions ([dashboard details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)). | `dashboard` *(opt-in, dormant)* |
 | **`supervisor`** | `supervisor` skill (Codex `$supervisor` / Claude Code) | Claude Code & Codex on Linux (same-runtime or cross-runtime Claude ↔ Codex) | Experimental external cron watcher over already-running sessions. Tracks spend, checks acceptance progress, and sends bounded wake-ups (`supervision.md`). | `supervision` *(opt-in, experimental)* |
-| **`/orchestrator`** | `/orchestrator` | OpenCode only | In-session OpenCode engineering lead driving `build`, `plan`, `execute`, `verify`, `debugger`, and `reviewer` through review gates inside one workspace. | `orchestration` *(opt-in)* |
+| **`/orchestrator`** | `/orchestrator` | OpenCode only | In-session OpenCode engineering lead driving `build`, `plan`, `execute`, `verify`, `debugger`, and `reviewer` through review gates inside one workspace. | `orchestration,workers` *(opt-in)* |
 
 ---
 

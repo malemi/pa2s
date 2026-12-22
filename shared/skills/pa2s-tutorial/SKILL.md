@@ -14,12 +14,13 @@ agent.
 2. Reply in the user's language (English, Italian, etc.), while keeping PA²S
    command names and literal tokens exact.
 3. Adapt command prefixes to the active client automatically:
-   - **Codex**: `$ai-new`, `$ai-resume`, `$recall`, `$doc-create`, `$doc-start`, `$doc-end`, `$board` (Codex roles inherit the session model rather than `/ai-budget`)
+   - **Codex**: `$ai-new`, `$ai-resume`, `$recall`, `$doc-create`, `$doc-start`, `$doc-end`, `$board` (roles inherit the session model, no budget command)
    - **Claude Code / OpenCode**: `/ai-new`, `/ai-resume`, `/recall` (`recall` skill on Claude Code), `/doc-create`, `/doc-start`, `/doc-end`, `/ai-budget`, `board` skill
    - **Antigravity (`agy`) / Muse Code (`muse`)**: shared skills from `~/.agents/skills/` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`)
+   - On `agy` and `muse`, start with the shared board in Lesson 6 by default. Present handoffs, recall, budget commands and supervision as examples for the clients that support them.
 4. **One lesson at a time**: never dump the entire file at once.
    - On the first turn, give a crisp 1-sentence welcome, show the 7-lesson menu
-     (`Lesson 0` through `Lesson 6`), and immediately present **Lesson 1** —
+     (`Lesson 0` through `Lesson 6`), and immediately present **Lesson 1** (Lesson 6 on `agy` and `muse`) —
      or jump straight to **Lesson 0** if they ask to verify setup first, or to
      any specific lesson number or topic/chapter they named (e.g. `recall` →
      Lesson 3, harness docs / `doc-*` → Lesson 4, roles / `/ai-budget` →

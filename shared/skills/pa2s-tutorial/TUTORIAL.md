@@ -39,7 +39,7 @@ one real workflow inside the user's active coding agent.
 **Why you need it:** You have been going back and forth with your agent for an hour — refining requirements, rejecting bad ideas, locking in constraints — and the context window is nearly full. The agent finally gets what to build, but letting the next `compact` compress the conversation risks losing the exact nuance that matters.
 
 **How it works:**
-- `ai-new` analyzes the conversation and writes a 7-field handoff (`Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next`, `Ask`), while PA²S keeps all your verbatim prompts and answers indexed locally as reference.
+- `ai-new` analyzes the conversation and writes a 7-field handoff (`Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next`, `Ask`), while PA²S indexes available prompts and answers locally as reference.
 - `ai-resume` hands that distilled state plus your recorded decisions straight to a clean session.
 
 **Try it now:**
@@ -62,6 +62,8 @@ one real workflow inside the user's active coding agent.
 1. In **Codex**, save your work with `$ai-new` and close Codex.
 2. Open **Claude Code** or **OpenCode** in the **same Git repository**.
 3. Run `/ai-resume` (no ID needed).
+
+The OpenCode handoff commands have been tested with a fixture provider only.
 
 **Why it works:**
 - PA²S indexes sessions from every enabled client of a repository into **one local per-project store** on your machine (`~/.local/state/mrcall-ai-kit/memory/`).
@@ -109,7 +111,9 @@ Your agent uses `recall` to search your local history across enabled clients (pr
 
 ## Lesson 5 — Dedicated roles & `/ai-budget`
 
-**Goal:** Keep high-stakes judgment on top models instead of inheriting a lightweight session model.
+**Goal:** Check which roles and models your client uses.
+
+Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-harness`. Codex also includes `plan` and inherits the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
 **How roles split the work:**
 - `execute` — carries out already-decided implementation work (`satisfice` policy).
@@ -122,7 +126,7 @@ Your agent uses `recall` to search your local history across enabled clients (pr
 - On **Claude Code** or **OpenCode**, run `/ai-budget` to inspect the active budget (`low`, `medium` default, or `high`) and each role's pre-rendered model.
 - Switch budgets offline anytime with `/ai-budget low|medium|high` (Codex roles inherit the session model and are not switched by `/ai-budget`).
 
-**Why it matters:** High-stakes roles (`reviewer`, `verify`, `debugger`, plus `plan` and `orchestrator` on OpenCode) on Claude Code and OpenCode pin stronger pre-rendered models under your budget instead of dropping to a cheap session model.
+Restart OpenCode after changing tiers.
 
 *Reply `next` for Lesson 6.*
 
@@ -136,12 +140,12 @@ Your agent uses `recall` to search your local history across enabled clients (pr
 
 **Three building blocks:**
 1. **Shared local `board`** (opt-in feature `board`):
-   Every client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed notes, claim scopes without double-claiming, link handoffs, and raise or lift `HOLD` / `VETO` gates in an owner-only local SQLite store.
+   Every client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed notes, record scope claims, link handoffs, and raise or lift `HOLD` / `VETO` gates in an owner-only local SQLite store.
 2. **Local operator dashboard (`127.0.0.1`)** (opt-in feature `dashboard`, dormant by default):
-   Start it from your terminal for an ephemeral-token browser control room showing `recall` handoffs, live `board` feed, `supervision` spend, non-spawning supervision previews/activation over already-running sessions, and one-click replies to parked questions.
+   Start it from your terminal for an ephemeral-token browser control room showing `recall` handoffs, live `board` feed and, with the separate `supervision` feature, spend, non-spawning supervision previews/activation over already-running sessions, and one-click replies to parked questions.
 3. **PM supervisor vs. in-session orchestrator:**
-   - **`supervisor`** (experimental, Linux-only, feature `supervision`): an external watcher binding specialist sessions with spend limits, acceptance checks, and hard board `VETO` gates. **Live today:** cross-runtime **Claude Code ↔ Codex** bindings over already-running sessions; **active roadmap:** native `agy` supervision adapters and automated multi-runtime session spawning *(autonomous supervisory judgment remains experimental)*.
-   - **`/orchestrator`** (OpenCode only): an in-session lead driving `build`, `plan`, `execute`, `verify`, `debugger`, and `reviewer` inside one OpenCode workspace.
+   - **`supervisor`** (experimental, Linux-only, feature `supervision`): checks progress and board vetoes over running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
+   - **`/orchestrator`** (OpenCode with `orchestration,workers`): an in-session lead driving `build`, `plan`, `execute`, `verify`, `debugger`, and `reviewer` inside one OpenCode workspace.
 
 **If `board` or `dashboard` is not installed yet:**
 ```bash
@@ -154,7 +158,7 @@ curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | \
 
 ## Tutorial complete — where to go next
 
-- **Full command & skill reference:** `docs/commands.md`
-- **End-to-end user guide:** `docs/user-guide.md`
-- **Platform capability register:** `docs/platforms.md`
-- Anytime you forget a command or capability inside a session, run `/ai-help` or ask *"I want to do a pa2s tutorial"* again and jump straight to any lesson number (`0`–`6`).
+- **Full command & skill reference:** [commands](https://github.com/malemi/pa2s/blob/main/docs/commands.md)
+- **End-to-end user guide:** [user-guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md)
+- **Platform capability register:** [platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)
+- Anytime you forget a command or capability inside a session, run `/ai-help` on Claude Code or OpenCode, or ask *"I want to do a pa2s tutorial"* again and jump straight to any lesson number (`0`–`6`).

@@ -102,8 +102,8 @@
   <text x="44" y="232" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="72" letter-spacing="1" fill="#131313">FORGOT<tspan fill="#ed3426">.</tspan></text>
   <text x="44" y="302" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="72" letter-spacing="1" fill="#153dee">WE DIDN’T<tspan fill="#ed3426">.</tspan></text>
 
-  <text x="46" y="338" font-family="'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="600" fill="#131313">Cross-session handoffs, harness-style docs, and multi-agent supervision</text>
-  <text x="46" y="363" font-family="'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="500" fill="#575757">that survive compact, /clear, /new, and switching coding tools.</text>
+  <text x="46" y="338" font-family="'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17.5" font-weight="600" fill="#131313">Save a handoff, review docs and share a local board.</text>
+  <text x="46" y="363" font-family="'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="500" fill="#575757">Supervise running Claude Code and Codex sessions.</text>
 
   <!-- Bottom pills -->
   <rect x="46" y="382" width="118" height="27" fill="#ed3426" stroke="#131313" stroke-width="2" />

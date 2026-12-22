@@ -16,8 +16,10 @@ capabilities are tracked per platform rather than assumed uniform.
 | **Claude Code** | `get.sh --clients claude` (`~/.claude/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`; `recall` skill + lifecycle hooks (`Stop`, `StopFailure`, `SessionStart`, `SessionEnd`, `PreCompact`). | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/router`. | Pre-rendered `/ai-budget` `.md` roles (`execute`, `verify`, `reviewer`, `debugger`); experimental `supervisor` (same or cross-runtime with Codex). |
 | **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$ai-new`, `$ai-resume`, `$recall`; turn/session hooks (`Stop`, `SessionStart`, `SessionEnd`) via one-time `/hooks` trust. | `$doc-create`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `supervisor` (same or cross-runtime with Claude Code). |
 | **Antigravity (`agy`)** | Discovers `~/.agents/skills` (shared skills via `get.sh --clients codex` or `all`) | No `recall` session reader or runtime hooks on `main`. | Shared skills in `~/.agents/skills` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`). | No role-agent pinning or native `supervisor` transport on `main` (`agy` participates via shared skills and the shared `board`). |
-| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`, `/recall` and `mrcall-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, `/orchestrator`, `/migrate-check`. | Pre-rendered `/ai-budget` roles (`execute`, `verify`, `debugger`, `plan`, `reviewer`, `orchestrator`); no `supervisor` (uses `/orchestrator`). |
-| **Muse Code (`muse`)** | Discovers `~/.agents/skills` (shared skills via `get.sh --clients codex` or `all`) | No `recall` session reader or runtime hooks. | Shared skills in `~/.agents/skills` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`). | No role-agent pinning (`muse` uses shared skills and the shared `board`). |
+| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`, `/recall` and `mrcall-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, `/orchestrator`, `/migrate-check`. | Pre-rendered `/ai-budget` roles (`execute`, `verify`, `debugger`, `build`, `plan`, `reviewer`, `orchestrator`); no `supervisor` (uses `/orchestrator`). |
+| **Muse Code (`muse`)** | Discovers `~/.agents/skills` (shared skills via `get.sh --clients codex` or `all`) | No `recall` session reader or runtime hooks. | Shared skills in `~/.agents/skills` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`). | No role-agent pinning or native supervision (`muse` uses shared skills and the shared `board`). |
+
+On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. The OpenCode handoff commands have been tested with a fixture provider only.
 
 ## Measured boundaries
 
@@ -42,10 +44,11 @@ capabilities are tracked per platform rather than assumed uniform.
   for Claude Code and Codex, `--runtime`/`--session-id` for other clients).
   Optional `--features dashboard` installs `$KIT_GLOBAL/dashboard` on
   `127.0.0.1` (`SameSite=Strict`, ephemeral token, CSRF/Host/Origin checks).
-  Both block remote and cross-origin browser access and establish
+  Supervision activation and park replies require the separate `supervision` feature.
+  Dashboard checks block remote and cross-origin browser access and establish
   provenance for well-behaved runs, not cryptographic isolation from a same-UID
   agent with shell access or (per RFC 6265 §8.5 cookie host-scoping) untrusted
-  web services hosted on another port of `127.0.0.1`. See [Shared board and local operator dashboard](board-and-dashboard.md).
+  web services hosted on another port of `127.0.0.1`. See [Shared board and local operator dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
 - **Private machine record vs. shared repo**: `recall` and `board` data stay
   privately on your machine under `~/.local/state/mrcall-ai-kit/`. A teammate who
   pulls your Git repository gets committed briefs, plans, and decisions under
@@ -53,9 +56,9 @@ capabilities are tracked per platform rather than assumed uniform.
 
 ## Further details
 
-- [Complete Command & Skill Reference](commands.md)
-- [PA²S User Guide](user-guide.md)
-- [Session memory and per-client measurements](memory.md)
-- [Documentation harness contract](documentation-harness.md)
-- [Persistent supervision](supervision.md)
-- [Shared board and local operator dashboard](board-and-dashboard.md)
+- [Complete Command & Skill Reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md)
+- [PA²S User Guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md)
+- [Session memory and per-client measurements](https://github.com/malemi/pa2s/blob/main/docs/memory.md)
+- [Documentation harness contract](https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md)
+- [Persistent supervision](https://github.com/malemi/pa2s/blob/main/docs/supervision.md)
+- [Shared board and local operator dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)

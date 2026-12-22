@@ -1,6 +1,6 @@
 # PA²S · Persistent Agents Across Sessions
 
-**[Install in one line](../README.md#install) · [Quick Start](../README.md#quick-start--play-with-it-in-60-seconds) · [Command Reference](commands.md) · [User Guide](user-guide.md) · [Platforms](platforms.md)**
+**[Install in one line](https://github.com/malemi/pa2s/blob/main/README.md#install) · [Quick Start](https://github.com/malemi/pa2s/blob/main/README.md#quick-start--play-with-it-in-60-seconds) · [Command Reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md) · [User Guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md) · [Platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)**
 
 <div align="center">
   <img src="assets/pa2s-flow.svg" alt="Save with /ai-new or $ai-new, close or switch clients across Claude Code, Codex, and OpenCode, resume from Next with /ai-resume or $ai-resume" width="100%" />
@@ -29,7 +29,7 @@ Your agent invokes `recall`, checks your own words alongside past answers, and
 brings back the exact decision — even if a compact summary dropped the nuance
 that mattered.
 
-[What gets stored and where](memory.md)
+[What gets stored and where](https://github.com/malemi/pa2s/blob/main/docs/memory.md)
 
 ---
 
@@ -50,7 +50,8 @@ agent writes a structured seven-field handoff:
 Next morning, close Codex, open **Claude Code** or **OpenCode** in
 the same repository, and type `/ai-resume`. No session ID to paste: PA²S reads
 your local per-project store, loads yesterday’s Codex handoff, and starts
-straight at checking the notification queue.
+straight at checking the notification queue. The OpenCode handoff commands
+have been tested with a fixture provider only.
 
 ---
 
@@ -69,7 +70,7 @@ Start in **Codex**, continue in **Claude Code**, run an in-session lead in
 (`agy`)** or **Muse Code (`muse`)**: the files in Git belong to the project,
 while each client contributes what its runtime supports.
 
-[Check every platform’s capabilities](platforms.md)
+[Check every platform’s capabilities](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)
 
 ---
 
@@ -95,19 +96,16 @@ Before writing a line of code for a substantial change, an independent
 **reviewer** checks the brief and plan for hidden gaps. During implementation,
 **debugger**, **execute**, and **verify** keep diagnosis separate from fixes.
 
-One canonical policy and pre-rendered budget tiers (`/ai-budget` on Claude Code
-and OpenCode) ensure high-stakes roles like `reviewer`, `verify`, and `debugger`
-stay pinned to strong models instead of inheriting a cheap session model, while
-Codex roles inherit the session model. Meanwhile, the harness-style docs loop — a thin `AGENTS.md`
+Claude Code and OpenCode use pre-rendered role models selected by `/ai-budget`. Codex roles inherit the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. Meanwhile, the harness-style docs loop — a thin `AGENTS.md`
 index plus a living `docs/active-context.md` snapshot — keeps every fresh session
-grounded, and when work wraps up, `doc-end` audits every doc claim against
+grounded, and when work wraps up, `doc-end` checks affected claims against
 actual code (`doc-critic`) and insists on real-user proof rather than unit mocks.
 
-[Follow the full lifecycle](documentation-harness.md)
+[Follow the full lifecycle](https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md)
 
 ---
 
-## 06 · SUPERVISION & CONTROL ROOM — *One PM, any harness*
+## 06 · SUPERVISION & CONTROL ROOM — *Claude Code and Codex*
 
 Working in **Codex** and want an **Anthropic Claude** session for an independent
 review — or want to run parallel specialist agents across **Claude Code** and
@@ -115,26 +113,21 @@ review — or want to run parallel specialist agents across **Claude Code** and
 **Antigravity (`agy`)**, and **Muse Code (`muse`)** share state through the
 local board?
 
-Opt into `--features board,dashboard,supervision` ([contract & boundary details](board-and-dashboard.md))
+Opt into `--features board,dashboard,supervision` ([contract & boundary details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md))
 to connect heterogeneous sessions through three local layers:
 
 - **Shared local `board`:** an owner-only local blackboard where **Claude Code**,
   **Codex**, **`agy`**, **OpenCode**, and **Muse Code** sessions post attributed
-  notes, claim scopes without double-claiming, link handoffs, and raise or lift
+  notes, record scope claims, link handoffs, and raise or lift
   `HOLD` / `VETO` gates.
 - **Cross-runtime `supervisor` (experimental, Linux-only):** one PM lead watching
-  specialist sessions with spend ceilings, acceptance checks, and hard board
-  `VETO` gates. **Live today:** cross-runtime **Claude Code ↔ Codex** bindings
-  over already-running sessions; **active roadmap:** native `agy` supervision
-  adapters and automated multi-runtime session spawning *(autonomous supervisory
-  judgment remains experimental)*.
+  already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
 - **Local `127.0.0.1` operator dashboard (dormant by default):** an ephemeral-token
   browser control room showing `recall` handoffs, live `board` feed,
-  `supervision` spend, non-spawning binding previews, and one-click replies to
-  parked questions. *(Inside a single OpenCode workspace, **`/orchestrator`**
+  and, with the separate `supervision` feature, spend, previews, activation and replies to parked questions. *(Inside a single OpenCode workspace, **`/orchestrator`**
   runs an in-session engineering lead directly.)*
 
-[Explore every command](commands.md)
+[Explore every command](https://github.com/malemi/pa2s/blob/main/docs/commands.md)
 
 ---
 
@@ -144,5 +137,5 @@ to connect heterogeneous sessions through three local layers:
 curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
 ```
 
-Then open any installed agent and type **`"I want to do a pa2s tutorial"`** — or run
+Then open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`** — or run
 `/ai-new` → `/ai-resume` (`$ai-new` → `$ai-resume` in Codex) right away.

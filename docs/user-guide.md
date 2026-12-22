@@ -61,7 +61,7 @@ I want to do a pa2s tutorial
 ```
 
 That triggers
-[`pa2s-tutorial`](../shared/skills/pa2s-tutorial/SKILL.md), adapts every
+[`pa2s-tutorial`](https://github.com/malemi/pa2s/blob/main/shared/skills/pa2s-tutorial/SKILL.md), adapts every
 command prefix automatically to the client you are using, and walks you through
 7 short, hands-on lessons (`Lesson 0` to `Lesson 6`) one step at a time.
 
@@ -80,7 +80,9 @@ open a fresh context, and resume:
 | **Fresh context** | `/clear` | `/new` | Start a new session |
 | **Resume from `Next`** | `/ai-resume` | `$ai-resume` | `/ai-resume` |
 
-### Switch clients seamlessly
+The OpenCode handoff commands have been tested with a fixture provider only.
+
+### Switch clients
 
 PA²S indexes sessions from every enabled client of a repository into **one
 shared per-project store on your machine** (`~/.local/state/mrcall-ai-kit/memory/`).
@@ -101,7 +103,7 @@ The reverse works the same way (`/ai-new` in Claude Code or OpenCode → close �
 **Antigravity (`agy`)** and **Muse Code (`muse`)** discover shared skills in
 `~/.agents/skills/` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`,
 `ai-update-features`) and do not ship a `recall` session reader or runtime hooks
-on `main`. See [`platforms.md`](platforms.md).
+on `main`. See [`platforms.md`](https://github.com/malemi/pa2s/blob/main/docs/platforms.md).
 
 ---
 
@@ -130,8 +132,7 @@ handoffs for that project.
 - **After-compaction restore:** injects your verbatim operator messages and
   latest handoff back after context compaction.
 - **Growth checkpoints:** Claude Code automatically requests a handoff at token
-  thresholds; Codex auto-checkpoint is opt-in (manual `$ai-new` is always the
-  reliable path).
+  thresholds; Codex auto-checkpoint is opt-in (use `$ai-new` to request a handoff manually).
 
 ---
 
@@ -160,11 +161,11 @@ To give a repository durable project memory and review gates, run `/doc-create`
 
 ## 6. Role agents & `/ai-budget`
 
-PA²S separates jobs into specialized roles:
+Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-harness`. Codex also includes `plan` and inherits the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
 - `execute` — implements already-decided work cleanly (`satisfice` policy).
 - `debugger` — traces failing data function by function to the first divergence without editing product code (`maximise`).
-- `verify` — checks runtime truth independently (`maximise`, never below `execute`).
+- `verify` — checks runtime truth independently (`maximise`).
 - `plan` — builds a milestone plan from an approved brief, read-only (`maximise`).
 - `reviewer` — runs lifecycle gates (`brief`, `plan`, milestones, final review) (`maximise`).
 
@@ -184,7 +185,7 @@ files for three budget tiers (`low`, `medium` default, `high`) under
 
 ## 7. Multi-session collaboration & cross-runtime supervision
 
-Working in **Codex** and want an **Anthropic Claude** session to perform an independent review — or want to run parallel specialist agents across **Claude Code** and **Codex** under **one project-manager supervisor**, while **OpenCode**, **`agy`**, and **Muse Code** share coordination state? PA²S pairs three local layers to make multi-harness workflows practical without vendor lock-in ([contract & security details](board-and-dashboard.md)):
+Working in **Codex** and want an **Anthropic Claude** session to perform an independent review — or want to run parallel specialist agents across **Claude Code** and **Codex** under **one project-manager supervisor**, while **OpenCode**, **`agy`**, and **Muse Code** share coordination state? PA²S pairs three local layers to make multi-harness workflows practical without vendor lock-in ([contract & security details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)):
 
 ### Shared local `board` (`--features board`) & local `127.0.0.1` dashboard (`--features dashboard`)
 
@@ -208,28 +209,18 @@ Install with `--features doc-harness,memory,board,dashboard` to add:
 
 These two features solve different problems on different clients:
 
-- **`/orchestrator` (OpenCode only, feature `orchestration`):** an in-session
+- **`/orchestrator` (OpenCode only, features `orchestration,workers`):** an in-session
   autonomous engineering lead inside OpenCode driving `build`, `plan`,
   `execute`, `verify`, `debugger`, and `reviewer` through review gates inside
   one OpenCode workspace.
 - **`supervisor` (experimental, Linux-only, feature `supervision`):**
-  an external minute-level cron watcher acting as one PM over specialist
-  sessions — enforcing spend ceilings (tokens-only on mixed Claude ↔ Codex tasks;
-  tokens or currency on same-runtime tasks, plus `allowance_percent` when
-  every participant of a task — its supervisor plus its selected targets — is
-  Codex), checking acceptance
-  progress, respecting active board `veto` markers when linked to a project, and
-  waking a supervisor model on stalls. **Live today:** same-runtime and
-  cross-runtime **Claude Code ↔ Codex** bindings over already-running sessions;
-  **active roadmap:** native `agy` supervision adapters and automated
-  multi-runtime session spawning *(autonomous supervisory judgment remains
-  experimental)*. See [`supervision.md`](supervision.md).
+  A cron job checks progress and board vetoes over already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`. See [`supervision.md`](https://github.com/malemi/pa2s/blob/main/docs/supervision.md).
 
 ---
 
 ## 8. Commands, update, troubleshoot & uninstall
 
-- **Full command reference:** see [`commands.md`](commands.md) for every
+- **Full command reference:** see [`commands.md`](https://github.com/malemi/pa2s/blob/main/docs/commands.md) for every
   command, skill, role, and opt-in feature (`router`, `shortcuts`, `reread`,
   `scope-guard`, `verification-warnings`, `migrate`).
 - **Update:** re-run `curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh`
@@ -242,7 +233,7 @@ python3 ~/.config/mrcall-ai-kit/recall status
 
 Look under `Activation` (`'enabled': True`), check `todo` (for example Codex
 `/hooks` trust), and inspect `hook_log` for recent errors. Full troubleshooting
-lives in [`memory.md`](memory.md).
+lives in [`memory.md`](https://github.com/malemi/pa2s/blob/main/docs/memory.md).
 
 - **Uninstall:** remove all kit-installed files and hook registrations (foreign
   configs and your local `recall` / `board` stores are preserved) with:
