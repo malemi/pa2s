@@ -54,9 +54,12 @@ The supervisor's own tool environment must permit access to Codex's local
 control socket and the state directory; report that prerequisite, never change
 a session's sandbox or approval policy.
 
-`registry-scan` takes `{ "supervisor_id": "team" }`, optionally
-`"operator_session_id"` for a root session outside the binding and
-`"history_turns": N` to read further back. It reads the sessions with no model
+`registry-scan` takes `{ "supervisor_id": "team" }`. For a root session
+outside the binding, include `operator_session_id`. If that session uses
+the other runtime, also supply `operator_runtime` (`codex` or `claude`).
+It defaults to the supervisor's runtime. Use both fields when scanning
+that session for a reply during upgrade recovery. Add `"history_turns": N`
+to read further back. It reads the sessions with no model
 call and returns the registry: every operator message, each with a reference
 `op-…`, its session, time and text. `registry` lists it again. A message the
 ledger holds, or one that opens with a kit envelope, is a kit message. A message

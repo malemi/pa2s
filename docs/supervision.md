@@ -213,8 +213,11 @@ each `task-state` request to preserve them.
 
 A session question keeps the task paused without claims until a newer
 operator message can be cited. Scan the registry after the reply, adding
-`operator_session_id` for a separate operator session. Use the actual new
-reference and current revision.
+`operator_session_id` to the `registry-scan` input for a session outside the
+binding. If it uses the other runtime, also set `operator_runtime` to
+`codex` or `claude`. Otherwise the scan assumes the supervisor's runtime.
+The example uses a session in the binding. Use the actual new reference
+and current revision.
 
 ```sh
 supervision_cli registry-scan <<'JSON'

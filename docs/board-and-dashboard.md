@@ -118,6 +118,8 @@ Stop checks both the PID and process start time.
 
 ### Supervision from the dashboard
 
+The dashboard reads recorded spend directly from retained schema 2 and 3
+state roots in read-only mode, even without `supervision` installed.
 Preview, launch and park replies require the separately installed
 `supervision` feature. Use an existing live Claude Code or Codex root
 session for each participant. The dashboard starts no client sessions.
