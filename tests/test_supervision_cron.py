@@ -228,6 +228,20 @@ class CronTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_restore_keeps_unrelated_edits_and_refuses_a_replaced_block(self):
+        fixture = CrontabFixture()
+        cron = Cron(Path(os.environ['XDG_STATE_HOME']) / 'state', runner=fixture)
+        cron.apply(True, codex_path='/original')
+        prior = fixture.content
+        installed = cron.apply(True, codex_path='/new')['crontab']
+        fixture.content = '# unrelated\n' + installed + '# end\n'
+        cron.restore(prior, installed)
+        self.assertEqual(fixture.content, '# unrelated\n' + prior + '# end\n')
+        replaced = cron.apply(True, codex_path='/other')['crontab']
+        with self.assertRaisesRegex(StoreError, 'changed during launch'):
+            cron.restore(prior, installed)
+        self.assertEqual(fixture.content, replaced)
+
     def test_failed_activation_preserves_another_activation_or_live_task(self):
         for other in ('generation', 'task'):
             with self.subTest(other=other), tempfile.TemporaryDirectory() as tmp:

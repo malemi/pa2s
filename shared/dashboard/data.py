@@ -1327,7 +1327,7 @@ def _launch_task(store, mods, binding_data, task_data, validated, mandate_text, 
         if cron_changed:
             try:
                 if prev_crontab is not None and hasattr(cron_obj, 'restore'):
-                    cron_obj.restore(prev_crontab)
+                    cron_obj.restore(prev_crontab, cron_meta.get('crontab'))
                 else:
                     cron_obj.apply(False)
             except Exception as rb_err:

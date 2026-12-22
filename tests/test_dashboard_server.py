@@ -1175,7 +1175,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                     self.crontab = new_cron
                 return {'enabled': enable, 'changed': True, 'dry_run': dry_run, 'crontab': new_cron, 'previous': prior_crontab}
 
-            def restore(self, previous):
+            def restore(self, previous, installed):
                 if self.fail_restore:
                     raise sup_mod['store'].StoreError('crontab write failed')
                 self.restored_with = previous
@@ -1626,6 +1626,50 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_launch_rollback_preserves_concurrent_cli_cron_install(self):
+        mods = dash_data._load_supervision_package()
+        root = self.home / 'launch'
+        other = mods['store'].Store(self.home / 'cli')
+        self.addCleanup(other.close)
+        binding = {'id': 'binding', 'runtime': 'codex', 'session_id': SUP_SID, 'target_ids': [TGT_SID]}
+        task = {'id': 'task', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                'limits': {'spend': {'unit': 'tokens', 'target': 1, 'ceiling': 2}}}
+        transport = FakeTransport('codex', {
+            sid: {'meta': {'id': sid, 'canAcceptDirectInput': True},
+                  'obs': {'usage': {'total': 10, 'input': 10, 'cached_input': 0, 'output': 0}}}
+            for sid in (SUP_SID, TGT_SID)
+        })
+        original = '0 * * * * /bin/true\n'
+        content = original
+
+        def runner(args, **kwargs):
+            nonlocal content
+            if args == ['crontab', '-']:
+                content = kwargs['input']
+            return subprocess.CompletedProcess(args, 0, content, '')
+
+        cron = mods['cron'].Cron(root, runner=runner)
+        other_cron = mods['cron'].Cron(other.root, runner=runner)
+        baseline = mods['observe'].baseline
+
+        def overlap(store, *args, **kwargs):
+            if store.root != root:
+                return baseline(store, *args, **kwargs)
+            mods['cron'].activate(other, transport, binding, cron=other_cron)
+            self.assertIn(cron.start, content)
+            self.assertIn(other_cron.start, content)
+            return {}
+
+        with mock.patch.object(mods['observe'], 'baseline', overlap):
+            with self.assertRaisesRegex(dash_data.DashboardError, 'token counter'):
+                dash_data.launch_supervision(
+                    dict(state_dir=str(root), binding=binding, task=task, mandate_text='Work', activate_cron=True),
+                    transport_for=lambda rt: transport, cron_factory=lambda *_: cron,
+                )
+        self.assertEqual(content, other_cron.render(original, True))
+        self.assertEqual(other.binding('binding')['status'], 'active')
+
     def test_launch_distinguishes_ledger_cleanup_from_creation_failure(self):
         mods = dash_data._load_supervision_package()
         Store = mods['store'].Store
@@ -1689,7 +1733,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                         if fault == 'creation':
                             with self.assertRaisesRegex(dash_data.DashboardError, 'ledger fault'):
                                 dash_data.launch_supervision(request, **options)
-                            cron.restore.assert_called_once_with('keep')
+                            cron.restore.assert_called_once_with('keep', None)
                         else:
                             result = dash_data.launch_supervision(request, **options)
                             self.assertTrue(result['committed'])

@@ -132,12 +132,15 @@ class Cron:
             )
         return result
 
-    def apply(self, enabled, dry_run=False, codex_path=None, claude_path=None):
+    def _read(self):
         env_map = os.environ if self.env is None else self.env
         read = self.runner(['crontab', '-l'], text=True, capture_output=True, timeout=10, env={**env_map, 'LC_ALL': 'C'})
         if read.returncode and not (read.returncode == 1 and 'no crontab for' in read.stderr.lower()):
             raise StoreError('cannot read crontab: ' + read.stderr.strip())
-        existing = read.stdout if read.returncode == 0 else ''
+        return read.stdout if read.returncode == 0 else ''
+
+    def apply(self, enabled, dry_run=False, codex_path=None, claude_path=None):
+        existing = self._read()
         rendered = self.render(existing, enabled, codex_path, claude_path)
         if not dry_run and rendered != existing:
             result = self.runner(['crontab', '-'], input=rendered, text=True, capture_output=True, timeout=10)
@@ -145,11 +148,39 @@ class Cron:
                 raise StoreError('cannot install crontab: ' + result.stderr.strip())
         return {'enabled': enabled, 'changed': rendered != existing, 'dry_run': dry_run, 'crontab': rendered, 'previous': existing}
 
-    def restore(self, previous):
-        result = self.runner(['crontab', '-'], input=previous, text=True, capture_output=True, timeout=10)
+    def _block_parts(self, content):
+        self.render(content, False)
+        lines = content.splitlines(keepends=True)
+        start = None
+        for index, line in enumerate(lines):
+            if line.rstrip('\r\n') == self.start:
+                start = index
+            elif line.rstrip('\r\n') == self.end:
+                return ''.join(lines[:start]), ''.join(lines[start:index + 1]), ''.join(lines[index + 1:])
+        return content, '', ''
+
+    def restore(self, previous, installed):
+        current = self._read()
+        prefix, block, suffix = self._block_parts(current)
+        _, old_block, _ = self._block_parts(previous)
+        if current == installed:
+            restored = previous
+        elif block == old_block:
+            return {'restored': True, 'crontab': current}
+        elif block != self._block_parts(installed)[1]:
+            raise StoreError('supervision cron block changed during launch; preserved current crontab')
+        else:
+            if current.startswith(installed):
+                prefix, suffix = previous, current[len(installed):]
+            else:
+                prefix += old_block
+            if suffix and prefix and not prefix.endswith('\n'):
+                prefix += '\n'
+            restored = prefix + suffix
+        result = self.runner(['crontab', '-'], input=restored, text=True, capture_output=True, timeout=10)
         if result.returncode:
             raise StoreError('cannot restore crontab: ' + result.stderr.strip())
-        return {'restored': True, 'crontab': previous}
+        return {'restored': True, 'crontab': restored}
 
 
 def activate(store, transport, data, cron=None, dry_run=False, codex_path=None, claude_path=None):
