@@ -158,16 +158,47 @@ def valid_usage(usage):
     return all(_sane_number(usage.get(key)) and usage[key] >= 0 for key in USAGE)
 
 
+def _uncached(usage):
+    if 'uncached_input' in usage:
+        return usage['uncached_input']
+    if all(_sane_number(usage.get(k)) and usage[k] >= 0 for k in ('input', 'cached_input')):
+        return max(0, usage['input'] - usage['cached_input'])
+    return 0
+
+
 def usage_delta(usage, base):
     if not valid_usage(base) or not isinstance(usage, dict):
         return None
-    current = merge_usage_counters(base, usage)
-    return {key: max(0, current[key] - base[key]) for key in USAGE}
+    delta = {key: max(0, usage[key] - base[key]) if _sane_number(usage.get(key)) and usage[key] >= 0 else 0
+             for key in USAGE}
+    delta['uncached_input'] = max(0, _uncached(usage) - _uncached(base))
+    delta['input'] = max(delta['input'], delta['uncached_input'] + delta['cached_input'])
+    return delta
+
+
+def _spend_totals(retired):
+    total = {key: (retired or {}).get(key, 0) for key in USAGE}
+    total['uncached_input'] = (retired or {}).get('uncached_input', max(0, total['input'] - total['cached_input']))
+    return total
+
+
+def _currency_bound(total, prices):
+    unclassified = max(0, total['input'] - total['uncached_input'] - total['cached_input'])
+    return (total['uncached_input'] * prices['input'] + total['cached_input'] * prices['cached_input']
+            + unclassified * min(prices['input'], prices['cached_input']) + total['output'] * prices['output']) / 1_000_000
 
 
 def merge_usage_counters(current, incoming):
+    """Preserve cumulative maxima. Only a pair from one reading establishes uncached input."""
     base = current if isinstance(current, dict) else {}
-    return {key: incoming[key] if (_sane_number(incoming.get(key)) and incoming[key] >= 0) else base.get(key) for key in USAGE}
+    merged = {}
+    for key in USAGE:
+        values = (base.get(key), incoming.get(key))
+        merged[key] = max((v for v in values if _sane_number(v) and v >= 0), default=None)
+    uncached = max(_uncached(base), _uncached(incoming))
+    if uncached != _uncached(merged):
+        merged['uncached_input'] = uncached
+    return merged
 
 
 def fresh_worker_record(record):
@@ -1183,7 +1214,7 @@ class Store:
                     sid: old['created_at'] for sid in dict.fromkeys([binding['session_id'], *old['target_ids']])
                 })
                 target_since.setdefault(binding['session_id'], old['created_at'])
-                retired_spend = {key: (payload.get('retired_spend') or {}).get(key, 0) for key in USAGE}
+                retired_spend = _spend_totals(payload.get('retired_spend'))
                 retired_by_session = dict(payload.get('retired_by_session') or {})
                 retired_unknown = list(payload.get('retired_unknown') or [])
                 # A duplicated target stored by an earlier release (one that did not dedupe on write) is
@@ -1210,7 +1241,7 @@ class Store:
                         if (unit_unreadable or delta is None or not valid_usage(unit_usage)) and ident not in retired_unknown:
                             retired_unknown.append(ident)
                         if delta is not None:
-                            for key in USAGE:
+                            for key in delta:
                                 retired_spend[key] += delta[key]
                             retired_by_session[ident] = retired_by_session.get(ident, 0) + delta['total']
                         forget_baseline(ident)
@@ -1531,7 +1562,7 @@ class Store:
         unit = limit['unit'] if limit else 'tokens'
         binding = self.binding(task['supervisor_id'])
         bases = {row['session_id']: json.loads(row['usage']) for row in self.conn.execute('SELECT * FROM baselines WHERE task_id=?', (task['id'],))}
-        total = {key: (task.get('retired_spend') or {}).get(key, 0) for key in USAGE}
+        total = _spend_totals(task.get('retired_spend'))
         by_session = dict(task.get('retired_by_session') or {})
         unknown = list(task.get('retired_unknown') or [])
 
@@ -1543,7 +1574,7 @@ class Store:
             if delta is None:
                 return
             by_session[ident] = by_session.get(ident, 0) + delta['total']
-            for key in USAGE:
+            for key in delta:
                 total[key] += delta[key]
 
         by_sid = binding.get('participant_runtimes', {})
@@ -1553,14 +1584,6 @@ class Store:
             add(session_id, snapshot.get('usage'), unreadable)
             for worker, record in (snapshot.get('workers') or {}).items():
                 add(worker, record.get('usage'), unreadable or 'workers' in snapshot.get('unknown', []) or bool((record or {}).get('unreadable')))
-        value = None
-        if not unknown:
-            if unit == 'tokens':
-                value = total['total']
-            elif unit == 'currency':
-                table = limit['prices']
-                value = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
-                         + total['output'] * table['output']) / 1_000_000
         if unit == 'allowance_percent':
             for session_id in dict.fromkeys([binding['session_id'], *task['target_ids']]):
                 snapshot = self.session(session_id, runtime=by_sid.get(session_id, binding['runtime'])) or {}
@@ -1574,14 +1597,8 @@ class Store:
                 unknown.append('allowance')
             value = None if (not tracker or unknown or not tracker['measurable'] or not tracker['readable']) else bound
         else:
-            # What could be read is a lower bound: a counter never falls, so a ceiling the bound has reached is reached.
-            bound = total['total'] if unit == 'tokens' else value
-            if unit == 'currency':
-                table = limit['prices']
-                bound = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
-                         + total['output'] * table['output']) / 1_000_000
-            if unknown:
-                value = None
+            bound = _currency_bound(total, limit['prices']) if unit == 'currency' else total['total']
+            value = None if unknown else bound
         result = {'unit': unit, 'value': value, 'lower_bound': bound, 'tokens': None if unknown else total['total'], 'unknown': unknown,
                   'last_read_tokens': total['total'], 'by_session': by_session}
         if limit:

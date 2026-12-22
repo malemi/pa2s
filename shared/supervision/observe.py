@@ -87,12 +87,16 @@ def _retain_delayed_usage(db, session_id, runtime, previous, delayed):
             return
         current = record.get('usage') or {}
         merged = merge_usage_counters(current, incoming)
-        for key, value in merged.items():
-            prior = current.get(key)
-            if _sane_number(value) and (not _sane_number(prior) or value > prior):
-                record['usage'] = current
-                current[key] = value
-                changed = True
+        if merged != current:
+            record['usage'] = merged
+            if 'uncached_input' in merged:
+                if record is previous:
+                    unknown = record.setdefault('unknown', [])
+                    if 'usage' not in unknown:
+                        unknown.append('usage')
+                else:
+                    record.update(inherited=True, unreadable=True)
+            changed = True
 
     advance(previous, delayed.get('usage'))
     for wid, record in delayed['workers'].items():

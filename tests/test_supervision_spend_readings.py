@@ -292,6 +292,76 @@ def _corrupted(field, value):
     return out
 
 
+class CurrencyTests(unittest.TestCase):
+    def setUp(self):
+        self.store, _, self.tgt, self.other = _task_with_target(self, 'currency')
+        task = self.store.task('t1')
+        limit = dict(task['limits']['spend'], unit='currency', target=.8, ceiling=1,
+                     prices={'input': 10, 'cached_input': 1, 'output': 20})
+        self.store.update_task({'id': 't1', 'revision': task['revision'], 'changes': {'limits': {'spend': limit}}})
+        self.start = dict(total=1000, input=900, cached_input=500, output=100)
+        self.store.conn.execute('UPDATE baselines SET usage=? WHERE session_id=?', (json.dumps(self.start), self.tgt))
+
+    def read(self, session, worker=None, nested=None):
+        class Transport:
+            def observe(self, session_id, **kwargs):
+                if nested:
+                    nested()
+                workers = [{'id': WORKER, 'usage': worker, 'created_at': 1.0}] if worker else []
+                return {'status': 'idle', 'usage': session, 'workers': workers}
+        observe.observe_session(self.store, Transport(), self.tgt, 'codex', time.time())
+
+    def check(self, bound, *unknown):
+        task = self.store.task('t1')
+        spend = _assert_spend_parity(self, self.store, task)
+        self.assertEqual(spend['lower_bound'], bound)
+        self.assertCountEqual(spend['unknown'], unknown)
+        self.assertEqual(spend['value'], None if unknown else bound)
+        self.assertEqual(bool(self.store.limits_reached(task)), bound >= 1)
+
+    def test_partial_input_and_recovery(self):
+        self.read(self.start)
+        self.check(0)
+        self.read(dict(self.start, total=111000, input=110900))
+        self.check(1.1)
+        self.read(dict(self.start, total=311000, input=None, cached_input=200500))
+        self.check(1.3, self.tgt)
+        self.read(dict(self.start, total=311000, input=310900, cached_input=200500))
+        self.check(1.3)
+        self.read(dict(self.start, total=1311000, input=1310900, cached_input=None))
+        self.check(2.3, self.tgt)
+        self.read(dict(self.start, total=1311000, input=1310900, cached_input=1200500))
+        self.check(2.3)
+
+    def test_overlapping_partial_workers_and_retirement(self):
+        self.read(self.start, self.start)
+        self.read(self.start, dict(self.start, total=111000, input=110900))
+        self.check(1.1)
+        cached = dict(self.start, total=311000, input=None, cached_input=200500)
+        unclassified = dict(self.start, total=501000, input=500900, cached_input=None)
+        self.read(unclassified, cached, nested=lambda: self.read(cached, unclassified))
+        self.check(.50 + 1.49, self.tgt, WORKER)
+        _remove_tgt(self.store, self.tgt, self.other)
+        self.check(.50 + 1.49, self.tgt, WORKER)
+
+    def test_delayed_partial_cannot_turn_estimate_into_exact_spend(self):
+        self.read(self.start, self.start)
+        partial = dict(self.start, total=201000, input=200900, cached_input=None)
+        self.read(partial, partial, nested=lambda: self.read(self.start, self.start))
+        self.check(.4, self.tgt, WORKER)
+
+    def test_invalid_start_and_legacy_retirement(self):
+        self.read(self.start, dict(self.start, cached_input=None))
+        self.check(0, WORKER)
+        self.read(self.start, dict(self.start, input=500900, total=501000))
+        self.check(0)
+        self.read(self.start, dict(self.start, input=600900, cached_input=None, total=601000))
+        self.check(.1, WORKER)
+        task = self.store.task('t1')
+        task['retired_spend'] = dict(input=200000, cached_input=100000, total=200000, output=0)
+        self.assertEqual(_assert_spend_parity(self, self.store, task)['lower_bound'], 1.2)
+
+
 class UsageMatrixTests(unittest.TestCase):
     """R4: a usage is valid only when its four counters are each a sane, non-negative number. Proven at
     every place a usage dict enters or leaves this subsystem."""

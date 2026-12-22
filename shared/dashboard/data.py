@@ -530,11 +530,34 @@ def _ro_valid_usage(usage):
     return all(_ro_sane_number(usage.get(key)) and usage[key] >= 0 for key in _USAGE_KEYS)
 
 
+def _uncached(usage):
+    if 'uncached_input' in usage:
+        return usage['uncached_input']
+    if all(_ro_sane_number(usage.get(k)) and usage[k] >= 0 for k in ('input', 'cached_input')):
+        return max(0, usage['input'] - usage['cached_input'])
+    return 0
+
+
 def _ro_usage_delta(usage, base):
     if not _ro_valid_usage(base) or not isinstance(usage, dict):
         return None
-    return {key: max(0, usage[key] - base[key]) if _ro_sane_number(usage.get(key)) and usage[key] >= 0 else 0
-            for key in _USAGE_KEYS}
+    delta = {key: max(0, usage[key] - base[key]) if _ro_sane_number(usage.get(key)) and usage[key] >= 0 else 0
+             for key in _USAGE_KEYS}
+    delta['uncached_input'] = max(0, _uncached(usage) - _uncached(base))
+    delta['input'] = max(delta['input'], delta['uncached_input'] + delta['cached_input'])
+    return delta
+
+
+def _spend_totals(retired):
+    total = {key: (retired or {}).get(key, 0) for key in _USAGE_KEYS}
+    total['uncached_input'] = (retired or {}).get('uncached_input', max(0, total['input'] - total['cached_input']))
+    return total
+
+
+def _currency_bound(total, prices):
+    unclassified = max(0, total['input'] - total['uncached_input'] - total['cached_input'])
+    return (total['uncached_input'] * prices['input'] + total['cached_input'] * prices['cached_input']
+            + unclassified * min(prices['input'], prices['cached_input']) + total['output'] * prices['output']) / 1_000_000
 
 
 def _ro_valid_allowance(reading):
@@ -563,7 +586,7 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
     raw_ru = payload.get('retired_unknown')
     if raw_ru is not None and not isinstance(raw_ru, list):
         raise ValueError('retired_unknown must be a list')
-    total = {key: (raw_rs or {}).get(key, 0) for key in _USAGE_KEYS}
+    total = _spend_totals(raw_rs)
     by_session = dict(raw_rbs or {})
     unknown = list(raw_ru or [])
     bases = {row['session_id']: json.loads(row['usage']) for row in conn.execute('SELECT session_id, usage FROM baselines WHERE task_id=?', (task_id,)).fetchall()}
@@ -576,7 +599,7 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
         if delta is None:
             return
         by_session[ident] = by_session.get(ident, 0) + delta['total']
-        for key in _USAGE_KEYS:
+        for key in delta:
             total[key] += delta[key]
 
     by_sid = binding.get('participant_runtimes', {})
@@ -592,14 +615,6 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
             add(worker, (record or {}).get('usage'),
                 unreadable or 'workers' in snap.get('unknown', []) or bool((record or {}).get('unreadable')))
 
-    value = None
-    if not unknown:
-        if unit == 'tokens':
-            value = total['total']
-        elif unit == 'currency':
-            table = limit['prices']
-            value = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
-                     + total['output'] * table['output']) / 1_000_000
     if unit == 'allowance_percent':
         for sid in dict.fromkeys([binding['session_id'], *(payload.get('target_ids') or [])]):
             rt = by_sid.get(sid, binding['runtime'])
@@ -621,13 +636,8 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
         bound = None if not measurable else tracker['carried'] + tracker['last'] - tracker['base']
         value = None if (not tracker or unknown or not measurable or not tracker.get('readable', True)) else bound
     else:
-        bound = total['total'] if unit == 'tokens' else value
-        if unit == 'currency':
-            table = limit['prices']
-            bound = ((total['input'] - total['cached_input']) * table['input'] + total['cached_input'] * table['cached_input']
-                     + total['output'] * table['output']) / 1_000_000
-        if unknown:
-            value = None
+        bound = _currency_bound(total, limit['prices']) if unit == 'currency' else total['total']
+        value = None if unknown else bound
     return {
         'unit': unit,
         'value': value,
