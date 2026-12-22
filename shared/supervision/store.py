@@ -188,6 +188,10 @@ def _currency_bound(total, prices):
             + unclassified * min(prices['input'], prices['cached_input']) + total['output'] * prices['output']) / 1_000_000
 
 
+def same_usage_counters(left, right):
+    return all(left.get(key) == right.get(key) for key in USAGE) and _uncached(left) == _uncached(right)
+
+
 def merge_usage_counters(current, incoming):
     """Preserve cumulative maxima. Only a pair from one reading establishes uncached input."""
     base = current if isinstance(current, dict) else {}

@@ -6,12 +6,12 @@ import time
 
 try:
     from .store import (CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, TRACKER_FIELDS, session_state,
-                        merge_usage_counters, normalize_tracker, qualifying_reading, valid_allowance,
+                        merge_usage_counters, normalize_tracker, qualifying_reading, same_usage_counters, valid_allowance,
                         valid_usage, _sane_number)
     from . import authority
 except ImportError:
     from store import (CURRENT_CONTRACTS, OPEN_EXECUTIONS, StateCommittedError, StoreError, TRACKER_FIELDS, session_state,
-                       merge_usage_counters, normalize_tracker, qualifying_reading, valid_allowance,
+                       merge_usage_counters, normalize_tracker, qualifying_reading, same_usage_counters, valid_allowance,
                        valid_usage, _sane_number)
     import authority
 
@@ -87,9 +87,11 @@ def _retain_delayed_usage(db, session_id, runtime, previous, delayed):
             return
         current = record.get('usage') or {}
         merged = merge_usage_counters(current, incoming)
-        if merged != current:
-            record['usage'] = merged
-            if unreadable or merged != incoming:
+        if not same_usage_counters(merged, current):
+            record['usage'] = current | merged
+            if 'uncached_input' not in merged:
+                record['usage'].pop('uncached_input', None)
+            if unreadable or not same_usage_counters(merged, incoming):
                 if record is previous:
                     unknown = record.setdefault('unknown', [])
                     if 'usage' not in unknown:

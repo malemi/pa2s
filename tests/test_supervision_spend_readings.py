@@ -299,7 +299,7 @@ class CurrencyTests(unittest.TestCase):
         limit = dict(task['limits']['spend'], unit='currency', target=.8, ceiling=1,
                      prices={'input': 10, 'cached_input': 1, 'output': 20})
         self.store.update_task({'id': 't1', 'revision': task['revision'], 'changes': {'limits': {'spend': limit}}})
-        self.start = dict(total=1000, input=900, cached_input=500, output=100)
+        self.start = dict(total=1000, input=900, cached_input=500, output=100, at=99)
         self.store.conn.execute('UPDATE baselines SET usage=? WHERE session_id=?', (json.dumps(self.start), self.tgt))
 
     def read(self, session, worker=None, nested=None):
@@ -377,6 +377,29 @@ class CurrencyTests(unittest.TestCase):
         self.check(2)
         self.read(complete, dict(partial, output=100100), nested=lambda: self.read(complete, complete))
         self.check(3, WORKER)
+
+    def test_delayed_native_usage_compares_only_counters(self):
+        self.read(self.start, self.start)
+        earlier = dict(self.start, at=100, total=51000, output=50100)
+        complete = dict(self.start, at=101, total=61000, output=60100)
+        for delayed in (earlier, dict(earlier, total=None), dict(complete, at=100)):
+            self.read(delayed, delayed, nested=lambda: self.read(complete, complete))
+            self.check(2.4)
+            snapshot = self.store.session(self.tgt, runtime='codex')
+            self.assertEqual(snapshot['usage'], complete)
+            self.assertEqual(snapshot['workers'][WORKER]['usage'], complete)
+        _remove_tgt(self.store, self.tgt, self.other)
+        self.check(2.4)
+
+    def test_delayed_native_usage_advances_counters_without_replacing_metadata(self):
+        self.read(self.start, self.start)
+        higher = dict(self.start, at=100, total=61000, output=60100)
+        latest = dict(self.start, at=101, total=51000, output=50100)
+        self.read(higher, higher, nested=lambda: self.read(latest, latest))
+        self.check(2.4)
+        snapshot = self.store.session(self.tgt, runtime='codex')
+        self.assertEqual(snapshot['usage'], dict(higher, at=101))
+        self.assertEqual(snapshot['workers'][WORKER]['usage'], dict(higher, at=101))
 
     def test_invalid_start_and_legacy_retirement(self):
         self.read(self.start, dict(self.start, cached_input=None))
