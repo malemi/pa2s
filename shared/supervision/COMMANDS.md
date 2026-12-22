@@ -12,7 +12,15 @@ python3 "$kit_root/supervision/runtime.py" run --state-dir /absolute/new/state-r
 CLI there. Pass `--state-dir ABSOLUTE_PATH` after `run`. Use one new state root
 per supervision. Operations with JSON input read stdin; use a file or quoted
 heredoc, not shell-interpolated text. All commands return JSON. A nonzero exit
-is a refusal or a failure, and its `error` names what is missing.
+reports an `error`. If it says the state change committed, check `status`
+before retrying. Activation and deactivation can succeed with
+`ledger_problems` describing incomplete cleanup. A concurrent dashboard
+launch or kit cron change for this user can cause an immediate refusal.
+Retry once it finishes. Avoid concurrent external crontab edits.
+
+When upgrading from releases through v9.16.0, follow the
+[account-wide recovery procedure](https://github.com/malemi/pa2s/blob/main/docs/supervision.md#upgrade-recovery-through-v9160)
+before restarting supervision.
 
 A state root created under schema 1 keeps its schema: on it the reading
 commands, `pause`, `cancel`, `complete`, `fail`, `detach`, `deactivate` and the
@@ -94,10 +102,11 @@ older than the ledger is of unknown origin. Neither can be cited.
 - `limits.spend` is required for a completion task; omitted there, it takes
   `default_spend_limit` from the kit configuration when the operator wrote one.
   An observation task has a spend limit only when given one.
-  Its unit is `tokens`, `allowance_percent` (share of the account's allowance
-  window; refused whenever any spending session omits an allowance window, as with Claude
-  Code) or `currency` (mixed-runtime tasks accept `tokens` only);
-  a currency limit also needs `"prices": {"input", "cached_input", "output"}`
+  Count the supervisor and only the task's selected targets when choosing
+  units. Use `tokens` across runtimes. On one runtime, `currency` is also
+  available. Only all-Codex tasks reporting allowance windows for every
+  spending session can use `allowance_percent`. A currency limit needs
+  `"prices": {"input", "cached_input", "output"}`
   per million tokens, from the operator. `deadline_at` and `max_checks` are
   optional; `max_checks` counts assessments that ended. Every operator limit has `cites`: registry references, or
   `config:<key>` for an entry the operator wrote in `supervision.json` in the
@@ -112,12 +121,11 @@ older than the ledger is of unknown origin. Neither can be cited.
   `recovery_attempts` 1. `interval_seconds` is the minimum spacing between
   assessments; `null` with `next_run_at` allows one assessment only.
 
-`task-create --dry-run` validates the same input, creates nothing, and returns
-the `authority` text exactly as every message will carry it. Show it to the
-operator before creating the task. Creation reads each session once: the token
-counters then are the spend baseline, and creation is refused when the
-supervisor's or a target's counter cannot be read. A target can belong to one
-active completion task at a time across all state roots.
+`task-create --dry-run` observes sessions and returns `authority` and
+`unreadable_counters` without creating a task. Show the authority text to
+the operator. Completion task creation requires readable supervisor and
+target counters. Each active or blocked completion task on an active binding
+holds its targets exclusively across roots sharing the ledger.
 
 Development tasks add `harness: {"repo": "/absolute/worktree", "git_dir":
 "/exact/git/directory", "task_id": "existing-completion-id"}`.
@@ -133,8 +141,8 @@ writes the executable into the owned cron command, and the configuration
 directory only when the account's environment sets that variable. No daemon,
 session, inbound-permission setting or Agent Team is created for you.
 
-- Give the spend limit in `tokens` or `currency`: Claude Code reports no
-  allowance window.
+- Use `tokens` across runtimes or `tokens` or `currency` for Claude-only
+  tasks. Claude Code reports no allowance window.
 - Every send is `uncertain` when made: nothing acknowledges the socket write.
   The receipt becomes `consumed` when the recipient's history holds the message.
   A working target reads a message inside its running turn at the next tool
@@ -253,7 +261,7 @@ A park for `ask-first`, `operator-restriction`, `operator-input` or
 and that holds none of your history, before it takes effect. If that reading
 rejects it, the next assessment carries `park-rejected` with the action it
 named, and that one intervention is accepted whatever the counts. A second
-rejection parks the task with both positions. When a park takes effect, Python
+rejection parks the task with both positions. For a session channel, Python
 delivers the questions once to the operator session and the task dispatches
 nothing. An operator message in an observed session makes it active again for
 one assessment that receives it. For tasks bound with `"operator_channel": {"kind": "dashboard"}`,
@@ -275,16 +283,20 @@ with optional `include_history: true`.
 turn and queue, deliveries, spend against the limit, parks with their questions
 and both positions, pending triggers and waits, reviews, interrupted or
 continuing turns, and the recorded decisions. It is read from the state root
-alone.
+alone. When spend is unknown, check `unknown` for missing readings and
+`lower_bound` for confirmed usage. Replacing a target retains measured
+usage and starts a fresh period for each added target and its workers.
+Late counter updates can affect attribution in either direction.
 
 `task-update` takes `id`, `revision`, `changes`; changes invalidate old
 assessments. A changed limit needs citations like a new one. `task-state` takes
 `id`, `revision`, `action`, `reason`:
 
-- `pause`, `resume`, `cancel` update supervision lifecycle. A parked task
-  resumes when the operator writes in an observed session; `resume` on it is
-  accepted only with `cites` naming an operator message newer than the park.
-  Pausing a parked task keeps the park.
+- `pause` preserves an open park and releases target claims. `resume`
+  reclaims them. For a session park, cite a newer operator message in
+  `cites`. For a dashboard park, resume from `paused` returns to `blocked`
+  with the question open. A second CLI resume is refused. Reply through
+  the dashboard once parked. `cancel` ends supervision of the task.
 - `complete` requires nonempty `evidence`, empty `remaining` and, for a
   completion task, every item closed; pass `items` to close them.
 - `fail` requires `remaining`. `block` requires `remaining` and a `park`.

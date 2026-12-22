@@ -75,6 +75,9 @@ local sources: `recall` (`shared/memory/`), `board` (`shared/board/`), and
 `supervision` (`shared/supervision/`). Because Antigravity (`agy`) and Muse
 Code (`muse`) currently have no `recall` readers or hooks, they participate in
 board coordination and visibility without `recall` history rows.
+The dashboard can read board data with the standard library alone.
+A per-instance lock prevents duplicate starts in the same dashboard home.
+Stop checks both the PID and process start time.
 
 ### Network, authentication, and browser boundary
 
@@ -109,24 +112,66 @@ board coordination and visibility without `recall` history rows.
   `-wal`/`-shm` side files). Missing stores return empty data rather than
   creating state files, and board/recall/supervision read errors degrade per
   section without blocking the rest of the overview.
-- **Board and park replies**: `POST /api/board/post`, `/api/board/lift`, and
-  `/api/board/reply` write with `attribution_source='dashboard'`. Supervision
-  parks configured with `operator_channel: {"kind": "dashboard"}` accept replies
-  through `POST /api/supervision/park-reply`, which records them in the
-  supervision database separately from board threads.
-- **Preview and non-spawning supervision launch**: `POST /api/supervision/preview`
-  checks already-running root Claude Code or Codex sessions for live direct
-  input (via the supervision adapters' read-only discovery commands `claude agents --json`
-  and `codex app-server`), validates citations, ledger claims, and schema-3 rules
-  in an isolated temporary directory and temporary ledger copy, and returns the exact rendered authority text without touching live
-  state, ledger, or cron. `POST /api/supervision/launch` commits the binding, mandate,
-  and task against explicit allowlisted `--supervision-state-dir` roots or
-  discovered default supervision roots, activating the cron block (using
-  supervision's prepared private venv interpreter when Codex participates) only when
-  `activate_cron` is boolean `true` (the browser UI launcher omits
-  `activate_cron` so it commits without activating cron automatically). The
-  dashboard never spawns new Claude Code, Codex, OpenCode, `agy`, or `muse`
-  sessions.
+  The overview lists unresolved task projects in `project_errors`.
+- **Board actions**. `POST /api/board/post`, `/api/board/lift` and
+  `/api/board/reply` record `attribution_source='dashboard'`.
+
+### Supervision from the dashboard
+
+Preview, launch and park replies require the separately installed
+`supervision` feature. Use an existing live Claude Code or Codex root
+session for each participant. The dashboard starts no client sessions.
+For Codex, run the following setup before preview or launch. The probe
+loads `websockets==16.1` exclusively from the private environment.
+
+```sh
+kit_root="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
+python3 "$kit_root/supervision/runtime.py" setup
+```
+
+Use the default supervision root, a discovered schema 3 root or an
+explicit `--supervision-state-dir` supplied at startup. Launch requires a
+new or schema 3 root.
+The supervisor and selected task targets determine the spend unit. Use
+`tokens` across runtimes. One runtime also permits `currency` with prices.
+Only all-Codex participants reporting allowance windows support
+`allowance_percent`. Missing or invalid readings leave confirmed usage in
+`lower_bound` while `value` is null. See
+[supervision](https://github.com/malemi/pa2s/blob/main/docs/supervision.md#what-python-enforces)
+for worker accounting and late readings.
+
+`POST /api/supervision/preview` validates task shape before probing live
+sessions for direct input. It checks creation, citations, measured usage
+and claims using temporary databases populated by SQLite backup where
+stores exist. It returns rendered authority without writing live task
+or ledger records, reserving targets or changing cron.
+
+`POST /api/supervision/launch` repeats validation. The browser leaves
+cron unchanged. To install the minute tick through the API, send the JSON
+boolean `activate_cron: true`. Setting `cron_dry_run: true` previews only
+the cron change and still creates the task. Cron inherits an explicit
+`--board-home`. Launch and kit cron changes share a per-user lock, even
+for launches without cron. A busy lock refuses the operation immediately.
+
+When requested, cron activation precedes the final counter check, mandate
+and task creation. On a late failure before task commit, the launcher tries
+to detach only a newly attached binding still unused and restore only the
+cron block it changed. Observations and a recorded mandate can remain.
+Rollback reports conflicts and failures. Avoid concurrent external crontab
+edits. The lock covers kit writers only, and a change between reading and
+writing the crontab can be lost.
+
+With `committed: true`, the task exists and the binding and cron remain
+in place. Inspect `ledger_problems` for incomplete ledger cleanup or
+`authority_error` if rendering failed. Check the task before retrying.
+
+A dashboard question shows completed work, any ask-first item, citations,
+questions, options, recommendations and review positions as plain text.
+Pausing preserves the question. CLI resume from pause reclaims targets and
+returns to `blocked`. Once parked, answer only through the authenticated
+`POST /api/supervision/park-reply` with `state_dir`, `task_id`, `park_id`
+and `body`. A reply reactivates the task once and stays separate from board
+threads. If the error reports a committed change, refresh before retrying.
 
 ## Uninstall and preservation
 

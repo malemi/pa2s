@@ -8,57 +8,39 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
-- Harden `board` SQLite isolation and CLI ergonomics (`shared/board/`): use
-  WAL-safe `mode=ro`/`mode=ro&immutable=1` with `urllib.parse.quote()` on
-  read-only opens (preventing `-wal`/`-shm` side-file creation and `#`/`?`/`%`
-  path failures), enforce `PRAGMA recursive_triggers=ON` so `INSERT OR REPLACE`
-  cannot bypass append-only triggers, validate `.lock`
-  ownership/type/`st_nlink` before `fchmod`, and allow `lift`/`reply` globally
-  outside Git repos while enforcing explicit `--project` matches.
-- Harden cross-runtime `supervision` (`shared/supervision/`): extend the
-  read-only board `veto` gate, observation-mode refusal, in-flight fence
-  invalidation, and removed-target refusal to convergence-review interventions
-  (`review.deliver()`, `review.apply_convergence()`, `_fence()`), preserve
-  `XDG_STATE_HOME` and `MRCALL_KIT_BOARD_HOME` in cron commands and keep
-  preexisting active bindings/tasks untouched on cron failure, refuse schema-2
-  cross-runtime bindings in `cron.activate(..., dry_run=True)` and target UUID
-  collisions in `Store.bind()`, deduplicate pre-`v9.16.1` unprefixed Claude
-  messages and isolate message/refresh keys (`observe.refresh(...,
-  key_by_runtime=True)`) across colliding runtimes, track per-target
-  `target_since` worker windows, preserve accumulated spend across target
-  replacement (`retired_spend`) and validate `task-update`/`task-create` targets
-  before observing sessions, require fresh non-stale `allowance` snapshots for
-  `allowance_percent` (marking missing readings `value: null` with `unknown`),
-  stage dual-DB SQLite/ledger claims (`staged_replace_claims`,
-  `staged_release_many`) atomically across `block`/`resume`/`detach`, and enforce
-  dashboard `operator_channel` CLI resume refusal, fresh repeated `question_id`,
-  and one-shot task reactivation.
-- Harden local `dashboard` (`shared/dashboard/`, `shared/scripts/dashboard.py`):
-  use supervision's private venv (`runtime.python_interpreter` /
-  `site_packages_dir`, evicting older non-venv `websockets` modules and handling
-  `ModuleNotFoundError`) for Codex launches and cron, propagate explicit
-  `--board-home` into cron launch environments, isolate `POST
-  /api/supervision/preview` via online SQLite `backup()` and a temp ledger,
-  validate `task.supervisor_id` / `task.target_ids` before session probes,
-  activate cron before task creation with binding/cron rollback on late failure,
-  require strict boolean `activate_cron`, compute returned `authority` from
-  the persisted mandate, include `retired_spend` and missing `allowance`
-  (`unknown`, `value: null`) in read-only spend summaries, serve `read_board()`
-  in pure stdlib `?mode=ro` and degrade corrupt `tasks.payload` JSON or
-  unhealthy stores independently on `GET /api/overview`, render `park.request`
-  (`completed`, `item`, `cites`, `questions`, `recommendation`) safely via
-  `textContent`, preserve symlink install roots across `start_daemon`, enforce
-  single-instance `fcntl.flock` + race-safe `stop_dashboard`, and return HTTP
-  `401` cleanly for non-ASCII tokens.
-- Reconcile documentation, landing site, SVG visuals, and work trace
-  (`README.md`, `docs/`, `docs/index.html`, `docs/assets/`, `shared/skills/`,
-  `docs/briefs/2026-12-16-v9161-hardening-and-docs.md`,
-  `docs/execution-plans/2026-12-16-v9161-hardening-and-docs.md`) to match
-  `main` code reality (`pa2s` repo/installer URLs, token-only mixed-runtime
-  limits, native continuity scope across Claude Code / Codex / OpenCode,
-  `agy`/`muse` shared-skills coverage, offline `/ai-budget`, and `--features
-  dashboard`), and add the GitHub Pages landing site (`docs/index.html`,
-  `docs/assets/`).
+**One-time supervision recovery for upgrades from v9.16.0 or earlier.**
+A failed target update can leave a live task without a claim. Before
+restarting supervision, use the upgraded CLI in **every state root sharing
+the ledger**. Follow the [recovery commands](https://github.com/malemi/pa2s/blob/main/docs/supervision.md#upgrade-recovery-through-v9160).
+Use `status` and `task-state` to pause all active and blocked completion
+tasks across those roots, then resume each with its current revision to
+reacquire claims. Leave conflicts paused until resolved. A paused session
+question needs a cited newer operator message. Resuming a paused dashboard
+question returns it to blocked until answered in the dashboard.
+
+- Board reads handle WAL and special path characters. Writes validate the
+  lock file before changing permissions and enforce append-only triggers
+  on replacement. `lift` and `reply` resolve IDs globally and respect an
+  explicit project.
+- Supervision commits claims before task state, rechecks ownership under
+  lock and releases obsolete claims after the state commit. Cleanup can
+  fail after a committed change. Check status before retrying. Reviews
+  respect board vetoes, observation mode and target changes. Cron carries
+  state and board paths. Schema 2 rejects mixed bindings even in dry runs.
+  Rescanning Claude history recognizes earlier message records.
+- Spend retains confirmed target and worker increases across replacement.
+  Missing or invalid readings report unknown with a lower bound. Late
+  readings can overcount or undercount usage across participation boundaries.
+- Dashboard preview uses temporary databases and validates input before
+  probes. Codex requires supervision's private environment. Launch and kit
+  cron changes share a per-user lock. Failed launches attempt to restore
+  their own changes. Committed launches report cleanup issues in
+  `ledger_problems`. Overview errors stay local to the affected section.
+  The UI shows full park questions and review positions. Daemon control
+  preserves symlink installs and checks process identity before stopping.
+- Update the guides, tutorial and landing page to distinguish five-client
+  board access from Claude Code and Codex supervision. Tasks spanning
+  both runtimes accept only token limits.
 
 ## v9.16.0 — 2026-12-16
 

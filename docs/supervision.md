@@ -57,8 +57,8 @@ message is a kit message when the ledger holds it or it opens with a kit
 envelope, inter-agent where the runtime marks it, of unknown origin when it is
 older than the ledger, and the operator's otherwise. Only operator messages enter
 the registry, and only registry entries or operator-written configuration entries
-can be cited. This is provenance for well-behaved runs, not authentication. A
-target belongs to one active completion task across all state roots.
+can be cited. This is provenance for well-behaved runs, not authentication. The
+ledger also coordinates target ownership across state roots.
 
 **Clock.** An assessment is dispatched only when an observation calls for
 judgment: activation or update, a target's turn ending, a target starting to
@@ -106,18 +106,32 @@ park for the first three or for the closure bounds takes effect, Python launches
 a fresh-context run that holds the request, the registry, the authority data and
 the measured facts, and reads its verdict from that run's own file. A rejection
 returns the task with the action the run named; a second rejection, or an
-unavailable run, lets the park take effect. Python then delivers the questions
-once to the operator session. A parked task dispatches nothing and no timer acts
-on silence. An operator message in an observed session makes it active for one
-assessment.
+unavailable run, lets the park take effect. A parked task dispatches nothing and no timer acts
+on silence. With a session channel, Python delivers the questions once to
+the operator session. A new operator message in an observed session can
+reactivate the blocked task for one assessment. With a dashboard channel,
+answer the parked question in the dashboard. Pausing preserves the question
+in either channel.
 
-**Limits and spend.** Spend is the change in each cumulative counter since the
-task was created, summed over the supervisor, the targets and their workers, in
-tokens, as a share of the allowance window, or in currency with the operator's
-prices. Mixed-runtime tasks (connecting both Codex and Claude Code) accept spend
-limits in `tokens` only; `allowance_percent` and `currency` are refused across
-distinct runtimes. When a counter cannot be read, spend is reported unknown and what was
-read is its lower bound. On Codex, a worker is found under either rollout name
+**Limits and spend.** The supervisor and the targets selected for this task
+determine the allowed units. A task spanning Claude Code and Codex accepts
+only `tokens`. On one runtime it also accepts `currency` with operator prices.
+Only an all-Codex task can use `allowance_percent`. Every spending session
+must report the account allowance window. The tracker starts at creation
+or when switching to that unit.
+
+Token and currency totals include workers. Each participant starts with
+the valid counter reading obtained for creation or insertion, otherwise
+the first valid reading obtained during that period of participation.
+A worker known to have started in that period starts at zero. Removing a
+target retains confirmed increases. Rejoining starts a new period for that
+target and its workers, excluding identifiable usage while absent. Late
+publication or changes spanning a boundary can overcount or undercount usage.
+The CLI and dashboard report unknown spend (`value: null`, with `unknown`
+naming the gaps) for a missing baseline or unavailable, stale or invalid
+latest reading. Confirmed usage remains in `lower_bound`.
+
+On Codex, a worker is found under either rollout name
 the client gives it — the live `rollout-*.jsonl` or, once the client has
 rotated and compressed it, `rollout-*.jsonl.zst` — and its usage is read
 through the same local `zstd` decompress `shared/memory/codex_reader.py` uses,
@@ -158,6 +172,89 @@ it is created; the ledger is
 store. Tasks, executions, deliveries, registry, counts, parks, append-only audit
 and scoped memory survive restarts and a rotated or lost native history.
 
+### Upgrade recovery through v9.16.0
+
+A failed target update on releases through v9.16.0 can leave a live task
+without its claim. Installation alone cannot restore it. Before restarting
+scheduled or manual supervision, use the upgraded CLI for **every state root
+sharing the account ledger**. Keep ticks and other changes suspended during
+both passes. Use each existing absolute path and the actual IDs and current
+`revision` from `status`. The examples use task `work` and binding `lead`.
+If the task has `evidence` or `remaining` entries, include those arrays in
+each `task-state` request to preserve them.
+
+1. List tasks in each root and pause every `active` or `blocked` completion
+   task. Confirm all are paused across all roots before resuming any.
+
+   ```sh
+   kit_root="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
+   supervision_cli() {
+     python3 "$kit_root/supervision/runtime.py" run --state-dir "$state_root" "$@"
+   }
+   state_root=/absolute/state-root
+   supervision_cli status
+   supervision_cli status --id work
+   supervision_cli task-state <<'JSON'
+   {"id":"work","revision":1,"action":"pause","reason":"Upgrade recovery"}
+   JSON
+   supervision_cli status --id work
+   ```
+
+2. Resume each task paused in pass one, using its new revision in its own
+   root. Check the returned status. If another live task holds a target,
+   leave the conflicting task paused until the owner releases it.
+
+   ```sh
+   supervision_cli task-state <<'JSON'
+   {"id":"work","revision":2,"action":"resume","reason":"Upgrade recovery"}
+   JSON
+   supervision_cli status --id work
+   ```
+
+A session question keeps the task paused without claims until a newer
+operator message can be cited. Scan the registry after the reply, adding
+`operator_session_id` for a separate operator session. Use the actual new
+reference and current revision.
+
+```sh
+supervision_cli registry-scan <<'JSON'
+{"supervisor_id":"lead"}
+JSON
+supervision_cli task-state <<'JSON'
+{"id":"work","revision":5,"action":"resume","reason":"Upgrade recovery","cites":["op-…"]}
+JSON
+supervision_cli status --id work
+```
+
+For an open dashboard question, resuming from `paused` reclaims the targets
+and returns the task to `blocked`. CLI resume from there is refused. Answer
+through `POST /api/supervision/park-reply` once the question is parked.
+
+### Target ownership and failures
+
+An active binding's `active` and `blocked` completion tasks hold exclusive
+target claims. Pause, detach and terminal transitions release them. Transfer
+a target in two operations, releasing it first. This relies on consistent
+starting claims and private, kit-written databases. Permissions cannot
+authenticate deleted or replaced records.
+
+The ledger commits required claims first. Under a new ledger write lock,
+the kit verifies every required owner by state root and task, commits task
+state while holding the lock, then deletes only that owner's obsolete claims.
+A lost or unverifiable claim prevents the state change. Failure or process
+death can leave surplus claims. A different task can reclaim one only when
+the recorded owner's committed state confirms it is free or its database
+is confirmed absent. Unreadable owners and invalid ownership data prevent
+acquisition.
+
+An error before the state commit rolls back pending work. A cleanup error
+afterward reports that the change is committed. Check `status` before
+retrying, including after an interruption where no outcome may be returned.
+Interruptions during context manager dispatch or repeated interruptions
+during cleanup can leave locks until cleanup, connection close or process exit.
+
+### State compatibility and scheduling
+
 A state root created before schema 2 is never migrated. Reading commands, pause,
 cancel, complete, fail, detach, deactivate and memory work on it; activation,
 task creation, update and resume are refused and name a new state root. Schema 2
@@ -184,7 +281,13 @@ One owned cron block per state root runs `tick` every minute with a minimal
 environment and absolute paths (`--codex-path`, `--claude-path`, and when set
 `CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME`, and `MRCALL_KIT_BOARD_HOME`). One assessment per supervisor is in flight; a
 tick dispatches at most ten. Overlapping ticks skip the held lock. Task edits,
-pause, cancellation and detachment fence old executions. An uncertain send is
+pause, cancellation and detachment invalidate old executions and pending
+convergence reviews. A verdict for a removed target is never redirected.
+Dashboard launches and kit cron changes share a per-user lock. A competing
+operation fails immediately. Retry after the first finishes. Check
+`ledger_problems` on activation and deactivation results for committed
+binding changes with incomplete ledger cleanup. External crontab writers
+do not share the lock. An uncertain send is
 reconciled against queue and history and never resent. Codex responses have a
 64 MiB receive ceiling; a larger frame fails explicitly.
 
