@@ -547,7 +547,7 @@ def _ro_usage_delta(usage, base):
 
 
 def _ro_valid_allowance(reading):
-    return (isinstance(reading, dict) and _ro_sane_number(reading.get('used_percent'))
+    return (isinstance(reading, dict) and _ro_sane_number(reading.get('used_percent')) and 0 <= reading['used_percent'] <= 100
             and all(reading.get(key) is None or _ro_sane_number(reading[key]) for key in ('at', 'resets_at')))
 
 

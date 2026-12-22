@@ -501,6 +501,20 @@ class AllowanceMatrixTests(unittest.TestCase):
                     # A later observation must not raise either.
                     observe.track_allowance(store, store.task('t1'), time.time())
 
+    def test_invalid_percentage_keeps_reached_lower_bound(self):
+        for bad in (-1, 101):
+            with self.subTest(bad=bad):
+                store, sup, tgt = self._task('bad-percent', 10, 100, ceiling=10)
+                task = store.task('t1')
+                for at, percentage in ((101, 25), (102, bad)):
+                    self._set(store, tgt, percentage, at)
+                    observe.track_allowance(store, task, time.time())
+                    spend = _assert_spend_parity(self, store, task)
+                    self.assertEqual(spend['lower_bound'], 15)
+                    self.assertTrue(store.limits_reached(task))
+                self.assertIsNone(spend['value'])
+                self.assertIn(tgt, spend['unknown'])
+
     def test_reset_adoption_carries_two_points_across_rollover(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -854,6 +868,71 @@ class InsertionReadingTests(unittest.TestCase):
         self.assertIsNotNone(row, 'the genuinely stored, independently observed reading still becomes the baseline')
         self.assertEqual(json.loads(row['usage'])['total'], 10,
                          'the bogus reading tagged with a revision this task was never at never wins over the real stored one')
+
+
+class OverlappingRefreshTests(unittest.TestCase):
+    def _run(self, during, *, outer_fail=False, inner_fail=False, reenter=False):
+        import cli
+        store, sup, tgt, other = _task_with_target(self, 'race')
+        rival = Store(store.root, ledger_path=store.ledger_path)
+        self.addCleanup(rival.close)
+        saved = []
+
+        def target_row():
+            return dict(store.conn.execute('SELECT * FROM sessions WHERE session_id=?', (tgt,)).fetchone())
+
+        class Transport:
+            def __init__(self, total, fail=False, nested=False):
+                self.total = total
+                self.fail = fail
+                self.nested = nested
+
+            def observe(self, session_id, cursor=None, workers_since=None):
+                total = self.total if session_id == tgt else 0
+                workers = [{'id': WORKER, 'usage': usage_of(total), 'created_at': 1.0}] if session_id == tgt else []
+                result = {'status': 'idle', 'usage': usage_of(total), 'cursor': {'position': total}, 'workers': workers}
+                if self.nested and session_id == during_id:
+                    cli.refresh_task(rival, lambda _: Transport(11000, inner_fail), 't1')
+                    saved.append(target_row())
+                if session_id == tgt and self.fail:
+                    raise RuntimeError('unreadable')
+                return result
+
+        during_id = tgt if during == 'target' else other
+        cli.refresh_task(store, lambda _: Transport(10), 't1')
+        if reenter:
+            _remove_tgt(store, tgt, other)
+            _readd_tgt(store, tgt, other)
+        cli.refresh_task(store, lambda _: Transport(20, outer_fail, True), 't1')
+        self.assertEqual(saved, [target_row()])
+        for retire in (False, True):
+            if retire:
+                _remove_tgt(store, tgt, other)
+            task = store.task('t1')
+            spend = _assert_spend_parity(self, store, task)
+            if inner_fail:
+                self.assertIn(tgt, spend['unknown'])
+                self.assertIsNotNone(saved[0]['stale_since'])
+            else:
+                self.assertEqual(spend['by_session'][tgt], 10990 if reenter else 11000)
+                self.assertEqual(spend['by_session'][WORKER], 10980 if reenter else 10990)
+                self.assertIsNotNone(spend['value'])
+                self.assertTrue(store.limits_reached(task))
+
+    def test_slow_session_read_cannot_overwrite_newer_spend(self):
+        self._run('target')
+
+    def test_slow_failure_cannot_mark_newer_success_stale(self):
+        self._run('target', outer_fail=True)
+
+    def test_slow_success_cannot_clear_newer_failure(self):
+        self._run('target', inner_fail=True)
+
+    def test_first_read_after_reentry_establishes_baselines_before_triggers(self):
+        self._run('other', reenter=True)
+
+    def test_earlier_in_window_reading_arrives_after_second_one(self):
+        self._run('target', reenter=True)
 
 
 class ParityTests(unittest.TestCase):

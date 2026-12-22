@@ -85,85 +85,84 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
     baseline: everything is stored and nothing is reported as a change.
     """
     db = store.conn
-    row = db.execute('SELECT * FROM sessions WHERE session_id=? AND runtime=?', (session_id, runtime)).fetchone()
-    previous = json.loads(row['snapshot']) if row else {}
-    before = session_state(previous | {'stale_since': row['stale_since']}) if row else 'unknown'
-    cursor = json.loads(row['cursor']) if row and row['cursor'] else None
+
+    def current():
+        return db.execute('SELECT * FROM sessions WHERE session_id=? AND runtime=?', (session_id, runtime)).fetchone()
+
+    initial = current()
+    cursor = json.loads(initial['cursor']) if initial and initial['cursor'] else None
+    failure = None
     try:
         seen = transport.observe(session_id, cursor=cursor, workers_since=workers_since)
     except Exception as error:
         failure = _failure_message(error)
-        with store.transaction():
-            if row is None:
-                db.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (session_id, runtime, json.dumps({'unknown': ['status']}), None, now, now))
-            elif row['stale_since'] is None:
-                db.execute('UPDATE sessions SET stale_since=? WHERE session_id=? AND runtime=?', (now, session_id, runtime))
-            if row is None or row['stale_since'] is None:
-                log(store, session_id, 'read-failed', {'error': failure}, now)
-        return {'session_id': session_id, 'failed': failure, 'state': 'unknown', 'previous_state': before,
-                'ended': [], 'messages': [], 'deliveries': [], 'snapshot': previous}
-    unknown = list(seen.get('unknown') or [])
-    snapshot = dict(previous)
-    # The time this reading was actually acquired: carried in the snapshot itself (not only in the
-    # sessions table's own `observed_at` column, which a caller holding this function's raw return
-    # value -- worker_baselines(), baseline() -- never reads) so every consumer of an observation can
-    # tell a reading inside a participant's current window from one acquired before it started.
-    snapshot['observed_at'] = now
-    snapshot.update(status=seen.get('status'), flags=seen.get('flags') or [], can_accept_input=seen.get('can_accept_input'), unknown=unknown)
-    if 'queue' not in unknown:
-        snapshot['queue'] = seen.get('queue') or []
-    turns = [] if 'turns' in unknown else (seen.get('turns') or [])
-    running = [turn for turn in turns if turn['status'] == 'inProgress']
-    ended = [turn for turn in turns if turn['status'] != 'inProgress']
-    held = previous.get('running_turn')
-    if running:
-        snapshot['running_turn'] = {'id': running[-1]['id'], 'started_at': running[-1].get('started_at')}
-    elif seen.get('status') != 'active' or held and any(turn['id'] == held['id'] for turn in ended):
-        snapshot['running_turn'] = None
-    if ended:
-        snapshot['last_turn'] = {'id': ended[-1]['id'], 'status': ended[-1]['status'], 'completed_at': ended[-1].get('completed_at')}
-    usage_seen = seen.get('usage')
-    if valid_usage(usage_seen):
-        snapshot['usage'] = usage_seen
-    else:
-        # No session usage at all (missing, falsy) or one that is present but not a dict of four
-        # sane, non-negative counters: treated here as unknown, the same as a reading the scanner
-        # itself flagged, since every consumer downstream does arithmetic on it without checking
-        # first. A counter of this reading that is itself sane and non-negative still advances the
-        # last known usage (merge_usage_counters), even though the reading as a whole stays unknown
-        # and never becomes a baseline; a reading that is not even a dict leaves the last known
-        # usage untouched (snapshot started as a copy of `previous`).
-        if 'usage' not in unknown:
-            unknown.append('usage')
-        if isinstance(usage_seen, dict):
-            snapshot['usage'] = merge_usage_counters(previous.get('usage'), usage_seen)
-    if 'allowance' in unknown or not valid_allowance(seen.get('allowance')):
-        # A scanner can hand back an allowance object with a non-numeric used_percent while still
-        # reporting it as present: treated here as unknown, the same as a reading the scanner itself
-        # flagged, since every consumer downstream does arithmetic on used_percent without checking.
-        if seen.get('allowance') and 'allowance' not in unknown:
-            unknown.append('allowance')
-        snapshot.pop('allowance', None)
-    else:
-        snapshot['allowance'] = seen['allowance']
-    workers = {wid: dict(wrec, inherited=True, unreadable=True) for wid, wrec in (previous.get('workers') or {}).items()}
-    for worker in seen.get('workers') or []:
-        wid = worker['id']
-        worker_usage = worker.get('usage')
-        attempted = bool(worker.get('fresh', bool(worker_usage)))
-        fresh = attempted and valid_usage(worker_usage)
-        prior = workers.get(wid) or {}
-        if fresh:
-            usage = worker_usage
-        elif attempted and isinstance(worker_usage, dict):
-            usage = merge_usage_counters(prior.get('usage'), worker_usage)
-        else:
-            usage = prior.get('usage')
-        workers[wid] = {'usage': usage, 'created_at': worker.get('created_at'), 'inherited': not fresh, 'unreadable': not fresh}
-    snapshot['workers'] = workers
-    after = session_state(snapshot)
-    changed = []
     with store.transaction():
+        row = current()
+        previous = json.loads(row['snapshot']) if row else {}
+        before = session_state(previous | {'stale_since': row['stale_since']}) if row else 'unknown'
+        superseded = row is not None and row != initial and row['observed_at'] >= now
+        if failure is not None:
+            if not superseded:
+                if row is None:
+                    db.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (session_id, runtime, json.dumps({'unknown': ['status']}), None, now, now))
+                else:
+                    db.execute('UPDATE sessions SET observed_at=?, stale_since=COALESCE(stale_since,?) WHERE session_id=? AND runtime=?',
+                               (now, now, session_id, runtime))
+                if row is None or row['stale_since'] is None:
+                    log(store, session_id, 'read-failed', {'error': failure}, now)
+            return {'session_id': session_id, 'failed': failure, 'state': 'unknown', 'previous_state': before,
+                    'ended': [], 'messages': [], 'deliveries': [], 'snapshot': previous}
+        unknown = list(seen.get('unknown') or [])
+        snapshot = dict(previous)
+        snapshot['observed_at'] = now
+        snapshot.update(status=seen.get('status'), flags=seen.get('flags') or [], can_accept_input=seen.get('can_accept_input'), unknown=unknown)
+        if 'queue' not in unknown:
+            snapshot['queue'] = seen.get('queue') or []
+        turns = [] if 'turns' in unknown else (seen.get('turns') or [])
+        running = [turn for turn in turns if turn['status'] == 'inProgress']
+        ended = [turn for turn in turns if turn['status'] != 'inProgress']
+        held = previous.get('running_turn')
+        if running:
+            snapshot['running_turn'] = {'id': running[-1]['id'], 'started_at': running[-1].get('started_at')}
+        elif seen.get('status') != 'active' or held and any(turn['id'] == held['id'] for turn in ended):
+            snapshot['running_turn'] = None
+        if ended:
+            snapshot['last_turn'] = {'id': ended[-1]['id'], 'status': ended[-1]['status'], 'completed_at': ended[-1].get('completed_at')}
+        usage_seen = seen.get('usage')
+        if valid_usage(usage_seen):
+            snapshot['usage'] = usage_seen
+        else:
+            if 'usage' not in unknown:
+                unknown.append('usage')
+            if isinstance(usage_seen, dict):
+                snapshot['usage'] = merge_usage_counters(previous.get('usage'), usage_seen)
+        if 'allowance' in unknown or not valid_allowance(seen.get('allowance')):
+            if seen.get('allowance') and 'allowance' not in unknown:
+                unknown.append('allowance')
+            snapshot.pop('allowance', None)
+        else:
+            snapshot['allowance'] = seen['allowance']
+        workers = {wid: dict(wrec, inherited=True, unreadable=True) for wid, wrec in (previous.get('workers') or {}).items()}
+        for worker in seen.get('workers') or []:
+            wid = worker['id']
+            worker_usage = worker.get('usage')
+            attempted = bool(worker.get('fresh', bool(worker_usage)))
+            fresh = attempted and valid_usage(worker_usage)
+            prior = workers.get(wid) or {}
+            if fresh:
+                usage = worker_usage
+            elif attempted and isinstance(worker_usage, dict):
+                usage = merge_usage_counters(prior.get('usage'), worker_usage)
+            else:
+                usage = prior.get('usage')
+            workers[wid] = {'usage': usage, 'created_at': worker.get('created_at'), 'inherited': not fresh, 'unreadable': not fresh}
+        snapshot['workers'] = workers
+        after = session_state(snapshot)
+        changed = []
+        _capture_baselines(store, session_id, runtime, snapshot)
+        if superseded:
+            return {'session_id': session_id, 'state': before, 'previous_state': before,
+                    'ended': [], 'messages': [], 'deliveries': [], 'snapshot': snapshot}
         fresh = store_messages(store, session_id, [] if 'messages' in unknown else (seen.get('messages') or []), now, runtime=runtime)
         if row is not None:
             for turn in running:
@@ -278,31 +277,44 @@ def session_since(task, session_id):
     return (task.get('target_since') or {}).get(session_id, task['created_at'])
 
 
-def worker_baselines(store, task, seen):
-    """A worker found after creation starts from zero when it was created after the task assignment,
-    else from its first reading. A session itself, re-entering or newly added without a fresh reading
-    at the time update_task() ran, gets its own baseline here too, from its own first fresh reading
-    afterward: nothing spent while it was excluded or unreadable is ever charged.
+def _capture_baselines(store, session_id, runtime, snapshot):
+    rows = store.conn.execute(
+        "SELECT t.id FROM tasks t JOIN bindings b ON b.id=t.supervisor_id WHERE t.status IN ('active','blocked') AND b.status='active'")
+    for row in rows.fetchall():
+        task = store.task(row['id'])
+        if task.get('contract') not in CURRENT_CONTRACTS:
+            continue
+        binding = store.binding(task['supervisor_id'])
+        if session_id not in task['target_ids'] and session_id != binding['session_id']:
+            continue
+        if session_runtime(binding, task, session_id) == runtime:
+            worker_baselines(store, task, {session_id: {'snapshot': snapshot}}, binding)
 
-    Every baseline captured here, for the session or for a worker, goes through qualifying_reading():
-    obtained by this observation, valid, and acquired at or after session_since() -- the window start
-    of this session's current participation -- so an observation acquired before that window, however
-    it is applied, never becomes anyone's baseline."""
-    binding = store.binding(task['supervisor_id'])
-    for session_id in dict.fromkeys([binding['session_id'], *task['target_ids']]):
+
+def worker_baselines(store, task, seen, binding=None):
+    binding = binding or store.binding(task['supervisor_id'])
+    task_id = task['id']
+    times = store.counters(task_id)['state'].get('baseline_times', {})
+    changed = False
+    for session_id, obs in seen.items():
+        if session_id != binding['session_id'] and session_id not in task['target_ids']:
+            continue
         since = session_since(task, session_id)
-        obs = seen.get(session_id) or {}
-        usage = qualifying_reading(obs, None, since)
-        if usage is not None and not store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], session_id)).fetchone():
-            store.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task['id'], session_id, json.dumps(usage)))
         snapshot = obs.get('snapshot') or {}
-        for worker, record in (snapshot.get('workers') or {}).items():
-            if store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task['id'], worker)).fetchone():
+        for worker in (None, *(snapshot.get('workers') or {})):
+            usage = qualifying_reading(obs, worker, since)
+            if usage is None:
                 continue
-            wusage = qualifying_reading(obs, worker, since)
-            if wusage is None:
+            ident = session_id if worker is None else worker
+            at = snapshot['observed_at']
+            exists = store.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident)).fetchone()
+            if exists and not since <= at < times.get(ident, since):
                 continue
-            store.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task['id'], worker, json.dumps(wusage)))
+            store.conn.execute('INSERT OR REPLACE INTO baselines VALUES(?,?,?)', (task_id, ident, json.dumps(usage)))
+            times[ident] = at
+            changed = True
+    if changed:
+        store._state(task_id, baseline_times=times)
 
 
 def raise_triggers(store, task, seen, now):
@@ -332,7 +344,6 @@ def raise_triggers(store, task, seen, now):
                 if task['status'] == 'blocked' and binding['status'] == 'active':
                     store.reactivate(task_id, spoke, staged=staged)
                     task = store.task(task_id)
-            worker_baselines(store, task, seen)
             if task['status'] != 'active':
                 return task
             open_items = db.execute("SELECT count(*) FROM items WHERE task_id=? AND status='open'", (task_id,)).fetchone()[0]

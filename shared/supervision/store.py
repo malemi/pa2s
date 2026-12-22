@@ -140,7 +140,7 @@ def valid_allowance(allowance):
     goes through this."""
     if not isinstance(allowance, dict):
         return False
-    if not _sane_number(allowance.get('used_percent')):
+    if not _sane_number(allowance.get('used_percent')) or not 0 <= allowance['used_percent'] <= 100:
         return False
     resets_at = allowance.get('resets_at')
     if resets_at is not None and not _sane_number(resets_at):
