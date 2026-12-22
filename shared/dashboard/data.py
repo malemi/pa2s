@@ -1,6 +1,7 @@
 """Read-only data aggregation and authenticated mutation helpers for PA²S dashboard."""
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -523,6 +524,33 @@ def discover_supervision_roots(extra_dirs=None, env=None):
     return roots
 
 
+def _ro_sane_number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and -1e15 < value < 1e15
+    except OverflowError:
+        return False
+
+
+def _ro_valid_usage(usage):
+    if not isinstance(usage, dict):
+        return False
+    return all(_ro_sane_number(usage.get(key)) and usage[key] >= 0 for key in _USAGE_KEYS)
+
+
+def _ro_usage_delta(usage, base):
+    if not _ro_valid_usage(base) or not isinstance(usage, dict):
+        return None
+    return {key: max(0, usage[key] - base[key]) if _ro_sane_number(usage.get(key)) and usage[key] >= 0 else 0
+            for key in _USAGE_KEYS}
+
+
+def _ro_valid_allowance(reading):
+    return (isinstance(reading, dict) and _ro_sane_number(reading.get('used_percent'))
+            and all(reading.get(key) is None or _ro_sane_number(reading[key]) for key in ('at', 'resets_at')))
+
+
 def _ro_task_spend(conn, schema_version, task_id, payload, binding):
     limits_obj = payload.get('limits')
     if limits_obj is not None and not isinstance(limits_obj, dict):
@@ -551,11 +579,11 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
 
     def add(ident, usage, unreadable):
         base = bases.get(ident)
-        if (unreadable or not usage or base is None) and ident not in unknown:
+        delta = _ro_usage_delta(usage, base)
+        if (unreadable or delta is None or not _ro_valid_usage(usage)) and ident not in unknown:
             unknown.append(ident)
-        if not usage or base is None:
+        if delta is None:
             return
-        delta = {key: max(0, (usage.get(key) or 0) - (base.get(key) or 0)) for key in _USAGE_KEYS}
         by_session[ident] = by_session.get(ident, 0) + delta['total']
         for key in _USAGE_KEYS:
             total[key] += delta[key]
@@ -570,7 +598,8 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
         unreadable = not srow or bool(srow['stale_since']) or 'usage' in snap.get('unknown', [])
         add(sid, snap.get('usage'), unreadable)
         for worker, record in (snap.get('workers') or {}).items():
-            add(worker, (record or {}).get('usage'), unreadable or 'workers' in snap.get('unknown', []))
+            add(worker, (record or {}).get('usage'),
+                unreadable or 'workers' in snap.get('unknown', []) or bool((record or {}).get('unreadable')))
 
     value = None
     if not unknown:
@@ -587,15 +616,19 @@ def _ro_task_spend(conn, schema_version, task_id, payload, binding):
             if srow is None and schema_version < 3:
                 srow = conn.execute('SELECT snapshot, stale_since FROM sessions WHERE session_id=?', (sid,)).fetchone()
             snap = json.loads(srow['snapshot']) if srow else {}
-            if (not srow or srow['stale_since'] or 'allowance' in snap.get('unknown', []) or not snap.get('allowance')) and sid not in unknown:
+            if (not srow or srow['stale_since'] or 'allowance' in snap.get('unknown', []) or not _ro_valid_allowance(snap.get('allowance'))) and sid not in unknown:
                 unknown.append(sid)
         row = conn.execute('SELECT state FROM counters WHERE task_id=?', (task_id,)).fetchone()
         raw_cstate = json.loads(row['state']) if row and row['state'] else None
         tracker = raw_cstate.get('allowance') if isinstance(raw_cstate, dict) else None
-        if tracker and not tracker.get('readable', True) and not unknown:
+        # A tracker whose base/last/carried are not each a sane number (one a buggy release wrote)
+        # is unmeasurable, mirroring store.py's normalize_tracker()/spend(): reported unknown, never
+        # subtracted or allowed to raise.
+        measurable = isinstance(tracker, dict) and all(_ro_sane_number(tracker.get(key)) for key in ('base', 'last', 'carried'))
+        if (not measurable or not tracker.get('readable', True)) and not unknown:
             unknown.append('allowance')
-        bound = None if not tracker else tracker['carried'] + tracker['last'] - tracker['base']
-        value = None if (not tracker or unknown or not tracker.get('readable', True)) else bound
+        bound = None if not measurable else tracker['carried'] + tracker['last'] - tracker['base']
+        value = None if (not tracker or unknown or not measurable or not tracker.get('readable', True)) else bound
     else:
         bound = total['total'] if unit == 'tokens' else value
         if unit == 'currency':

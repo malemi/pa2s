@@ -561,19 +561,24 @@ def scan_rollout(path, cursor_rollout):
     except OSError:
         return None, None, cursor_rollout, False
 
-    usage = cursor_rollout.get('usage')
-    allowance = cursor_rollout.get('allowance')
     inode, size = info.st_ino, info.st_size
     compressed = path.endswith('.zst')
+    stored_inode = cursor_rollout.get('inode')
+    stored_offset = cursor_rollout.get('offset')
+    # The same file, grown: read what was appended, and its cached reading is still the current
+    # file's own. A rotated, replaced or truncated rollout (a different inode, or shorter than the
+    # stored offset) is a different file's identity: its cached reading belongs to the file that
+    # produced it, never carried forward onto this one, so a replacement that happens to add no new
+    # usage record of its own is not mistaken for a fresh confirmation of the old value.
+    same_file = not compressed and cursor_rollout.get('path') == path and stored_inode == inode and isinstance(stored_offset, int) and size >= stored_offset
+    usage = cursor_rollout.get('usage') if same_file else None
+    allowance = cursor_rollout.get('allowance') if same_file else None
     try:
         if compressed:
             lines, new_offset = _decompressed_lines(path), size
         else:
             with open(path, 'rb') as handle:
-                stored_inode = cursor_rollout.get('inode')
-                stored_offset = cursor_rollout.get('offset')
-                # The same file, grown: read what was appended. A rotated rollout has another path and is read afresh.
-                if cursor_rollout.get('path') == path and stored_inode == inode and isinstance(stored_offset, int) and size >= stored_offset:
+                if same_file:
                     lines, new_offset = complete_lines(handle, stored_offset)
                 else:
                     window_start = max(0, size - 8 * 1024 * 1024)

@@ -437,6 +437,52 @@ class TransportTests(unittest.TestCase):
             self.assertEqual([w['id'] for w in result['workers']], [worker_id])
             self.assertEqual(result['workers'][0]['usage']['total'], 690)
 
+    def test_worker_rollout_replaced_by_metadata_only_file_never_inherits_the_previous_usage(self):
+        """W3 reproduction: a worker's rollout rotates underneath its own fixed discovery path (a
+        different inode, the same name). The pre-fix scan_rollout() carried the old file's cached
+        usage forward onto the replacement's identity, so a replacement that happened to add no new
+        usage record of its own still reported the old reading as fresh; this proves the cached
+        reading is dropped instead, and a reading from the replacement's own content is picked up
+        once it has one."""
+        worker_id = str(uuid.uuid4())
+        meta = json.dumps({'timestamp': '2026-11-13T13:20:00.000Z', 'type': 'session_meta',
+                            'payload': {'session_id': self.thread_id, 'id': worker_id,
+                                        'parent_thread_id': self.thread_id,
+                                        'timestamp': '2026-11-13T13:20:00.000Z',
+                                        'source': {'subagent': {'thread_spawn': {'parent_thread_id': self.thread_id, 'depth': 1}}},
+                                        'thread_source': 'subagent'}})
+
+        def usage_record(turn_id, total):
+            return json.dumps({'timestamp': '2026-11-13T13:25:00.000Z', 'type': 'token_usage_record',
+                               'payload': {'thread_id': worker_id, 'turn_id': turn_id,
+                                           'usage': {'input_tokens': total, 'cached_input_tokens': 0,
+                                                     'cache_write_input_tokens': 0, 'output_tokens': 0,
+                                                     'reasoning_output_tokens': 0, 'total_tokens': total},
+                                           'thread_token_usage': {'input_tokens': total, 'cached_input_tokens': 0,
+                                                                   'cache_write_input_tokens': 0, 'output_tokens': 0,
+                                                                   'reasoning_output_tokens': 0, 'total_tokens': total}}})
+
+        worker_path = self.rollout_dir / f'rollout-{worker_id}.jsonl'
+        worker_path.write_text(meta + '\n' + usage_record('T1', 10) + '\n')
+        with self.server() as transport:
+            since = datetime.datetime(2026, 11, 13, 13, 0, tzinfo=datetime.timezone.utc).timestamp()
+            first = transport.observe(self.thread_id, workers_since=since)
+            self.assertEqual(first['workers'][0]['usage']['total'], 10)
+            self.assertTrue(first['workers'][0]['fresh'])
+
+            replacement = self.rollout_dir / 'replacement'
+            replacement.write_text(meta + ' ' * worker_path.stat().st_size + '\n')
+            replacement.replace(worker_path)
+            second = transport.observe(self.thread_id, workers_since=since, cursor=first['cursor'])
+            self.assertIsNone(second['workers'][0]['usage'],
+                              "a replacement file that adds no usage record of its own never inherits the previous file's reading")
+
+            with worker_path.open('a') as handle:
+                handle.write(usage_record('T2', 50) + '\n')
+            third = transport.observe(self.thread_id, workers_since=since, cursor=second['cursor'])
+            self.assertEqual(third['workers'][0]['usage']['total'], 50)
+            self.assertTrue(third['workers'][0]['fresh'])
+
     def test_no_reasoning_item_text_in_result(self):
         def with_reasoning(method, params):
             if method == 'thread/items/list':

@@ -159,12 +159,15 @@ def valid_usage(usage):
 
 
 def usage_delta(usage, base):
-    """The per-key increase of usage over base, or None when either is not a valid usage: every
-    subtraction over usage dicts in this subsystem goes through this, never a raw usage[key]-base[key]
-    that a malformed reading or a malformed stored baseline would turn into a raised exception."""
-    if not valid_usage(usage) or not valid_usage(base):
+    if not valid_usage(base) or not isinstance(usage, dict):
         return None
-    return {key: max(0, usage[key] - base[key]) for key in USAGE}
+    current = merge_usage_counters(base, usage)
+    return {key: max(0, current[key] - base[key]) for key in USAGE}
+
+
+def merge_usage_counters(current, incoming):
+    base = current if isinstance(current, dict) else {}
+    return {key: incoming[key] if (_sane_number(incoming.get(key)) and incoming[key] >= 0) else base.get(key) for key in USAGE}
 
 
 def fresh_worker_record(record):
@@ -196,6 +199,47 @@ def normalize_tracker(tracker):
         'readable': bool(tracker.get('readable', True)),
         'measurable': measurable,
     }
+
+
+def qualifying_reading(observation, worker_id, since):
+    """The usage inside `observation` (an observe_session()-style dict: 'failed' plus a 'snapshot'
+    carrying 'usage'/'unknown'/'workers'/'observed_at') that may become the baseline of `worker_id`
+    (None for the session itself) within a window starting at `since`: obtained by this observation
+    (not failed), valid (not flagged unknown for a session, fresh for a worker), and acquired at or
+    after `since`. None when it may not -- the one check every passively-observed baseline capture
+    applies, so a reading from outside a participant's current window, or one this observation never
+    actually confirmed, is never taken as its baseline."""
+    if observation.get('failed') or (observation.get('snapshot') or {}).get('stale_since'):
+        return None
+    snapshot = observation.get('snapshot') or {}
+    if worker_id is None:
+        usage = snapshot.get('usage')
+        if 'usage' in (snapshot.get('unknown') or []) or not valid_usage(usage):
+            return None
+    else:
+        record = (snapshot.get('workers') or {}).get(worker_id)
+        if not fresh_worker_record(record):
+            return None
+        usage = record['usage']
+    acquired_at = snapshot.get('observed_at')
+    if not _sane_number(acquired_at) or acquired_at < since:
+        return None
+    if worker_id is not None and _sane_number(record.get('created_at')) and record['created_at'] >= since:
+        return dict.fromkeys(USAGE, 0)
+    return usage
+
+
+def _supplied_reading(entry):
+    if isinstance(entry, dict) and 'usage' in entry:
+        return entry.get('usage'), entry.get('at'), entry.get('revision')
+    return entry, None, None
+
+
+def _starting_reading(entry, revision, since, snapshot, worker=None):
+    usage, at, acquired_revision = _supplied_reading(entry)
+    if valid_usage(usage) and (valid_usage(entry) or (_sane_number(at) and at >= since and acquired_revision == revision)):
+        return usage
+    return qualifying_reading({'snapshot': snapshot}, worker, since)
 
 
 def timestamp(value, name='next_run_at'):
@@ -1044,11 +1088,20 @@ class Store:
                 if binding['status'] != 'active':
                     raise StoreError('binding is detached')
                 payload = self._task_payload(data, binding)
-                payload['target_since'] = {sid: now for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']])}
+                # The creation window starts at the launch observation: each participant's own
+                # target_since is the acquisition time of its creation baseline reading (what
+                # observe.baseline() stamped it with), not the blanket `now` of this insert --
+                # a legacy plain usage dict (no acquisition time at all) keeps the old behaviour,
+                # trusted as of this very call.
+                decoded = {sid: _supplied_reading(entry) for sid, entry in baseline.items()}
+                payload['target_since'] = {}
+                for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']]):
+                    usage, at, _revision = decoded.get(sid, (None, None, None))
+                    payload['target_since'][sid] = at if (valid_usage(usage) and _sane_number(at)) else now
                 if payload['mode'] == 'completion':
                     # An entry that is not a valid usage counts as absent, same as a missing one: a
                     # caller-supplied reading this malformed was never actually read.
-                    unread = [s for s in [binding['session_id'], *payload['target_ids']] if not valid_usage(baseline.get(s))]
+                    unread = [s for s in [binding['session_id'], *payload['target_ids']] if not valid_usage(decoded.get(s, (None,))[0])]
                     if unread:
                         raise StoreError('the token counter of ' + ', '.join(unread) + ' could not be read, so the spend limit could not be '
                                          'measured: creation refused; run registry-scan, check each session is readable, and retry')
@@ -1058,7 +1111,8 @@ class Store:
                 self._sync_items(task_id, payload['acceptance'])
                 self.conn.execute('INSERT INTO counters VALUES(?,?,?,?,?,?,?)', (task_id, 0, 0, 0, 0, 0, '{}'))
                 self._init_allowance_tracker(task_id, payload, binding)
-                for session, usage in baseline.items():
+                for session in baseline:
+                    usage = decoded[session][0]
                     if valid_usage(usage):
                         self.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task_id, session, json.dumps(usage)))
                 self.trigger(task_id, 'activated', {})
@@ -1146,11 +1200,8 @@ class Store:
                     def retire_unit(ident, unit_usage, unit_unreadable):
                         brow = self.conn.execute('SELECT usage FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident)).fetchone()
                         base = json.loads(brow['usage']) if brow else None
-                        # A malformed reading or a malformed stored baseline (one an earlier release
-                        # wrote from corrupt counters) never reaches the subtraction below: usage_delta()
-                        # returns None for either, and that is reported the same as unreadable, not raised.
                         delta = usage_delta(unit_usage, base)
-                        if (unit_unreadable or delta is None) and ident not in retired_unknown:
+                        if (unit_unreadable or delta is None or not valid_usage(unit_usage)) and ident not in retired_unknown:
                             retired_unknown.append(ident)
                         if delta is not None:
                             for key in USAGE:
@@ -1160,10 +1211,18 @@ class Store:
 
                     retire_unit(sid, snap.get('usage'), unreadable)
                     for wid, wrec in (snap.get('workers') or {}).items():
-                        retire_unit(wid, (wrec or {}).get('usage'), unreadable or 'workers' in snap.get('unknown', []))
+                        retire_unit(wid, (wrec or {}).get('usage'),
+                                   unreadable or 'workers' in snap.get('unknown', []) or bool((wrec or {}).get('unreadable')))
+                baseline_map = dict(baseline or {})
                 for sid in payload['target_ids']:
                     if sid not in old['target_ids']:
-                        target_since[sid] = update_now
+                        # The window starts at the acquisition time of a reading the caller acquired
+                        # specifically for this insertion -- tagged with the exact revision this call
+                        # is itself updating from, so a reading from an earlier or later revision (one
+                        # a removal changed, in particular) never starts this window -- else at the
+                        # update's own time, as it always was.
+                        usage, at, entry_revision = _supplied_reading(baseline_map.get(sid))
+                        target_since[sid] = at if (valid_usage(usage) and _sane_number(at) and entry_revision == revision) else update_now
                         # Re-entry replaces any inherited baseline: a row already existing for this
                         # session or one of its current workers -- left behind by an earlier release
                         # that did not clean it up on removal, or by an earlier removal in this same
@@ -1179,40 +1238,21 @@ class Store:
                     payload['retired_spend'] = retired_spend
                     payload['retired_by_session'] = retired_by_session
                     payload['retired_unknown'] = retired_unknown
-                baseline_map = dict(baseline or {})
                 missing_spenders = []
                 for sid in dict.fromkeys([binding['session_id'], *payload['target_ids']]):
-                    if self.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task_id, sid)).fetchone():
-                        continue
-                    # An invalid caller-supplied reading counts as absent, same as a missing one.
-                    usage = baseline_map.get(sid)
-                    if usage is not None and not valid_usage(usage):
-                        usage = None
+                    since = target_since.get(sid, old['created_at'])
                     rt = by_sid.get(sid, binding['runtime'])
                     snap = self.session(sid, runtime=rt) or {}
-                    readable = not snap.get('stale_since') and 'usage' not in snap.get('unknown', []) and valid_usage(snap.get('usage'))
-                    # Only a fresh reading becomes a baseline: a stored snapshot observed before this
-                    # session (re-)joined the task -- target_since[sid], set above for a re-entering or
-                    # brand-new target -- must never be used as if it reflected usage from its current
-                    # participation window.
-                    if not usage and readable and (snap.get('observed_at') or 0) >= target_since.get(sid, 0):
-                        usage = snap['usage']
-                    if usage:
-                        self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, sid, json.dumps(usage)))
-                        for wid, wrec in (snap.get('workers') or {}).items():
-                            wusage = baseline_map.get(wid)
-                            if wusage is not None and not valid_usage(wusage):
-                                wusage = None
-                            if wusage is None and fresh_worker_record(wrec):
-                                wusage = wrec.get('usage')
-                            if wusage:
-                                self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, wid, json.dumps(wusage)))
-                    elif payload['mode'] == 'completion' and not readable:
-                        missing_spenders.append(sid)
-                    # else: readable, but not fresh enough yet (just re-entered or newly added) -- no
-                    # baseline captured now. spend() reports it unknown until worker_baselines() -- the
-                    # same path that baselines a newly seen worker -- captures one from its first fresh
-                    # reading after this, so nothing spent while it was excluded is ever charged.
+                    if not self.conn.execute('SELECT 1 FROM baselines WHERE task_id=? AND session_id=?', (task_id, sid)).fetchone():
+                        usage = _starting_reading(baseline_map.get(sid), revision, since, snap)
+                        if usage:
+                            self.conn.execute('INSERT INTO baselines VALUES(?,?,?)', (task_id, sid, json.dumps(usage)))
+                        elif payload['mode'] == 'completion' and (snap.get('stale_since') or 'usage' in snap.get('unknown', []) or not valid_usage(snap.get('usage'))):
+                            missing_spenders.append(sid)
+                    for wid in snap.get('workers') or {}:
+                        wusage = _starting_reading(baseline_map.get(wid), revision, since, snap, wid)
+                        if wusage:
+                            self.conn.execute('INSERT OR IGNORE INTO baselines VALUES(?,?,?)', (task_id, wid, json.dumps(wusage)))
                 if missing_spenders:
                     raise StoreError('the token counter of ' + ', '.join(missing_spenders) + ' could not be read, so the spend limit could not be measured: update refused')
                 interval = merged['interval_seconds']
@@ -1484,10 +1524,8 @@ class Store:
 
         def add(ident, usage, unreadable):
             base = bases.get(ident)
-            # A malformed reading or a malformed stored baseline never reaches the subtraction below:
-            # usage_delta() returns None for either, reported unknown the same as a missing one.
             delta = usage_delta(usage, base)
-            if (unreadable or delta is None) and ident not in unknown:
+            if (unreadable or delta is None or not valid_usage(usage)) and ident not in unknown:
                 unknown.append(ident)
             if delta is None:
                 return
@@ -1501,7 +1539,7 @@ class Store:
             unreadable = bool(snapshot.get('stale_since')) or 'usage' in snapshot.get('unknown', [])
             add(session_id, snapshot.get('usage'), unreadable)
             for worker, record in (snapshot.get('workers') or {}).items():
-                add(worker, record.get('usage'), unreadable or 'workers' in snapshot.get('unknown', []))
+                add(worker, record.get('usage'), unreadable or 'workers' in snapshot.get('unknown', []) or bool((record or {}).get('unreadable')))
         value = None
         if not unknown:
             if unit == 'tokens':
@@ -1519,7 +1557,7 @@ class Store:
             # A tracker whose base/last/carried are not each a sane number (one a buggy release wrote)
             # is unrecoverable here: reported unknown, never subtracted.
             bound = None if not tracker or not tracker['measurable'] else tracker['carried'] + tracker['last'] - tracker['base']
-            if tracker and (not tracker['measurable'] or not tracker['readable']) and not unknown:
+            if (not tracker or not tracker['measurable'] or not tracker['readable']) and not unknown:
                 unknown.append('allowance')
             value = None if (not tracker or unknown or not tracker['measurable'] or not tracker['readable']) else bound
         else:
