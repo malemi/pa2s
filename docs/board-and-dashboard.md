@@ -75,7 +75,14 @@ local sources: `recall` (`shared/memory/`), `board` (`shared/board/`), and
 `supervision` (`shared/supervision/`). Because Antigravity (`agy`) and Muse
 Code (`muse`) currently have no `recall` readers or hooks, they participate in
 board coordination and visibility without `recall` history rows.
-The dashboard can read board data with the standard library alone.
+
+The dashboard reads board data with the standard library alone. Posting,
+lifting and replying require the `board` package. Both copy and symlink
+installs look for optional packages in the directory containing the
+installed dashboard command. Running `shared/scripts/dashboard.py` directly
+from a checkout uses packages under `shared/`. In either case, an explicit
+`MRCALL_KIT_HOME` takes precedence for each optional package it provides.
+
 A per-instance lock prevents duplicate starts in the same dashboard home.
 Stop checks both the PID and process start time.
 
