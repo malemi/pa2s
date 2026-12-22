@@ -350,6 +350,34 @@ class CurrencyTests(unittest.TestCase):
         self.read(partial, partial, nested=lambda: self.read(self.start, self.start))
         self.check(.4, self.tgt, WORKER)
 
+    def test_delayed_total_alone_remains_unknown(self):
+        self.read(self.start, self.start)
+        partial = dict(self.start, total=201000, input=None, output=None)
+        self.read(partial, partial, nested=lambda: self.read(self.start, self.start))
+        self.check(0, self.tgt, WORKER)
+        _remove_tgt(self.store, self.tgt, self.other)
+        self.check(0, self.tgt, WORKER)
+        self.assertEqual(self.store.spend(self.store.task('t1'))['last_read_tokens'], 400000)
+
+    def test_delayed_input_pair_without_total_remains_unknown(self):
+        self.read(self.start, self.start)
+        partial = dict(self.start, total=None, input=200900, cached_input=150500)
+        self.read(partial, partial, nested=lambda: self.read(self.start, self.start))
+        self.check(1.3, self.tgt, WORKER)
+        _remove_tgt(self.store, self.tgt, self.other)
+        self.check(1.3, self.tgt, WORKER)
+
+    def test_delayed_partial_requires_progress_to_change_readability(self):
+        self.read(self.start, self.start)
+        partial = dict(self.start, total=None, output=50100)
+        self.read(partial, partial, nested=lambda: self.read(self.start, self.start))
+        self.check(2, self.tgt, WORKER)
+        complete = dict(self.start, total=51000, output=50100)
+        self.read(partial, partial, nested=lambda: self.read(complete, complete))
+        self.check(2)
+        self.read(complete, dict(partial, output=100100), nested=lambda: self.read(complete, complete))
+        self.check(3, WORKER)
+
     def test_invalid_start_and_legacy_retirement(self):
         self.read(self.start, dict(self.start, cached_input=None))
         self.check(0, WORKER)

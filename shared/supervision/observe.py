@@ -81,7 +81,7 @@ def store_messages(store, session_id, messages, now, runtime=None):
 def _retain_delayed_usage(db, session_id, runtime, previous, delayed):
     changed = False
 
-    def advance(record, incoming):
+    def advance(record, incoming, unreadable):
         nonlocal changed
         if not isinstance(incoming, dict):
             return
@@ -89,7 +89,7 @@ def _retain_delayed_usage(db, session_id, runtime, previous, delayed):
         merged = merge_usage_counters(current, incoming)
         if merged != current:
             record['usage'] = merged
-            if 'uncached_input' in merged:
+            if unreadable or merged != incoming:
                 if record is previous:
                     unknown = record.setdefault('unknown', [])
                     if 'usage' not in unknown:
@@ -98,13 +98,13 @@ def _retain_delayed_usage(db, session_id, runtime, previous, delayed):
                     record.update(inherited=True, unreadable=True)
             changed = True
 
-    advance(previous, delayed.get('usage'))
+    advance(previous, delayed.get('usage'), 'usage' in delayed['unknown'])
     for wid, record in delayed['workers'].items():
         if isinstance(record.get('usage'), dict):
             existing = previous.setdefault('workers', {}).setdefault(wid, {
                 'created_at': record.get('created_at'), 'inherited': True, 'unreadable': True,
             })
-            advance(existing, record['usage'])
+            advance(existing, record['usage'], record['unreadable'] or 'workers' in delayed['unknown'])
     if changed:
         db.execute('UPDATE sessions SET snapshot=? WHERE session_id=? AND runtime=?',
                    (json.dumps(previous, allow_nan=False), session_id, runtime))
