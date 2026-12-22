@@ -47,6 +47,42 @@ The measured client/configuration limits are in
 requires an independently supported runtime interception point with an actual
 denial and compliant retry; no such control is claimed by v9.
 
+## OPEN — supervision defects deferred from the `v9.16.1` hardening patch
+
+**Logged**: 2026-12-18. The milestone reviews of the
+[post-`v9.16.0` hardening plan](execution-plans/2026-12-16-v9161-hardening-and-docs.md)
+found the defects below outside the guarantees its brief states. Each was run
+on `v9.16.0` and on the patch from the same starting state, with the same
+input, event order and fault point, and compared effect by effect: the patch
+is adverse in none, and none of them puts two live tasks on one target or
+leaves a live task without its claim.
+
+- **A second activation while a first one is failing**
+  (`shared/supervision/cron.py`, `activate()`; M3 review, eighth pass). A
+  first activation binds and then fails to install its cron block; between
+  those two steps a second activation of the same state root succeeds and
+  creates a task, and the first then rolls back. Both versions end with one
+  installed cron block, a detached binding, a paused task and no claim. The
+  patch differs only in preserving the cron block's `XDG` environment.
+  Closing it: serialize activation and its rollback under one lock.
+- **An operator-session switch after observation**
+  (`shared/supervision/observe.py`, `raise_triggers()`; M3 review, eighth
+  pass). A task is parked on a question in a native operator session; after a
+  tick has observed the sessions, the operator moves to another native
+  session, and a message from the former one still reactivates the task. Both
+  versions end with the same active task, the same reactivated park and one
+  claim. The patch differs only in recording the observation and refreshing
+  the claim's time. Closing it: recompute the operator session under the
+  state lock before deciding a reactivation.
+- **An allowance tracker written without a reading time**
+  (`shared/supervision/observe.py`, `track_allowance()`; M3 review, eighth
+  pass). On a paused task whose tracker `v9.16.0` wrote without `at`,
+  removing the newest spender lowers the measured allowance from 20 to zero.
+  Both versions report the same value and keep the same active task and
+  claims. The patch differs only in reporting later missing readings as
+  unknown. Closing it: carry the stored measurement over when the tracker
+  first records a time.
+
 ## Oversized docs — reviewed
 
 One line per document the gate's oversized advisory has named, with the verdict
