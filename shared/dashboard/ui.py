@@ -591,6 +591,8 @@ APP_JS = """(function () {
     try {
       var res = await api('/api/supervision/launch', { method: 'POST', body: JSON.stringify(buildLaunchPayload(false)) });
       outEl.textContent = 'Launched task ' + res.result.task.id + ' (' + res.result.mandate.ref + ').';
+      if (res.result.ledger_problems) outEl.textContent += ' ' + res.result.ledger_problems.join(' ');
+      if (res.result.authority_error) outEl.textContent += ' Authority unavailable: ' + res.result.authority_error;
       authEl.textContent = res.result.authority || '';
       authEl.classList.remove('hidden');
       await refreshOverview();

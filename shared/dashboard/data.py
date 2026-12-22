@@ -1,4 +1,5 @@
 """Read-only data aggregation and authenticated mutation helpers for PA²S dashboard."""
+from contextlib import closing
 import importlib.util
 import json
 import math
@@ -16,6 +17,7 @@ from urllib.parse import quote
 
 
 _INSTALL_ROOT = None
+_READ_ERRORS = (sqlite3.Error, ValueError, LookupError, TypeError, AttributeError, OSError, RuntimeError, OverflowError)
 
 
 class DashboardError(ValueError):
@@ -184,10 +186,12 @@ def _load_supervision_package(env=None):
 
 
 def _canonical_project(project, env=None):
-    if not project:
+    if project is None:
         return None
     if not isinstance(project, str):
         raise DashboardError(f'project must be a string, got {type(project).__name__}')
+    if not project.strip():
+        raise DashboardError('project must be a nonempty string')
     mod = _load_board_store(env)
     if mod is not None and hasattr(mod, 'canonical_project'):
         return mod.canonical_project(project)
@@ -325,6 +329,7 @@ def read_recall(project=None, env=None):
                             proj_root = srow['working_dir']
                             break
                 proj_root = proj_root or db_file.stem
+                _nonempty_str(proj_root, 'project root')
                 if target_proj and _canonical_project(proj_root, env=env) != target_proj:
                     continue
 
@@ -340,7 +345,7 @@ def read_recall(project=None, env=None):
                     'session_count': len(sessions),
                     'sessions': sessions[:50],
                 })
-            except (sqlite3.Error, DashboardError, ValueError, KeyError, TypeError, AttributeError) as error:
+            except _READ_ERRORS as error:
                 projects.append({
                     'project_root': db_file.stem,
                     'db_path': str(db_file),
@@ -425,6 +430,7 @@ def read_board(board_home=None, project=None, recent_limit=30, env=None):
         for row in rows:
             item = _board_row_to_dict(row)
             proj = item['project_root']
+            _nonempty_str(proj, 'project root')
             projects[proj] = max(projects.get(proj, 0.0), item['created_at'])
             kind = item['kind']
             if kind == 'claim':
@@ -465,7 +471,7 @@ def read_board(board_home=None, project=None, recent_limit=30, env=None):
             'all_questions': all_questions,
             'recent_entries': [_board_row_to_dict(r) for r in recent_rows],
         }
-    except (sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
+    except _READ_ERRORS as error:
         raise DashboardError(f'unreadable board store {db_path}: {error}') from None
     finally:
         if conn is not None:
@@ -690,8 +696,10 @@ def _read_supervision_root(root_path, project=None, env=None):
             harness_obj = payload.get('harness')
             if harness_obj is not None and not isinstance(harness_obj, dict):
                 raise ValueError('task harness must be a JSON object')
-            proj = payload.get('board_project') or (harness_obj or {}).get('repo')
-            if target_proj and (not proj or _canonical_project(proj, env=env) != target_proj):
+            proj = payload.get('board_project')
+            if proj is None:
+                proj = (harness_obj or {}).get('repo')
+            if target_proj and (proj is None or _canonical_project(proj, env=env) != target_proj):
                 continue
             binding = bindings.get(trow['supervisor_id'], {'session_id': '', 'runtime': 'codex', 'participant_runtimes': {}})
             spend = _ro_task_spend(conn, version, trow['id'], payload, binding)
@@ -732,7 +740,7 @@ def _read_supervision_root(root_path, project=None, env=None):
                 'updated_at': trow['updated_at'],
             })
         tick = conn.execute("SELECT at, details FROM audit WHERE action='tick' AND actor='scheduler' ORDER BY sequence DESC LIMIT 1").fetchone() if 'audit' in tables else None
-        return {
+        result = {
             'state_dir': str(root_path),
             'schema_version': version,
             'legacy': version < 2,
@@ -741,7 +749,9 @@ def _read_supervision_root(root_path, project=None, env=None):
             'tasks': tasks,
             'open_parks': open_parks,
         }
-    except (sqlite3.Error, DashboardError, ValueError, KeyError, TypeError, AttributeError) as error:
+        json.dumps(result, allow_nan=False)
+        return result
+    except _READ_ERRORS as error:
         return {'state_dir': str(root_path), 'error': str(error), 'bindings': [], 'tasks': [], 'open_parks': []}
     finally:
         if conn is not None:
@@ -764,11 +774,13 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
     """Combined read-only PA²S overview across recall, board, and supervision."""
     try:
         recall = read_recall(project=project, env=env)
-    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
+        json.dumps(recall, allow_nan=False)
+    except _READ_ERRORS as error:
         recall = {'memory_home': str(default_memory_home(env)), 'project': project, 'projects': [], 'error': str(error)}
     try:
         board = read_board(board_home=board_home, project=project, env=env)
-    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
+        json.dumps(board, allow_nan=False)
+    except _READ_ERRORS as error:
         base = default_board_home(env) if board_home is None else _abs_no_follow(board_home)
         board = {
             'path': str(base / 'board.sqlite3'),
@@ -787,7 +799,7 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
         }
     try:
         supervision = read_supervision(extra_dirs=supervision_state_dirs, project=project, env=env)
-    except (DashboardError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as error:
+    except _READ_ERRORS as error:
         supervision = {'roots': [], 'open_parks': [], 'error': str(error)}
     project_set = set()
     project_errors = []
@@ -797,12 +809,14 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
         project_set.add(p)
     for r in supervision['roots']:
         for t in r.get('tasks', []):
-            proj = t.get('board_project') or (t.get('harness') or {}).get('repo')
-            if not proj:
+            proj = t.get('board_project')
+            if proj is None:
+                proj = (t.get('harness') or {}).get('repo')
+            if proj is None:
                 continue
             try:
                 canon = _canonical_project(proj, env=env)
-            except (DashboardError, ValueError, TypeError) as error:
+            except (DashboardError, ValueError, TypeError, OSError, RuntimeError) as error:
                 project_errors.append({'state_dir': r.get('state_dir'), 'task_id': t.get('id'), 'error': str(error)})
                 continue
             if canon:
@@ -929,6 +943,8 @@ def _prepare_task_spec(task_data, binding_id, ref):
         spec['operator_session_id'] = 'dashboard'
     if 'statements' not in spec:
         spec['statements'] = [ref]
+    elif not isinstance(spec['statements'], list):
+        raise DashboardError('task.statements must be a list')
     elif ref not in spec['statements']:
         spec['statements'] = [ref, *spec['statements']]
     limits = dict(spec.get('limits') or {})
@@ -956,6 +972,34 @@ def _backup_sqlite_ro(src_path, dst_path):
         ro_conn.close()
 
 
+def _prepare_codex_probe(runtime_mod, runtime_root, mods):
+    sp = runtime_mod.site_packages_dir(runtime_root) if (runtime_mod and hasattr(runtime_mod, 'site_packages_dir')) else None
+    setup_hint = f'run python3 "{mods["_dir"] / "runtime.py"}" setup'
+    if not sp or not all((Path(sp) / name).resolve().is_relative_to(Path(sp).resolve()) and (Path(sp) / name).is_file()
+                         for name in ('websockets/__init__.py', 'websockets/sync/__init__.py', 'websockets/sync/client.py')):
+        # Fail closed: a codex probe only ever imports websockets from supervision's own prepared private
+        # environment. When that environment is absent, refuse here instead of falling through to whatever
+        # websockets the ambient interpreter can import globally.
+        raise DashboardError(f'supervision runtime is not prepared (websockets==16.1 missing); {setup_hint}')
+    sp_real = str(Path(sp).resolve())
+    if sp in sys.path:
+        sys.path.remove(sp)
+    sys.path.insert(0, sp)
+    for mod_name in [k for k in list(sys.modules) if k == 'websockets' or k.startswith('websockets.')]:
+        mod_obj = sys.modules.get(mod_name)
+        mod_file = getattr(mod_obj, '__file__', None)
+        if not mod_file or not str(Path(mod_file).resolve()).startswith(sp_real + os.sep):
+            sys.modules.pop(mod_name, None)
+    importlib.invalidate_caches()
+    has_ws = False
+    try:
+        has_ws = importlib.util.find_spec('websockets.sync.client') is not None
+    except ModuleNotFoundError:
+        has_ws = False
+    if not has_ws:
+        raise DashboardError(f'supervision runtime is not prepared (websockets==16.1 missing); {setup_hint}')
+
+
 def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None, cron_factory=None, board_home=None):
     """Launch or dry-run preview cross-runtime supervision over live root sessions (never spawns clients)."""
     mods = _load_supervision_package(env)
@@ -964,7 +1008,6 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     sched_mod = mods['scheduler']
     cron_mod = mods['cron']
     cli_mod = mods['cli']
-    ledger_mod = mods.get('ledger')
     runtime_mod = mods.get('runtime')
     env_map = dict(os.environ if env is None else env)
     if board_home is not None:
@@ -1008,8 +1051,6 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
         raise DashboardError('task.target_ids must be a list of session IDs')
     if raw_mode == 'completion' and not raw_tids:
         raise DashboardError('task.target_ids must not be empty for completion tasks')
-    if not set(raw_tids).issubset(norm['target_ids']):
-        raise DashboardError('task target is outside the exact binding')
     if 'supervisor_id' in task_data and task_data['supervisor_id'] != norm['id']:
         raise DashboardError(f'task.supervisor_id ({task_data["supervisor_id"]!r}) does not match binding.id ({norm["id"]!r})')
     _nonempty_str(task_data.get('instruction'), 'task.instruction')
@@ -1030,7 +1071,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
                 raise DashboardError(f'task.acceptance[{idx}].text must be a non-empty string')
             owner = acc_item.get('owner')
             if owner is not None:
-                if not isinstance(owner, str) or not owner.strip() or owner not in raw_tids:
+                if not isinstance(owner, str) or not owner.strip():
                     raise DashboardError('each acceptance item is owned by one of the task targets')
             elif raw_mode == 'completion':
                 raise DashboardError('each acceptance item of a completion task names its owner among the targets')
@@ -1044,37 +1085,20 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
         if raw_spend is not None and not isinstance(raw_spend, dict):
             raise DashboardError('task.limits.spend must be a JSON object')
     raw_interval = task_data.get('interval_seconds', 600)
-    if raw_interval is not None and (isinstance(raw_interval, bool) or not isinstance(raw_interval, int) or raw_interval < 1):
+    if raw_interval is not None and (isinstance(raw_interval, bool) or not isinstance(raw_interval, int) or not 1 <= raw_interval <= 2**63 - 1):
         raise DashboardError('task.interval_seconds must be a positive integer or null')
 
     runtime_root = env_map.get('MRCALL_SUPERVISION_RUNTIME') or str(_kit_state_base(env_map) / 'supervision/runtime')
-    if transport_for is None and 'codex' in norm['runtimes']:
-        sp = runtime_mod.site_packages_dir(runtime_root) if (runtime_mod and hasattr(runtime_mod, 'site_packages_dir')) else None
-        setup_hint = f'run python3 "{mods["_dir"] / "runtime.py"}" setup'
-        if not sp:
-            # Fail closed: a codex probe only ever imports websockets from supervision's own prepared private
-            # environment. When that environment is absent, refuse here instead of falling through to whatever
-            # websockets the ambient interpreter can import globally.
-            raise DashboardError(f'supervision runtime is not prepared (websockets==16.1 missing); {setup_hint}')
-        sp_real = str(Path(sp).resolve())
-        if sp in sys.path:
-            sys.path.remove(sp)
-        sys.path.insert(0, sp)
-        for mod_name in [k for k in list(sys.modules) if k == 'websockets' or k.startswith('websockets.')]:
-            mod_obj = sys.modules.get(mod_name)
-            mod_file = getattr(mod_obj, '__file__', None)
-            if not mod_file or not str(Path(mod_file).resolve()).startswith(sp_real + os.sep):
-                sys.modules.pop(mod_name, None)
-        importlib.invalidate_caches()
-        has_ws = False
-        try:
-            has_ws = importlib.util.find_spec('websockets.sync.client') is not None
-        except ModuleNotFoundError:
-            has_ws = False
-        if not has_ws:
-            raise DashboardError(f'supervision runtime is not prepared (websockets==16.1 missing); {setup_hint}')
+    codex_ready = False
 
-    tr_fn = transport_for or (lambda rt: sched_mod.native_transport(runtime=rt))
+    def tr_fn(runtime):
+        nonlocal codex_ready
+        if transport_for is not None:
+            return transport_for(runtime)
+        if runtime == 'codex' and not codex_ready:
+            _prepare_codex_probe(runtime_mod, runtime_root, mods)
+            codex_ready = True
+        return sched_mod.native_transport(runtime=runtime)
 
     existing_db = target_state / 'state.sqlite3'
     if existing_db.is_symlink():
@@ -1106,9 +1130,13 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     with tempfile.TemporaryDirectory(prefix='pa2s-launch-preview-') as tmpdir:
         stage_dir = Path(tmpdir) / 'stage'
         stage_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if existing_db.is_file():
-            _backup_sqlite_ro(existing_db, stage_dir / 'state.sqlite3')
         stage_ledger = Path(tmpdir) / 'ledger.sqlite3'
+        if existing_db.is_file():
+            stage_db = stage_dir / 'state.sqlite3'
+            if not _backup_sqlite_ro(existing_db, stage_db):
+                raise DashboardError('state disappeared during preview')
+            with closing(sqlite3.connect(stage_db)) as copy, copy:
+                copy.execute("UPDATE meta SET value=? WHERE key='ledger_path'", (str(stage_ledger),))
         ledger_source = real_ledger_hint
         if ledger_source is None:
             ledger_env = env_map.get('MRCALL_SUPERVISION_LEDGER')
@@ -1120,7 +1148,13 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
             stage_binding = stage_store.bind(binding_data)
             stage_mandate = stage_store.record_dashboard_mandate_message(mandate_text)
             stage_spec = _prepare_task_spec(task_data, stage_binding['id'], stage_mandate['ref'])
-            stage_store.preview_task(stage_spec)
+            store_mod.text(stage_spec.get('actor', 'operator'), 'actor')
+            if 'next_run_at' in stage_spec:
+                store_mod.timestamp(stage_spec['next_run_at'])
+            validated = stage_store.preview_task(stage_spec)
+            if transport_for is None and ('codex' in norm['runtimes'] or validated['operator_channel'].get('runtime') == 'codex'):
+                _prepare_codex_probe(runtime_mod, runtime_root, mods)
+                codex_ready = True
 
             # Non-spawning liveness check on each existing root session, only after shape validation passed
             for participant in norm['participants']:
@@ -1133,7 +1167,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
                 if meta.get('id') != sid or meta.get('parentThreadId') or meta.get('canAcceptDirectInput') is not True:
                     raise DashboardError(f'participant is not a live root session accepting direct input: {rt}:{sid}')
 
-            stage_baseline = observe_mod.baseline(stage_store, lambda b: tr_fn(b['runtime']), stage_binding, stage_spec, time.time())
+            stage_baseline = observe_mod.baseline(stage_store, lambda b: tr_fn(b['runtime']), stage_binding, validated, time.time())
             stage_task = stage_store.create_task(stage_spec, baseline=stage_baseline)
             preview_authority = cli_mod.shown(stage_store, stage_task)
             if dry_run:
@@ -1144,7 +1178,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
                     'authority': preview_authority,
                     'operator_channel': stage_task.get('operator_channel'),
                 }
-        except (store_mod.StoreError, sqlite3.Error) as error:
+        except (store_mod.StoreError, sqlite3.Error, TypeError, ValueError, OverflowError, RuntimeError, OSError) as error:
             raise DashboardError(str(error)) from None
         finally:
             stage_store.close()
@@ -1178,8 +1212,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     ledger_override = env_map.get('MRCALL_SUPERVISION_LEDGER') if not existing_db.is_file() else None
     store = store_mod.Store(target_state, ledger_path=ledger_override)
     try:
-        prev_row = store.conn.execute('SELECT status FROM bindings WHERE id=?', (norm['id'],)).fetchone()
-        was_active = bool(prev_row and prev_row['status'] == 'active')
+        ledger_problems = []
         cron_res = None
         cron_changed = False
         prev_crontab = None
@@ -1201,26 +1234,34 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
             cron_meta = cron_res.get('cron') or {}
             cron_changed = bool(not raw_cron_dry_run and cron_meta.get('changed'))
             prev_crontab = cron_meta.get('previous')
-            binding = store.bind(binding_data) if raw_cron_dry_run else cron_res['binding']
+            ledger_problems.extend(cron_res.get('ledger_problems', []))
+        if activate_cron and not raw_cron_dry_run:
+            binding = cron_res['binding']
         else:
-            binding = store.bind(binding_data)
+            try:
+                binding = store.bind(binding_data)
+            except store_mod.StateCommittedError as committed:
+                binding = committed.result
+                ledger_problems.append(f'bind: {committed}')
         try:
-            preview_spec = _prepare_task_spec(task_data, binding['id'], 'op-0000000000')
-            baseline = observe_mod.baseline(store, lambda b: tr_fn(b['runtime']), binding, preview_spec, time.time())
-            if preview_spec.get('mode') == 'completion':
-                unread = [s for s in [binding['session_id'], *(preview_spec.get('target_ids') or [])] if not baseline.get(s)]
+            baseline = observe_mod.baseline(store, lambda b: tr_fn(b['runtime']), binding, validated, time.time())
+            if validated['mode'] == 'completion':
+                unread = [s for s in [binding['session_id'], *validated['target_ids']] if not baseline.get(s)]
                 if unread:
                     raise store_mod.StoreError(
                         'the token counter of ' + ', '.join(unread) + ' could not be read, so the spend limit could not be measured: creation refused'
                     )
+            store._measurable(validated, binding)
             mandate = store.record_dashboard_mandate_message(mandate_text)
             task_spec = _prepare_task_spec(task_data, binding['id'], mandate['ref'])
-            task = store.create_task(task_spec, baseline=baseline)
-            authority_text = cli_mod.shown(store, task)
-            return {'binding': binding, 'mandate': mandate, 'task': task, 'authority': authority_text, 'cron': cron_res}
+            try:
+                task = store.create_task(task_spec, baseline=baseline)
+            except store_mod.StateCommittedError as committed:
+                task = committed.result
+                ledger_problems.append(f'task creation: {committed}')
         except Exception as orig_error:
             rb_errors = []
-            if not was_active:
+            if binding['reactivated']:
                 try:
                     store.detach({'id': binding['id'], 'reason': 'supervision launch rollback'})
                 except Exception as rb_err:
@@ -1233,9 +1274,20 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
                         cron_obj.apply(False)
                 except Exception as rb_err:
                     rb_errors.append('cron rollback: ' + str(rb_err))
-            if rb_errors:
-                raise DashboardError(f'{orig_error}; rollback failed: ' + '; '.join(rb_errors)) from orig_error
+            if rb_errors or ledger_problems:
+                details = [str(orig_error), *ledger_problems]
+                if rb_errors:
+                    details.append('rollback failed: ' + '; '.join(rb_errors))
+                raise DashboardError('; '.join(details)) from orig_error
             raise
+        result = {'committed': True, 'binding': binding, 'mandate': mandate, 'task': task, 'cron': cron_res}
+        if ledger_problems:
+            result['ledger_problems'] = ledger_problems
+        try:
+            result['authority'] = cli_mod.shown(store, task)
+        except Exception as error:
+            result.update(authority=None, authority_error=str(error))
+        return result
     except (store_mod.StoreError, sqlite3.Error) as error:
         raise DashboardError(str(error)) from None
     finally:

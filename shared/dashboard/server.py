@@ -11,6 +11,7 @@ from pathlib import Path
 import secrets
 import select
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -361,7 +362,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 else:
                     return self._send_json(404, {'ok': False, 'error': f'unknown endpoint: {path}'})
                 return self._send_json(200, {'ok': True, 'result': result})
-            except dash_data.DashboardError as error:
+            except (ValueError, sqlite3.Error, OSError, RuntimeError, OverflowError, TypeError) as error:
                 return self._send_json(400, {'ok': False, 'error': str(error)})
         return self._send_json(404, {'ok': False, 'error': f'not found: {path}'})
 
@@ -435,7 +436,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 else:
                     return self._send_json(404, {'ok': False, 'error': f'unknown endpoint: {path}'})
                 return self._send_json(200, {'ok': True, 'result': res})
-            except dash_data.DashboardError as error:
+            except (ValueError, sqlite3.Error, OSError, RuntimeError, OverflowError, TypeError) as error:
                 return self._send_json(400, {'ok': False, 'error': str(error)})
         return self._send_json(404, {'ok': False, 'error': f'not found: {path}'})
 

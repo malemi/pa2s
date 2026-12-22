@@ -1363,7 +1363,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
             return d
 
         cases = {}
-        for label, bad_value in (('bp-list', ['a', 'b']), ('bp-dict', {'x': 1}), ('bp-int', 7)):
+        for label, bad_value in (('bp-list', ['a', 'b']), ('bp-dict', {'x': 1}), ('bp-int', 7), ('bp-empty', []), ('bp-invalid-path', '~pa2s-missing-user/home')):
             cases[label] = (make_root(label, base_payload(board_project=bad_value)), 'project_error')
         cases['limits'] = (make_root('limits', base_payload(limits='not-an-object')), 'root_error')
         cases['target-ids'] = (make_root('target-ids', base_payload(target_ids=42)), 'root_error')
@@ -1474,8 +1474,103 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                     transport_for=lambda rt: NoProbeTransport(),
                     env=os.environ,
                 )
+        valid = dict(task_with_caller_id, acceptance=[{'text': 'Done', 'owner': TGT_SID}])
+        for invalid in ({'actor': ''}, {'next_run_at': -1}, {'interval_seconds': 2**64},
+                        {'statements': 1}, {'target_ids': [TGT_SID, TGT_SID]}):
+            with self.subTest(invalid=invalid), self.assertRaises(dash_data.DashboardError):
+                dash_data.launch_supervision(
+                    dict(state_dir=str(sup_dir), binding=binding, task=valid | invalid, mandate_text='1000 tokens'),
+                    transport_for=lambda rt: NoProbeTransport(),
+                )
         self.assertEqual(called, [])
         self.assertFalse((sup_dir / 'state.sqlite3').exists())
+
+    def test_launch_distinguishes_ledger_cleanup_from_creation_failure(self):
+        mods = dash_data._load_supervision_package()
+        Store = mods['store'].Store
+        Ledger = mods['ledger'].Ledger
+        binding = {'id': 'binding', 'runtime': 'codex', 'session_id': SUP_SID, 'target_ids': [TGT_SID]}
+        task = {'id': 'task', 'mode': 'completion', 'target_ids': [TGT_SID],
+                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
+                'limits': {'spend': {'unit': 'tokens', 'target': 100, 'ceiling': 200}}}
+        transport = FakeTransport('codex', {
+            sid: {'meta': {'id': sid, 'canAcceptDirectInput': True},
+                  'obs': {'usage': {'total': 10, 'input': 10, 'cached_input': 0, 'output': 0}}}
+            for sid in (SUP_SID, TGT_SID)
+        })
+        for existing in (False, True):
+            for fault in ('creation', 'cleanup', 'render', 'both'):
+                with self.subTest(existing=existing, fault=fault):
+                    root = self.home / f'{existing}-{fault}'
+                    ledger = root.parent / (root.name + '-ledger') / 'ledger.sqlite3'
+                    env = dict(os.environ, MRCALL_SUPERVISION_LEDGER=str(ledger))
+                    if existing:
+                        store = Store(root, ledger_path=ledger)
+                        try:
+                            store.bind(binding)
+                            store.ledger()
+                        finally:
+                            store.close()
+                    cron = mock.Mock()
+                    cron.apply.return_value = {'changed': True, 'previous': 'keep'}
+                    request = dict(binding=binding, task=task, state_dir=str(root), activate_cron=True,
+                                   mandate_text='200 tokens', codex_path='/bin/true')
+                    options = dict(transport_for=lambda rt: transport, cron_factory=lambda *_: cron, env=env)
+                    preview = dash_data.launch_supervision(dict(request, dry_run=True), **options)
+                    self.assertTrue(preview['dry_run'])
+                    cron.apply.assert_not_called()
+                    if existing:
+                        store = Store(root)
+                        try:
+                            self.assertEqual(store.meta('ledger_path'), str(ledger))
+                            self.assertIsNone(store.ledger().holder(TGT_SID))
+                            self.assertEqual(store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0], 0)
+                        finally:
+                            store.close()
+                    else:
+                        self.assertFalse(ledger.exists())
+                        self.assertFalse(root.exists())
+                    method = '_confirm_claims_still_held' if fault == 'creation' else '_delete_stale_claims'
+                    original = getattr(Ledger, method)
+                    shown = mods['cli'].shown
+
+                    def inject(instance, state_root, claims):
+                        if state_root == str(root) and fault != 'render':
+                            raise sqlite3.OperationalError('ledger fault')
+                        return original(instance, state_root, claims)
+
+                    def render(store, task):
+                        if store.root == root and fault in ('render', 'both'):
+                            raise RuntimeError('render fault')
+                        return shown(store, task)
+
+                    with mock.patch.object(Ledger, method, inject), mock.patch.object(mods['cli'], 'shown', render):
+                        if fault == 'creation':
+                            with self.assertRaisesRegex(dash_data.DashboardError, 'ledger fault'):
+                                dash_data.launch_supervision(request, **options)
+                            cron.restore.assert_called_once_with('keep')
+                        else:
+                            result = dash_data.launch_supervision(request, **options)
+                            self.assertTrue(result['committed'])
+                            self.assertEqual(result['task']['id'], 'task')
+                            if fault != 'render':
+                                self.assertIn('ledger fault', result['ledger_problems'][0])
+                            if fault != 'cleanup':
+                                self.assertEqual(result['authority_error'], 'render fault')
+                            cron.restore.assert_not_called()
+                    store = Store(root)
+                    try:
+                        self.assertEqual(store.binding('binding')['status'],
+                                         'detached' if fault == 'creation' and not existing else 'active')
+                        if fault == 'creation':
+                            self.assertEqual(store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0], 0)
+                        else:
+                            self.assertEqual(store.task('task')['status'], 'active')
+                            self.assertEqual(store.ledger().holder(TGT_SID)['task_id'], 'task')
+                            with self.assertRaisesRegex(dash_data.DashboardError, 'one completion task per target'):
+                                dash_data.launch_supervision(dict(request, dry_run=True, task=dict(task, id='other')), **options)
+                    finally:
+                        store.close()
 
     def test_v9161_ui_renders_project_errors_list(self):
         # M4 Finding 8: overview()['project_errors'] must be visible in the UI (via textContent only,
