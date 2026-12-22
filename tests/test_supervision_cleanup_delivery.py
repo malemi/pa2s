@@ -33,7 +33,7 @@ import store as store_module  # noqa: E402
 from store import Store, StoreError  # noqa: E402
 from supervision_fixture import World  # noqa: E402
 
-TARGET_FILES = {str(Path(store_module.__file__).resolve()), str(Path(ledger_module.__file__).resolve())}
+TARGET_FILES = {store_module.__file__, ledger_module.__file__}
 
 ZERO_USAGE = {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0}
 
@@ -95,6 +95,7 @@ class _IsolatedEnv(unittest.TestCase):
         self._old_env = os.environ.copy()
         os.environ['HOME'] = str(self.home)
         os.environ['XDG_STATE_HOME'] = str(self.home / '.local/state')
+        os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
         self.addCleanup(self._restore_env)
 
     def _restore_env(self):
@@ -406,20 +407,15 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
             finally:
                 fresh.close()
 
-    def _sweep(self, build, attempt, probe_paths, claim_roots, close_ctx, max_n, natural_exceptions=()):
+    def _sweep(self, build, attempt, probe_paths, claim_roots, close_ctx, natural_exceptions=()):
         """build(n) -> ctx; attempt(ctx) runs the scenario's operation with no exception handling of its
         own, so every call, interrupted or not, propagates whatever it actually raises -- classified
         below, never swallowed inside attempt() itself (swallowing there could just as well hide an
         injected interrupt that a later failure happens to wrap, as scenario 4 showed empirically).
 
-        Once the injected KeyboardInterrupt's own line is reached (count[0] >= n), it is asynchronous by
-        construction, so it must propagate by identity -- never wrapped into RollbackFailed or
-        StateCommittedError, whatever ordinary failure (a forced ROLLBACK failure among them) its own
-        cleanup met on the way. Below that line, the run took its natural course without ever being
-        interrupted: it must either return cleanly or raise one of natural_exceptions, the scenario's
-        own, interrupt-free outcome -- at which point every line this operation can ever reach has been
-        swept, and the sweep for this scenario is done, however short of max_n that took."""
-        n = 1
+        Run zero measures the uninterrupted path. Each subsequent run must reach its injection
+        point and propagate the interrupt by identity even when rollback fails."""
+        n = max_n = 0
         while n <= max_n:
             ctx = build(n)
             try:
@@ -427,7 +423,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
                 injected = []
 
                 def tracer(frame, event, arg, n=n, count=count, injected=injected):
-                    if event == 'line' and str(Path(frame.f_code.co_filename).resolve()) in TARGET_FILES:
+                    if event == 'line' and frame.f_code.co_filename in TARGET_FILES:
                         count[0] += 1
                         if count[0] == n:
                             error = KeyboardInterrupt(f'line interrupt at n={n}')
@@ -443,24 +439,23 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
                     caught = error
                 finally:
                     sys.settrace(None)
-                if count[0] >= n:
+                if n:
+                    self.assertEqual(count[0], n, f'only {count[0]} of {max_n} lines reached at n={n}')
                     self.assertIsNotNone(caught, f'n={n}: injection reached (count={count[0]}) but attempt() still completed normally')
                     self.assertEqual(len(injected), 1, f'n={n}: expected exactly one injected interrupt')
                     self.assertIs(caught, injected[0], f'n={n}: {caught!r} is not the injected interrupt itself')
-                    exhausted = False
                 else:
                     self.assertTrue(caught is None or isinstance(caught, natural_exceptions),
-                                     f'n={n}: the tracer never reached n ({count[0]} lines traced) yet attempt() raised {caught!r}')
-                    exhausted = True
+                                     f'uninterrupted operation raised {caught!r}')
                 for db_path in probe_paths(ctx):
                     self._probe(db_path)
                 self._claims_consistent(claim_roots(ctx))
             finally:
                 close_ctx(ctx)
-            if exhausted:
-                return
+            if n == 0:
+                max_n = count[0]
+                self.assertGreater(max_n, 0)
             n += 1
-        self.fail(f'line interruption sweep did not complete the operation within {max_n} lines')
 
     # -- single-root scenarios --
 
@@ -499,7 +494,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
                 'changes': {'target_ids': [ctx['tgt2']], 'acceptance': [{'text': 'Also', 'owner': ctx['tgt2']}]},
             }, baseline={ctx['tgt2']: ZERO_USAGE})
 
-        self._sweep(self._build_single, attempt, self._single_probe_paths, self._single_claim_roots, self._close_single, max_n=700)
+        self._sweep(self._build_single, attempt, self._single_probe_paths, self._single_claim_roots, self._close_single)
 
     def test_m3_hardening_sweep_ordinary_exception_in_body(self):
         """Scenario 2: a revision conflict raises a plain StoreError from inside the body, well before
@@ -512,7 +507,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
             }, baseline={ctx['tgt2']: ZERO_USAGE})
 
         self._sweep(self._build_single, attempt, self._single_probe_paths, self._single_claim_roots, self._close_single,
-                    max_n=150, natural_exceptions=(StoreError,))
+                    natural_exceptions=(StoreError,))
 
     # -- cross-root conflict scenarios --
 
@@ -566,7 +561,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
             return self._build_conflict(n, force_rollback_failure=False)
 
         self._sweep(build, self._conflict_attempt, self._conflict_probe_paths, self._conflict_claim_roots, self._close_conflict,
-                    max_n=700, natural_exceptions=(StoreError,))
+                    natural_exceptions=(StoreError,))
 
     def test_m3_hardening_sweep_rollback_statement_itself_fails(self):
         """Scenario 4: the same conflict as scenario 3, but every ROLLBACK on both connections is made
@@ -583,7 +578,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
             return self._build_conflict(n, force_rollback_failure=True)
 
         self._sweep(build, self._conflict_attempt, self._conflict_probe_paths, self._conflict_claim_roots, self._close_conflict,
-                    max_n=650, natural_exceptions=(ledger_module.RollbackFailed,))
+                    natural_exceptions=(ledger_module.RollbackFailed,))
 
     def test_interrupt_after_state_commit_with_failing_ledger_rollback_propagates_itself(self):
         """The review's own reproduction for fix 1: once commit_state() has already run inside

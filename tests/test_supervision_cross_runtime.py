@@ -317,6 +317,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         self._old_env = os.environ.copy()
         os.environ['HOME'] = str(self.home)
         os.environ['XDG_STATE_HOME'] = str(self.home / '.local/state')
+        os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
         os.environ['MRCALL_KIT_BOARD_HOME'] = str(self.board_home)
         self.addCleanup(self._restore_env)
 
@@ -4098,13 +4099,13 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         can ever land inside."""
         import store as store_module_for_trace
         import ledger as ledger_module_for_trace
-        target_files = {str(Path(store_module_for_trace.__file__).resolve()), str(Path(ledger_module_for_trace.__file__).resolve())}
+        target_files = {store_module_for_trace.__file__, ledger_module_for_trace.__file__}
 
         def build(suffix):
             sup = str(uuid.uuid4())
             tgt = str(uuid.uuid4())
             tgt2 = str(uuid.uuid4())
-            # Its own ledger, not the shared default: 650 iterations sharing one ledger accumulate an
+            # Its own ledger, not the shared default: iterations sharing one ledger accumulate an
             # orphaned claim per iteration (this sweep never detaches what it builds), which would make
             # _check_all_claim_keys()'s full-table scan -- and so the operation's own line count -- grow
             # with n, so no fixed max_n could ever be known to exceed the real total.
@@ -4127,8 +4128,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 'changes': {'target_ids': [tgt2], 'acceptance': [{'text': 'Also', 'owner': tgt2}]},
             }, baseline={tgt2: ZERO_USAGE})
 
-        n = 1
-        max_n = 650
+        n = max_n = 0
         while n <= max_n:
             store, tgt2 = build(f'n{n}')
             try:
@@ -4136,7 +4136,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 injected = []
 
                 def tracer(frame, event, arg, n=n, count=count, injected=injected):
-                    if event == 'line' and str(Path(frame.f_code.co_filename).resolve()) in target_files:
+                    if event == 'line' and frame.f_code.co_filename in target_files:
                         count[0] += 1
                         if count[0] == n:
                             error = KeyboardInterrupt(f'line interrupt at n={n}')
@@ -4154,7 +4154,8 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                     caught = error
                 finally:
                     sys.settrace(None)
-                if count[0] >= n:
+                if n:
+                    self.assertEqual(count[0], n, f'only {count[0]} of {max_n} lines reached at n={n}')
                     # The injection actually fired at this index (count reached n at some point): a
                     # mutation that swallows it somewhere -- letting attempt() return as if nothing
                     # happened, or re-raising a different exception of its own -- must not pass as if
@@ -4167,9 +4168,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                     self.assertIs(caught, injected[0], f'n={n}: a different exception object propagated than '
                                  'the one the tracer actually raised -- it must never be re-wrapped or substituted')
                 else:
-                    # n exceeds the real total number of traced lines: the operation genuinely finished
-                    # before ever reaching the injection point, not because anything was swallowed.
-                    self.assertTrue(completed, f'n={n}: the tracer never reached n ({count[0]} lines traced) yet attempt() still raised')
+                    self.assertTrue(completed, f'uninterrupted operation raised {caught!r}')
                 # Both databases' own write locks, and whichever of the two rollback paths the caught
                 # exception's unwinding actually went through (state's own, or the ledger's), must be
                 # free again: either of these would hang on the connection's busy_timeout and then raise
@@ -4180,10 +4179,10 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                     pass
             finally:
                 store.close()
-            if completed:
-                return
+            if n == 0:
+                max_n = count[0]
+                self.assertGreater(max_n, 0)
             n += 1
-        self.fail(f'line interruption sweep did not complete the operation within {max_n} lines')
 
     def test_m3_review6_p1d_p1e_repeated_stored_target_through_update_removal_and_scheduler(self):
         """A task created by an earlier release with a repeated target (v9.16.0-shaped: one that did not

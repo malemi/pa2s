@@ -1011,8 +1011,8 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
             return fc
 
         t_ok = FakeTransport('claude', {
-            SUP_SID: {'meta': {'id': SUP_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 100}, 'allowance': {'used_percent': 10, 'resets_at': 9999999999, 'at': 10.0}}},
-            TGT_SID: {'meta': {'id': TGT_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 200}, 'allowance': {'used_percent': 20, 'resets_at': 9999999999, 'at': 10.0}}},
+            SUP_SID: {'meta': {'id': SUP_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 100, 'input': 100, 'cached_input': 0, 'output': 0}, 'allowance': {'used_percent': 10, 'resets_at': 9999999999, 'at': 10.0}}},
+            TGT_SID: {'meta': {'id': TGT_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 200, 'input': 200, 'cached_input': 0, 'output': 0}, 'allowance': {'used_percent': 20, 'resets_at': 9999999999, 'at': 10.0}}},
         })
         real_record = SupStore.record_dashboard_mandate_message
 
@@ -1189,8 +1189,8 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
             return fc
 
         t_ok = FakeTransport('claude', {
-            SUP_SID: {'meta': {'id': SUP_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 100}}},
-            TGT_SID: {'meta': {'id': TGT_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 200}}},
+            SUP_SID: {'meta': {'id': SUP_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 100, 'input': 100, 'cached_input': 0, 'output': 0}}},
+            TGT_SID: {'meta': {'id': TGT_SID, 'status': 'idle', 'canAcceptDirectInput': True}, 'obs': {'usage': {'total': 200, 'input': 200, 'cached_input': 0, 'output': 0}}},
         })
         real_record = SupStore.record_dashboard_mandate_message
 
@@ -1376,7 +1376,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                 base_payload(limits={'spend': {'unit': 'allowance_percent', 'target': 5, 'ceiling': 10}}),
                 counters_state=json.dumps({'allowance': 'not-an-object'}),
             ),
-            'root_error',
+            'unknown_allowance',
         )
         cases['session-snapshot'] = (
             make_root('session-snapshot', base_payload(), session_snapshot=json.dumps(['not', 'a', 'dict'])),
@@ -1405,6 +1405,11 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                 else:
                     self.assertNotIn('error', root, label)
                     self.assertEqual({t['id'] for t in root['tasks']}, {f't-{label}'}, label)
+                    if expected == 'unknown_allowance':
+                        spend = root['tasks'][0]['spend']
+                        self.assertIsNone(spend['value'])
+                        self.assertIsNone(spend['lower_bound'])
+                        self.assertCountEqual(spend['unknown'], [SUP_SID, TGT_SID])
 
         project_errors_by_task = {e['task_id']: e for e in ov['project_errors']}
         for label, (d, expected) in cases.items():

@@ -34,6 +34,14 @@ class NativeFixture:
 
 
 class CronTests(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        env = patch.dict(os.environ, {'XDG_STATE_HOME': state.name})
+        env.start()
+        os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
+        self.addCleanup(env.stop)
+
     def test_deactivate_owned_custom_roots_and_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = CrontabFixture()
