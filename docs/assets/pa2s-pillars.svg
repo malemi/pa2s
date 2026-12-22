@@ -47,7 +47,7 @@
       <circle class="pil-dot-1" cx="37" cy="111" r="4.5" fill="#ffe142" />
       <text x="50" y="116" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#ffe142">/ai-new  →  /ai-resume</text>
       <text x="22" y="156" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#131313">Save key decisions before compact.</text>
-      <text x="22" y="179" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#131313">Resume across Claude, Codex, OpenCode.</text>
+      <text x="22" y="179" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#131313">Resume in Claude, Codex or OpenCode.</text>
     </g>
   </g>
 
@@ -87,7 +87,7 @@
       <circle class="pil-dot-3" cx="37" cy="111" r="4.5" fill="#1e9b6c" />
       <text x="50" y="116" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#fffdf7">board · dashboard · supervisor</text>
       <text x="22" y="156" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">5-client local board, 127.0.0.1 UI &amp;</text>
-      <text x="22" y="179" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#ffe142">Claude ↔ Codex supervision under one PM.</text>
+      <text x="22" y="179" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#ffe142">Claude ↔ Codex supervision.</text>
     </g>
   </g>
 </svg>

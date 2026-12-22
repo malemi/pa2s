@@ -172,7 +172,7 @@
     <g class="hero-stamp-pop">
       <rect x="5" y="5" width="186" height="52" fill="#131313" />
       <rect x="0" y="0" width="186" height="52" fill="#ffe142" stroke="#131313" stroke-width="3" />
-      <text x="93" y="37" text-anchor="middle" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="30" letter-spacing="2" fill="#131313">RESUMED ✓</text>
+      <text x="93" y="37" text-anchor="middle" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="25" letter-spacing="1" fill="#131313">RESUMED ✓</text>
     </g>
   </g>
 </svg>
