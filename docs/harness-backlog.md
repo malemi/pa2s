@@ -57,15 +57,6 @@ input, event order and fault point, and compared effect by effect: the patch
 is adverse in none, and none of them puts two live tasks on one target or
 leaves a live task without its claim.
 
-- **Concurrent CLI activation before task creation**
-  (`shared/supervision/cron.py`, `activate()`, M3 follow-up review). On a
-  fresh root, start an activation. During its crontab write, activate the
-  same binding successfully from another CLI, then fail the first write
-  before either caller creates a task. Both versions leave one cron block,
-  a detached binding, zero tasks and zero claims. The patch also retains
-  `XDG_STATE_HOME` in the block. The root has no preexisting binding or
-  task to preserve. Serializing CLI activation through rollback would keep
-  the second binding active.
 - **An operator-session switch after observation**
   (`shared/supervision/observe.py`, `raise_triggers()`; M3 review, eighth
   pass). A task is parked on a question in a native operator session; after a
