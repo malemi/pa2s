@@ -79,6 +79,7 @@ class Scheduler:
         self.codex_path = codex_path
         self.claude_path = claude_path
         self.transports = {}
+        self.batch_start = time.monotonic()
         self.now = time.time() if now is None else now
         self.cli_path = str(Path(cli_path or Path(__file__).with_name('cli.py')).absolute())
         self.max_dispatch = max_dispatch
@@ -140,7 +141,7 @@ class Scheduler:
                             self.store.audit('observation-unavailable', task['id'], {'session_id': session_id, 'runtime': rt, 'error': str(error)}, 'scheduler')
                         continue
                     seen[(rt, session_id)] = observe.observe_session(self.store, transport, session_id, rt, self.now,
-                                                                     workers_since=workers_since_map.get((rt, session_id)))
+                                                                     batch_start=self.batch_start, workers_since=workers_since_map.get((rt, session_id)))
             task_seen = {sid: seen[(observe.session_runtime(binding, task, sid), sid)]
                          for sid in sessions if (observe.session_runtime(binding, task, sid), sid) in seen}
             observe.raise_triggers(self.store, task, task_seen, self.now)

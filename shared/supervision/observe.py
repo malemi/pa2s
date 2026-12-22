@@ -78,7 +78,35 @@ def store_messages(store, session_id, messages, now, runtime=None):
     return fresh
 
 
-def observe_session(store, transport, session_id, runtime, now, workers_since=None):
+def _retain_delayed_usage(db, session_id, runtime, previous, delayed):
+    changed = False
+
+    def advance(record, incoming):
+        nonlocal changed
+        if not isinstance(incoming, dict):
+            return
+        current = record.get('usage') or {}
+        merged = merge_usage_counters(current, incoming)
+        for key, value in merged.items():
+            prior = current.get(key)
+            if _sane_number(value) and (not _sane_number(prior) or value > prior):
+                record['usage'] = current
+                current[key] = value
+                changed = True
+
+    advance(previous, delayed.get('usage'))
+    for wid, record in delayed['workers'].items():
+        if isinstance(record.get('usage'), dict):
+            existing = previous.setdefault('workers', {}).setdefault(wid, {
+                'created_at': record.get('created_at'), 'inherited': True, 'unreadable': True,
+            })
+            advance(existing, record['usage'])
+    if changed:
+        db.execute('UPDATE sessions SET snapshot=? WHERE session_id=? AND runtime=?',
+                   (json.dumps(previous, allow_nan=False), session_id, runtime))
+
+
+def observe_session(store, transport, session_id, runtime, now, workers_since=None, *, batch_start=None):
     """Read one session with no model call and store what was read.
 
     Returns what changed since the previous observation. The first observation of a session is its
@@ -90,6 +118,11 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
         return db.execute('SELECT * FROM sessions WHERE session_id=? AND runtime=?', (session_id, runtime)).fetchone()
 
     initial = current()
+    delayed_batch = initial is not None and initial['observed_at'] > now
+    if batch_start is not None:
+        now += time.monotonic() - batch_start
+    if delayed_batch:
+        now = max(initial['observed_at'], now)
     cursor = json.loads(initial['cursor']) if initial and initial['cursor'] else None
     failure = None
     try:
@@ -160,7 +193,10 @@ def observe_session(store, transport, session_id, runtime, now, workers_since=No
         after = session_state(snapshot)
         changed = []
         _capture_baselines(store, session_id, runtime, snapshot)
+        if delayed_batch and valid_usage(previous.get('usage')) and valid_usage(usage_seen) and usage_seen['total'] < previous['usage']['total']:
+            superseded = True
         if superseded:
+            _retain_delayed_usage(db, session_id, runtime, previous, snapshot)
             return {'session_id': session_id, 'state': before, 'previous_state': before,
                     'ended': [], 'messages': [], 'deliveries': [], 'snapshot': snapshot}
         fresh = store_messages(store, session_id, [] if 'messages' in unknown else (seen.get('messages') or []), now, runtime=runtime)
@@ -433,6 +469,7 @@ def raise_triggers(store, task, seen, now):
 def refresh(store, transport_for, session_ids, now, extra_runtime=None, key_by_runtime=False):
     """Observe sessions and raise the triggers of every active or parked task they belong to."""
     db = store.conn
+    batch_start = time.monotonic()
     seen_rt = {}
     seen = {}
     wanted = set(session_ids)
@@ -465,7 +502,7 @@ def refresh(store, transport_for, session_ids, now, extra_runtime=None, key_by_r
                     continue
                 if hasattr(transport, 'timeout'):
                     transport.timeout = min(30, task['limits']['transport_timeout_seconds'])
-                obs = observe_session(store, transport, session_id, rt, now, workers_since=workers_since_map.get((rt, session_id)))
+                obs = observe_session(store, transport, session_id, rt, now, batch_start=batch_start, workers_since=workers_since_map.get((rt, session_id)))
                 seen_rt[(rt, session_id)] = obs
                 seen[session_id] = obs
     if extra_runtime is not None:
@@ -479,7 +516,7 @@ def refresh(store, transport_for, session_ids, now, extra_runtime=None, key_by_r
                     continue
                 if hasattr(transport, 'timeout'):
                     transport.timeout = min(transport.timeout, 30)
-                obs = observe_session(store, transport, session_id, runtime, now, workers_since=since)
+                obs = observe_session(store, transport, session_id, runtime, now, batch_start=batch_start, workers_since=since)
                 seen_rt[(runtime, session_id)] = obs
                 seen[session_id] = obs
         else:
@@ -489,7 +526,7 @@ def refresh(store, transport_for, session_ids, now, extra_runtime=None, key_by_r
                     continue
                 if hasattr(transport, 'timeout'):
                     transport.timeout = min(transport.timeout, 30)
-                obs = observe_session(store, transport, session_id, runtime, now, workers_since=since)
+                obs = observe_session(store, transport, session_id, runtime, now, batch_start=batch_start, workers_since=since)
                 seen_rt[(runtime, session_id)] = obs
                 seen[session_id] = obs
     for task, binding, sessions in involved:
@@ -502,10 +539,7 @@ def refresh(store, transport_for, session_ids, now, extra_runtime=None, key_by_r
 def baseline(store, transport, binding, data, now):
     """Observe a new task's sessions once: its spend baseline, and its registry of operator messages.
 
-    Each reading returned is enriched with its own acquisition time (this call's `now`, since every
-    one of them comes from the single observation this call just made) and, when `data` carries a
-    task revision (the update path only; creation has none), that revision -- what create_task()/
-    update_task() need to decide whether a reading is still for the insertion it was acquired for."""
+    Readings carry the session probe time and the revision that requested them."""
     targets = [target for target in data.get('target_ids', []) if isinstance(target, str)]
     spenders = list(dict.fromkeys([binding['session_id'], *targets]))
     op_ch = data.get('operator_channel') or {}
@@ -525,14 +559,15 @@ def baseline(store, transport, binding, data, now):
     for session_id in spenders:
         rt = by_sid.get(session_id, binding['runtime'])
         obs = seen_rt.get((rt, session_id)) or {}
+        snapshot = obs.get('snapshot') or {}
+        acquired_at = snapshot.get('observed_at')
         reading = qualifying_reading(obs, None, now)
         if reading is not None:
-            usage[session_id] = {'usage': reading, 'at': now, 'revision': revision}
-        snapshot = obs.get('snapshot') or {}
+            usage[session_id] = {'usage': reading, 'at': acquired_at, 'revision': revision}
         for worker in (snapshot.get('workers') or {}).keys():
-            wreading = qualifying_reading(obs, worker, now)
+            wreading = qualifying_reading(obs, worker, acquired_at if acquired_at is not None else now)
             if wreading is not None:
-                usage[worker] = {'usage': wreading, 'at': now, 'revision': revision}
+                usage[worker] = {'usage': wreading, 'at': acquired_at, 'revision': revision}
     return usage
 
 

@@ -871,7 +871,7 @@ class InsertionReadingTests(unittest.TestCase):
 
 
 class OverlappingRefreshTests(unittest.TestCase):
-    def _run(self, during, *, outer_fail=False, inner_fail=False, reenter=False):
+    def _run(self, during, *, outer_fail=False, inner_fail=False, reenter=False, reverse=False, scheduler=False, partial=False):
         import cli
         store, sup, tgt, other = _task_with_target(self, 'race')
         rival = Store(store.root, ledger_path=store.ledger_path)
@@ -891,33 +891,63 @@ class OverlappingRefreshTests(unittest.TestCase):
                 total = self.total if session_id == tgt else 0
                 workers = [{'id': WORKER, 'usage': usage_of(total), 'created_at': 1.0}] if session_id == tgt else []
                 result = {'status': 'idle', 'usage': usage_of(total), 'cursor': {'position': total}, 'workers': workers}
+                if partial and session_id == tgt and (self.nested or self.total == 11000):
+                    for usage in (result['usage'], workers[0]['usage']):
+                        usage['cached_input' if self.nested else 'total'] = -1
                 if self.nested and session_id == during_id:
-                    cli.refresh_task(rival, lambda _: Transport(11000, inner_fail), 't1')
+                    cli.refresh_task(rival, lambda _: Transport(20 if reverse else 11000, inner_fail), 't1')
                     saved.append(target_row())
                 if session_id == tgt and self.fail:
                     raise RuntimeError('unreadable')
                 return result
 
-        during_id = tgt if during == 'target' else other
+        during_id = {'target': tgt, 'other': other, 'supervisor': sup}[during]
         cli.refresh_task(store, lambda _: Transport(10), 't1')
         if reenter:
             _remove_tgt(store, tgt, other)
+            self.assertNotIn(WORKER, store.counters('t1')['state'].get('baseline_times', {}))
             _readd_tgt(store, tgt, other)
-        cli.refresh_task(store, lambda _: Transport(20, outer_fail, True), 't1')
-        self.assertEqual(saved, [target_row()])
+        outer = Transport(12500 if inner_fail or partial else 11000 if reverse else 20, outer_fail, True)
+        if scheduler:
+            from scheduler import Scheduler
+            Scheduler(store, transport=outer)._observe()
+        else:
+            cli.refresh_task(store, lambda _: outer, 't1')
+        if inner_fail or partial:
+            for field in ('stale_since', 'observed_at', 'cursor'):
+                self.assertEqual(saved[0][field], target_row()[field])
+        elif not reverse:
+            self.assertEqual(saved, [target_row()])
         for retire in (False, True):
             if retire:
                 _remove_tgt(store, tgt, other)
             task = store.task('t1')
             spend = _assert_spend_parity(self, store, task)
-            if inner_fail:
+            if inner_fail or partial:
                 self.assertIn(tgt, spend['unknown'])
-                self.assertIsNotNone(saved[0]['stale_since'])
+                if inner_fail:
+                    self.assertIsNotNone(saved[0]['stale_since'])
+                self.assertIn(WORKER, spend['unknown'])
+                self.assertEqual(spend['by_session'][tgt], 12500)
+                self.assertEqual(spend['by_session'][WORKER], 12490)
+                self.assertTrue(store.limits_reached(task))
             else:
                 self.assertEqual(spend['by_session'][tgt], 10990 if reenter else 11000)
                 self.assertEqual(spend['by_session'][WORKER], 10980 if reenter else 10990)
                 self.assertIsNotNone(spend['value'])
                 self.assertTrue(store.limits_reached(task))
+
+    def test_refresh_delayed_on_supervisor_cannot_overwrite_later_target(self):
+        self._run('supervisor')
+
+    def test_delayed_batch_reads_higher_usage_after_earlier_reentry_baseline(self):
+        self._run('supervisor', reenter=True, reverse=True)
+
+    def test_delayed_scheduler_retains_the_earlier_reentry_baseline(self):
+        self._run('supervisor', reenter=True, reverse=True, scheduler=True)
+
+    def test_late_partial_readings_advance_valid_session_and_worker_totals(self):
+        self._run('target', partial=True)
 
     def test_slow_session_read_cannot_overwrite_newer_spend(self):
         self._run('target')

@@ -1191,6 +1191,12 @@ class Store:
                 removed_targets = list(dict.fromkeys(
                     sid for sid in old['target_ids'] if sid not in payload['target_ids'] and sid != binding['session_id']
                 ))
+                baseline_times = self.counters(task_id)['state'].get('baseline_times', {})
+
+                def forget_baseline(ident):
+                    self.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident))
+                    baseline_times.pop(ident, None)
+
                 for sid in removed_targets:
                     target_since.pop(sid, None)
                     rt = by_sid.get(sid, binding['runtime'])
@@ -1207,7 +1213,7 @@ class Store:
                             for key in USAGE:
                                 retired_spend[key] += delta[key]
                             retired_by_session[ident] = retired_by_session.get(ident, 0) + delta['total']
-                        self.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', (task_id, ident))
+                        forget_baseline(ident)
 
                     retire_unit(sid, snap.get('usage'), unreadable)
                     for wid, wrec in (snap.get('workers') or {}).items():
@@ -1228,11 +1234,13 @@ class Store:
                         # that did not clean it up on removal, or by an earlier removal in this same
                         # task's own history -- must never be kept as if it reflected usage from before
                         # this session rejoined. The capture loop below gives it a fresh one instead.
-                        self.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', (task_id, sid))
+                        forget_baseline(sid)
                         reentry_rt = by_sid.get(sid, binding['runtime'])
                         reentry_snap = self.session(sid, runtime=reentry_rt) or {}
                         for wid in (reentry_snap.get('workers') or {}).keys():
-                            self.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', (task_id, wid))
+                            forget_baseline(wid)
+                if 'target_ids' in changes:
+                    self._state(task_id, baseline_times=baseline_times or None)
                 payload['target_since'] = target_since
                 if any(retired_spend.values()) or retired_by_session or retired_unknown:
                     payload['retired_spend'] = retired_spend
