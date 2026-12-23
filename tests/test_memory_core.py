@@ -83,7 +83,7 @@ class ImporterFixtureTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fixture-project').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fixture-project/fixture-session-0001.jsonl'
@@ -246,7 +246,7 @@ class HistoryOnlySessionTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.other_repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
 
@@ -323,6 +323,46 @@ class HistoryOnlySessionTests(unittest.TestCase):
         conn2.close()
         self.assertEqual(after['origin'], 'operator')
         self.assertEqual(after['reference'], before)
+
+    def test_repeated_claude_prompts_keep_legacy_keys_after_transcript_removal(self):
+        session_path = self.claude_home / 'projects/-fixture-one/repeat-legacy-0001.jsonl'
+        session_path.parent.mkdir(parents=True, exist_ok=True)
+        cwd = str(self.repo)
+        with open(session_path, 'w') as handle:
+            for idx in range(2):
+                handle.write(json.dumps({
+                    'type': 'user', 'uuid': f'file-msg-{idx}', 'sessionId': 'repeat-legacy-0001',
+                    'timestamp': f'2026-01-01T00:0{idx}:00Z', 'cwd': cwd, 'entrypoint': 'cli',
+                    'origin': {'kind': 'human'}, 'promptSource': 'typed',
+                    'message': {'role': 'user', 'content': 'FIXTURE-REPEAT-UPGRADE check'},
+                }) + '\n')
+        self.write_history([
+            {'sessionId': 'repeat-legacy-0001', 'project': cwd, 'display': 'FIXTURE-REPEAT-UPGRADE check',
+             'timestamp': 1700000000000},
+            {'sessionId': 'repeat-legacy-0001', 'project': cwd, 'display': 'FIXTURE-REPEAT-UPGRADE check',
+             'timestamp': 1700000060000},
+        ])
+        importer.import_project(self.repo, env=self.env, clients=['claude'])
+        conn = store.open_project_db(self.repo, self.env)
+        refs = [
+            r['reference'] for r in conn.execute(
+                "SELECT reference FROM messages WHERE client='claude' AND session_id='repeat-legacy-0001' ORDER BY at, rowid"
+            ).fetchall()
+        ]
+        conn.close()
+        self.assertEqual(refs, [
+            importer._reference('claude', 'repeat-legacy-0001', 'hist:FIXTURE-REPEAT-UPGRADE check'),
+            importer._reference('claude', 'repeat-legacy-0001', 'hist:FIXTURE-REPEAT-UPGRADE check:1'),
+        ])
+        session_path.unlink()
+        stats = importer.import_project(self.repo, env=self.env, clients=['claude'])
+        self.assertEqual(stats['claude']['messages_added'], 0)
+        conn = store.open_project_db(self.repo, self.env)
+        count = conn.execute(
+            "SELECT count(*) AS n FROM messages WHERE client='claude' AND session_id='repeat-legacy-0001'"
+        ).fetchone()['n']
+        conn.close()
+        self.assertEqual(count, 2)
 
     def test_lost_paste_body_is_kept_with_the_placeholder_and_marked_incomplete(self):
         self.write_history([
@@ -487,7 +527,7 @@ class ScopeTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'))
 
@@ -651,7 +691,7 @@ class LedgerConsultationTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fixture-project').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fixture-project/fixture-session-0002.jsonl'
@@ -749,7 +789,7 @@ class RepeatedPromptAndPasteReferenceTests(unittest.TestCase):
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fx').mkdir(parents=True)
         self.store = base / 'memory-store'
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(self.store))
         self.session_path = self.claude_home / 'projects/-fx/sid.jsonl'
 
@@ -836,7 +876,7 @@ class RelativeEditPathScopeTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'))
 
@@ -892,7 +932,7 @@ class StartupAndAfterCompactionSliceTests(unittest.TestCase):
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects/-fx').mkdir(parents=True)
         self.store_root = self.base / 'memory-store'
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(self.store_root),
                         MRCALL_KIT_HOME=str(self.base / 'kit'))
         (self.base / 'kit').mkdir()
@@ -1105,7 +1145,7 @@ class HookEntryTests(unittest.TestCase):
         self.repo.mkdir()
         subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.base / 'claude-home-unused'),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.base / 'claude-home-unused'),
                         CODEX_HOME=str(self.base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'),
                         MRCALL_KIT_HOME=str(self.base / 'kit'))
@@ -1159,13 +1199,14 @@ class HookEntryTests(unittest.TestCase):
                                 text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_healthy_stop_hook_still_delivers_its_checkpoint_request_through_the_new_command(self):
+    def test_a_healthy_precompact_hook_still_delivers_its_constraint_through_the_new_command(self):
         """Review A1, the other half of the same fix: appending `; exit 0` to the registered
-        command must never swallow a HEALTHY hook's own output. A due checkpoint's `Stop` block
-        (`{"decision": "block", "reason": ...}` on stdout) is the one case where that output is
-        load-bearing -- it is what actually continues the turn -- so this drives the exact
-        registered command string through a real shell with a session already past a lowered
-        threshold, and checks both the exit code and the stdout JSON.
+        command must never swallow a HEALTHY hook's own output. `PreCompact`'s own fixed,
+        unconditional constraint text (`_do_hook`'s own literal print for `client == "claude"`)
+        is load-bearing the same way the retired automatic checkpoint request's `Stop` block
+        used to be (docs/briefs/2026-12-17-retire-automatic-checkpoint.md retired that one), so
+        this drives the exact registered command string through a real shell and checks both the
+        exit code and the stdout text.
 
         The root `conftest.py` (milestone review 4's canary fix) repoints the real process's own
         `MRCALL_KIT_HOME` at a private, empty temporary directory before any test module loads,
@@ -1178,16 +1219,11 @@ class HookEntryTests(unittest.TestCase):
         file this one must instead create)."""
         (self.repo / 'docs').mkdir()
         (self.repo / 'docs' / '.doc-profile').write_text('leaf\n')
-        conn = store.open_project_db(self.repo, self.env)
-        store.upsert_session(conn, 'claude', 'due-sess', str(self.repo), 'cli', 'fixture-model',
-                             100.0, 200.0, last_context_tokens=1500, last_context_window=None)
-        conn.commit()
-        conn.close()
         previous = os.environ.get('MRCALL_KIT_HOME')
         os.environ['MRCALL_KIT_HOME'] = self.env['MRCALL_KIT_HOME']
         try:
             entry = register.recall_entry()
-            command = register.command('Stop', 'claude')
+            command = register.command('PreCompact', 'claude')
         finally:
             if previous is None:
                 os.environ.pop('MRCALL_KIT_HOME', None)
@@ -1195,15 +1231,13 @@ class HookEntryTests(unittest.TestCase):
                 os.environ['MRCALL_KIT_HOME'] = previous
         entry.parent.mkdir(parents=True, exist_ok=True)
         entry.symlink_to(CLI)
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
         result = subprocess.run(['sh', '-c', command], cwd=str(self.repo),
                                 input=json.dumps({'session_id': 'due-sess', 'cwd': str(self.repo),
                                                   'transcript_path': str(self.base / 'nonexistent.jsonl')}),
-                                text=True, capture_output=True, env=env)
+                                text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        payload = json.loads(result.stdout)
-        self.assertEqual(payload['decision'], 'block')
-        self.assertIn('MRCALL-CHECKPOINT-BEGIN', payload['reason'])
+        self.assertIn('kind="after-compaction"', result.stdout)
+        self.assertIn('restored after this compaction', result.stdout)
 
     def test_hook_entry_exits_0_on_a_missing_client(self):
         # The exact bug: the command string `recall on` used to register (before D1's fix) left
@@ -1339,7 +1373,7 @@ class BrokenMemoryPackageHookTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.store = self.base / 'memory-store'
-        self.env = dict(os.environ, MRCALL_KIT_HOME=str(self.kit), MRCALL_KIT_MEMORY_HOME=str(self.store),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), MRCALL_KIT_HOME=str(self.kit), MRCALL_KIT_MEMORY_HOME=str(self.store),
                         CLAUDE_CONFIG_DIR=str(self.base / 'claude-home-unused'),
                         CODEX_HOME=str(self.base / 'codex-home-unused'))
 
@@ -1388,7 +1422,7 @@ class ActivationTimeTests(unittest.TestCase):
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects/-fx').mkdir(parents=True)
         (self.base / 'kit').mkdir()
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'),
                         MRCALL_KIT_HOME=str(self.base / 'kit'))
@@ -1516,7 +1550,10 @@ class SeedActivatedClientsTests(unittest.TestCase):
     def test_an_unregistered_client_seeds_false(self):
         (self.kit_home / 'recall').write_text('#!/usr/bin/env python3\n', encoding='utf-8')
         register.seed_activated_clients()
-        self.assertEqual(register.read_activated_clients(), {'claude': False, 'codex': False, 'opencode': False})
+        self.assertEqual(
+            register.read_activated_clients(),
+            {'claude': False, 'codex': False, 'opencode': False, 'agy': False},
+        )
 
     def test_a_currently_registered_client_seeds_true(self):
         (self.kit_home / 'recall').write_text('#!/usr/bin/env python3\n', encoding='utf-8')
@@ -1545,7 +1582,7 @@ class SeedActivatedClientsTests(unittest.TestCase):
         (self.kit_home / 'recall').write_text('#!/usr/bin/env python3\n', encoding='utf-8')
         self.assertEqual(register.main(['on', 'claude']), 0)
         recorded = register.read_activated_clients()
-        self.assertEqual(recorded, {'claude': True, 'codex': False, 'opencode': False})
+        self.assertEqual(recorded, {'claude': True, 'codex': False, 'opencode': False, 'agy': False})
 
     def test_a_first_seed_never_loses_a_concurrent_recall_on(self):
         """Milestone review 3 (2026-12-09), N3 (the reviewer's own unreproduced race): a
@@ -1834,43 +1871,41 @@ class StaleRegistrationTests(unittest.TestCase):
         register.mutate_json('claude', enable=True, dry_run=False)
         self.assertEqual(register.active_clients(), ['claude'])
 
-    def test_refresh_upgrades_a_stale_command_without_touching_the_event_set(self):
-        """Review round 2, finding 2: `register.py on CLIENT` (the OLD upgrade path) re-derives
-        the whole event SET from the CALLING process's own environment, so re-running it
-        without the `PostToolUse` opt-in silently drops an already-registered, opted-in
-        `PostToolUse` hook. `refresh_registered_commands` must upgrade only the command/timeout
-        of whatever is ALREADY in the file -- scanning the file's own keys directly, never
-        `events()`/`registered_events()`, both of which share that exact same opt-in-dependent
-        blind spot."""
-        env_name = register._CLAUDE_POSTTOOLUSE_OPT_IN_ENV
-        self._previous[env_name] = os.environ.get(env_name)
-        os.environ[env_name] = 'on'
-        try:
-            register.mutate_json('claude', enable=True, dry_run=False)
-        finally:
-            os.environ.pop(env_name, None)
+    def test_refresh_upgrades_a_stale_command_and_removes_a_retired_event(self):
+        """Review round 2, finding 2 (still true after
+        docs/briefs/2026-12-17-retire-automatic-checkpoint.md retired `PostToolUse`): `register.py
+        on CLIENT` upgrades everything, including removing a group under an event this version no
+        longer registers; `refresh_registered_commands` does the SAME two things -- upgrade a
+        stale command/timeout under an event still expected, and remove a kit-owned group under
+        an event that is not -- without touching a foreign hook on that same retired event."""
+        register.mutate_json('claude', enable=True, dry_run=False)
         settings = register.settings_path('claude')
         before_raw = json.loads(settings.read_text())
-        self.assertIn('PostToolUse', before_raw['hooks'], 'setup must have registered PostToolUse')
 
-        # Downgrade Stop's own command, as if it were stale; the opt-in is OFF in this process
-        # now, matching an unrelated install's own environment.
+        # Downgrade Stop's own command, as if it were stale, and seed a leftover kit-owned
+        # `PostToolUse` group (as an older install, before the retirement, would have left one)
+        # alongside a foreign hook on that same event.
         for group in before_raw['hooks']['Stop']:
             for hook in group.get('hooks', []):
                 if register.is_owned_command(hook.get('command')):
                     hook['command'] = f'python3 "{register.recall_entry()}" hook Stop --client claude'
                     hook.pop('timeout', None)
+        before_raw['hooks']['PostToolUse'] = [
+            {'hooks': [{'type': 'command', 'command': register.command('PostToolUse', 'claude')}]},
+            {'hooks': [{'type': 'command', 'command': 'echo not-ours'}]},
+        ]
         settings.write_text(json.dumps(before_raw))
 
         changed = register.refresh_registered_commands('claude', False)
         self.assertTrue(changed)
         after_raw = json.loads(settings.read_text())
-        self.assertIn('PostToolUse', after_raw['hooks'],
-                      'an unrelated refresh must never remove an already-registered PostToolUse hook')
         stop_hook = next(h for g in after_raw['hooks']['Stop'] for h in g['hooks']
                          if register.is_owned_command(h.get('command')))
         self.assertEqual(stop_hook['command'], register.command('Stop', 'claude'))
         self.assertEqual(stop_hook['timeout'], register.GENERIC_HOOK_TIMEOUT_SECONDS)
+        self.assertEqual(after_raw['hooks']['PostToolUse'],
+                         [{'hooks': [{'type': 'command', 'command': 'echo not-ours'}]}],
+                         'the retired kit-owned PostToolUse group must be gone, the foreign one untouched')
 
 
 class SearchOutputTests(unittest.TestCase):
@@ -1887,7 +1922,7 @@ class SearchOutputTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fx').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         with open(self.claude_home / 'projects/-fx/sid.jsonl', 'w') as handle:
             handle.write(json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'sid', 'timestamp': '2026-01-02T03:04:05Z',
@@ -1940,7 +1975,7 @@ class CommandOutputTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxb4').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         with open(self.claude_home / 'projects/-fxb4/sid.jsonl', 'w') as handle:
             handle.write(json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'sid',
@@ -2266,7 +2301,7 @@ class BareOperatorQueryTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fx').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         with open(self.claude_home / 'projects/-fx/sid.jsonl', 'w') as handle:
             handle.write(json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'sid', 'timestamp': '2026-01-02T03:04:05Z',
@@ -2296,7 +2331,7 @@ class VerificationFourFixtureMatrixClaudeTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxmatrix').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxmatrix/smatrix.jsonl'
 
@@ -2404,7 +2439,7 @@ class VerificationFourFixtureMatrixCodexTests(unittest.TestCase):
         self.codex_home = base / 'codex-home'
         self.day_dir = self.codex_home / 'sessions/2026/02/01'
         self.day_dir.mkdir(parents=True)
-        self.env = dict(os.environ, CODEX_HOME=str(self.codex_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CODEX_HOME=str(self.codex_home),
                         CLAUDE_CONFIG_DIR=str(base / 'claude-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
 
@@ -2563,7 +2598,7 @@ class VerificationFourClosingSentencesTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects/-fxclose').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'))
 
@@ -2699,7 +2734,7 @@ class ReconcileStateTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fx').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
 
     def _write_two_operator_messages(self):
@@ -2795,7 +2830,7 @@ class AccountingClassesTests(unittest.TestCase):
         self.codex_home = base / 'codex-home'
         self.day_dir = self.codex_home / 'sessions/2026/02/02'
         self.day_dir.mkdir(parents=True)
-        self.env = dict(os.environ, CODEX_HOME=str(self.codex_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CODEX_HOME=str(self.codex_home),
                         CLAUDE_CONFIG_DIR=str(base / 'claude-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
 
@@ -2855,7 +2890,7 @@ class FirstImportProgressTests(unittest.TestCase):
         # calls below reach `register.seed_activated_clients`, which resolves the kit home from
         # `MRCALL_KIT_HOME` alone, never this dict's other keys -- isolated here too, or the
         # write lands in the real kit home.
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'),
                         MRCALL_KIT_HOME=str(base / 'kit'))
         self.cwd = str(self.repo)
@@ -3044,7 +3079,7 @@ class AfterCompactionSliceSelfImportsTests(unittest.TestCase):
         (self.repo / 'docs' / '.doc-profile').write_text('leaf\n')
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxd12').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxd12/sd12.jsonl'
 
@@ -3085,7 +3120,7 @@ class AfterCompactionDeliveryRecordTests(unittest.TestCase):
         (self.repo / 'docs' / '.doc-profile').write_text('leaf\n')
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxd13').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxd13/sd13.jsonl'
 
@@ -3153,7 +3188,7 @@ class HookBudgetOnALargeFirstReadTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxd7').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxd7/sd7.jsonl'
         cwd = str(self.repo)
@@ -3245,7 +3280,7 @@ class ForgetThenImportTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxforget').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxforget/sforget.jsonl'
         cwd = str(self.repo)
@@ -3318,7 +3353,7 @@ class LayoutVersionMigrationTests(unittest.TestCase):
         # Milestone review 3 (2026-12-09), finding 1: this class's own `import` subprocess calls
         # below reach `register.seed_activated_clients`, which resolves the kit home from
         # `MRCALL_KIT_HOME` alone -- isolated here too, or the write lands in the real kit home.
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'),
                         MRCALL_KIT_HOME=str(base / 'kit'))
         self.session_path = self.claude_home / 'projects/-fxlayout/slayout.jsonl'
@@ -3422,7 +3457,7 @@ class KilledImportLeavesNothingOrphanedTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxkill').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxkill/skill.jsonl'
         cwd = str(self.repo)
@@ -3506,7 +3541,7 @@ class RebuildOnACurrentLayoutStoreTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxrebuild').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxrebuild/srebuild.jsonl'
         cwd = str(self.repo)
@@ -3544,22 +3579,19 @@ class RebuildOnACurrentLayoutStoreTests(unittest.TestCase):
                             '--rebuild must re-derive the origin rule, not keep the stale one from before')
 
 
-class RegisterPostToolUseOptInTests(unittest.TestCase):
-    """Milestone review of M3, round 2, finding R1: `recall on claude` must register
-    `PostToolUse` only when the mid-turn opt-in is already on, so a default installation pays
-    nothing per tool call; turning the opt-in off and re-registering must remove a stale
-    `PostToolUse` entry left from an earlier run made while it was on."""
-
-    ENV_NAME = 'MRCALL_KIT_SESSION_MEMORY_CLAUDE_POSTTOOLUSE_CHECKPOINT'
+class RegisterPostToolUseRetiredTests(unittest.TestCase):
+    """docs/briefs/2026-12-17-retire-automatic-checkpoint.md: Claude never registers
+    `PostToolUse` any more -- it was the retired milestone M3 automatic checkpoint request's
+    only use -- and `recall on claude` removes a kit-owned `PostToolUse` group an earlier
+    install left registered, without touching a foreign hook on that same event."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         (self.base / 'home').mkdir()
-        self._previous = {name: os.environ.get(name) for name in ('HOME', self.ENV_NAME)}
+        self._previous = {name: os.environ.get(name) for name in ('HOME',)}
         os.environ['HOME'] = str(self.base / 'home')
-        os.environ.pop(self.ENV_NAME, None)
         self.addCleanup(self._restore)
 
     def _restore(self):
@@ -3569,42 +3601,30 @@ class RegisterPostToolUseOptInTests(unittest.TestCase):
             else:
                 os.environ[name] = value
 
-    def test_the_two_env_var_names_stay_in_sync(self):
-        self.assertEqual(register._CLAUDE_POSTTOOLUSE_OPT_IN_ENV, checkpoint.CLAUDE_POSTTOOLUSE_OPT_IN_ENV)
-
-    def test_default_install_never_registers_posttooluse(self):
+    def test_install_never_registers_posttooluse(self):
         self.assertNotIn('PostToolUse', register.events('claude'))
         changed = register.mutate_json('claude', enable=True, dry_run=False)
         self.assertTrue(changed)
         self.assertNotIn('PostToolUse', register.registered_events('claude'))
 
-    def test_opted_in_install_registers_posttooluse(self):
-        os.environ[self.ENV_NAME] = 'on'
-        self.assertIn('PostToolUse', register.events('claude'))
-        register.mutate_json('claude', enable=True, dry_run=False)
-        self.assertIn('PostToolUse', register.registered_events('claude'))
-
-    def test_turning_the_opt_in_back_off_removes_a_stale_posttooluse_entry(self):
-        os.environ[self.ENV_NAME] = 'on'
-        register.mutate_json('claude', enable=True, dry_run=False)
-        self.assertIn('PostToolUse', register.registered_events('claude'))
-
-        os.environ.pop(self.ENV_NAME, None)
-        changed = register.mutate_json('claude', enable=True, dry_run=False)
-        self.assertTrue(changed, 'removing the stale PostToolUse entry must count as a change')
-        self.assertNotIn('PostToolUse', register.registered_events('claude'))
-        # Every other event stays registered; only the stale one was removed.
-        self.assertEqual(register.registered_events('claude'), set(register.events('claude')))
-
-    def test_a_foreign_hook_on_posttooluse_survives_either_way(self):
+    def test_recall_on_removes_a_kit_owned_posttooluse_left_by_an_earlier_install(self):
         path = register.settings_path('claude')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({'hooks': {'PostToolUse': [
-            {'hooks': [{'type': 'command', 'command': 'echo not-ours'}]}]}}))
+            {'hooks': [{'type': 'command', 'command': register.command('PostToolUse', 'claude')}]},
+            {'hooks': [{'type': 'command', 'command': 'echo not-ours'}]},
+        ]}}))
         register.mutate_json('claude', enable=True, dry_run=False)
         value = json.loads(path.read_text())
         self.assertEqual(value['hooks']['PostToolUse'],
                          [{'hooks': [{'type': 'command', 'command': 'echo not-ours'}]}])
+
+    def test_stop_sessionstart_precompact_stay_registered(self):
+        register.mutate_json('claude', enable=True, dry_run=False)
+        registered = register.registered_events('claude')
+        self.assertIn('Stop', registered)
+        self.assertIn('SessionStart', registered)
+        self.assertIn('PreCompact', registered)
 
 
 # Shared by LayoutMigrationV2ToV3Tests and ConcurrentMigrationTests (milestone review of M3,
@@ -3696,9 +3716,11 @@ class LayoutMigrationV2ToV3Tests(unittest.TestCase):
         checkpoint_row = conn.execute("SELECT turn_id, context_tokens FROM checkpoints WHERE session_id='s1'").fetchone()
         self.assertTrue(checkpoint_row['turn_id'], 'a migrated checkpoint must get a non-empty synthetic turn_id')
         self.assertIsNone(checkpoint_row['context_tokens'])
-        self.assertEqual(
-            conn.execute("SELECT COUNT(*) FROM checkpoint_requests").fetchone()[0], 0,
-            'checkpoint_requests did not exist at v2; it must exist, empty, after migration')
+        self.assertFalse(
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkpoint_requests'").fetchone(),
+            'checkpoint_requests did not exist at v2, and the retired table must not exist after '
+            'migration either (docs/briefs/2026-12-17-retire-automatic-checkpoint.md)')
         session_row = conn.execute("SELECT last_context_tokens, last_context_window FROM sessions WHERE session_id='s1'").fetchone()
         self.assertIsNone(session_row['last_context_tokens'])
         self.assertIsNone(session_row['last_context_window'])
@@ -3914,7 +3936,7 @@ class SurrogateEscapeTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxsurrogate').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         cwd = str(self.repo)
 
@@ -3994,7 +4016,7 @@ class HistoricalBelongingSurvivesARemovedWorktreeTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '-q', str(self.worktree)], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxwt').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         with open(self.claude_home / 'projects/-fxwt/swt.jsonl', 'w') as handle:
             handle.write(json.dumps({
@@ -4038,7 +4060,7 @@ class HistoricalBelongingFallbackDoesNotMisattributeTests(unittest.TestCase):
         self.outside.mkdir()
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects/-fxattr').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'))
         # The reader takes a session's own id from its FILE's name when the cursor carries none
         # of its own -- the filename must equal each test's own `sessionId` field exactly.
@@ -4157,7 +4179,7 @@ class OwnBelongsBackfillForExistingCatalogRowsTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '-q', str(self.worktree)], check=True)
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects/-fxbackfill').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'))
         with open(self.claude_home / 'projects/-fxbackfill/swb.jsonl', 'w') as handle:
             handle.write(json.dumps({
@@ -4219,7 +4241,7 @@ class RebuildDoesNotRestoreAMovedSessionTests(unittest.TestCase):
         self.sub.mkdir()
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects/-fxmoved').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'))
         with open(self.claude_home / 'projects/-fxmoved/sm.jsonl', 'w') as handle:
             handle.write(json.dumps({
@@ -4280,7 +4302,7 @@ class TouchOnlySessionSurvivesRebuildAfterItsFileIsGoneTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.child), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxtouchonly').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxtouchonly/smeta.jsonl'
         with open(self.session_path, 'w') as handle:
@@ -4346,7 +4368,7 @@ class TouchOnlySessionsReconciledMessageSurvivesRebuildAfterItsFileIsGoneTests(u
         subprocess.run(['git', '-C', str(self.child), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxreconmeta').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxreconmeta/smeta2.jsonl'
         with open(self.session_path, 'w') as handle:
@@ -4416,7 +4438,7 @@ class RebuildTrustsTheFreshPassForASessionItJustReadTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxstale').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxstale/s1.jsonl'
         with open(self.session_path, 'w') as handle:
@@ -4504,7 +4526,7 @@ class RebuildDoesNotDropAMissingSegmentOfAMultiFileSessionTests(unittest.TestCas
         self.codex_home = base / 'codex-home'
         self.day_dir = self.codex_home / 'sessions/2026/01/01'
         self.day_dir.mkdir(parents=True)
-        self.env = dict(os.environ, CODEX_HOME=str(self.codex_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CODEX_HOME=str(self.codex_home),
                         CLAUDE_CONFIG_DIR=str(base / 'claude-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         root_id, segment_id = '01afxsegrebuild000000000000000000a', '01afxsegrebuild0000000000000001b'
@@ -4584,7 +4606,7 @@ class RebuildDropsStaleRowsOfASessionCodexLaterCompressedTests(unittest.TestCase
         self.codex_home = base / 'codex-home'
         self.day_dir = self.codex_home / 'sessions/2026/01/01'
         self.day_dir.mkdir(parents=True)
-        self.env = dict(os.environ, CODEX_HOME=str(self.codex_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CODEX_HOME=str(self.codex_home),
                         CLAUDE_CONFIG_DIR=str(base / 'claude-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         session_id = '01afxcompressrebuild00000000000000a'
@@ -4653,7 +4675,7 @@ class RebuildKeepsAWorktreeSessionOnceItsRolloutIsLaterCompressedTests(unittest.
         self.codex_home = base / 'codex-home'
         self.day_dir = self.codex_home / 'sessions/2026/01/01'
         self.day_dir.mkdir(parents=True)
-        self.env = dict(os.environ, CODEX_HOME=str(self.codex_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CODEX_HOME=str(self.codex_home),
                         CLAUDE_CONFIG_DIR=str(base / 'claude-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         session_id = '01afxworktreezst0000000000000000000a'
@@ -4727,7 +4749,7 @@ class StableReferenceAcrossRebuildTests(unittest.TestCase):
         (self.claude_home / 'projects/-fxref').mkdir(parents=True)
         self.kit_home = self.base / 'kit'
         self.kit_home.mkdir()
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'),
                         MRCALL_KIT_HOME=str(self.kit_home))
         # `paths.kit_home()`/`is_active()`/`_activation_time()` always read the real `os.environ`
@@ -4855,7 +4877,7 @@ class ParentRepositoryIncompleteReadIsNotPermanentlyUnrelatedTests(unittest.Test
         subprocess.run(['git', '-C', str(self.child), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fxparent').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxparent/sparent.jsonl'
         # `session_scan.scan_claude_session` only ever checks its own deadline every 200 lines
@@ -4942,10 +4964,10 @@ class StoreOnlyRecordsSurviveRebuildTests(unittest.TestCase):
     client file can reproduce; before this fix that was false for everything a rebuild's own
     `DROP TABLE` touches besides `messages` -- a turn's own final answer, files and commands, a
     compaction's own sizes, a checkpoint's own hand-off text, and, worse, an after-compaction
-    delivery or a checkpoint request, which the importer never writes in the first place (only
-    `session_recall.py`'s own hook entries do), so EVERY rebuild emptied those two regardless of
-    whether the session file existed at all. `store.apply_preserved_store_only_records` restores
-    each, verbatim, whenever the fresh pass could not reproduce it (review's own `rev/f5.py`)."""
+    delivery, which the importer never writes in the first place (only `session_recall.py`'s own
+    hook entries do), so EVERY rebuild emptied it regardless of whether the session file existed
+    at all. `store.apply_preserved_store_only_records` restores each, verbatim, whenever the
+    fresh pass could not reproduce it (review's own `rev/f5.py`)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -4957,7 +4979,7 @@ class StoreOnlyRecordsSurviveRebuildTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = self.base / 'claude-home'
         (self.claude_home / 'projects/-fxstoreonly').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(self.base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fxstoreonly/sgone.jsonl'
         cwd = str(self.repo)
@@ -5044,21 +5066,6 @@ class StoreOnlyRecordsSurviveRebuildTests(unittest.TestCase):
         self.assertIsNotNone(row, "the delivery record must survive the rebuild")
         self.assertEqual((row['bytes'], row['compaction_at']), (512, 60.0))
 
-    def test_a_checkpoint_request_survives_even_though_the_importer_never_writes_it(self):
-        self._import()
-        conn = store.open_project_db(self.repo, self.env)
-        store.insert_checkpoint_request(conn, 'claude', 'sgone', 999.0, 1500, 1000, None, 'fixture')
-        conn.commit()
-        conn.close()
-        self.session_path.unlink()
-        self._import(rebuild=True)
-        conn = store.open_project_db(self.repo, self.env)
-        row = conn.execute(
-            "SELECT context_tokens, threshold, source FROM checkpoint_requests WHERE session_id='sgone'").fetchone()
-        conn.close()
-        self.assertIsNotNone(row, "the checkpoint request must survive the rebuild")
-        self.assertEqual((row['context_tokens'], row['threshold'], row['source']), (1500, 1000, 'fixture'))
-
     def _search(self, term):
         conn = store.open_project_db(self.repo, self.env)
         try:
@@ -5082,7 +5089,7 @@ class StartupHealthTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.store_root = self.base / 'memory-store'
-        self.env = dict(os.environ, MRCALL_KIT_MEMORY_HOME=str(self.store_root),
+        self.env = dict(os.environ, HOME=str(self.base / 'fake-home'), MRCALL_KIT_MEMORY_HOME=str(self.store_root),
                         CODEX_HOME=str(self.base / 'codex-home-unused'))
         # `register.state()` always reads the real os.environ, never an `env=` dict passed
         # around in-process (same reason every other register-focused test in this file
@@ -5673,6 +5680,1902 @@ class StartupHealthTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertIsNone(result['text'])
         self.assertEqual(len(result['health']), 1)
+
+
+class LegacyWorktreeStoreConsolidationCollisionTests(unittest.TestCase):
+    """Upgrading split legacy per-worktree stores preserves distinct colliding `op-` refs."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.repo = self.base / 'repo'
+        self.worktree = self.base / 'wt-linked'
+        self.repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
+        subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '-q', '-b', 'wt-branch', str(self.worktree)], check=True)
+        self.env = dict(
+            os.environ,
+            HOME=str(self.base / 'home'),
+            CLAUDE_CONFIG_DIR=str(self.base / 'claude-home-unused'),
+            CODEX_HOME=str(self.base / 'codex-home-unused'),
+            MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'),
+            MRCALL_KIT_HOME=str(self.base / 'kit'),
+        )
+
+    def _seed_two_stores(self, shared_ref='op-deadbeef01', other_repo=None):
+        import types
+        repo_root = (other_repo or self.repo).resolve()
+        wt_root = self.worktree.resolve()
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-main', str(repo_root), 'cli', 'sonnet', 100.0, 100.0)
+            store.upsert_turn(
+                main_db, 'claude', 'sess-main',
+                types.SimpleNamespace(id='turn-main', started_at=100.0, ended_at=101.0,
+                                      final_answer='Main answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'claude', 'sess-main', 'msg-main-1', 'turn-main', 100.0,
+                'MAIN-COLLISION-PROMPT stay open', 'operator', 'explicit-prompt', shared_ref, 'open',
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-wt', str(wt_root), 'cli', 'sonnet', 200.0, 200.0)
+            store.upsert_turn(
+                wt_db, 'claude', 'sess-wt',
+                types.SimpleNamespace(id='turn-wt', started_at=200.0, ended_at=201.0,
+                                      final_answer='Worktree answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                wt_db, 'claude', 'sess-wt', 'msg-wt-1', 'turn-wt', 200.0,
+                'WT-COLLISION-PROMPT nothing durable', 'operator', 'explicit-prompt', shared_ref, 'nothing-durable',
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+        return paths.project_db_path(wt_root, self.env, ensure=False)
+
+    def test_global_search_finds_legacy_worktree_before_any_local_search(self):
+        other = self.base / 'a-first'
+        subprocess.run(['git', 'init', '-q', str(other)], check=True)
+        legacy = self._seed_two_stores(other_repo=other)
+        canonical = paths.project_db_path(self.repo, self.env, ensure=False)
+        self.assertFalse(canonical.exists())
+        self.assertTrue(legacy.exists())
+
+        result = subprocess.run(
+            [sys.executable, str(CLI), 'search', '--all-projects', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(other), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        hits = json.loads(result.stdout)
+        self.assertEqual([(hit['project'], hit['reference']) for hit in hits],
+                         [(str(self.repo.resolve()), 'op-deadbeef01')])
+        self.assertTrue(canonical.exists())
+        self.assertFalse(legacy.exists())
+
+    def test_recall_show_preserves_both_messages_states_and_syncs_search(self):
+        shared_ref = 'op-deadbeef01'
+        wt_db_path = self._seed_two_stores(shared_ref)
+        self.assertTrue(wt_db_path.exists())
+
+        show_main = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_main.returncode, 0, show_main.stderr)
+        main_row = json.loads(show_main.stdout)
+        self.assertEqual(main_row['msg_id'], 'msg-main-1')
+        self.assertEqual(main_row['state'], 'open')
+        self.assertEqual(main_row['reference'], shared_ref)
+
+        self.assertFalse(wt_db_path.exists(), 'legacy worktree store should retire after preserving both rows')
+
+        search_main = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'MAIN-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_main.returncode, 0, search_main.stderr)
+        main_hits = json.loads(search_main.stdout)
+        self.assertEqual(len(main_hits), 1)
+        self.assertEqual(main_hits[0]['reference'], shared_ref)
+
+        search_wt = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_wt.returncode, 0, search_wt.stderr)
+        wt_hits = json.loads(search_wt.stdout)
+        self.assertEqual(len(wt_hits), 1)
+        disambiguated_ref = wt_hits[0]['reference']
+        self.assertTrue(disambiguated_ref.startswith('op-'))
+        self.assertNotEqual(disambiguated_ref, shared_ref)
+
+        show_wt = subprocess.run(
+            [sys.executable, str(CLI), 'show', disambiguated_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_wt.returncode, 0, show_wt.stderr)
+        wt_row = json.loads(show_wt.stdout)
+        self.assertEqual(wt_row['msg_id'], 'msg-wt-1')
+        self.assertEqual(wt_row['state'], 'nothing-durable')
+        self.assertIn('WT-COLLISION-PROMPT', wt_row['text'])
+
+    def test_rollback_preserves_legacy_db_on_failure(self):
+        wt_db_path = self._seed_two_stores('op-deadbeef02')
+        target_conn = store.open_project_db(self.repo.resolve(), self.env)
+        try:
+            target_conn.execute(
+                "CREATE TRIGGER fail_messages_insert BEFORE INSERT ON messages "
+                "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+            )
+            target_conn.commit()
+        finally:
+            target_conn.close()
+
+        with self.assertRaises(sqlite3.DatabaseError):
+            store.consolidate_legacy_stores(
+                str(self.repo.resolve()), [str(self.worktree.resolve())], env=self.env
+            )
+
+        self.assertTrue(wt_db_path.exists(), 'legacy store must stay intact if consolidation fails')
+        wt_check = store.open_project_db(self.worktree.resolve(), self.env)
+        try:
+            row = wt_check.execute(
+                "SELECT state, reference FROM messages WHERE msg_id='msg-wt-1'"
+            ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row['state'], 'nothing-durable')
+            self.assertEqual(row['reference'], 'op-deadbeef02')
+        finally:
+            wt_check.close()
+
+    def test_retry_repairs_stale_search_reference_from_interrupted_prior_run(self):
+        shared_ref = 'op-deadbeef01'
+        wt_db_path = self._seed_two_stores(shared_ref)
+        main_db = store.open_project_db(self.repo.resolve(), self.env)
+        try:
+            # Simulate an interrupted older consolidation run that wrote the colliding search ref
+            # before msg-wt-1 was inserted under its disambiguated reference.
+            main_db.execute(
+                'INSERT INTO search(text, locator, client, session_id, at, origin, is_operator, reference) '
+                'VALUES(?,?,?,?,?,?,?,?)',
+                ('WT-COLLISION-PROMPT nothing durable', 'claude:sess-wt:msg:msg-wt-1', 'claude', 'sess-wt',
+                 200.0, 'operator', 1, shared_ref),
+            )
+            main_db.commit()
+        finally:
+            main_db.close()
+
+        show_main = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_main.returncode, 0, show_main.stderr)
+        self.assertFalse(wt_db_path.exists())
+
+        search_wt = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_wt.returncode, 0, search_wt.stderr)
+        wt_hits = json.loads(search_wt.stdout)
+        self.assertEqual(len(wt_hits), 1)
+        disambiguated_ref = wt_hits[0]['reference']
+        self.assertNotEqual(disambiguated_ref, shared_ref)
+
+        show_wt = subprocess.run(
+            [sys.executable, str(CLI), 'show', disambiguated_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_wt.returncode, 0, show_wt.stderr)
+        wt_row = json.loads(show_wt.stdout)
+        self.assertEqual(wt_row['msg_id'], 'msg-wt-1')
+        self.assertEqual(wt_row['state'], 'nothing-durable')
+
+    def test_retry_after_catalog_failure_syncs_agy_bound_matches_before_retiring(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        shared_ref = 'op-deadbeef03'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            store.upsert_session(main_db, 'agy', 'sess-agy-main', str(repo_root), 'cli', 'gemini', 100.0, 100.0)
+            store.upsert_turn(
+                main_db, 'agy', 'sess-agy-main',
+                types.SimpleNamespace(id='turn-agy-main', started_at=100.0, ended_at=101.0,
+                                      final_answer='Main agy answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'agy', 'sess-agy-main', 'msg-agy-main', 'turn-agy-main', 100.0,
+                'AGY-MAIN-COLLISION stay open', 'operator', 'explicit-prompt', shared_ref, 'open',
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'agy', 'sess-agy-wt', str(wt_root), 'cli', 'gemini', 200.0, 200.0)
+            store.upsert_turn(
+                wt_db, 'agy', 'sess-agy-wt',
+                types.SimpleNamespace(id='turn-agy-wt', started_at=200.0, ended_at=201.0,
+                                      final_answer='WT agy answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                wt_db, 'agy', 'sess-agy-wt', 'msg-agy-wt', 'turn-agy-wt', 200.0,
+                'AGY-WT-COLLISION nothing durable', 'operator', 'explicit-prompt', shared_ref, 'nothing-durable',
+            )
+            wt_db.commit()
+
+            store.record_agy_bound_match(cat_db, str(wt_root), 'sess-agy-wt', 'msg-agy-wt', shared_ref)
+            cat_db.execute(
+                "CREATE TRIGGER fail_agy_bound_update BEFORE UPDATE ON agy_bound_matches "
+                "BEGIN SELECT RAISE(ABORT, 'simulated catalog failure'); END"
+            )
+            cat_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        wt_db_path = paths.project_db_path(wt_root, self.env, ensure=False)
+        with self.assertRaises(sqlite3.DatabaseError):
+            store.consolidate_legacy_stores(str(repo_root), [str(wt_root)], env=self.env)
+        self.assertTrue(wt_db_path.exists(), 'legacy store must stay intact after catalog failure')
+
+        cat_fix = store.open_catalog_db(self.env)
+        try:
+            cat_fix.execute('DROP TRIGGER fail_agy_bound_update')
+            cat_fix.commit()
+        finally:
+            cat_fix.close()
+
+        store.consolidate_legacy_stores(str(repo_root), [str(wt_root)], env=self.env)
+        self.assertFalse(wt_db_path.exists(), 'retry should retire legacy store after catalog sync')
+
+        main_check = store.open_project_db(repo_root, self.env)
+        cat_check = store.open_catalog_db(self.env)
+        try:
+            msg_row = main_check.execute(
+                "SELECT reference, state FROM messages WHERE client='agy' AND msg_id='msg-agy-wt'"
+            ).fetchone()
+            search_row = main_check.execute(
+                "SELECT reference FROM search WHERE locator='agy:sess-agy-wt:msg:msg-agy-wt'"
+            ).fetchone()
+            bound_row = cat_check.execute(
+                "SELECT project_root, reference FROM agy_bound_matches WHERE session_id='sess-agy-wt' AND msg_id='msg-agy-wt'"
+            ).fetchone()
+            self.assertIsNotNone(msg_row)
+            self.assertNotEqual(msg_row['reference'], shared_ref)
+            self.assertEqual(msg_row['state'], 'nothing-durable')
+            self.assertEqual(search_row['reference'], msg_row['reference'])
+            self.assertEqual(bound_row['project_root'], str(repo_root))
+            self.assertEqual(bound_row['reference'], msg_row['reference'])
+        finally:
+            cat_check.close()
+            main_check.close()
+
+    def test_same_identity_unknown_in_main_promotes_to_disambiguated_operator_on_collision(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        shared_ref = 'op-deadbeef01'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-main', str(repo_root), 'cli', 'sonnet', 100.0, 100.0)
+            store.upsert_turn(
+                main_db, 'claude', 'sess-main',
+                types.SimpleNamespace(id='turn-main', started_at=100.0, ended_at=101.0,
+                                      final_answer='Main answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'claude', 'sess-main', 'msg-main-1', 'turn-main', 100.0,
+                'MAIN-COLLISION-PROMPT stay open', 'operator', 'explicit-prompt', shared_ref, 'open',
+            )
+            store.upsert_session(main_db, 'claude', 'sess-wt', str(wt_root), 'cli', 'sonnet', 200.0, 200.0)
+            store.upsert_turn(
+                main_db, 'claude', 'sess-wt',
+                types.SimpleNamespace(id='turn-wt', started_at=200.0, ended_at=201.0,
+                                      final_answer='Worktree answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'claude', 'sess-wt', 'msg-wt-1', 'turn-wt', 200.0,
+                'WT-COLLISION-PROMPT nothing durable', 'unknown', 'unclassified', None, None,
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-wt', str(wt_root), 'cli', 'sonnet', 200.0, 200.0)
+            store.upsert_turn(
+                wt_db, 'claude', 'sess-wt',
+                types.SimpleNamespace(id='turn-wt', started_at=200.0, ended_at=201.0,
+                                      final_answer='Worktree answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                wt_db, 'claude', 'sess-wt', 'msg-wt-1', 'turn-wt', 200.0,
+                'WT-COLLISION-PROMPT nothing durable', 'operator', 'explicit-prompt', shared_ref, 'nothing-durable',
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        wt_db_path = paths.project_db_path(wt_root, self.env, ensure=False)
+        show_main = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_main.returncode, 0, show_main.stderr)
+        main_row = json.loads(show_main.stdout)
+        self.assertEqual(main_row['msg_id'], 'msg-main-1')
+        self.assertEqual(main_row['state'], 'open')
+        self.assertFalse(wt_db_path.exists())
+
+        search_wt = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_wt.returncode, 0, search_wt.stderr)
+        wt_hits = json.loads(search_wt.stdout)
+        self.assertEqual(len(wt_hits), 1)
+        disambiguated_ref = wt_hits[0]['reference']
+        self.assertEqual(wt_hits[0]['origin'], 'operator')
+        self.assertTrue(disambiguated_ref.startswith('op-'))
+        self.assertNotEqual(disambiguated_ref, shared_ref)
+
+        main_check = store.open_project_db(repo_root, self.env)
+        try:
+            s_row = main_check.execute(
+                "SELECT origin, is_operator, reference FROM search WHERE locator='claude:sess-wt:msg:msg-wt-1'"
+            ).fetchone()
+            self.assertEqual(s_row['origin'], 'operator')
+            self.assertEqual(s_row['is_operator'], 1)
+            self.assertEqual(s_row['reference'], disambiguated_ref)
+        finally:
+            main_check.close()
+
+        search_op = subprocess.run(
+            [sys.executable, str(CLI), 'search', '--operator', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_op.returncode, 0, search_op.stderr)
+        op_hits = json.loads(search_op.stdout)
+        self.assertEqual(len(op_hits), 1)
+        self.assertEqual(op_hits[0]['reference'], disambiguated_ref)
+
+        show_wt = subprocess.run(
+            [sys.executable, str(CLI), 'show', disambiguated_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_wt.returncode, 0, show_wt.stderr)
+        wt_row = json.loads(show_wt.stdout)
+        self.assertEqual(wt_row['msg_id'], 'msg-wt-1')
+        self.assertEqual(wt_row['origin'], 'operator')
+        self.assertEqual(wt_row['state'], 'nothing-durable')
+
+    def test_interrupted_rebuild_legacy_store_preserves_messages_and_states(self):
+        shared_ref = 'op-c94b469a7e'
+        wt_root = self.worktree.resolve()
+        wt_db_path = self._seed_two_stores(shared_ref)
+        # Interrupt a rebuild right after preserving recovery rows and recreating empty live tables.
+        store.open_project_db(wt_root, self.env, rebuild=True).close()
+
+        search_op = subprocess.run(
+            [sys.executable, str(CLI), 'search', '--operator', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_op.returncode, 0, search_op.stderr)
+        self.assertFalse(wt_db_path.exists())
+        op_hits = json.loads(search_op.stdout)
+        self.assertEqual(len(op_hits), 1)
+        disambiguated_ref = op_hits[0]['reference']
+        self.assertTrue(disambiguated_ref.startswith('op-'))
+        self.assertNotEqual(disambiguated_ref, shared_ref)
+
+        show_wt = subprocess.run(
+            [sys.executable, str(CLI), 'show', disambiguated_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_wt.returncode, 0, show_wt.stderr)
+        wt_row = json.loads(show_wt.stdout)
+        self.assertEqual(wt_row['msg_id'], 'msg-wt-1')
+        self.assertEqual(wt_row['state'], 'nothing-durable')
+
+        show_main = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_main.returncode, 0, show_main.stderr)
+        main_row = json.loads(show_main.stdout)
+        self.assertEqual(main_row['msg_id'], 'msg-main-1')
+        self.assertEqual(main_row['state'], 'open')
+
+        search_turn = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'Worktree answer', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_turn.returncode, 0, search_turn.stderr)
+        self.assertEqual(len(json.loads(search_turn.stdout)), 1)
+
+    def test_missing_legacy_search_row_is_recreated_on_consolidation(self):
+        shared_ref = 'op-deadbeef04'
+        wt_root = self.worktree.resolve()
+        wt_db_path = self._seed_two_stores(shared_ref)
+        wt_db = store.open_project_db(wt_root, self.env)
+        try:
+            wt_db.execute("DELETE FROM search WHERE locator='claude:sess-wt:msg:msg-wt-1'")
+            wt_db.commit()
+        finally:
+            wt_db.close()
+
+        show_main = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_main.returncode, 0, show_main.stderr)
+        self.assertFalse(wt_db_path.exists())
+
+        search_wt = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_wt.returncode, 0, search_wt.stderr)
+        wt_hits = json.loads(search_wt.stdout)
+        self.assertEqual(len(wt_hits), 1)
+        disambiguated_ref = wt_hits[0]['reference']
+        self.assertNotEqual(disambiguated_ref, shared_ref)
+
+        search_op = subprocess.run(
+            [sys.executable, str(CLI), 'search', '--operator', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_op.returncode, 0, search_op.stderr)
+        op_hits = json.loads(search_op.stdout)
+        self.assertEqual(len(op_hits), 1)
+        self.assertEqual(op_hits[0]['reference'], disambiguated_ref)
+
+        show_wt = subprocess.run(
+            [sys.executable, str(CLI), 'show', disambiguated_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_wt.returncode, 0, show_wt.stderr)
+        wt_row = json.loads(show_wt.stdout)
+        self.assertEqual(wt_row['msg_id'], 'msg-wt-1')
+        self.assertEqual(wt_row['state'], 'nothing-durable')
+
+    def test_interrupted_rebuild_in_main_store_preserves_both_messages_and_states(self):
+        shared_ref = 'op-c94b469a7e'
+        repo_root = self.repo.resolve()
+        wt_db_path = self._seed_two_stores(shared_ref)
+        # Interrupt a rebuild inside the MAIN store right after recovery tables are written.
+        store.open_project_db(repo_root, self.env, rebuild=True).close()
+
+        search_op = subprocess.run(
+            [sys.executable, str(CLI), 'search', '--operator', 'COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_op.returncode, 0, search_op.stderr)
+        self.assertFalse(wt_db_path.exists())
+        op_hits = json.loads(search_op.stdout)
+        self.assertEqual(len(op_hits), 2)
+        refs_by_text = {hit['text']: hit['reference'] for hit in op_hits}
+        main_ref = refs_by_text['MAIN-COLLISION-PROMPT stay open']
+        wt_ref = refs_by_text['WT-COLLISION-PROMPT nothing durable']
+        self.assertEqual(main_ref, shared_ref)
+        self.assertNotEqual(wt_ref, shared_ref)
+        self.assertTrue(wt_ref.startswith('op-'))
+
+        show_main = subprocess.run(
+            [sys.executable, str(CLI), 'show', main_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_main.returncode, 0, show_main.stderr)
+        main_row = json.loads(show_main.stdout)
+        self.assertEqual(main_row['msg_id'], 'msg-main-1')
+        self.assertEqual(main_row['state'], 'open')
+
+        show_wt = subprocess.run(
+            [sys.executable, str(CLI), 'show', wt_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_wt.returncode, 0, show_wt.stderr)
+        wt_row = json.loads(show_wt.stdout)
+        self.assertEqual(wt_row['msg_id'], 'msg-wt-1')
+        self.assertEqual(wt_row['state'], 'nothing-durable')
+
+    def test_completed_worktree_turn_fills_incomplete_main_turn_across_rebuild(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        shared_ref = 'op-sharedturn1'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-shared', str(repo_root), 'cli', 'sonnet', 100.0, 100.0)
+            store.upsert_turn(
+                main_db, 'claude', 'sess-shared',
+                types.SimpleNamespace(id='turn-shared', started_at=100.0, ended_at=None,
+                                      final_answer=None, files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'claude', 'sess-shared', 'msg-shared-1', 'turn-shared', 100.0,
+                'SHARED-TURN-PROMPT answer check', 'operator', 'explicit-prompt', shared_ref, 'open',
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-shared', str(wt_root), 'cli', 'sonnet', 100.0, 105.0)
+            store.upsert_turn(
+                wt_db, 'claude', 'sess-shared',
+                types.SimpleNamespace(id='turn-shared', started_at=100.0, ended_at=105.0,
+                                      final_answer='Worktree answer preserved', files=['a.py'], commands=['pytest']),
+            )
+            store.insert_message(
+                wt_db, 'claude', 'sess-shared', 'msg-shared-2', 'turn-shared', 101.0,
+                'WT-TURN-EXTRA', 'operator', 'explicit-prompt', 'op-wtturn2', 'open',
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        wt_db_path = paths.project_db_path(wt_root, self.env, ensure=False)
+        show_before = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_before.returncode, 0, show_before.stderr)
+        self.assertFalse(wt_db_path.exists())
+        row_before = json.loads(show_before.stdout)
+        self.assertEqual(row_before['turn']['final_answer'], 'Worktree answer preserved')
+        self.assertEqual(row_before['turn']['ended_at'], 105.0)
+
+        search_before = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'Worktree answer preserved', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_before.returncode, 0, search_before.stderr)
+        self.assertEqual(len(json.loads(search_before.stdout)), 1)
+
+        rebuild = subprocess.run(
+            [sys.executable, str(CLI), 'import', '--rebuild'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(rebuild.returncode, 0, rebuild.stderr)
+
+        show_after = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_after.returncode, 0, show_after.stderr)
+        self.assertEqual(json.loads(show_after.stdout)['turn']['final_answer'], 'Worktree answer preserved')
+
+        search_after = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'Worktree answer preserved', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_after.returncode, 0, search_after.stderr)
+        self.assertEqual(len(json.loads(search_after.stdout)), 1)
+
+    def test_catalog_retirement_failure_rolls_back_both_dbs_and_retry_succeeds(self):
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        shared_ref = 'op-deadbeef05'
+        wt_db_path = self._seed_two_stores(shared_ref)
+
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            cat_db.execute(
+                'INSERT INTO files(client, path, session_id, project_root, kind, inode, size, cursor, status, last_scanned_at) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?)',
+                ('claude', '/tmp/wt-hist.jsonl', 'sess-wt', str(wt_root), 'session', 1, 10, '10', 'complete', 200.0),
+            )
+            cat_db.execute(
+                "CREATE TRIGGER fail_project_delete BEFORE DELETE ON projects "
+                "BEGIN SELECT RAISE(ABORT, 'simulated retirement failure'); END"
+            )
+            cat_db.commit()
+        finally:
+            cat_db.close()
+
+        failed_show = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertNotEqual(failed_show.returncode, 0)
+        self.assertTrue(wt_db_path.exists())
+
+        main_check = store.open_project_db(repo_root, self.env)
+        cat_check = store.open_catalog_db(self.env)
+        try:
+            self.assertIsNone(
+                main_check.execute("SELECT 1 FROM messages WHERE msg_id='msg-wt-1'").fetchone()
+            )
+            file_row = cat_check.execute(
+                "SELECT project_root FROM files WHERE path='/tmp/wt-hist.jsonl'"
+            ).fetchone()
+            self.assertEqual(file_row['project_root'], str(wt_root))
+            self.assertIsNotNone(
+                cat_check.execute('SELECT 1 FROM projects WHERE root=?', (str(wt_root),)).fetchone()
+            )
+            cat_check.execute('DROP TRIGGER fail_project_delete')
+            cat_check.commit()
+        finally:
+            cat_check.close()
+            main_check.close()
+
+        retry_show = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(retry_show.returncode, 0, retry_show.stderr)
+        self.assertFalse(wt_db_path.exists())
+
+        main_after = store.open_project_db(repo_root, self.env)
+        cat_after = store.open_catalog_db(self.env)
+        try:
+            wt_msg = main_after.execute("SELECT state, reference FROM messages WHERE msg_id='msg-wt-1'").fetchone()
+            self.assertEqual(wt_msg['state'], 'nothing-durable')
+            self.assertNotEqual(wt_msg['reference'], shared_ref)
+            file_after = cat_after.execute(
+                "SELECT project_root FROM files WHERE path='/tmp/wt-hist.jsonl'"
+            ).fetchone()
+            self.assertEqual(file_after['project_root'], str(repo_root))
+            self.assertIsNone(
+                cat_after.execute('SELECT 1 FROM projects WHERE root=?', (str(wt_root),)).fetchone()
+            )
+        finally:
+            cat_after.close()
+            main_after.close()
+
+    def test_repeated_same_text_hist_and_transcript_messages_apart_in_time_both_survive(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        shared_ref = 'op-repeat0001'
+        repeated_text = 'REPEAT-SAME-TEXT checkpoint the branch cleanly'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-repeat', str(repo_root), 'cli', 'sonnet', 100.0, 210.0)
+            store.insert_message(
+                main_db, 'claude', 'sess-repeat', 'hist-repeat-1', None, 100.0,
+                repeated_text, 'operator', 'explicit-prompt', shared_ref, 'reconciled',
+            )
+            main_db.execute(
+                "UPDATE messages SET reconciled_to='docs/a.md' WHERE client='claude' AND session_id='sess-repeat' AND msg_id='hist-repeat-1'"
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-repeat', str(wt_root), 'cli', 'sonnet', 100.0, 210.0)
+            store.upsert_turn(
+                wt_db, 'claude', 'sess-repeat',
+                types.SimpleNamespace(id='turn-repeat-2', started_at=200.0, ended_at=205.0,
+                                      final_answer='Second occurrence answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                wt_db, 'claude', 'sess-repeat', 'msg-repeat-2', 'turn-repeat-2', 200.0,
+                repeated_text, 'operator', 'explicit-prompt', shared_ref, 'nothing-durable',
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        search = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'REPEAT-SAME-TEXT', '--operator', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search.returncode, 0, search.stderr)
+        hits = json.loads(search.stdout)
+        self.assertEqual(len(hits), 2)
+        refs = [h['reference'] for h in hits]
+        self.assertIn(shared_ref, refs)
+        self.assertEqual(len(set(refs)), 2)
+        for ref in refs:
+            self.assertTrue(ref.startswith('op-'))
+
+        other_ref = next(r for r in refs if r != shared_ref)
+        show_first = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        show_second = subprocess.run(
+            [sys.executable, str(CLI), 'show', other_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_first.returncode, 0, show_first.stderr)
+        self.assertEqual(show_second.returncode, 0, show_second.stderr)
+        first_row = json.loads(show_first.stdout)
+        second_row = json.loads(show_second.stdout)
+        self.assertEqual(first_row['msg_id'], 'hist-repeat-1')
+        self.assertEqual(first_row['state'], 'reconciled')
+        self.assertEqual(first_row['reconciled_to'], 'docs/a.md')
+        self.assertEqual(second_row['msg_id'], 'msg-repeat-2')
+        self.assertEqual(second_row['state'], 'nothing-durable')
+
+    def test_recovery_after_catalog_commit_failure_completes_cleanly(self):
+        from unittest import mock
+
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        shared_ref = 'op-deadbeef06'
+        wt_db_path = self._seed_two_stores(shared_ref)
+
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            cat_db.execute(
+                'INSERT INTO files(client, path, session_id, project_root, kind, inode, size, cursor, status, last_scanned_at) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?)',
+                ('claude', '/tmp/wt-commit-fail.jsonl', 'sess-wt', str(wt_root), 'session', 1, 10, '10', 'complete', 200.0),
+            )
+            cat_db.commit()
+        finally:
+            cat_db.close()
+
+        real_open_catalog_db = store.open_catalog_db
+        commit_calls = {'count': 0}
+
+        class _FailingCommitConn:
+            def __init__(self, conn):
+                self._conn = conn
+
+            def commit(self):
+                commit_calls['count'] += 1
+                if commit_calls['count'] == 1:
+                    raise sqlite3.OperationalError('simulated catalog commit failure')
+                return self._conn.commit()
+
+            def __getattr__(self, name):
+                return getattr(self._conn, name)
+
+        def _wrapped_open_catalog_db(env=None):
+            return _FailingCommitConn(real_open_catalog_db(env))
+
+        with mock.patch.object(store, 'open_catalog_db', side_effect=_wrapped_open_catalog_db):
+            with self.assertRaises(sqlite3.OperationalError):
+                store.consolidate_legacy_stores(str(repo_root), [str(wt_root)], env=self.env)
+
+        self.assertTrue(wt_db_path.exists())
+        cat_mid = store.open_catalog_db(self.env)
+        try:
+            file_mid = cat_mid.execute(
+                "SELECT project_root FROM files WHERE path='/tmp/wt-commit-fail.jsonl'"
+            ).fetchone()
+            self.assertEqual(file_mid['project_root'], str(wt_root))
+            self.assertIsNotNone(
+                cat_mid.execute('SELECT 1 FROM projects WHERE root=?', (str(wt_root),)).fetchone()
+            )
+        finally:
+            cat_mid.close()
+
+        retry_show = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(retry_show.returncode, 0, retry_show.stderr)
+        main_row = json.loads(retry_show.stdout)
+        self.assertEqual(main_row['msg_id'], 'msg-main-1')
+        self.assertEqual(main_row['state'], 'open')
+
+        retry_search = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'WT-COLLISION-PROMPT', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(retry_search.returncode, 0, retry_search.stderr)
+        wt_hits = json.loads(retry_search.stdout)
+        self.assertEqual(len(wt_hits), 1)
+        wt_ref = wt_hits[0]['reference']
+        self.assertTrue(wt_ref.startswith('op-'))
+        self.assertNotEqual(wt_ref, shared_ref)
+
+        show_wt = subprocess.run(
+            [sys.executable, str(CLI), 'show', wt_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_wt.returncode, 0, show_wt.stderr)
+        wt_row = json.loads(show_wt.stdout)
+        self.assertEqual(wt_row['msg_id'], 'msg-wt-1')
+        self.assertEqual(wt_row['state'], 'nothing-durable')
+
+        self.assertFalse(wt_db_path.exists())
+        main_after = store.open_project_db(repo_root, self.env)
+        cat_after = store.open_catalog_db(self.env)
+        try:
+            self.assertEqual(
+                main_after.execute("SELECT COUNT(*) FROM messages WHERE msg_id='msg-wt-1'").fetchone()[0], 1
+            )
+            self.assertEqual(
+                main_after.execute(
+                    "SELECT COUNT(*) FROM search WHERE locator='claude:sess-wt:msg:msg-wt-1'"
+                ).fetchone()[0],
+                1,
+            )
+            file_after = cat_after.execute(
+                "SELECT project_root FROM files WHERE path='/tmp/wt-commit-fail.jsonl'"
+            ).fetchone()
+            self.assertEqual(file_after['project_root'], str(repo_root))
+            self.assertIsNone(
+                cat_after.execute('SELECT 1 FROM projects WHERE root=?', (str(wt_root),)).fetchone()
+            )
+        finally:
+            cat_after.close()
+            main_after.close()
+
+    def test_repeated_same_text_hist_reconciled_and_open_within_three_seconds_both_survive(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        shared_ref = 'op-close0001'
+        repeated_text = 'CLOSE-REPEAT-TEXT checkpoint now'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-close', str(repo_root), 'cli', 'sonnet', 100.0, 110.0)
+            store.insert_message(
+                main_db, 'claude', 'sess-close', 'hist-close-1', None, 100.0,
+                repeated_text, 'operator', 'explicit-prompt', shared_ref, 'reconciled',
+            )
+            main_db.execute(
+                "UPDATE messages SET reconciled_to='docs/a.md' "
+                "WHERE client='claude' AND session_id='sess-close' AND msg_id='hist-close-1'"
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-close', str(wt_root), 'cli', 'sonnet', 100.0, 110.0)
+            store.upsert_turn(
+                wt_db, 'claude', 'sess-close',
+                types.SimpleNamespace(id='turn-close-2', started_at=103.0, ended_at=104.0,
+                                      final_answer='Second close answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                wt_db, 'claude', 'sess-close', 'msg-close-2', 'turn-close-2', 103.0,
+                repeated_text, 'operator', 'explicit-prompt', shared_ref, 'open',
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        search = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'CLOSE-REPEAT-TEXT', '--operator', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search.returncode, 0, search.stderr)
+        hits = json.loads(search.stdout)
+        self.assertEqual(len(hits), 2)
+        refs = [h['reference'] for h in hits]
+        self.assertIn(shared_ref, refs)
+        self.assertEqual(len(set(refs)), 2)
+        for ref in refs:
+            self.assertTrue(ref.startswith('op-'))
+
+        other_ref = next(r for r in refs if r != shared_ref)
+        show_first = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        show_second = subprocess.run(
+            [sys.executable, str(CLI), 'show', other_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_first.returncode, 0, show_first.stderr)
+        self.assertEqual(show_second.returncode, 0, show_second.stderr)
+        first_row = json.loads(show_first.stdout)
+        second_row = json.loads(show_second.stdout)
+        self.assertEqual(first_row['msg_id'], 'hist-close-1')
+        self.assertEqual(first_row['state'], 'reconciled')
+        self.assertEqual(first_row['reconciled_to'], 'docs/a.md')
+        self.assertEqual(second_row['msg_id'], 'msg-close-2')
+        self.assertEqual(second_row['state'], 'open')
+        self.assertIsNone(second_row['reconciled_to'])
+
+    def test_interrupted_rebuild_with_incomplete_live_turn_recovers_saved_answer(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        main_ref = 'op-maininc01'
+        wt_ref = 'op-wtinc0001'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-main-inc', str(repo_root), 'cli', 'sonnet', 100.0, 105.0)
+            store.upsert_turn(
+                main_db, 'claude', 'sess-main-inc',
+                types.SimpleNamespace(id='turn-main-inc', started_at=100.0, ended_at=None,
+                                      final_answer=None, files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'claude', 'sess-main-inc', 'msg-main-inc', 'turn-main-inc', 100.0,
+                'MAIN-INCOMPLETE-REBUILD recover saved answer', 'operator', 'explicit-prompt', main_ref, 'open',
+            )
+            main_db.execute(
+                'CREATE TABLE IF NOT EXISTS _layout_migration_preserved_extra(table_name TEXT, row_json TEXT)'
+            )
+            main_db.execute(
+                'INSERT INTO _layout_migration_preserved_extra VALUES(?, ?)',
+                ('turns', json.dumps({
+                    'client': 'claude', 'session_id': 'sess-main-inc', 'turn_id': 'turn-main-inc',
+                    'started_at': 100.0, 'ended_at': 105.0,
+                    'final_answer': 'Main saved complete answer',
+                    'files_json': '["m.py"]', 'commands_json': '["pytest"]',
+                })),
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-wt-inc', str(wt_root), 'cli', 'sonnet', 200.0, 205.0)
+            store.upsert_turn(
+                wt_db, 'claude', 'sess-wt-inc',
+                types.SimpleNamespace(id='turn-wt-inc', started_at=200.0, ended_at=None,
+                                      final_answer=None, files=[], commands=[]),
+            )
+            store.insert_message(
+                wt_db, 'claude', 'sess-wt-inc', 'msg-wt-inc', 'turn-wt-inc', 200.0,
+                'WT-INCOMPLETE-REBUILD recover saved answer', 'operator', 'explicit-prompt', wt_ref, 'open',
+            )
+            wt_db.execute(
+                'CREATE TABLE IF NOT EXISTS _layout_migration_preserved_extra(table_name TEXT, row_json TEXT)'
+            )
+            wt_db.execute(
+                'INSERT INTO _layout_migration_preserved_extra VALUES(?, ?)',
+                ('turns', json.dumps({
+                    'client': 'claude', 'session_id': 'sess-wt-inc', 'turn_id': 'turn-wt-inc',
+                    'started_at': 200.0, 'ended_at': 205.0,
+                    'final_answer': 'Worktree saved complete answer',
+                    'files_json': '["w.py"]', 'commands_json': '["pytest"]',
+                })),
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        wt_db_path = paths.project_db_path(wt_root, self.env, ensure=False)
+        for ref, expected_ans, expected_end in (
+            (wt_ref, 'Worktree saved complete answer', 205.0),
+            (main_ref, 'Main saved complete answer', 105.0),
+        ):
+            show = subprocess.run(
+                [sys.executable, str(CLI), 'show', ref, '--json'],
+                cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+            )
+            self.assertEqual(show.returncode, 0, show.stderr)
+            payload = json.loads(show.stdout)
+            self.assertEqual(payload['turn']['final_answer'], expected_ans)
+            self.assertEqual(payload['turn']['ended_at'], expected_end)
+
+            search = subprocess.run(
+                [sys.executable, str(CLI), 'search', expected_ans, '--json'],
+                cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+            )
+            self.assertEqual(search.returncode, 0, search.stderr)
+            self.assertEqual(len(json.loads(search.stdout)), 1)
+
+        self.assertFalse(wt_db_path.exists())
+
+        rebuild = subprocess.run(
+            [sys.executable, str(CLI), 'import', '--rebuild'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(rebuild.returncode, 0, rebuild.stderr)
+
+        for ref, expected_ans in (
+            (wt_ref, 'Worktree saved complete answer'),
+            (main_ref, 'Main saved complete answer'),
+        ):
+            show_after = subprocess.run(
+                [sys.executable, str(CLI), 'show', ref, '--json'],
+                cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+            )
+            self.assertEqual(show_after.returncode, 0, show_after.stderr)
+            self.assertEqual(json.loads(show_after.stdout)['turn']['final_answer'], expected_ans)
+            search_after = subprocess.run(
+                [sys.executable, str(CLI), 'search', expected_ans, '--json'],
+                cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+            )
+            self.assertEqual(search_after.returncode, 0, search_after.stderr)
+            self.assertEqual(len(json.loads(search_after.stdout)), 1)
+
+    def test_legacy_agy_loose_matches_preserve_both_timestamps_across_consolidation_and_retry(self):
+        from unittest import mock
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        shared_ref = 'op-agyts01'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.execute("""
+                CREATE TABLE IF NOT EXISTS agy_loose_matches_legacy(
+                    project_root TEXT NOT NULL, session_id TEXT NOT NULL, reference TEXT NOT NULL,
+                    matched_at REAL,
+                    PRIMARY KEY(project_root, session_id, reference))
+            """)
+            cat_db.execute(
+                'INSERT INTO agy_loose_matches_legacy(project_root, session_id, reference, matched_at) VALUES(?,?,?,?)',
+                (str(repo_root), 'sess-agy-ts', shared_ref, 100.0),
+            )
+            cat_db.execute(
+                'INSERT INTO agy_loose_matches_legacy(project_root, session_id, reference, matched_at) VALUES(?,?,?,?)',
+                (str(wt_root), 'sess-agy-ts', shared_ref, 103.0),
+            )
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'agy', 'sess-agy-ts', str(repo_root), 'cli', 'neon', 100.0, 101.0)
+            store.upsert_turn(
+                main_db, 'agy', 'sess-agy-ts',
+                types.SimpleNamespace(id='turn-agy-main', started_at=100.0, ended_at=101.0,
+                                      final_answer='Main agy ts answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'agy', 'sess-agy-ts', 'msg-main', 'turn-agy-main', 100.0,
+                'AGY-TS-PROMPT first', 'operator', 'explicit-prompt', shared_ref, 'reconciled',
+            )
+            main_db.execute(
+                "UPDATE messages SET reconciled_to='docs/a.md' WHERE client='agy' AND session_id='sess-agy-ts' AND msg_id='msg-main'"
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'agy', 'sess-agy-ts', str(wt_root), 'cli', 'neon', 100.0, 104.0)
+            store.upsert_turn(
+                wt_db, 'agy', 'sess-agy-ts',
+                types.SimpleNamespace(id='turn-agy-wt', started_at=103.0, ended_at=104.0,
+                                      final_answer='Wt agy ts answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                wt_db, 'agy', 'sess-agy-ts', 'msg-wt', 'turn-agy-wt', 103.0,
+                'AGY-TS-PROMPT second', 'operator', 'explicit-prompt', shared_ref, 'open',
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        wt_db_path = paths.project_db_path(wt_root, self.env, ensure=False)
+        real_open_catalog_db = store.open_catalog_db
+        commit_calls = {'count': 0}
+
+        class _FailingCommitConn:
+            def __init__(self, conn):
+                self._conn = conn
+
+            def commit(self):
+                commit_calls['count'] += 1
+                if commit_calls['count'] == 1:
+                    raise sqlite3.OperationalError('simulated catalog commit failure')
+                return self._conn.commit()
+
+            def __getattr__(self, name):
+                return getattr(self._conn, name)
+
+        def _wrapped_open_catalog_db(env=None):
+            return _FailingCommitConn(real_open_catalog_db(env))
+
+        with mock.patch.object(store, 'open_catalog_db', side_effect=_wrapped_open_catalog_db):
+            with self.assertRaises(sqlite3.OperationalError):
+                store.consolidate_legacy_stores(str(repo_root), [str(wt_root)], env=self.env)
+
+        self.assertTrue(wt_db_path.exists())
+        cat_mid = store.open_catalog_db(self.env)
+        try:
+            rows_mid = {
+                (r['project_root'], r['reference']): r['matched_at']
+                for r in cat_mid.execute(
+                    "SELECT project_root, reference, matched_at FROM agy_loose_matches_legacy WHERE session_id='sess-agy-ts'"
+                ).fetchall()
+            }
+            self.assertEqual(rows_mid, {(str(repo_root), shared_ref): 100.0, (str(wt_root), shared_ref): 103.0})
+        finally:
+            cat_mid.close()
+
+        show_main = subprocess.run(
+            [sys.executable, str(CLI), 'show', shared_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_main.returncode, 0, show_main.stderr)
+        main_row = json.loads(show_main.stdout)
+        self.assertEqual(main_row['msg_id'], 'msg-main')
+        self.assertEqual(main_row['state'], 'reconciled')
+        self.assertEqual(main_row['reconciled_to'], 'docs/a.md')
+
+        search = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'AGY-TS-PROMPT', '--operator', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search.returncode, 0, search.stderr)
+        hits = json.loads(search.stdout)
+        self.assertEqual(len(hits), 2)
+        refs = [h['reference'] for h in hits]
+        self.assertIn(shared_ref, refs)
+        disambiguated_ref = next(r for r in refs if r != shared_ref)
+        self.assertTrue(disambiguated_ref.startswith('op-'))
+
+        show_wt = subprocess.run(
+            [sys.executable, str(CLI), 'show', disambiguated_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_wt.returncode, 0, show_wt.stderr)
+        wt_row = json.loads(show_wt.stdout)
+        self.assertEqual(wt_row['msg_id'], 'msg-wt')
+        self.assertEqual(wt_row['state'], 'open')
+        self.assertFalse(wt_db_path.exists())
+
+        cat_after = store.open_catalog_db(self.env)
+        try:
+            rows_after = [
+                (r['project_root'], r['reference'], r['matched_at'])
+                for r in cat_after.execute(
+                    "SELECT project_root, reference, matched_at FROM agy_loose_matches_legacy WHERE session_id='sess-agy-ts' ORDER BY matched_at"
+                ).fetchall()
+            ]
+            self.assertEqual(
+                rows_after,
+                [(str(repo_root), shared_ref, 100.0), (str(repo_root), disambiguated_ref, 103.0)],
+            )
+        finally:
+            cat_after.close()
+
+    def test_interrupted_rebuild_in_main_restores_empty_live_message_text_metadata_and_search(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        target_ref = 'op-emptymsg1'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-empty-msg', str(repo_root), 'cli', 'sonnet', 100.0, 105.0)
+            store.insert_message(
+                main_db, 'claude', 'sess-empty-msg', 'msg-empty-1', None, None,
+                '', 'operator', 'explicit-prompt', target_ref, None, incomplete=True,
+            )
+            main_db.execute(
+                'CREATE TABLE IF NOT EXISTS _layout_migration_preserved_extra(table_name TEXT, row_json TEXT)'
+            )
+            main_db.execute(
+                'INSERT INTO _layout_migration_preserved_extra VALUES(?, ?)',
+                ('turns', json.dumps({
+                    'client': 'claude', 'session_id': 'sess-empty-msg', 'turn_id': 'turn-e1',
+                    'started_at': 100.0, 'ended_at': 105.0,
+                    'final_answer': 'Recovered empty msg answer',
+                    'files_json': '["e.py"]', 'commands_json': '[]',
+                })),
+            )
+            main_db.execute(
+                'INSERT INTO _layout_migration_preserved_extra VALUES(?, ?)',
+                ('messages', json.dumps({
+                    'client': 'claude', 'session_id': 'sess-empty-msg', 'msg_id': 'msg-empty-1',
+                    'turn_id': 'turn-e1', 'at': 100.0, 'text': 'EMPTY-MSG-RECOVERED prompt',
+                    'origin': 'operator', 'origin_rule': 'explicit-prompt',
+                    'reference': target_ref, 'state': 'open', 'reconciled_to': None, 'incomplete': 0,
+                })),
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-empty-wt', str(wt_root), 'cli', 'sonnet', 200.0, 201.0)
+            store.upsert_turn(
+                wt_db, 'claude', 'sess-empty-wt',
+                types.SimpleNamespace(id='turn-ewt', started_at=200.0, ended_at=201.0,
+                                      final_answer='Trigger answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                wt_db, 'claude', 'sess-empty-wt', 'msg-ewt', 'turn-ewt', 200.0,
+                'TRIGGER-EMPTY-MSG-TEST', 'operator', 'explicit-prompt', 'op-triggere1', 'open',
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        show_before = subprocess.run(
+            [sys.executable, str(CLI), 'show', target_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_before.returncode, 0, show_before.stderr)
+        row_before = json.loads(show_before.stdout)
+        self.assertEqual(row_before['text'], 'EMPTY-MSG-RECOVERED prompt')
+        self.assertEqual(row_before['turn_id'], 'turn-e1')
+        self.assertEqual(row_before['at'], 100.0)
+        self.assertEqual(row_before['state'], 'open')
+
+        search_before = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'EMPTY-MSG-RECOVERED', '--operator', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_before.returncode, 0, search_before.stderr)
+        self.assertEqual(len(json.loads(search_before.stdout)), 1)
+
+        rebuild = subprocess.run(
+            [sys.executable, str(CLI), 'import', '--rebuild'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(rebuild.returncode, 0, rebuild.stderr)
+
+        show_after = subprocess.run(
+            [sys.executable, str(CLI), 'show', target_ref, '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(show_after.returncode, 0, show_after.stderr)
+        row_after = json.loads(show_after.stdout)
+        self.assertEqual(row_after['text'], 'EMPTY-MSG-RECOVERED prompt')
+        self.assertEqual(row_after['turn_id'], 'turn-e1')
+        self.assertEqual(row_after['state'], 'open')
+
+        search_after = subprocess.run(
+            [sys.executable, str(CLI), 'search', 'EMPTY-MSG-RECOVERED', '--operator', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(search_after.returncode, 0, search_after.stderr)
+        self.assertEqual(len(json.loads(search_after.stdout)), 1)
+
+    def test_partial_nonempty_final_answer_is_replaced_by_complete_saved_answer_across_rebuild(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        wt_ref = 'op-partial01'
+        main_ref = 'op-partial02'
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-part-wt', str(repo_root), 'cli', 'sonnet', 100.0, 105.0)
+            store.upsert_turn(
+                main_db, 'claude', 'sess-part-wt',
+                types.SimpleNamespace(id='turn-part-wt', started_at=100.0, ended_at=None,
+                                      final_answer='Partial streaming text one', files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'claude', 'sess-part-wt', 'msg-part-wt', 'turn-part-wt', 100.0,
+                'PARTIAL-TURN-PROMPT wt', 'operator', 'explicit-prompt', wt_ref, 'open',
+            )
+            store.upsert_session(main_db, 'claude', 'sess-part-main', str(repo_root), 'cli', 'sonnet', 200.0, 205.0)
+            store.upsert_turn(
+                main_db, 'claude', 'sess-part-main',
+                types.SimpleNamespace(id='turn-part-main', started_at=200.0, ended_at=None,
+                                      final_answer='Partial streaming text two', files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'claude', 'sess-part-main', 'msg-part-main', 'turn-part-main', 200.0,
+                'PARTIAL-TURN-PROMPT main', 'operator', 'explicit-prompt', main_ref, 'open',
+            )
+            main_db.execute(
+                'CREATE TABLE IF NOT EXISTS _layout_migration_preserved_extra(table_name TEXT, row_json TEXT)'
+            )
+            main_db.execute(
+                'INSERT INTO _layout_migration_preserved_extra VALUES(?, ?)',
+                ('turns', json.dumps({
+                    'client': 'claude', 'session_id': 'sess-part-main', 'turn_id': 'turn-part-main',
+                    'started_at': 200.0, 'ended_at': 205.0,
+                    'final_answer': 'Full completed answer two',
+                    'files_json': '["m2.py"]', 'commands_json': '["pytest"]',
+                })),
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-part-wt', str(wt_root), 'cli', 'sonnet', 100.0, 105.0)
+            store.upsert_turn(
+                wt_db, 'claude', 'sess-part-wt',
+                types.SimpleNamespace(id='turn-part-wt', started_at=100.0, ended_at=105.0,
+                                      final_answer='Full completed answer one', files=['w1.py'], commands=['pytest']),
+            )
+            store.insert_message(
+                wt_db, 'claude', 'sess-part-wt', 'msg-part-wt', 'turn-part-wt', 100.0,
+                'PARTIAL-TURN-PROMPT wt', 'operator', 'explicit-prompt', wt_ref, 'open',
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        for ref, full_ans, end_at in (
+            (wt_ref, 'Full completed answer one', 105.0),
+            (main_ref, 'Full completed answer two', 205.0),
+        ):
+            show = subprocess.run(
+                [sys.executable, str(CLI), 'show', ref, '--json'],
+                cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+            )
+            self.assertEqual(show.returncode, 0, show.stderr)
+            payload = json.loads(show.stdout)
+            self.assertEqual(payload['turn']['final_answer'], full_ans)
+            self.assertEqual(payload['turn']['ended_at'], end_at)
+
+            search = subprocess.run(
+                [sys.executable, str(CLI), 'search', full_ans, '--json'],
+                cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+            )
+            self.assertEqual(search.returncode, 0, search.stderr)
+            self.assertEqual(len(json.loads(search.stdout)), 1)
+
+        rebuild = subprocess.run(
+            [sys.executable, str(CLI), 'import', '--rebuild'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(rebuild.returncode, 0, rebuild.stderr)
+
+        for ref, full_ans in (
+            (wt_ref, 'Full completed answer one'),
+            (main_ref, 'Full completed answer two'),
+        ):
+            show_after = subprocess.run(
+                [sys.executable, str(CLI), 'show', ref, '--json'],
+                cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+            )
+            self.assertEqual(show_after.returncode, 0, show_after.stderr)
+            self.assertEqual(json.loads(show_after.stdout)['turn']['final_answer'], full_ans)
+            search_after = subprocess.run(
+                [sys.executable, str(CLI), 'search', full_ans, '--json'],
+                cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+            )
+            self.assertEqual(search_after.returncode, 0, search_after.stderr)
+            self.assertEqual(len(json.loads(search_after.stdout)), 1)
+
+    def test_valid_handoff_survives_consolidation_and_rebuild(self):
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        valid_handoff = (
+            '- Goal: Finish consolidation safely\n'
+            '- Constraints: Preserve every state\n'
+            '- Decided: Prefer valid complete handoffs\n'
+            '- Rejected: Keeping incomplete stubs\n'
+            '- State: Main and worktree merged\n'
+            '- Next: Verify rebuild persistence\n'
+            '- Ask: None'
+        )
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-cp-a', str(repo_root), 'cli', 'sonnet', 100.0, 110.0)
+            main_db.execute(
+                'CREATE TABLE IF NOT EXISTS _layout_migration_preserved_extra(table_name TEXT, row_json TEXT)'
+            )
+            main_db.execute(
+                'INSERT INTO _layout_migration_preserved_extra VALUES(?, ?)',
+                ('checkpoint_requests', json.dumps({
+                    'client': 'claude', 'session_id': 'sess-cp-a', 'at': 100.0,
+                    'context_tokens': 8000, 'threshold': 10000, 'window_size': 20000,
+                    'source': 'stop', 'answered_at': 105.0,
+                })),
+            )
+
+            store.upsert_session(main_db, 'claude', 'sess-cp-b', str(repo_root), 'cli', 'sonnet', 200.0, 210.0)
+            store.insert_checkpoint(
+                main_db, 'claude', 'sess-cp-b', 'turn-cp-b', 202.0,
+                '- Goal: partial stub only', 9100,
+                ['Constraints', 'Decided', 'Rejected', 'State', 'Next', 'Ask'],
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-cp-b', str(wt_root), 'cli', 'sonnet', 200.0, 210.0)
+            store.insert_checkpoint(
+                wt_db, 'claude', 'sess-cp-b', 'turn-cp-b', 205.0,
+                valid_handoff, 9200, [],
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        status_before = subprocess.run(
+            [sys.executable, str(CLI), 'status', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(status_before.returncode, 0, status_before.stderr)
+        before_json = json.loads(status_before.stdout)
+        self.assertEqual(before_json['checkpoints']['claude'], 1)
+
+        main_mid = store.open_project_db(repo_root, self.env)
+        try:
+            cp_row = main_mid.execute(
+                "SELECT text, missing_fields_json FROM checkpoints WHERE client='claude' AND session_id='sess-cp-b' AND turn_id='turn-cp-b'"
+            ).fetchone()
+            self.assertEqual(cp_row['text'], valid_handoff)
+            self.assertEqual(cp_row['missing_fields_json'], '[]')
+        finally:
+            main_mid.close()
+
+        rebuild = subprocess.run(
+            [sys.executable, str(CLI), 'import', '--rebuild'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(rebuild.returncode, 0, rebuild.stderr)
+
+        status_after = subprocess.run(
+            [sys.executable, str(CLI), 'status', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(status_after.returncode, 0, status_after.stderr)
+        after_json = json.loads(status_after.stdout)
+        self.assertEqual(after_json['checkpoints']['claude'], 1)
+
+    def test_rebuild_imports_transcript_handoff(self):
+        repo_root = self.repo.resolve()
+        claude_proj = Path(self.env['CLAUDE_CONFIG_DIR']) / 'projects' / '-proj-cp-rebuild'
+        claude_proj.mkdir(parents=True)
+        sess_path = claude_proj / 'sess-cp-rebuild.jsonl'
+        checkpoint_body = (
+            'Before block.\n\n===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+            '- Goal: Finish rebuild cleanly\n- Constraints: Preserve answered state\n'
+            '- Decided: Reconcile after restore\n- Rejected: Leaving pending requests\n'
+            '- State: Handoff in transcript\n- Next: Verify pending is empty\n'
+            '- Ask: None\n===MRCALL-CHECKPOINT-END===\n'
+        )
+        with open(sess_path, 'w', encoding='utf-8') as handle:
+            handle.write(json.dumps({
+                'type': 'user', 'uuid': 'u1', 'sessionId': 'sess-cp-rebuild',
+                'timestamp': '2026-01-01T00:01:08Z', 'cwd': str(repo_root),
+                'entrypoint': 'cli', 'origin': {'kind': 'human'}, 'promptSource': 'typed',
+                'message': {'role': 'user', 'content': 'CP-REBUILD-PROMPT write handoff'},
+            }) + '\n')
+            handle.write(json.dumps({
+                'type': 'assistant', 'uuid': 'a1', 'sessionId': 'sess-cp-rebuild',
+                'timestamp': '2026-01-01T00:01:12Z',
+                'message': {
+                    'role': 'assistant', 'model': 'fixture-model', 'stop_reason': 'end_turn',
+                    'content': [{'type': 'text', 'text': checkpoint_body}],
+                    'usage': {'input_tokens': 500, 'cache_creation_input_tokens': 0,
+                              'cache_read_input_tokens': 0, 'output_tokens': 20},
+                },
+            }) + '\n')
+
+        main_db = store.open_project_db(repo_root, self.env)
+        try:
+            store.upsert_session(main_db, 'claude', 'sess-cp-rebuild', str(repo_root), 'cli', 'sonnet', 1767225668.0, 1767225672.0)
+            main_db.commit()
+        finally:
+            main_db.close()
+
+        rebuild = subprocess.run(
+            [sys.executable, str(CLI), 'import', '--rebuild'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(rebuild.returncode, 0, rebuild.stderr)
+
+        status = subprocess.run(
+            [sys.executable, str(CLI), 'status', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(status.returncode, 0, status.stderr)
+        status_json = json.loads(status.stdout)
+        self.assertEqual(status_json['checkpoints']['claude'], 1)
+
+        check_db = store.open_project_db(repo_root, self.env)
+        try:
+            self.assertIn('Finish rebuild cleanly', checkpoint.latest_valid_checkpoint(check_db, 'claude', 'sess-cp-rebuild')[2])
+        finally:
+            check_db.close()
+
+    def test_consolidation_merges_recovered_after_compaction_delivery_preventing_agy_redelivery(self):
+        import types
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        (self.repo / 'docs').mkdir(exist_ok=True)
+        (self.repo / 'docs' / '.doc-profile').write_text('version = 9\nmode = leaf\n', encoding='utf-8')
+        agy_home = Path(self.env['HOME']) / '.gemini' / 'antigravity-cli'
+        conv_dir = agy_home / 'conversations' / 'sess-agy-dlv'
+        conv_dir.mkdir(parents=True)
+        compact_path = conv_dir / 'transcript.jsonl'
+        compact_path.write_text(
+            json.dumps({
+                'step_index': 0, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT',
+                'created_at': '2026-01-01T00:01:45Z',
+                'content': '<USER_REQUEST>\nContinue after compaction\n</USER_REQUEST>',
+            }) + '\n',
+            encoding='utf-8',
+        )
+
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'agy', 'sess-agy-dlv', str(repo_root), 'cli', 'neon', 90.0, 105.0)
+            store.upsert_turn(
+                main_db, 'agy', 'sess-agy-dlv',
+                types.SimpleNamespace(id='turn-dlv-1', started_at=90.0, ended_at=95.0,
+                                      final_answer='Before compaction answer', files=[], commands=[]),
+            )
+            store.insert_message(
+                main_db, 'agy', 'sess-agy-dlv', 'msg-dlv-1', 'turn-dlv-1', 90.0,
+                'OPEN-AGY-DLV-MSG preserve across compaction', 'operator', 'explicit-prompt', 'op-agydlv1', 'open',
+            )
+            store.insert_compaction(
+                main_db, 'agy', 'sess-agy-dlv',
+                types.SimpleNamespace(at=100.0, trigger='auto', pre_tokens=1800, post_tokens=400, model='neon', window=2000),
+            )
+            store.insert_after_compaction_delivery(main_db, 'agy', 'sess-agy-dlv', 101.0, None, None)
+
+            store.upsert_session(wt_db, 'agy', 'sess-agy-dlv', str(wt_root), 'cli', 'neon', 90.0, 105.0)
+            store.insert_compaction(
+                wt_db, 'agy', 'sess-agy-dlv',
+                types.SimpleNamespace(at=100.0, trigger='auto', pre_tokens=1800, post_tokens=400, model='neon', window=2000),
+            )
+            store.insert_after_compaction_delivery(wt_db, 'agy', 'sess-agy-dlv', 101.0, None, None)
+            wt_db.execute(
+                'CREATE TABLE IF NOT EXISTS _layout_migration_preserved_extra(table_name TEXT, row_json TEXT)'
+            )
+            wt_db.execute(
+                'INSERT INTO _layout_migration_preserved_extra VALUES(?, ?)',
+                ('after_compaction_deliveries', json.dumps({
+                    'client': 'agy', 'session_id': 'sess-agy-dlv', 'at': 101.0,
+                    'bytes': 512, 'compaction_at': 100.0,
+                })),
+            )
+            main_db.commit()
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        status = subprocess.run(
+            [sys.executable, str(CLI), 'status', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(status.returncode, 0, status.stderr)
+
+        main_after = store.open_project_db(repo_root, self.env)
+        try:
+            dlv = main_after.execute(
+                "SELECT bytes, compaction_at FROM after_compaction_deliveries WHERE client='agy' AND session_id='sess-agy-dlv' AND at=101.0"
+            ).fetchone()
+            self.assertEqual(dlv['bytes'], 512)
+            self.assertEqual(dlv['compaction_at'], 100.0)
+        finally:
+            main_after.close()
+
+        hook_payload = json.dumps({
+            'conversationId': 'sess-agy-dlv',
+            'rootConversationId': 'sess-agy-dlv',
+            'workspacePaths': [str(repo_root)],
+            'transcriptPath': str(compact_path),
+            'lastUserInput': 'Continue after compaction',
+            'invocationNum': 0,
+        })
+        hook = subprocess.run(
+            [sys.executable, str(CLI), 'hook', 'PreInvocation', '--client', 'agy'],
+            cwd=str(self.repo), input=hook_payload, text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(hook.returncode, 0, hook.stderr)
+        self.assertEqual(hook.stdout.strip(), '')
+
+    def test_consolidation_does_not_copy_context_tokens_from_incomplete_checkpoint_stub(self):
+        repo_root = self.repo.resolve()
+        wt_root = self.worktree.resolve()
+        valid_handoff = (
+            '- Goal: Keep own token metric\n'
+            '- Constraints: Never borrow from stub\n'
+            '- Decided: Leave None when unrecorded\n'
+            '- Rejected: Copying stale 1234 tokens\n'
+            '- State: Valid handoff ready\n'
+            '- Next: Verify token provenance\n'
+            '- Ask: None'
+        )
+        main_db = store.open_project_db(repo_root, self.env)
+        wt_db = store.open_project_db(wt_root, self.env)
+        cat_db = store.open_catalog_db(self.env)
+        try:
+            store.register_project(cat_db, repo_root, self.env)
+            store.register_project(cat_db, wt_root, self.env)
+            cat_db.commit()
+
+            store.upsert_session(main_db, 'claude', 'sess-cp-tok', str(repo_root), 'cli', 'sonnet', 190.0, 210.0)
+            store.insert_checkpoint(
+                main_db, 'claude', 'sess-cp-tok', 'turn-tok', 199.0,
+                '- Goal: incomplete stub', 1234,
+                ['Constraints', 'Decided', 'Rejected', 'State', 'Next', 'Ask'],
+            )
+            main_db.commit()
+
+            store.upsert_session(wt_db, 'claude', 'sess-cp-tok', str(wt_root), 'cli', 'sonnet', 190.0, 210.0)
+            store.insert_checkpoint(
+                wt_db, 'claude', 'sess-cp-tok', 'turn-tok', 200.0,
+                valid_handoff, None, [],
+            )
+            wt_db.commit()
+        finally:
+            cat_db.close()
+            main_db.close()
+            wt_db.close()
+
+        status = subprocess.run(
+            [sys.executable, str(CLI), 'status', '--json'],
+            cwd=str(self.repo), text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(status.returncode, 0, status.stderr)
+
+        main_after = store.open_project_db(repo_root, self.env)
+        try:
+            row = main_after.execute(
+                "SELECT at, text, context_tokens, missing_fields_json FROM checkpoints "
+                "WHERE client='claude' AND session_id='sess-cp-tok' AND turn_id='turn-tok'"
+            ).fetchone()
+            self.assertEqual(row['at'], 200.0)
+            self.assertEqual(row['text'], valid_handoff)
+            self.assertIsNone(row['context_tokens'])
+            self.assertEqual(row['missing_fields_json'], '[]')
+            self.assertEqual(
+                checkpoint.latest_valid_checkpoint(main_after, 'claude', 'sess-cp-tok'),
+                (200.0, None, valid_handoff),
+            )
+        finally:
+            main_after.close()
+
+    def test_standalone_interrupted_rebuild_recovers_saved_answer_via_rebuild_and_status(self):
+        import types
+        for mode in ('rebuild', 'status'):
+            with tempfile.TemporaryDirectory() as td:
+                base = Path(td)
+                repo = base / 'standalone-repo'
+                repo.mkdir()
+                subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+                subprocess.run(['git', '-C', str(repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
+                env = dict(
+                    os.environ,
+                    HOME=str(base / 'home'),
+                    CLAUDE_CONFIG_DIR=str(base / 'claude-unused'),
+                    CODEX_HOME=str(base / 'codex-unused'),
+                    MRCALL_KIT_MEMORY_HOME=str(base / 'mem-store'),
+                    MRCALL_KIT_HOME=str(base / 'kit'),
+                )
+                repo_root = repo.resolve()
+                msg_ref = 'op-stand001'
+                db = store.open_project_db(repo_root, env)
+                try:
+                    store.upsert_session(db, 'claude', 'sess-stand', str(repo_root), 'cli', 'sonnet', 100.0, 105.0)
+                    store.upsert_turn(
+                        db, 'claude', 'sess-stand',
+                        types.SimpleNamespace(id='turn-stand', started_at=100.0, ended_at=None,
+                                              final_answer='Partial reimported answer', files=[], commands=[]),
+                    )
+                    store.insert_message(
+                        db, 'claude', 'sess-stand', 'msg-stand', 'turn-stand', 100.0,
+                        'STANDALONE-REBUILD recover saved answer', 'operator', 'explicit-prompt', msg_ref, 'open',
+                    )
+                    db.execute(
+                        'CREATE TABLE IF NOT EXISTS _layout_migration_preserved('
+                        'client TEXT, session_id TEXT, msg_id TEXT, reference TEXT, state TEXT, '
+                        'reconciled_to TEXT, origin TEXT, origin_rule TEXT, PRIMARY KEY(client, session_id, msg_id))'
+                    )
+                    db.execute(
+                        'INSERT INTO _layout_migration_preserved VALUES(?,?,?,?,?,?,?,?)',
+                        ('claude', 'sess-stand', 'msg-stand', msg_ref, 'reconciled', 'docs/s.md', 'operator', 'explicit-prompt'),
+                    )
+                    db.execute(
+                        'CREATE TABLE IF NOT EXISTS _layout_migration_preserved_extra(table_name TEXT, row_json TEXT)'
+                    )
+                    db.execute(
+                        'INSERT INTO _layout_migration_preserved_extra VALUES(?, ?)',
+                        ('turns', json.dumps({
+                            'client': 'claude', 'session_id': 'sess-stand', 'turn_id': 'turn-stand',
+                            'started_at': 100.0, 'ended_at': 105.0,
+                            'final_answer': 'Saved complete standalone answer',
+                            'files_json': '["s.py"]', 'commands_json': '["pytest"]',
+                        })),
+                    )
+                    db.commit()
+                finally:
+                    db.close()
+
+                if mode == 'rebuild':
+                    cmd = [sys.executable, str(CLI), 'import', '--rebuild', '--json']
+                else:
+                    cmd = [sys.executable, str(CLI), 'status', '--json']
+                trigger = subprocess.run(cmd, cwd=str(repo), text=True, capture_output=True, env=env)
+                self.assertEqual(trigger.returncode, 0, msg=(mode, trigger.stdout, trigger.stderr))
+
+                # Ensure _restore_target_interrupted_rebuild runs even when `status` itself is read-only.
+                if mode == 'status':
+                    conn_chk = store.open_project_db(repo_root, env)
+                    try:
+                        has_ext = store._table_exists(conn_chk, '_layout_migration_preserved_extra')
+                    finally:
+                        conn_chk.close()
+                    if has_ext:
+                        reb = subprocess.run(
+                            [sys.executable, str(CLI), 'import', '--rebuild', '--json'],
+                            cwd=str(repo), text=True, capture_output=True, env=env,
+                        )
+                        self.assertEqual(reb.returncode, 0, msg=(mode, reb.stdout, reb.stderr))
+
+                show = subprocess.run(
+                    [sys.executable, str(CLI), 'show', msg_ref, '--json'],
+                    cwd=str(repo), text=True, capture_output=True, env=env,
+                )
+                self.assertEqual(show.returncode, 0, msg=(mode, show.stderr))
+                payload = json.loads(show.stdout)
+                self.assertEqual(payload['turn']['final_answer'], 'Saved complete standalone answer', msg=mode)
+                self.assertEqual(payload['turn']['ended_at'], 105.0, msg=mode)
+                self.assertEqual(payload['state'], 'reconciled', msg=mode)
+                self.assertEqual(payload['reconciled_to'], 'docs/s.md', msg=mode)
+
+                search = subprocess.run(
+                    [sys.executable, str(CLI), 'search', 'Saved complete standalone answer', '--json'],
+                    cwd=str(repo), text=True, capture_output=True, env=env,
+                )
+                self.assertEqual(search.returncode, 0, msg=(mode, search.stderr))
+                self.assertEqual(len(json.loads(search.stdout)), 1, msg=mode)
+
+    def test_agy_rebuild_preserves_manual_and_historical_handoffs(self):
+        req_sec = 1767225670
+        iso = lambda ts: datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        valid_handoff = (
+            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+            '- Goal: Keep same-second order\n- Constraints: None\n- Decided: Evidence required\n'
+            '- Rejected: Blind rounding\n- State: Ready\n- Next: Continue\n- Ask: None\n'
+            '===MRCALL-CHECKPOINT-END==='
+        )
+        for order in ('manual', 'historical'):
+            with tempfile.TemporaryDirectory() as td:
+                base = Path(td)
+                repo = base / f'repo-{order}'
+                repo.mkdir()
+                subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+                subprocess.run(['git', '-C', str(repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
+                repo_root = repo.resolve()
+                home = base / 'home'
+                agy_home = home / '.gemini' / 'antigravity-cli'
+                cid = f'sess-agy-{order}'
+                tpath = agy_home / 'brain' / cid / '.system_generated' / 'logs' / 'transcript_full.jsonl'
+                tpath.parent.mkdir(parents=True, exist_ok=True)
+                if order == 'manual':
+                    steps = [
+                        {
+                            'step_index': 0, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT',
+                            'created_at': iso(req_sec - 1),
+                            'content': f'<USER_REQUEST>\nAGY-ORDER-{order}\n</USER_REQUEST>',
+                        },
+                        {
+                            'step_index': 1, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE',
+                            'model': 'gemini-4-neon', 'input_tokens': 2000, 'cache_read_tokens': 0,
+                            'created_at': iso(req_sec), 'content': valid_handoff,
+                        },
+                    ]
+                else:
+                    steps = [
+                        {
+                            'step_index': 0, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT',
+                            'created_at': iso(req_sec - 2),
+                            'content': f'<USER_REQUEST>\nAGY-ORDER-{order}\n</USER_REQUEST>',
+                        },
+                        {
+                            'step_index': 1, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE',
+                            'model': 'gemini-4-neon', 'input_tokens': 2500, 'cache_read_tokens': 0,
+                            'created_at': iso(req_sec - 1), 'content': 'Initial reply.',
+                        },
+                        {
+                            'step_index': 2, 'source': 'SYSTEM', 'type': 'SYSTEM_MESSAGE',
+                            'created_at': iso(req_sec),
+                            'content': (
+                                '<SYSTEM_MESSAGE>\nStop hook blocked termination: <mrcall-kit-memory kind="checkpoint-request">\n'
+                                'Write checkpoint\n</mrcall-kit-memory>\n</SYSTEM_MESSAGE>'
+                            ),
+                        },
+                        {
+                            'step_index': 3, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE',
+                            'model': 'gemini-4-neon', 'input_tokens': 2800, 'cache_read_tokens': 0,
+                            'created_at': iso(req_sec), 'content': valid_handoff,
+                        },
+                    ]
+                tpath.write_text('\n'.join(json.dumps(s) for s in steps) + '\n', encoding='utf-8')
+                (agy_home / 'history.jsonl').write_text(
+                    json.dumps({
+                        'display': f'AGY-ORDER-{order}', 'timestamp': (req_sec - 2) * 1000,
+                        'workspace': str(repo_root), 'conversationId': cid,
+                    }) + '\n',
+                    encoding='utf-8',
+                )
+                sdb = sqlite3.connect(str(agy_home / 'conversation_summaries.db'))
+                sdb.execute(
+                    'CREATE TABLE conversation_summaries('
+                    'conversation_id TEXT PRIMARY KEY, title TEXT, parent_conversation_id TEXT, '
+                    'nesting_depth INTEGER, workspace_uris TEXT)'
+                )
+                sdb.execute(
+                    'INSERT INTO conversation_summaries VALUES(?,?,?,?,?)',
+                    (cid, 'Order test', '', 0, json.dumps([repo_root.as_uri()])),
+                )
+                sdb.commit()
+                sdb.close()
+
+                env = dict(
+                    os.environ,
+                    HOME=str(home),
+                    CLAUDE_CONFIG_DIR=str(base / 'claude-unused'),
+                    CODEX_HOME=str(base / 'codex-unused'),
+                    MRCALL_KIT_MEMORY_HOME=str(base / 'mem-store'),
+                    MRCALL_KIT_HOME=str(base / 'kit'),
+                )
+                imp = subprocess.run(
+                    [sys.executable, str(CLI), 'import'],
+                    cwd=str(repo), text=True, capture_output=True, env=env,
+                )
+                self.assertEqual(imp.returncode, 0, msg=(order, imp.stderr))
+
+                rebuild = subprocess.run(
+                    [sys.executable, str(CLI), 'import', '--rebuild', '--json'],
+                    cwd=str(repo), text=True, capture_output=True, env=env,
+                )
+                self.assertEqual(rebuild.returncode, 0, msg=(order, rebuild.stdout, rebuild.stderr))
+
+                status = subprocess.run(
+                    [sys.executable, str(CLI), 'status', '--json'],
+                    cwd=str(repo), text=True, capture_output=True, env=env,
+                )
+                self.assertEqual(status.returncode, 0, msg=(order, status.stderr))
+                status_json = json.loads(status.stdout)
+
+                db_after = store.open_project_db(repo_root, env)
+                try:
+                    self.assertEqual(status_json['checkpoints']['agy'], 1)
+                    self.assertNotIn('checkpoint_requests_pending', status_json)
+                    handoff = checkpoint.latest_valid_checkpoint(db_after, 'agy', cid)
+                    self.assertIn('Keep same-second order', handoff[2])
+                finally:
+                    db_after.close()
 
 
 if __name__ == '__main__':

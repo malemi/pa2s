@@ -63,8 +63,12 @@ def close_turn(turn, status, memory=False):
         closed['final_answer'] = turn.get('final_answer')
         closed['files'] = turn.get('files', [])
         closed['commands'] = turn.get('commands', [])
+        closed['checkpoint_text'] = turn.get('checkpoint_text')
     return closed
 
+
+# Must equal `memory.checkpoint._OPEN_DELIM` (guarded by tests/test_memory_checkpoint.py).
+CHECKPOINT_OPEN_DELIM = '===MRCALL-CHECKPOINT-BEGIN==='
 
 FILE_TOOLS = ('Edit', 'Write', 'NotebookEdit', 'MultiEdit')
 COMMAND_TOOLS = ('Bash', 'BashOutput')
@@ -92,9 +96,10 @@ def _count(state, item, at, keep, memory=False):
 
     `memory=True` (task M3) also sets `state['last_context_tokens']`: this one request's own
     prompt size (input + cache creation + cache read, never cumulative, never including this
-    same response's own output) -- the live occupancy `shared/memory/checkpoint.py`'s threshold
-    arithmetic needs. Read directly from `usage`, not from the cumulative `_[fresh, creation,
-    cached, output]` delta `state['recent']` already tracks for supervision's own running total,
+    same response's own output) -- the session's own live occupancy, stored on
+    `sessions.last_context_tokens` (`store.upsert_session`). Read directly from `usage`, not
+    from the cumulative `_[fresh, creation, cached, output]` delta `state['recent']` already
+    tracks for supervision's own running total,
     because a delta can be zero on a record this function has already counted once (a line
     rewritten with the same usage, or a later record repeating an earlier one's totals) while the
     occupancy itself is still exactly what the last real request actually carried.
@@ -409,6 +414,11 @@ def scan_claude_session(path, state, light=False, deadline=None, memory=False):
                 text = text_of(message.get('content'))
                 if text.strip():
                     turn['final_answer'] = text
+                if CHECKPOINT_OPEN_DELIM in text:
+                    # `ai-new` prints its hand-off block and then goes on (it runs a command and
+                    # writes a closing line), so the block is usually not in the turn's final
+                    # answer; the latest assistant text carrying one is kept for the reader.
+                    turn['checkpoint_text'] = text
                 model = message.get('model')
                 if isinstance(model, str) and model:
                     state['model'] = model
@@ -469,9 +479,10 @@ def scan_claude_session(path, state, light=False, deadline=None, memory=False):
     # at all until some LATER turn starts and closes it (`close_turn` is called only from the
     # mid-loop "a new turn starts" branch above) -- harmless for a turn still genuinely in
     # progress (no `stop_reason` seen yet, `evidence` still `None`), but it means the single most
-    # important turn for this milestone's own checkpoint request -- the session's OWN LAST turn,
-    # the one a `Stop` hook fires right after -- would never be stored until some future turn
-    # happened to follow it, which a session the operator simply closes afterward never provides.
+    # important turn for `ai-new` -- the session's OWN LAST turn, the one whose own final answer
+    # `extract_checkpoint` reads for a hand-off, and the one a `Stop` hook fires right after --
+    # would never be stored until some future turn happened to follow it, which a session the
+    # operator simply closes afterward never provides.
     # Flushed here only when this read reached a genuine stopping point for it: `evidence` is set
     # (a complete `stop_reason` of `end_turn`/`stop_sequence` was already seen -- never a
     # tool-use turn still awaiting its result) and this call was not cut short by its own

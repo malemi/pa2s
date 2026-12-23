@@ -1,9 +1,10 @@
-"""M3 deterministic suite: the checkpoint request, its threshold, and its extraction.
+"""Deterministic suite: the delimited checkpoint block `ai-new` writes, its extraction, and the
+validity rule that tells a real hand-off from a quoted, unfilled template.
 
-Verification 7 of docs/execution-plans/2026-12-06-session-recall.md's M3: "A deterministic suite
-drives the decision with counters shaped as each client writes them, including growth past a
-second threshold and a compaction; the decision starts no process and opens no socket." Every
-fixture below is invented; none comes from a real session.
+docs/briefs/2026-12-17-retire-automatic-checkpoint.md retired the milestone M3 automatic request
+that used to ask a session for a hand-off on its own; every fixture below exercises what remains
+after that removal -- extraction, validity, and the in-place drop of the request's own retired
+`checkpoint_requests` table. Every fixture is invented; none comes from a real session.
 """
 import json
 import os
@@ -166,15 +167,26 @@ class CheckpointValidityTests(unittest.TestCase):
         self.assertIn('confirm the deploy window', checkpoint.field_values(body)['Ask'])
         self.assertTrue(checkpoint.is_valid_checkpoint(body))
 
-    def test_quoted_request_template_is_entirely_invalid(self):
-        # Exactly REQUEST_TEXT's own template, unfilled: every field's own line is PRESENT (so
-        # extract_checkpoint's own `missing` is empty) but none carries real content.
-        text = checkpoint.REQUEST_TEXT.split(checkpoint._OPEN_DELIM, 1)[1]
-        text = checkpoint._OPEN_DELIM + text.split(checkpoint._CLOSE_DELIM, 1)[0] + checkpoint._CLOSE_DELIM
+    def test_quoted_ai_new_template_is_entirely_invalid(self):
+        # `claude/commands/ai-new.md` (and its Codex/OpenCode counterparts) show the model the
+        # literal template with a bare "..." for every field; quoted back unfilled, every
+        # field's own line is PRESENT (so `extract_checkpoint`'s own `missing` is empty) but none
+        # carries real content -- the bare-ellipsis case `_GENERIC_PLACEHOLDER_NORM` covers.
+        text = _block(goal='...', constraints='...', decided='...', rejected='...',
+                      state='...', next_='...', ask='...')
         body, missing = checkpoint.extract_checkpoint(text)
         self.assertEqual(missing, [], 'the template itself names every field, so nothing is MISSING')
         self.assertEqual(set(checkpoint.invalid_fields(body)), set(checkpoint.HANDOFF_FIELDS))
         self.assertFalse(checkpoint.is_valid_checkpoint(body))
+
+    def test_quoted_retired_request_template_is_entirely_invalid(self):
+        # Backward compatibility (checkpoint._RETIRED_REQUEST_TEMPLATE_TEXT's own comment): a
+        # row stored while the now-retired automatic request still fired could carry ITS verbose
+        # per-field wording instead of ai-new's bare "...", and must still read as not a
+        # hand-off on every later read (a rebuild, `recall resume`, `recall status`).
+        body, _missing = checkpoint.extract_checkpoint(
+            _block(goal="(the operator's request, in the operator's own words)"))
+        self.assertIn('Goal', checkpoint.invalid_fields(body))
 
     def test_template_description_repeated_case_and_whitespace_insensitively_is_invalid(self):
         body, _missing = checkpoint.extract_checkpoint(
@@ -222,340 +234,6 @@ class LatestValidCheckpointTests(unittest.TestCase):
         self.conn.commit()
         self.assertEqual(checkpoint.latest_valid_checkpoint(self.conn, 'claude', 'sess-v2'), (None, None, None))
 
-    def test_re_arming_baseline_ignores_a_placeholder_checkpoint(self):
-        # The shared validity rule must reach `_latest_mark` too: a placeholder-only checkpoint
-        # must never become the new re-arming baseline.
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        placeholder, missing = checkpoint.extract_checkpoint(
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: ...\n===MRCALL-CHECKPOINT-END===')
-        store.insert_checkpoint(self.conn, 'claude', 'sess-v3', 'turn-1', 1.0, placeholder, 1500, missing)
-        self.conn.commit()
-        # Despite the stored row's own context_tokens (1500), the baseline must still be 0 (no
-        # VALID mark at all), so a crossing well past 1500 is due.
-        decision = checkpoint.decide(self.root, 'claude', 'sess-v3', 1600, env=env)
-        self.assertEqual(decision['baseline'], 0)
-        self.assertTrue(decision['due'])
-
-    def test_re_arming_baseline_falls_back_past_a_valid_checkpoint_with_no_recorded_tokens(self):
-        # Non-blocking note from milestone review 1: the NEWEST valid checkpoint can have a
-        # NULL context_tokens (nothing ever recorded one); the baseline must still use an
-        # EARLIER valid checkpoint's own real token count, never silently drop to raw occupancy
-        # (baseline 0) as if no checkpoint had ever been recorded for this session at all.
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        store.insert_checkpoint(self.conn, 'claude', 'sess-v4', 'turn-1', 1.0, _block(), 1200, [])
-        store.insert_checkpoint(self.conn, 'claude', 'sess-v4', 'turn-2', 2.0, _block(), None, [])
-        self.conn.commit()
-        at, tokens, _text = checkpoint.latest_valid_checkpoint(self.conn, 'claude', 'sess-v4')
-        self.assertEqual((at, tokens), (2.0, None), 'the plain accessor still returns the newest valid row')
-        at, tokens, _text = checkpoint.latest_valid_checkpoint(
-            self.conn, 'claude', 'sess-v4', require_tokens=True)
-        self.assertEqual((at, tokens), (1.0, 1200), 'require_tokens must skip the tokenless newer row')
-        decision = checkpoint.decide(self.root, 'claude', 'sess-v4', 1300, env=env)
-        self.assertEqual(decision['baseline'], 1200)
-        self.assertFalse(decision['due'])
-
-
-class ResolveThresholdTests(unittest.TestCase):
-    def test_override_env_wins_over_everything(self):
-        env = {checkpoint.OVERRIDE_ENV: '12345'}
-        resolved = checkpoint.resolve_threshold('claude', env=env)
-        self.assertEqual(resolved['threshold'], 12345)
-        self.assertTrue(resolved['source'].startswith('override-'))
-        # Same override resolves identically for every client.
-        self.assertEqual(checkpoint.resolve_threshold('codex', env=env)['threshold'], 12345)
-        self.assertEqual(checkpoint.resolve_threshold('opencode', env=env)['threshold'], 12345)
-
-    def test_claude_env_window_within_bounds(self):
-        env = {'CLAUDE_CODE_AUTO_COMPACT_WINDOW': '200000'}
-        resolved = checkpoint.resolve_threshold('claude', env=env)
-        self.assertEqual(resolved['window'], 200000)
-        self.assertEqual(resolved['threshold'], 100000)
-        self.assertEqual(resolved['source'], 'env-CLAUDE_CODE_AUTO_COMPACT_WINDOW')
-
-    def test_claude_env_window_out_of_bounds_falls_back_to_default(self):
-        env = {'CLAUDE_CODE_AUTO_COMPACT_WINDOW': '50'}  # below CLAUDE_WINDOW_MIN
-        resolved = checkpoint.resolve_threshold('claude', env=env)
-        self.assertEqual(resolved['window'], checkpoint.CLAUDE_DEFAULT_WINDOW)
-        self.assertEqual(resolved['source'], 'default-native-200k')
-
-    def test_claude_settings_json_window(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            config_dir = Path(tmp) / 'claude-home'
-            config_dir.mkdir()
-            (config_dir / 'settings.json').write_text(json.dumps({'autoCompactWindow': 300000}))
-            env = {'CLAUDE_CONFIG_DIR': str(config_dir)}
-            resolved = checkpoint.resolve_threshold('claude', env=env)
-            self.assertEqual(resolved['window'], 300000)
-            self.assertEqual(resolved['source'], 'settings.autoCompactWindow')
-
-    def test_claude_default_when_nothing_configured(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {'CLAUDE_CONFIG_DIR': str(Path(tmp) / 'no-such-home')}
-            resolved = checkpoint.resolve_threshold('claude', env=env)
-            self.assertEqual(resolved['window'], checkpoint.CLAUDE_DEFAULT_WINDOW)
-            self.assertEqual(resolved['threshold'], checkpoint.CLAUDE_DEFAULT_WINDOW // 2)
-
-    def test_codex_observed_window_times_default_percent(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {'CODEX_HOME': str(Path(tmp) / 'no-such-codex-home')}
-            resolved = checkpoint.resolve_threshold('codex', env=env, model_context_window=200000)
-            self.assertEqual(resolved['window'], int(200000 * checkpoint.CODEX_DEFAULT_PERCENT))
-            self.assertEqual(resolved['source'], 'observed-window*default-90pct')
-
-    def test_codex_no_observed_window_is_unresolved(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {'CODEX_HOME': str(Path(tmp) / 'no-such-codex-home')}
-            resolved = checkpoint.resolve_threshold('codex', env=env)
-            self.assertIsNone(resolved['threshold'])
-            self.assertEqual(resolved['source'], 'unresolved-no-observed-window')
-
-    def test_codex_config_toml_absolute_limit_wins_over_observed_window(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            codex_home = Path(tmp) / 'codex-home'
-            codex_home.mkdir()
-            (codex_home / 'config.toml').write_text('model_auto_compact_token_limit = 150000\n')
-            env = {'CODEX_HOME': str(codex_home)}
-            resolved = checkpoint.resolve_threshold('codex', env=env, model_context_window=900000)
-            self.assertEqual(resolved['window'], 150000)
-            self.assertEqual(resolved['source'], 'config.model_auto_compact_token_limit')
-
-    def test_codex_config_toml_percent_overrides_default(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            codex_home = Path(tmp) / 'codex-home'
-            codex_home.mkdir()
-            (codex_home / 'config.toml').write_text('model_post_turn_compact_threshold_percent = 50\n')
-            env = {'CODEX_HOME': str(codex_home)}
-            resolved = checkpoint.resolve_threshold('codex', env=env, model_context_window=100000)
-            self.assertEqual(resolved['window'], 50000)
-            self.assertEqual(resolved['source'], 'observed-window*config-percent')
-
-    def test_opencode_model_limit_minus_buffer(self):
-        resolved = checkpoint.resolve_threshold('opencode', env={}, opencode_model_limit=100000)
-        self.assertEqual(resolved['window'], int(100000 * (1 - checkpoint.OPENCODE_DEFAULT_BUFFER)))
-        self.assertEqual(resolved['source'], 'model-limit-minus-10pct')
-
-    def test_opencode_no_limit_is_unresolved(self):
-        resolved = checkpoint.resolve_threshold('opencode', env={})
-        self.assertIsNone(resolved['threshold'])
-        self.assertEqual(resolved['source'], 'unresolved-no-model-limit')
-
-    def test_unknown_client_raises(self):
-        with self.assertRaises(ValueError):
-            checkpoint.resolve_threshold('unknown-client', env={})
-
-
-class CheckpointOffTests(unittest.TestCase):
-    def test_off_flag(self):
-        self.assertTrue(checkpoint.checkpoint_off({checkpoint.CHECKPOINT_OFF_ENV: 'off'}))
-        self.assertTrue(checkpoint.checkpoint_off({checkpoint.CHECKPOINT_OFF_ENV: 'OFF'}))
-        self.assertFalse(checkpoint.checkpoint_off({checkpoint.CHECKPOINT_OFF_ENV: 'on'}))
-        self.assertFalse(checkpoint.checkpoint_off({}))
-
-    def test_distinct_from_the_routers_own_off_switch(self):
-        """Milestone review of M3, finding B3a: the router's `MRCALL_KIT_SESSION_MEMORY=off`
-        (its own, unrelated shared-memory-file opt-out, set in the operator's real
-        ~/.claude/settings.json) must never silently disable the checkpoint, and setting the
-        checkpoint's own switch must never touch the router's."""
-        self.assertFalse(checkpoint.checkpoint_off({'MRCALL_KIT_SESSION_MEMORY': 'off'}))
-        self.assertNotEqual(checkpoint.CHECKPOINT_OFF_ENV, 'MRCALL_KIT_SESSION_MEMORY')
-
-
-class CodexCheckpointOptInTests(unittest.TestCase):
-    """Lead decision, 2026-12-09: Codex's own checkpoint request is opt-in, off by default,
-    after the real trials recorded no hand-off (docs/memory.md, "Real-model compliance")."""
-
-    def test_disabled_unless_explicitly_on(self):
-        self.assertFalse(checkpoint.codex_checkpoint_enabled({}))
-        self.assertFalse(checkpoint.codex_checkpoint_enabled({checkpoint.CODEX_CHECKPOINT_OPT_IN_ENV: 'off'}))
-        self.assertFalse(checkpoint.codex_checkpoint_enabled({checkpoint.CODEX_CHECKPOINT_OPT_IN_ENV: ''}))
-
-    def test_enabled_only_by_the_one_opt_in_value(self):
-        self.assertTrue(checkpoint.codex_checkpoint_enabled({checkpoint.CODEX_CHECKPOINT_OPT_IN_ENV: 'on'}))
-        self.assertTrue(checkpoint.codex_checkpoint_enabled({checkpoint.CODEX_CHECKPOINT_OPT_IN_ENV: 'ON'}))
-
-
-class ClaudePostToolUseOptInTests(unittest.TestCase):
-    """Lead decision, 2026-12-09, milestone review of M3: mid-turn delivery through
-    `PostToolUse` is opt-in, off by default, after two real trials reproduced the real Claude
-    API refusing the turn outright (`[reasoning_extraction]`) when the checkpoint request was
-    injected right after a tool result. Stop's own delivery is unaffected by this switch."""
-
-    def test_disabled_unless_explicitly_on(self):
-        self.assertFalse(checkpoint.claude_posttooluse_checkpoint_enabled({}))
-        self.assertFalse(checkpoint.claude_posttooluse_checkpoint_enabled(
-            {checkpoint.CLAUDE_POSTTOOLUSE_OPT_IN_ENV: 'off'}))
-
-    def test_enabled_only_by_the_one_opt_in_value(self):
-        self.assertTrue(checkpoint.claude_posttooluse_checkpoint_enabled(
-            {checkpoint.CLAUDE_POSTTOOLUSE_OPT_IN_ENV: 'on'}))
-        self.assertTrue(checkpoint.claude_posttooluse_checkpoint_enabled(
-            {checkpoint.CLAUDE_POSTTOOLUSE_OPT_IN_ENV: 'ON'}))
-
-
-class ClaudeHeadlessOptInTests(unittest.TestCase):
-    """Session-close repair, 2026-12-09: a non-interactive Claude Code run (`claude -p`/
-    `--print`) gets no checkpoint request unless this opt-in is set; see
-    `checkpoint.CLAUDE_HEADLESS_OPT_IN_ENV`'s own comment."""
-
-    def test_disabled_unless_explicitly_on(self):
-        self.assertFalse(checkpoint.claude_headless_checkpoint_enabled({}))
-        self.assertFalse(checkpoint.claude_headless_checkpoint_enabled(
-            {checkpoint.CLAUDE_HEADLESS_OPT_IN_ENV: 'off'}))
-
-    def test_enabled_only_by_the_one_opt_in_value(self):
-        self.assertTrue(checkpoint.claude_headless_checkpoint_enabled(
-            {checkpoint.CLAUDE_HEADLESS_OPT_IN_ENV: 'on'}))
-        self.assertTrue(checkpoint.claude_headless_checkpoint_enabled(
-            {checkpoint.CLAUDE_HEADLESS_OPT_IN_ENV: 'ON'}))
-
-
-class ClaudeSessionIsHeadlessTests(unittest.TestCase):
-    """`claude_session_is_headless` reads `sessions.front_end`, never the hook payload: the
-    client's own `entrypoint` field (`'sdk-cli'` for `claude --print`, confirmed native) marks a
-    session non-interactive; the terminal client's `'cli'`, or no row at all, does not."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = str(Path(self.tmp.name) / 'repo')
-        Path(self.root).mkdir()
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
-
-    def test_no_store_at_all_is_not_headless(self):
-        self.assertFalse(checkpoint.claude_session_is_headless(self.root, 'sess-none', env=self.env))
-
-    def test_interactive_front_end_is_not_headless(self):
-        conn = store.open_project_db(self.root, self.env)
-        store.upsert_session(conn, 'claude', 'sess-tui', '/tmp/x', 'cli', 'fixture-model', 1.0, 2.0)
-        conn.commit()
-        conn.close()
-        self.assertFalse(checkpoint.claude_session_is_headless(self.root, 'sess-tui', env=self.env))
-
-    def test_sdk_cli_front_end_is_headless(self):
-        conn = store.open_project_db(self.root, self.env)
-        store.upsert_session(conn, 'claude', 'sess-sdk', '/tmp/x', 'sdk-cli', 'fixture-model', 1.0, 2.0)
-        conn.commit()
-        conn.close()
-        self.assertTrue(checkpoint.claude_session_is_headless(self.root, 'sess-sdk', env=self.env))
-
-
-class DecideNoProcessTests(unittest.TestCase):
-    """`decide` itself starts no process and opens no socket: a plain SQLite file read plus
-    arithmetic, driven by invented counters shaped as each client's own reader would hand them
-    in (`current_tokens`, `model_context_window`/`opencode_model_limit`), with no client file,
-    no subprocess and no network socket touched anywhere in this class."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = str(Path(self.tmp.name) / 'repo')
-        Path(self.root).mkdir()
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
-        # Touching the store once, same as a real import would, so `decide` finds a project db.
-        conn = store.open_project_db(self.root, self.env)
-        conn.commit()
-        conn.close()
-
-    def test_below_threshold_is_not_due(self):
-        decision = checkpoint.decide(self.root, 'claude', 'sess-1', 10000, env=self.env,
-                                     model_context_window=None)
-        self.assertFalse(decision['due'])
-
-    def test_no_current_tokens_is_not_due(self):
-        decision = checkpoint.decide(self.root, 'claude', 'sess-1', None, env=self.env)
-        self.assertFalse(decision['due'])
-
-    def test_crossing_raw_occupancy_is_due(self):
-        # No compaction, no checkpoint, no pending request yet: judged against raw occupancy.
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        decision = checkpoint.decide(self.root, 'claude', 'sess-1', 1500, env=env)
-        self.assertTrue(decision['due'])
-        self.assertEqual(decision['baseline'], 0)
-
-    def test_pending_unanswered_request_becomes_the_new_baseline(self):
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        first = checkpoint.decide(self.root, 'codex', 'sess-2', 1500, env=env)
-        self.assertTrue(first['due'])
-        checkpoint.record_request(self.root, 'codex', 'sess-2', first['current_tokens'], first, env=env)
-        # A small extra turn (growth 1550 -> 1500 = +50) must NOT re-trigger: this is the
-        # exact-one-checkpoint-per-crossing guarantee, with no replay-flag needed at all.
-        second = checkpoint.decide(self.root, 'codex', 'sess-2', 1550, env=env)
-        self.assertFalse(second['due'])
-        self.assertEqual(second['baseline'], 1500)
-        # Growth past a SECOND full threshold from that same pending mark re-arms it.
-        third = checkpoint.decide(self.root, 'codex', 'sess-2', 2600, env=env)
-        self.assertTrue(third['due'])
-
-    def test_compaction_post_tokens_resets_the_baseline(self):
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        conn = store.open_project_db(self.root, env)
-        from memory.reader import Compaction
-        store.insert_compaction(conn, 'opencode', 'sess-3', Compaction(100.0, 'auto', 5000, 200, 'fixture', None))
-        conn.commit()
-        conn.close()
-        # Occupancy now sits just above the post-compaction baseline (200) but far below the
-        # raw threshold, so a stale pre-compaction baseline would wrongly call this due.
-        decision = checkpoint.decide(self.root, 'opencode', 'sess-3', 700, env=env)
-        self.assertFalse(decision['due'])
-        self.assertEqual(decision['baseline'], 200)
-        decision2 = checkpoint.decide(self.root, 'opencode', 'sess-3', 1300, env=env)
-        self.assertTrue(decision2['due'])
-
-    def test_valid_checkpoint_answers_the_pending_request_and_becomes_the_new_baseline(self):
-        import time
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        first = checkpoint.decide(self.root, 'claude', 'sess-4', 1500, env=env)
-        checkpoint.record_request(self.root, 'claude', 'sess-4', first['current_tokens'], first, env=env)
-        conn = store.open_project_db(self.root, env)
-        # The checkpoint's own turn ends strictly after the request was recorded, as it always
-        # does in real use (the request is asked, the continuation turn happens, it ends). The
-        # body must be a genuinely VALID checkpoint (every field filled): the shared validity
-        # rule (`checkpoint.is_valid_checkpoint`, M4) means a bare placeholder body would never
-        # become the new baseline at all, which is a different test (`LatestValidCheckpointTests`).
-        valid_body, missing = checkpoint.extract_checkpoint(
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: g\n- Constraints: c\n'
-            '- Decided: d\n- Rejected: r\n- State: s\n- Next: n\n- Ask: a\n'
-            '===MRCALL-CHECKPOINT-END===')
-        store.insert_checkpoint(conn, 'claude', 'sess-4', 'turn-1', time.time() + 1, valid_body,
-                                1500, missing)
-        conn.commit()
-        pending = conn.execute(
-            "SELECT answered_at FROM checkpoint_requests WHERE client='claude' AND session_id='sess-4'").fetchone()
-        self.assertIsNotNone(pending['answered_at'])
-        conn.close()
-        decision = checkpoint.decide(self.root, 'claude', 'sess-4', 1600, env=env)
-        self.assertFalse(decision['due'])
-        self.assertEqual(decision['baseline'], 1500)
-
-    def test_no_store_at_all_is_not_due(self):
-        root = str(Path(self.tmp.name) / 'no-store-repo')
-        Path(root).mkdir()
-        decision = checkpoint.decide(root, 'claude', 'sess-5', 999999999,
-                                     env={**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'})
-        self.assertTrue(decision['due'])  # baseline is 0 when the project has no store yet at all.
-
-    def test_decide_from_store_reads_live_occupancy(self):
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        conn = store.open_project_db(self.root, env)
-        store.upsert_session(conn, 'codex', 'sess-6', '/tmp/x', 'exec', 'fixture-model', 1.0, 2.0,
-                             last_context_tokens=1500, last_context_window=200000)
-        conn.commit()
-        conn.close()
-        decision = checkpoint.decide_from_store(self.root, 'codex', 'sess-6', env=env)
-        self.assertTrue(decision['due'])
-        self.assertEqual(decision['current_tokens'], 1500)
-
-    def test_no_subprocess_or_socket_touched(self):
-        """Verification 7's own wording, checked directly: patch out subprocess/socket
-        construction for the duration of a `decide` call and confirm it never reaches them."""
-        import socket
-        import unittest.mock as mock
-        env = {**self.env, 'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        with mock.patch.object(subprocess, 'Popen', side_effect=AssertionError('decide started a process')), \
-             mock.patch.object(subprocess, 'run', side_effect=AssertionError('decide started a process')), \
-             mock.patch.object(socket.socket, '__init__', side_effect=AssertionError('decide opened a socket')):
-            checkpoint.decide(self.root, 'claude', 'sess-7', 1500, env=env)
-
 
 class ImporterExtractsCheckpointTests(unittest.TestCase):
     """End to end through the real importer: a turn's own final answer carrying the delimited
@@ -571,7 +249,7 @@ class ImporterExtractsCheckpointTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fixture-project').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fixture-project/fixture-session-ckpt.jsonl'
@@ -619,6 +297,45 @@ class ImporterExtractsCheckpointTests(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT count(*) AS n FROM checkpoints").fetchone()['n'], 1)
         conn.close()
 
+    def test_ai_new_block_before_a_command_and_a_closing_line_is_recorded(self):
+        """`ai-new` prints the block, runs a command for the session id, then writes one closing
+        line, so the turn's final answer holds no block; the block must still be recorded."""
+        cwd = str(self.repo)
+        block = ('===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                 '- Goal: fixture goal\n- Constraints: fixture constraint\n- Decided: fixture decision\n'
+                 '- Rejected: fixture rejection\n- State: fixture state\n- Next: fixture next\n'
+                 '- Ask: fixture ask\n===MRCALL-CHECKPOINT-END===')
+        sid = 'fixture-session-ckpt'
+        self.write_session([
+            {'type': 'user', 'uuid': 'op-ainew-1', 'sessionId': sid,
+             'timestamp': '2026-01-01T00:00:00Z', 'cwd': cwd, 'entrypoint': 'cli',
+             'origin': {'kind': 'human'}, 'promptSource': 'typed',
+             'turnOrigin': True, 'turnPosition': {'turnIndex': 0},
+             'message': {'role': 'user', 'content': '/ai-new'}},
+            {'type': 'assistant', 'uuid': 'asst-ainew-1', 'sessionId': sid,
+             'timestamp': '2026-01-01T00:00:02Z',
+             'message': {'role': 'assistant', 'model': 'fixture-model', 'stop_reason': 'tool_use',
+                         'content': [{'type': 'text', 'text': block},
+                                     {'type': 'tool_use', 'id': 'tu-1', 'name': 'Bash',
+                                      'input': {'command': 'echo "$CLAUDE_CODE_SESSION_ID"'}}]}},
+            {'type': 'user', 'uuid': 'tool-ainew-1', 'sessionId': sid,
+             'timestamp': '2026-01-01T00:00:03Z', 'cwd': cwd,
+             'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 'tu-1',
+                                                      'content': sid}]}},
+            {'type': 'assistant', 'uuid': 'asst-ainew-2', 'sessionId': sid,
+             'timestamp': '2026-01-01T00:00:04Z',
+             'message': {'role': 'assistant', 'model': 'fixture-model', 'stop_reason': 'end_turn',
+                         'content': [{'type': 'text', 'text': 'Run /clear, then /ai-resume ' + sid + '.'}]}},
+        ])
+        stats = importer.import_project(self.repo, env=self.env, clients=['claude'])
+        self.assertEqual(stats['claude']['checkpoints_added'], 1)
+        conn = store.open_project_db(self.repo, self.env)
+        try:
+            at, _tokens, text = checkpoint.latest_valid_checkpoint(conn, 'claude', sid)
+            self.assertIn('fixture goal', text)
+        finally:
+            conn.close()
+
     def test_answer_with_no_block_adds_no_checkpoint(self):
         cwd = str(self.repo)
         self.write_session([
@@ -636,259 +353,155 @@ class ImporterExtractsCheckpointTests(unittest.TestCase):
         self.assertEqual(stats['claude']['checkpoints_added'], 0)
 
 
-class CodexCheckpointGateIntegrationTests(unittest.TestCase):
-    """`_emit_checkpoint_request_if_due` itself, end to end: a Codex crossing that would fire
-    for every other client prints nothing and records nothing unless the opt-in is set."""
+class CheckpointRequestsTableRetiredTests(unittest.TestCase):
+    """docs/briefs/2026-12-17-retire-automatic-checkpoint.md, M1: the retired automatic
+    checkpoint request's own `checkpoint_requests` table is dropped in place, idempotently, on
+    every open of an existing store -- never requiring `--rebuild`, never bumping
+    `store.LAYOUT_VERSION`, and never breaking `insert_checkpoint` once the table is gone."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = str(Path(self.tmp.name) / 'repo')
         Path(self.root).mkdir()
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store'),
-                    'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
+        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
+
+    def _table_exists(self, conn, name):
+        return conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+    def test_table_is_dropped_on_open_and_other_rows_are_unchanged(self):
         conn = store.open_project_db(self.root, self.env)
-        store.upsert_session(conn, 'codex', 'sess-gate', '/tmp/x', 'exec', 'fixture-model', 1.0, 2.0,
-                             last_context_tokens=5000, last_context_window=200000)
+        store.upsert_session(conn, 'claude', 'sess-1', '/tmp/x', 'cli', 'fixture-model', 1.0, 2.0)
+        store.insert_checkpoint(conn, 'claude', 'sess-1', 'turn-1', 1.0, _block(), 1000, [])
         conn.commit()
         conn.close()
-        sys.path.insert(0, str(ROOT / 'shared/scripts'))
-        global session_recall
-        import session_recall  # noqa: E402
+        # Recreate the table by hand -- the way an OLDER installed copy of this module still
+        # would, via its own unchanged `CREATE TABLE IF NOT EXISTS` -- with one row in it.
+        conn = store._busy_connect(paths.project_db_path(self.root, self.env))
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS checkpoint_requests(
+                client TEXT NOT NULL, session_id TEXT NOT NULL, at REAL, context_tokens INTEGER,
+                threshold INTEGER, window_size INTEGER, source TEXT, answered_at REAL)
+        """)
+        conn.execute(
+            "INSERT INTO checkpoint_requests(client, session_id, at, context_tokens, threshold, "
+            "window_size, source, answered_at) VALUES('claude', 'sess-1', 1.0, 100, 50, 100, 'fixture', NULL)")
+        conn.commit()
+        conn.close()
 
-    def _call(self, env, capsys):
-        old_environ = dict(os.environ)
-        os.environ.clear()
-        os.environ.update(env)
-        try:
-            session_recall._emit_checkpoint_request_if_due(
-                'codex', 'Stop', 'sess-gate', self.root, {})
-        finally:
-            os.environ.clear()
-            os.environ.update(old_environ)
-
-    def test_no_opt_in_prints_and_records_nothing(self):
-        import io
-        import contextlib
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self._call(self.env, None)
-        self.assertEqual(buf.getvalue(), '')
         conn = store.open_project_db(self.root, self.env)
-        try:
-            self.assertEqual(
-                conn.execute("SELECT count(*) AS n FROM checkpoint_requests WHERE client='codex'").fetchone()['n'], 0)
-        finally:
+        self.assertFalse(self._table_exists(conn, 'checkpoint_requests'))
+        self.assertEqual(conn.execute("SELECT count(*) AS n FROM sessions").fetchone()['n'], 1)
+        self.assertEqual(conn.execute("SELECT count(*) AS n FROM checkpoints").fetchone()['n'], 1)
+        conn.close()
+
+    def test_drop_is_idempotent_across_repeated_opens(self):
+        conn = store.open_project_db(self.root, self.env)
+        conn.commit()
+        conn.close()
+        for _ in range(3):
+            conn = store.open_project_db(self.root, self.env)
+            self.assertFalse(self._table_exists(conn, 'checkpoint_requests'))
             conn.close()
 
-    def test_opt_in_fires_normally(self):
-        import io
-        import contextlib
-        env = dict(self.env, MRCALL_KIT_SESSION_MEMORY_CODEX_CHECKPOINT='on')
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self._call(env, None)
-        self.assertIn('decision', buf.getvalue())
-        self.assertIn('checkpoint-request', buf.getvalue())
+    def test_v2_store_migrates_and_still_drops_the_table(self):
+        # The v2->v3 migration itself still creates `checkpoint_requests` fresh (store.
+        # _migrate_v2_to_v3's own docstring: nothing to preserve for it at v2); this confirms
+        # the drop this version added runs right after and leaves no trace of it either way. A
+        # minimal, self-contained v2-shaped store (main's own pre-M3 schema), built by hand
+        # rather than reusing `test_memory_core.py`'s own fixture, which this file does not
+        # import.
+        v2_schema = """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS sessions(
+                client TEXT NOT NULL, session_id TEXT NOT NULL, working_dir TEXT, front_end TEXT,
+                model TEXT, first_at REAL, last_at REAL, PRIMARY KEY(client, session_id));
+            CREATE TABLE IF NOT EXISTS turns(
+                client TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                started_at REAL, ended_at REAL, final_answer TEXT, files_json TEXT, commands_json TEXT,
+                PRIMARY KEY(client, session_id, turn_id));
+            CREATE TABLE IF NOT EXISTS messages(
+                client TEXT NOT NULL, session_id TEXT NOT NULL, msg_id TEXT NOT NULL, turn_id TEXT,
+                at REAL, text TEXT NOT NULL, origin TEXT NOT NULL, origin_rule TEXT NOT NULL,
+                reference TEXT, state TEXT, reconciled_to TEXT, incomplete INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(client, session_id, msg_id));
+            CREATE UNIQUE INDEX IF NOT EXISTS messages_reference_idx ON messages(reference) WHERE reference IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS compactions(
+                client TEXT NOT NULL, session_id TEXT NOT NULL, at REAL, trigger_kind TEXT,
+                pre_tokens INTEGER, post_tokens INTEGER, model TEXT, window_size INTEGER);
+            CREATE UNIQUE INDEX IF NOT EXISTS compactions_idx ON compactions(client, session_id, at);
+            CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
+                text, locator UNINDEXED, client UNINDEXED, session_id UNINDEXED, at UNINDEXED,
+                origin UNINDEXED, is_operator UNINDEXED, reference UNINDEXED);
+            CREATE TABLE IF NOT EXISTS checkpoints(
+                client TEXT NOT NULL, session_id TEXT NOT NULL, at REAL, text TEXT, state TEXT);
+            CREATE TABLE IF NOT EXISTS after_compaction_deliveries(
+                client TEXT NOT NULL, session_id TEXT NOT NULL, at REAL, bytes INTEGER, compaction_at REAL);
+            CREATE TABLE IF NOT EXISTS incomplete_imports(
+                client TEXT NOT NULL, session_id TEXT NOT NULL, at REAL, PRIMARY KEY(client, session_id));
+        """
+        conn = store._busy_connect(paths.project_db_path(self.root, self.env))
+        conn.executescript(v2_schema)
+        conn.execute("INSERT INTO sessions(client, session_id, working_dir, front_end, model, first_at, last_at) "
+                    "VALUES('claude', 's1', '/tmp/x', 'cli', 'm', 1.0, 2.0)")
+        conn.execute('PRAGMA user_version=2')
+        conn.commit()
+        conn.close()
+
         conn = store.open_project_db(self.root, self.env)
-        try:
-            self.assertEqual(
-                conn.execute("SELECT count(*) AS n FROM checkpoint_requests WHERE client='codex'").fetchone()['n'], 1)
-        finally:
-            conn.close()
+        self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], store.LAYOUT_VERSION)
+        self.assertFalse(self._table_exists(conn, 'checkpoint_requests'))
+        self.assertEqual(conn.execute("SELECT count(*) AS n FROM sessions").fetchone()['n'], 1)
+        conn.close()
+
+    def test_insert_checkpoint_works_with_the_table_absent(self):
+        conn = store.open_project_db(self.root, self.env)
+        self.assertFalse(self._table_exists(conn, 'checkpoint_requests'))
+        inserted = store.insert_checkpoint(conn, 'claude', 'sess-2', 'turn-1', 1.0, _block(), 500, [])
+        conn.commit()
+        conn.close()
+        self.assertTrue(inserted)
+        conn = store.open_project_db(self.root, self.env)
+        row = conn.execute("SELECT text FROM checkpoints WHERE session_id='sess-2'").fetchone()
+        conn.close()
+        self.assertIn('fixture goal', row['text'])
 
 
-class ClaudePostToolUseGateIntegrationTests(unittest.TestCase):
-    """`_emit_checkpoint_request_if_due` itself, end to end: a Claude `PostToolUse` crossing
-    prints nothing and records nothing unless the mid-turn opt-in is set (two real trials
-    reproduced the real API refusing the turn outright -- `CLAUDE_POSTTOOLUSE_OPT_IN_ENV`'s own
-    comment); `Stop`'s own delivery for the SAME session is unaffected either way."""
+class StalePostToolUseHookCallTests(unittest.TestCase):
+    """docs/briefs/2026-12-17-retire-automatic-checkpoint.md, M1: a `PostToolUse` hook call that
+    still arrives from a stale registration an earlier install left behind returns at once, with
+    no import -- no `memory.checkpoint` import, no store touched -- so an install that was not
+    refreshed pays nothing per tool call."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = str(Path(self.tmp.name) / 'repo')
         Path(self.root).mkdir()
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store'),
-                    'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        conn = store.open_project_db(self.root, self.env)
-        store.upsert_session(conn, 'claude', 'sess-ptu-gate', '/tmp/x', 'cli', 'fixture-model', 1.0, 2.0,
-                             last_context_tokens=5000, last_context_window=200000)
-        conn.commit()
-        conn.close()
+        subprocess.run(['git', 'init', '-q', self.root], check=True)
+        subprocess.run(['git', '-C', self.root, 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
+        (Path(self.root) / 'docs').mkdir()
+        (Path(self.root) / 'docs' / '.doc-profile').write_text('version = 9\n')
+        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
         sys.path.insert(0, str(ROOT / 'shared/scripts'))
         global session_recall
         import session_recall  # noqa: E402
 
-    def _call(self, env, event):
-        old_environ = dict(os.environ)
-        os.environ.clear()
-        os.environ.update(env)
-        try:
-            session_recall._emit_checkpoint_request_if_due(
-                'claude', event, 'sess-ptu-gate', self.root, {})
-        finally:
-            os.environ.clear()
-            os.environ.update(old_environ)
-
-    def test_no_opt_in_prints_and_records_nothing_for_posttooluse(self):
-        import io
-        import contextlib
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self._call(self.env, 'PostToolUse')
-        self.assertEqual(buf.getvalue(), '')
-        conn = store.open_project_db(self.root, self.env)
-        try:
-            self.assertEqual(
-                conn.execute("SELECT count(*) AS n FROM checkpoint_requests WHERE client='claude'").fetchone()['n'], 0)
-        finally:
-            conn.close()
-
-    def test_opt_in_fires_normally_for_posttooluse(self):
-        import io
-        import contextlib
-        env = dict(self.env, MRCALL_KIT_SESSION_MEMORY_CLAUDE_POSTTOOLUSE_CHECKPOINT='on')
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self._call(env, 'PostToolUse')
-        self.assertIn('additionalContext', buf.getvalue())
-        self.assertIn('checkpoint-request', buf.getvalue())
-        conn = store.open_project_db(self.root, self.env)
-        try:
-            self.assertEqual(
-                conn.execute("SELECT count(*) AS n FROM checkpoint_requests WHERE client='claude'").fetchone()['n'], 1)
-        finally:
-            conn.close()
-
-    def test_stop_is_unaffected_by_the_posttooluse_switch(self):
-        import io
-        import contextlib
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self._call(self.env, 'Stop')
-        self.assertIn('decision', buf.getvalue())
-        self.assertIn('checkpoint-request', buf.getvalue())
+    def test_posttooluse_returns_before_any_import(self):
+        import unittest.mock as mock
+        with mock.patch.object(importer, 'import_session',
+                               side_effect=AssertionError('PostToolUse must not import')):
+            session_recall._do_hook('claude', 'PostToolUse', {'cwd': self.root, 'session_id': 'sess-stale'},
+                                    importer, paths, None)
+        # No store was ever created by this call.
+        self.assertFalse(paths.project_db_path(self.root, self.env, ensure=False).exists())
 
 
-class ClaudeHeadlessGateIntegrationTests(unittest.TestCase):
-    """`_emit_checkpoint_request_if_due` itself, end to end: a Stop crossing that would fire for
-    an interactive session prints nothing and records nothing for a session whose own record
-    marks it non-interactive (an `sdk` front end), unless the headless
-    opt-in is set; an interactive session is unaffected either way."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = str(Path(self.tmp.name) / 'repo')
-        Path(self.root).mkdir()
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store'),
-                    'MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS': '1000'}
-        conn = store.open_project_db(self.root, self.env)
-        store.upsert_session(conn, 'claude', 'sess-headless-gate', '/tmp/x', 'sdk-cli', 'fixture-model',
-                             1.0, 2.0, last_context_tokens=5000, last_context_window=200000)
-        store.upsert_session(conn, 'claude', 'sess-tui-gate', '/tmp/x', 'cli', 'fixture-model',
-                             1.0, 2.0, last_context_tokens=5000, last_context_window=200000)
-        conn.commit()
-        conn.close()
-        sys.path.insert(0, str(ROOT / 'shared/scripts'))
-        global session_recall
-        import session_recall  # noqa: E402
-
-    def _call(self, env, session_id):
-        old_environ = dict(os.environ)
-        os.environ.clear()
-        os.environ.update(env)
-        try:
-            session_recall._emit_checkpoint_request_if_due('claude', 'Stop', session_id, self.root, {})
-        finally:
-            os.environ.clear()
-            os.environ.update(old_environ)
-
-    def _off_switch_suppresses(self, client, session_id, extra_env):
-        import io
-        import contextlib
-        fired = io.StringIO()
-        with contextlib.redirect_stdout(fired):
-            self._call_client(dict(self.env, **extra_env), client, session_id)
-        self.assertIn('checkpoint-request', fired.getvalue())
-        conn = store.open_project_db(self.root, self.env)
-        conn.execute('DELETE FROM checkpoint_requests')
-        conn.commit()
-        conn.close()
-        silent = io.StringIO()
-        with contextlib.redirect_stdout(silent):
-            self._call_client(dict(self.env, MRCALL_KIT_SESSION_MEMORY_CHECKPOINT='off', **extra_env),
-                              client, session_id)
-        self.assertEqual(silent.getvalue(), '')
-        conn = store.open_project_db(self.root, self.env)
-        try:
-            self.assertEqual(conn.execute('SELECT count(*) AS n FROM checkpoint_requests').fetchone()['n'], 0)
-        finally:
-            conn.close()
-
-    def _call_client(self, env, client, session_id):
-        old_environ = dict(os.environ)
-        os.environ.clear()
-        os.environ.update(env)
-        try:
-            session_recall._emit_checkpoint_request_if_due(client, 'Stop', session_id, self.root, {})
-        finally:
-            os.environ.clear()
-            os.environ.update(old_environ)
-
-    def test_off_switch_suppresses_a_due_request_on_claude(self):
-        self._off_switch_suppresses('claude', 'sess-tui-gate', {})
-
-    def test_off_switch_suppresses_a_due_request_on_codex(self):
-        conn = store.open_project_db(self.root, self.env)
-        store.upsert_session(conn, 'codex', 'sess-codex-off', '/tmp/x', 'codex-tui', 'fixture-model',
-                             1.0, 2.0, last_context_tokens=5000, last_context_window=200000)
-        conn.commit()
-        conn.close()
-        self._off_switch_suppresses('codex', 'sess-codex-off',
-                                    {'MRCALL_KIT_SESSION_MEMORY_CODEX_CHECKPOINT': 'on'})
-
-    def test_headless_session_gets_no_request_by_default(self):
-        import io
-        import contextlib
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self._call(self.env, 'sess-headless-gate')
-        self.assertEqual(buf.getvalue(), '')
-        conn = store.open_project_db(self.root, self.env)
-        try:
-            self.assertEqual(conn.execute(
-                "SELECT count(*) AS n FROM checkpoint_requests WHERE client='claude' "
-                "AND session_id='sess-headless-gate'").fetchone()['n'], 0)
-        finally:
-            conn.close()
-
-    def test_headless_session_fires_once_opted_in(self):
-        import io
-        import contextlib
-        env = dict(self.env, MRCALL_KIT_SESSION_MEMORY_CLAUDE_HEADLESS_CHECKPOINT='on')
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self._call(env, 'sess-headless-gate')
-        self.assertIn('decision', buf.getvalue())
-        self.assertIn('checkpoint-request', buf.getvalue())
-        conn = store.open_project_db(self.root, self.env)
-        try:
-            self.assertEqual(conn.execute(
-                "SELECT count(*) AS n FROM checkpoint_requests WHERE client='claude' "
-                "AND session_id='sess-headless-gate'").fetchone()['n'], 1)
-        finally:
-            conn.close()
-
-    def test_interactive_session_is_unaffected_by_the_headless_switch(self):
-        import io
-        import contextlib
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self._call(self.env, 'sess-tui-gate')
-        self.assertIn('decision', buf.getvalue())
-        self.assertIn('checkpoint-request', buf.getvalue())
+class ScanDelimiterSyncTests(unittest.TestCase):
+    def test_session_scan_open_delimiter_matches_checkpoint(self):
+        import session_scan
+        self.assertEqual(session_scan.CHECKPOINT_OPEN_DELIM, checkpoint._OPEN_DELIM)
 
 
 if __name__ == '__main__':

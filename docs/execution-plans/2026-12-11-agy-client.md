@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 created: 2026-12-11
 brief: ../briefs/2026-12-11-agy-client.md
 ---
@@ -8,7 +8,7 @@ brief: ../briefs/2026-12-11-agy-client.md
 
 Brief APPROVED by an independent Codex reviewer, SHA-256 `15b58a79afc01561f4aadb08914b937a594bd9c58f99186866afe2a257c0a2d4`, Git blob `6d73e8255d297c91d86ca6c35cb245fd7ccb176f`.
 
-All implementation tests and native `agy 1.5.29` probes run in isolated `$PROBE_HOME` directories under `/tmp/` with `HOME`, `MRCALL_KIT_HOME`, `MRCALL_KIT_MEMORY_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `ANTIGRAVITY_*` redirected or unset. Never install over the maintainer's live `$HOME` or primary checkout from this worktree.
+All implementation tests and native `agy` (`1.5.29+`, verified on host auto-updated `1.5.30` and `1.5.31`) probes run in isolated `$PROBE_HOME` directories under `/tmp/` with `HOME`, `MRCALL_KIT_HOME`, `MRCALL_KIT_MEMORY_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `ANTIGRAVITY_*` redirected or unset. Never install over the maintainer's live `$HOME` or primary checkout from this worktree.
 
 Use a fresh named Codex `reviewer` for each gate, returning revisions to the same reviewer. Retain immutable pre-review copies and raw verdicts outside the repository. Commit the approved plan separately before integration.
 
@@ -66,12 +66,12 @@ The lead integrates local `main` at `34e7ee3` in the dedicated worktree, preserv
 
 **Rollback**: Revert M2 files; `recall off agy` / isolated homes keep live state untouched.
 
-## M3 — End-to-end native `agy 1.5.29` verification and full regression suite
+## M3 — End-to-end native `agy` (`1.5.29+`, verified on `1.5.30`/`1.5.31`) verification and full regression suite
 
 **Dependencies**: M2 (and M2 milestone review `APPROVED`).
 
 **Ownership**:
-- Native isolated-home verification scripts/tests under `tests/` exercising the real `agy 1.5.29` binary in isolated `$PROBE_HOME` directories (all live overrides redirected/unset):
+- Native isolated-home verification scripts/tests under `tests/` exercising the real installed `agy` binary (`1.5.29+`, verified on host auto-updated `1.5.30` and `1.5.31`) in isolated `$PROBE_HOME` directories (all live overrides redirected/unset):
   1. `install.sh --environment agy --features doc-harness,memory` (`copy` and `symlink`), bare `recall on` on both `agy`-only and `all` homes, explicit `recall on agy`, and `uninstall.sh`.
   2. Full isolated `agy` project harness run: root `AGENTS.md` loaded, `doc-create`, `doc-start` (surfacing `startup` memory while excluding the asking session), and `doc-end` with `doc-critic`.
   3. Role check: `agy agents` and `invoke_subagent` (`reviewer`/`verify` omit `write_file`/`edit_file`; `execute` holds write/edit/shell).

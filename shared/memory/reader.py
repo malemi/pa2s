@@ -59,7 +59,8 @@ Shapes (plain tuples of built-in types; no reader constructs a `sqlite3` row or 
                      none; it exists only so the importer can consult that ledger (design
                      contract, origin rule 1) and is never itself an origin mark.
     Turn           = (id, started_at, ended_at, final_answer, files, commands,
-                      commentary_checkpoint, final_answer_is_commentary)
+                      commentary_checkpoint, final_answer_is_commentary,
+                      checkpoint_at, checkpoint_tokens)
                      The optional commentary checkpoint is a valid block body.
                      The phase flag keeps interim commentary out of the ordinary
                      final-answer checkpoint extraction.
@@ -127,8 +128,8 @@ ScanResult = namedtuple('ScanResult', 'cursor messages turns compactions finding
 ScanResult.__new__.__defaults__ = (False,)
 Message = namedtuple('Message', 'id turn_id at text client_marked_origin prompt_source client_id')
 Message.__new__.__defaults__ = (None,)  # client_id defaults to None for a reader built before this grew
-Turn = namedtuple('Turn', 'id started_at ended_at final_answer files commands commentary_checkpoint final_answer_is_commentary')
-Turn.__new__.__defaults__ = ([], [], None, False)
+Turn = namedtuple('Turn', 'id started_at ended_at final_answer files commands commentary_checkpoint final_answer_is_commentary checkpoint_at checkpoint_tokens')
+Turn.__new__.__defaults__ = ([], [], None, False, None, None)
 Compaction = namedtuple('Compaction', 'at trigger pre_tokens post_tokens model window')
 PromptEntry = namedtuple('PromptEntry', 'client session_id at text is_draft is_placeholder project incomplete')
 PromptEntry.__new__.__defaults__ = (None, False)  # project, incomplete default for a reader built before they existed

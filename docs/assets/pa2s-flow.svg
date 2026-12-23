@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-labelledby="pa2s-flow-title pa2s-flow-desc">
   <title id="pa2s-flow-title">How pa2s carries work across sessions</title>
-  <desc id="pa2s-flow-desc">Animated three-step flow: 01 Save a seven-field handoff with /ai-new or $ai-new; 02 Close one agent and open another across Claude Code, Codex, and OpenCode; 03 Resume from Next with /ai-resume or $ai-resume.</desc>
+  <desc id="pa2s-flow-desc">Animated three-step flow: 01 Save a seven-field handoff with /ai-new or $ai-new; 02 Close one agent and open another across Claude Code, Codex, OpenCode, and Antigravity (agy); 03 Resume cleanly with /ai-resume or $ai-resume using a valid handoff or available operator messages and closing exchange.</desc>
   <defs>
     <pattern id="flow-dots-dark" width="8" height="8" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1.2" fill="#131313" fill-opacity="0.14" />
@@ -47,7 +47,7 @@
     <rect x="256" y="0" width="80" height="212" fill="url(#flow-dots-dark)" />
     <rect class="flow-bar-1" x="0" y="0" width="336" height="8" fill="#131313" />
     <text x="22" y="34" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6" fill="#131313">01 · END OF SESSION</text>
-    <text x="22" y="76" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="40" fill="#131313">SAVE HANDOFF</text>
+    <text x="22" y="76" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="36" fill="#131313">SAVE HANDOFF</text>
     <rect x="22" y="94" width="218" height="30" fill="#131313" />
     <text x="34" y="114" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#ffe142">/ai-new  or  $ai-new</text>
     <text x="22" y="152" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#131313">Writes Goal, Constraints, Decided,</text>
@@ -71,9 +71,9 @@
     <rect x="256" y="0" width="80" height="212" fill="url(#flow-dots-light)" />
     <rect class="flow-bar-2" x="0" y="0" width="336" height="8" fill="#ffe142" />
     <text x="22" y="34" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6" fill="#ffe142">02 · CLOSE OR SWITCH</text>
-    <text x="22" y="76" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="40" fill="#fffdf7">KEEP CONTEXT</text>
+    <text x="22" y="76" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="36" fill="#fffdf7">KEEP CONTEXT</text>
     <rect x="22" y="94" width="290" height="30" fill="#fffdf7" stroke="#131313" stroke-width="2" />
-    <text x="34" y="114" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#131313">Codex → Claude Code · OpenCode</text>
+    <text x="34" y="114" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#131313">Codex → Claude · agy · OpenCode</text>
     <text x="22" y="152" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">Close one agent and open another.</text>
     <text x="22" y="174" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">Your machine keeps local recall;</text>
     <text x="22" y="196" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#e7ecff">Git keeps briefs, plans &amp; decisions.</text>
@@ -95,11 +95,11 @@
     <rect x="256" y="0" width="80" height="212" fill="url(#flow-dots-light)" />
     <rect class="flow-bar-3" x="0" y="0" width="336" height="8" fill="#1e9b6c" />
     <text x="22" y="34" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6" fill="#ffe142">03 · FRESH SESSION</text>
-    <text x="22" y="76" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="40" fill="#fffdf7">PICK UP AT NEXT</text>
+    <text x="22" y="76" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="36" fill="#fffdf7">RESUME</text>
     <rect x="22" y="94" width="250" height="30" fill="#131313" />
     <text x="34" y="114" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#fffdf7">/ai-resume  or  $ai-resume</text>
-    <text x="22" y="152" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">Loads the latest session automatically</text>
-    <text x="22" y="174" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">(zero IDs to paste), restores constraints,</text>
-    <text x="22" y="196" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#ffe142">and continues straight from Next.</text>
+    <text x="22" y="152" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">Selects another project session (no ID;</text>
+    <text x="22" y="174" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">or target ID/name), loads valid handoff</text>
+    <text x="22" y="196" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#ffe142">or operator messages to continue cleanly.</text>
   </g>
 </svg>

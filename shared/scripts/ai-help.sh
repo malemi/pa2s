@@ -17,6 +17,7 @@ model_of() { awk -F'model: ' '/^model:/{print $2; exit}' "$1"; }
 here="Codex"
 [ -n "${CLAUDECODE:-}" ] && here="Claude Code"
 [ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode"
+[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI"
 [ "${1:-}" = all ] && here=all
 
 show() { [ "$here" = all ] || [ "$here" = "$1" ]; }
@@ -59,6 +60,26 @@ if show Codex && compgen -G "$HOME/.codex/agents/*.toml" >/dev/null; then
   printf '\n**Codex — agents**\n\n| name | model | what it is |\n|---|---|---|\n'
   for f in "$HOME"/.codex/agents/*.toml; do
     python3 -c 'import pathlib, sys, tomllib; d=tomllib.loads(pathlib.Path(sys.argv[1]).read_text()); print("| {} | {} | {} |".format(d.get("name", "(unnamed)"), d.get("model", "inherits session model"), d.get("description", "")))' "$f"
+  done
+fi
+if show "Antigravity CLI" && { compgen -G "$HOME/.gemini/config/skills/*/SKILL.md" >/dev/null || compgen -G "$HOME/.agents/skills/*/SKILL.md" >/dev/null; }; then
+  head2 "Antigravity CLI — skills (invoke /<name> or by name)"
+  seen_agy_skills=""
+  for f in "$HOME"/.gemini/config/skills/*/SKILL.md "$HOME"/.agents/skills/*/SKILL.md; do
+    [ -e "$f" ] || continue
+    skill_name="$(basename "$(dirname "$f")")"
+    case " $seen_agy_skills " in
+      *" $skill_name "*) continue ;;
+    esac
+    seen_agy_skills="$seen_agy_skills $skill_name"
+    printf '| %s | %s |\n' "$skill_name" "$(one_line "$f")"
+  done
+fi
+if show "Antigravity CLI" && compgen -G "$HOME/.gemini/config/agents/*.md" >/dev/null; then
+  printf '\n**Antigravity CLI — agents**\n\n| name | model | what it is |\n|---|---|---|\n'
+  for f in "$HOME"/.gemini/config/agents/*.md; do
+    m="$(model_of "$f")"
+    printf '| %s | %s | %s |\n' "$(basename "$f" .md)" "${m:-inherits session model}" "$(one_line "$f")"
   done
 fi
 

@@ -1795,7 +1795,7 @@ class DocCheckMemoryStartupTests(DocCheckTests):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         recorded = json.loads(self._activated_clients_path().read_text(encoding="utf-8"))
-        self.assertEqual(recorded, {"claude": False, "codex": False, "opencode": False}, recorded)
+        self.assertEqual(recorded, {"claude": False, "codex": False, "opencode": False, "agy": False}, recorded)
 
     def test_recall_import_seeds_the_activation_record_through_the_real_cli(self) -> None:
         real_recall = Path(__file__).parents[1] / "session_recall.py"

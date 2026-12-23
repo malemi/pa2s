@@ -29,8 +29,11 @@ validation is separate from layout migration, and measured conditions are in
 - `docs/active-context-archive.md` preserves displaced session narrative.
 
 Codex discovers user skills under `~/.agents/skills` and physical custom-role
-profiles under `~/.codex/agents`; deprecated custom prompts are not part of this
-design. A repository may vendor its own doc-start, doc-end, and doc-critic under
+profiles under `~/.codex/agents`; Antigravity CLI (`agy`) discovers user skills
+under `~/.gemini/config/skills/` and custom-role Markdown files under
+`~/.gemini/config/agents/` (installed as copies or symlinks per `--mode`), with its global kit
+block (`AGENTS.block.md`) placed in `~/.gemini/config/AGENTS.md`; deprecated custom prompts are not
+part of this design. A repository may vendor its own doc-start, doc-end, and doc-critic under
 `.agents/skills/`; the managed block prefers each individual entry only when
 present. An absent entry falls back to the exact installed source declared in
 the current session's skill catalog, after expanding that catalog's root aliases.
@@ -93,7 +96,7 @@ a credential, a payment, or a choice the operator explicitly reserved. These are
 routine requests for human permission. Without fresh-review capability, make a
 separate pass and disclose the limitation.
 
-Codex's global kit instructions and generated kit agents also check the
+Codex and Antigravity CLI global kit instructions and generated kit agents also check the
 decision to yield against the whole open assignment. A truthful unfinished
 report is not completion while useful authorized work remains. The
 [mandate-completion contract](reread-guard.md#mandate-completion) identifies
@@ -114,8 +117,9 @@ issue status, violations, and advisories. Unknown metadata is reported rather
 than silently treated as closed. With the memory feature installed and a store
 for the repository, they also carry a bounded `memory` member
 ([contract](memory.md)); a slow or failing call becomes an advisory. The
-feature's own health — a recent hook failure, a client whose own activation
-record says it is on while its registration is not fully present, or a
+feature's own health — a recent hook failure, a client detected as installed
+whose own activation record says it is on while its registration is not fully
+present, or a
 session file the readers lost most or all of — becomes one or more
 plain-English lines in `advisories.memory`, silent when none applies and
 never left inside the `memory` member itself; exact rules and limits are in
@@ -149,7 +153,8 @@ isolation exceeds prompting, waiting, and review costs. Use `execute` for decide
 work, `debugger` for read-only causal investigation of a failing case,
 `verify` for consequential truth checks, `plan` for read-only planning,
 and `reviewer` for lifecycle gates where those installed roles are available.
-Claude exposes `Agent`, OpenCode `task`, and Codex `spawn_agent`.
+Claude exposes `Agent`, OpenCode `task`, Codex `spawn_agent`, and Antigravity CLI
+`invoke_subagent`.
 
 Workers receive scoped ownership, relevant orientation, and current result
 references. They reload only required knowledge they lack. The lead cannot
@@ -158,8 +163,9 @@ both require the transcript. Independent semantic verification may be delegated,
 but a delegated critic reports living-context defects instead of reconstructing
 the lead's session and repairing them.
 
-Claude and OpenCode role models follow the machine's `/ai-budget`; Codex roles
-inherit the session model. A missing worker means eligible work runs inline,
+Claude and OpenCode role models follow the machine's `/ai-budget`; Codex and
+Antigravity CLI roles inherit the session model. A missing worker means
+eligible work runs inline,
 not that the obligation disappears. Reports need actual command/result evidence;
 a statement of success alone is insufficient.
 
@@ -212,17 +218,13 @@ not a Markdown link, so the gate never evaluates it.
 Migration staging (`doc-migrate.py`'s `validate_stage`) runs this same check
 against its staged proxy, which stands for the real repository, not a
 separate one: the proxy is created as a real sibling of the repository being
-migrated (`root.parent`), so a relative sibling link — the case the fixture
-brief ([`2026-11-06-migration-sibling-links.md`](briefs/2026-11-06-migration-sibling-links.md))
-exists to preserve, mrcall-cs's own links to sibling HB docs and cs-kernel —
-resolves through the staged proxy to the exact same real target it resolves
-to from the repository itself, which in practice is itself a Git repository
-that tracks the referenced file, judged against that real sibling
-repository's own state either way. No special-casing is needed for this: the
-rule stands exactly as stated, for a staged check and an ordinary one alike —
-a target in no Git repository at all is reported either way, matching a
-sibling reference that is genuinely not in any workspace repository (a
-maintainer's-machine-only path, the case the gate exists to catch).
+migrated (`root.parent`), so a relative sibling link resolves through the staged
+proxy to the exact same real target it resolves to from the repository itself
+and is judged against that sibling Git repository's tracked state. No
+special-casing is needed for this: the rule stands for both staged checks and
+ordinary ones — a target in no Git repository at all is reported as an error
+either way, catching sibling references that exist only on the maintainer's
+machine.
 
 Required scope declarations remain in AGENTS, docs/README, and active-context:
 
@@ -405,8 +407,9 @@ returns reconciliation to the lead.
 
 ## Test-pruning memory
 
-The shared `test-prune` skill ships with doc-harness to Claude, Codex and OpenCode
-skill directories. In Codex, request `$test-prune tests/` or name a narrower suite.
+The shared `test-prune` skill ships with doc-harness to Claude, Codex, OpenCode
+and Antigravity CLI skill directories. In Codex, request `$test-prune tests/`
+or name a narrower suite.
 Its [instructions](../shared/skills/test-prune/SKILL.md) define risk-based pruning,
 coverage transfers, evidence retention and scope boundaries. Installation checks
 establish delivered bytes and ownership, not native invocation or pruning judgment.
@@ -446,11 +449,16 @@ section whose release run died stays an advisory until a retry
 completes it; the gate reads local tags only and never fetches.
 
 `CHANGELOG.md` contains `Unreleased` and dated version sections. With a configured
-command, `doc-end` Phase 5 releases at every passing closure whose `Unreleased`
-section is not empty; it needs no separate authorization, and an operator who
-withholds the release in the current task skips it. Phase 5 owns version
-selection, changelog/commit ordering, baseline update, push, and invocation;
-unrelated tracked work is not included.
+command, `doc-end` Phase 5 first retries the newest `## vX.Y.Z` heading when no
+matching tag exists (even if `Unreleased` is empty, unless withheld; the release
+command itself enforces `main` and a clean tracked tree). Otherwise, it releases
+at every passing closure on the release branch (`main`) whose `Unreleased` section
+is not empty and whose tracked tree carries no unrelated changes; it needs no
+separate authorization, and skips when not on `main`, when unrelated tracked
+changes exist, when `Unreleased` is empty, or when the operator withholds the
+release in the current task. Phase 5 owns version selection, changelog/commit
+ordering, baseline update, push, and invocation; unrelated tracked work is not
+included.
 
 `shared/scripts/release.sh` runs from the checkout, never the installed command
 directory. It checks semver, matching protocol major, tag absence, nonempty

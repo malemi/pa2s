@@ -83,7 +83,7 @@ own ledger and markers. Memory decides origin in this order:
    otherwise.
 
 Only an operator message can be open. Every prompt the kit writes opens with
-one fixed envelope: the checkpoint request, the text given back after a
+one fixed envelope: the text given back after a
 compaction, the startup slice, the first-prompt fallback and the prompt that
 launches an automatic closure run. A replayed operator message is therefore
 never stored as a new one, and a closure run creates no material for the next.
@@ -98,12 +98,12 @@ searchable and marked `imported`. Only later messages start `open`, so
 activation creates no backlog to reconcile. The brief names this state with
 the other three.
 
-**Checkpoint transport.** The kit asks for the hand-off as a delimited block in
-the session's own message, and the reader extracts the block by its exact
-delimiters from the session file. The session writes no file and calls no tool,
-so the request needs no permission and costs one short turn. On Codex the
-request reaches the session as a user prompt, so it opens with the kit's
-envelope and the origin rule stores it as the kit's.
+**Checkpoint transport.** The operator asks for the hand-off through `ai-new`;
+the session writes it as a delimited block in its own message, and the reader
+extracts the block by its exact delimiters from the session file. The session
+writes no file for it. The kit's own automatic request is retired by
+[the automatic checkpoint retirement](2026-12-17-retire-automatic-checkpoint.md);
+the threshold paragraph below records that retired design.
 
 **Threshold.** Half of the compaction point as the brief defines it, resolved
 per client and shown by `recall status`. An explicit token value in the kit's
@@ -119,9 +119,8 @@ a project when all of these hold: open material exists; no session of the
 project has written for the quiet period; the primary checkout is clean and
 level with its upstream; the daily run limit is not reached; no other run holds
 the project's lock. The run works in a worktree detached at the upstream
-default branch, with a headless client chosen by configuration and with
-checkpoint requests off. It publishes by fast-forward push only after both
-gates pass. If a session of the project becomes active before the push, the run
+default branch, with a headless client chosen by configuration. It publishes
+by fast-forward push only after both gates pass. If a session of the project becomes active before the push, the run
 publishes nothing and retries later. It cuts no release and moves no baseline
 across commits that no review covered.
 
@@ -271,6 +270,14 @@ front ends of each client write its prompt history.
 ### M3 — Checkpoint
 
 Depends on M2.
+
+**Retired.** The automatic request this milestone built — the threshold resolver, the Stop/
+`PostToolUse` delivery, the five opt-in/off switches, re-arming and `recall status --audit` —
+is retired: docs/briefs/2026-12-17-retire-automatic-checkpoint.md. A hand-off is now written
+only through `ai-new` (M4's own first deliverable, below); the delimited block, its extraction
+and its validity rule stay. The milestone record below is kept as the historical account of
+what this milestone built and verified at the time; it describes a mechanism the kit no longer
+runs.
 
 **Probes first.** The value the kit resolves for each client, compared with
 the compaction sizes M2 observed and with one session at the default
@@ -468,8 +475,7 @@ harness profile or already has a store, as every hook's text does.
   session, and `recall import --rebuild` keeps it.
 - Content per session, each part with its time: the latest valid checkpoint,
   the operator messages after it, and the closing exchange. A session with no
-  checkpoint gives its last operator messages and the closing exchange. Codex
-  sessions are in this second case unless its checkpoint was opted into.
+  checkpoint gives its last operator messages and the closing exchange.
 - Bound and wording. A hard bound of 8,192 UTF-8 bytes with the cut-and-count
   rule, so a start carries at most 12,288 bytes with the startup member.
   One session is carried in full: the session just cleared when the start
@@ -514,8 +520,8 @@ harness profile or already has a store, as every hook's text does.
   working directory is carried, and the support table says so.
 - `/ai-new` on Claude Code and OpenCode, and the matching skill on Codex,
   makes the running session write its hand-off now in the checkpoint's
-  delimited format, so that it is recorded as a checkpoint and is not as old
-  as the last threshold crossing. The operator then clears the session with
+  delimited format, so that it is recorded as a checkpoint more recent than
+  the session's last valid one. The operator then clears the session with
   the client's own command. Claude Code's documentation gives a command, skill
   or hook no way to run the clear for him, so the reset is these two steps;
   the clear alone still delivers the last recorded checkpoint and what
@@ -528,8 +534,8 @@ harness profile or already has a store, as every hook's text does.
   checkpoint. The rule reads the block alone, as the session file holds it, so
   a rebuild yields the same checkpoints, and a hand-off a session wrote with
   no request is kept. One shared check applies it wherever a checkpoint is
-  read: this text, the after-compaction one, the re-arming arithmetic and
-  `recall status`. No stored row is deleted.
+  read: this text, the after-compaction one, and `recall status`. No stored
+  row is deleted.
 - Each delivery is recorded in the store with its session, time and size.
 
 *Around it.*
@@ -554,8 +560,8 @@ repository. Every statement the new session must know is a token that occurs
 only in the place named, and every run keeps the client's own record of the
 hook and the store's delivery row.
 
-1. A real Claude Code session receives statements, reaches a checkpoint under
-   a lowered threshold and is closed. A new session whose only prompt is a
+1. A real Claude Code session receives statements, writes a checkpoint
+   through `/ai-new`, and is closed. A new session whose only prompt is a
    request to continue names a token that exists only in the hand-off. Its
    transcript shows no `recall` command and no read of a session file before
    that answer. The same run with the switch off fails to name it.
@@ -592,7 +598,7 @@ hook and the store's delivery row.
    full.
 10. Reset: a real Claude Code session runs `/ai-new` and is cleared with the
    client's command; with no further prompt than a request to continue, the
-   cleared session names a token stated after its last threshold checkpoint.
+   cleared session names a token stated after its last valid checkpoint.
    The same with the clear alone, where the token comes from an operator
    message after the checkpoint. Codex's own new-session command is checked
    the same way and its result recorded.
@@ -688,37 +694,34 @@ installed the same way. The arms differ only in this:
 | Arm | Feature | Settings |
 |---|---|---|
 | 1 | not installed | none |
-| 2 | installed, `recall on claude` | `MRCALL_KIT_SESSION_MEMORY_CHECKPOINT=off`, `MRCALL_KIT_SESSION_MEMORY_CONTINUITY=off` |
-| 3 | installed, `recall on claude` | checkpoint on; `MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS` unset, so the request point is 100,000; `MRCALL_KIT_SESSION_MEMORY_CONTINUITY=off` |
+| 2 | installed, `recall on claude` | `MRCALL_KIT_SESSION_MEMORY_CONTINUITY=off` |
 
 Five sessions run per arm. Per session the report gives the closing requests
 passed, the compactions crossed, the after-compaction deliveries and the
 checkpoints the store recorded, and the tokens read from the session file's
 own usage counters; per arm, the mean and the range. Arm 2 against arm 1 is
-the evidence for the record's delivery after a compaction. Arm 3 against arm 2
-is the evidence for whether the checkpoint stays on by default; it runs one
-request point and says nothing about which point is best.
+the evidence for the record's delivery after a compaction. (A third arm that
+toggled the automatic checkpoint request on and compared it against arm 2 is
+removed as answered: docs/briefs/2026-12-17-retire-automatic-checkpoint.md
+retired that request; a hand-off is now written only through `ai-new`,
+on request, never on a threshold.)
 
 One probe session per arm runs first. It shows that the script crosses a
-compaction, that the store of arms 2 and 3 holds the script's messages as the
+compaction, that the store of arm 2 holds the script's messages as the
 operator's and a delivery after the compaction, and what one session costs.
-The remaining twelve sessions run after the operator sets their spending limit
+The remaining sessions run after the operator sets their spending limit
 from that figure.
 
-Codex is not run. Its checkpoint is off unless
-`MRCALL_KIT_SESSION_MEMORY_CODEX_CHECKPOINT=on`, because no real trial there
-produced a hand-off, so only its arms 1 and 2 would carry information, at a
-cost near that of the Claude Code run. They can be added under a limit that
-allows them.
+Codex is not run: a session there would carry no more than arms 1 and 2
+already measure for Claude Code, at a cost near that run's own. It can be
+added under a limit that allows it.
 
 On the maintainer's real sessions, where nothing is controlled, the report
-adds two observations. From each session file's usage counters: the share of
-the session's tokens spent in the turns that answer a checkpoint request,
-which the store identifies when the answer carried a valid hand-off. From the record: the number of operator messages
-after a compaction that a model classifies as repeating or re-correcting an
-earlier statement of the same session, in the sessions before and after the
-feature's first activation on this machine (the time held in the kit's
-`memory.on` flag). They indicate a tendency and prove no cause.
+adds one observation: the number of operator messages after a compaction
+that a model classifies as repeating or re-correcting an earlier statement
+of the same session, in the sessions before and after the feature's first
+activation on this machine (the time held in the kit's `memory.on` flag). It
+indicates a tendency and proves no cause.
 
 **Verification.** `python3 tests/session_recall_grading.py summarize "$state"`;
 a reviewer reproduces the totals from the private ledger and traces each

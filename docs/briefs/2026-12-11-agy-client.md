@@ -62,7 +62,7 @@ All isolated-home tests and native runs redirect or unset kit, memory, and other
 
 1. `python3 shared/scripts/build-agents.py --check` passes and generates all five `agy/agents/*.md` roles plus `agy/AGENTS.block.md`.
 2. Deterministic unit and install tests pass (`tests/test_agy_install.sh`, `tests/test_memory_agy_reader.py`, and existing shell/Python suites without regression), including bare `recall on` behavior on both an `agy`-only install and a multi-client (`all`) install, and `install.sh` hook refresh behavior on already-registered clients.
-3. Isolated-home native verification on `agy 1.5.29` succeeds end-to-end:
+3. Isolated-home native verification on the installed host `agy` binary (`1.5.29+`; host auto-updated `1.5.29` -> `1.5.30` -> `1.5.31`, verified end-to-end on `1.5.30` and `1.5.31`) succeeds end-to-end:
    - `install.sh --environment agy --features doc-harness,memory --mode copy|symlink` installs cleanly into isolated `HOME`, and `uninstall.sh` removes only kit-owned assets and unregisters `agy` hooks.
    - Harness lifecycle in an isolated `agy` project repository: `agy` loads the project's root `AGENTS.md`, bootstraps `docs/` via `doc-create`, runs `doc-start` (surfacing `startup` memory while excluding the asking session), and closes a small change via `doc-end` with an explicit `doc-critic` pass.
    - `agy agents` lists all five kit roles; `invoke_subagent` verifies read-only (`reviewer`/`verify`) omits `write_file`/`edit_file` and `execute` holds write/edit/shell tools.

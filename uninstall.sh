@@ -17,6 +17,7 @@ set -euo pipefail
 # ──────────────────────────────────────────────────────────────────────────
 
 KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
+export MRCALL_KIT_HOME="$KIT_GLOBAL"
 MANIFEST="$KIT_GLOBAL/installed.tsv"
 DRY_RUN=false ; ASSUME_YES=false ; RESTORE=false
 
@@ -192,11 +193,29 @@ MEMORY_RECALL_ENTRY="$KIT_GLOBAL/recall"
 if [[ -f "$MEMORY_REGISTER" && -v SRC_OF["$MEMORY_RECALL_ENTRY"] ]] && owned_item "$MEMORY_RECALL_ENTRY"; then
   # recall's own CLI shape is `recall off [CLIENT...]` (action first; see
   # shared/memory/register.py), unlike the runtime-first scope-guard/
-  # verification-warnings registration scripts above.
+  # verification-warnings registration scripts above. Query the installed
+  # register.py's own CLIENTS so an older copy kept under --on-exist skip
+  # does not fail on `'agy'` while a current copy unregisters `agy` too.
+  UNREGISTER_CLIENTS="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$MEMORY_REGISTER" <<'MEM_CLIENTS'
+import ast, pathlib, sys
+try:
+    tree = ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+    clients_val = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == 'CLIENTS':
+                    clients_val = ast.literal_eval(node.value)
+    clients = [c for c in (clients_val or ()) if c in ('claude', 'codex', 'opencode', 'agy')]
+    print(' '.join(clients) if clients else 'claude codex opencode')
+except Exception:
+    print('claude codex opencode')
+MEM_CLIENTS
+  )"
   if $DRY_RUN; then
-    python3 "$MEMORY_REGISTER" unregister claude codex opencode --dry-run
+    PYTHONDONTWRITEBYTECODE=1 python3 "$MEMORY_REGISTER" unregister $UNREGISTER_CLIENTS --dry-run
   else
-    python3 "$MEMORY_REGISTER" unregister claude codex opencode
+    PYTHONDONTWRITEBYTECODE=1 python3 "$MEMORY_REGISTER" unregister $UNREGISTER_CLIENTS
   fi
 fi
 AV_REGISTER="$KIT_GLOBAL/auto-av/auto_av.py"
@@ -218,6 +237,59 @@ if [[ -f "$CODEX_ROSTER" && -f "$CODEX_BLOCK" && -v SRC_OF["$CODEX_ROSTER"] && -
   else
     python3 "$CODEX_ROSTER" off --home "$HOME" --block "$KIT_GLOBAL/codex-AGENTS.block.md"
   fi
+fi
+AGY_BLOCK_SHA="$KIT_GLOBAL/agy-AGENTS.block.sha256"
+if [[ -f "$AGY_BLOCK_SHA" && -v SRC_OF["$AGY_BLOCK_SHA"] ]] && owned_item "$AGY_BLOCK_SHA"; then
+  python3 - "$HOME/.gemini/config/AGENTS.md" "$AGY_BLOCK_SHA" "$DRY_RUN" <<'AGY_OFF'
+import hashlib, pathlib, re, sys
+target = pathlib.Path(sys.argv[1])
+sha_file = pathlib.Path(sys.argv[2])
+dry_run = sys.argv[3] == "true"
+if target.exists() and not sha_file.is_symlink() and sha_file.is_file():
+    raw = target.read_bytes()
+    current = raw.decode("utf-8")
+    start = "<!-- mrcall-ai-kit:agy-agents:start -->"
+    end = "<!-- mrcall-ai-kit:agy-agents:end -->"
+    open_m = None
+    seen = set()
+    for m in re.finditer(r"<!-- mrcall-ai-kit:([a-z0-9-]+):(start|end) -->", current):
+        name, kind = m.group(1), m.group(2)
+        if kind == "start":
+            if open_m is not None or name in seen:
+                print(f"KEPT global AGENTS.md: overlapping, nested, or duplicate kit markers ({name})")
+                sys.exit(0)
+            open_m = name
+        else:
+            if open_m != name:
+                print(f"KEPT global AGENTS.md: incomplete or mismatched kit markers ({name})")
+                sys.exit(0)
+            seen.add(name)
+            open_m = None
+    if open_m is not None:
+        print(f"KEPT global AGENTS.md: incomplete or duplicate kit markers ({open_m})")
+        sys.exit(0)
+    if start in current:
+        before, rest = current.split(start, 1)
+        body, after = rest.split(end, 1)
+        installed_block = start + body + end
+        digest = hashlib.sha256(installed_block.rstrip("\n").encode("utf-8")).hexdigest()
+        if digest != sha_file.read_text(encoding="utf-8").strip():
+            print("KEPT modified global AGENTS.md kit block")
+        elif dry_run:
+            print(f"would off kit block in {target}")
+        else:
+            if after.startswith("\n"):
+                after = after[1:]
+            elif after.startswith("\r\n"):
+                after = after[2:]
+            new = before + after
+            if new:
+                target.write_bytes(new.encode("utf-8"))
+            elif target.is_symlink():
+                target.write_bytes(b"")
+            else:
+                target.unlink(missing_ok=True)
+AGY_OFF
 fi
 
 removed=0

@@ -141,51 +141,6 @@ function importSession(ctx: any, sessionID: string): void {
   })
 }
 
-/**
- * M3: the model's own configured context limit for this session, best-effort.
- *
- * Milestone review of M3, finding B3b: the original method -- `info.model.providerID`/
- * `info.modelID` read from `ctx.session.get()`, matched against `ctx.client.config.providers()`
- * -- never worked on the installed 2.5.0: `GET /api/session/:id` carries no `model` field at
- * all (confirmed: `id, projectID, cost, tokens, outcome, time, title, location` only), and
- * `ctx.client` itself does not exist on this version's plugin `ctx` (`ctx.client.config` throws
- * "undefined is not an object"), so the threshold always resolved `unresolved-no-model-limit`
- * and no OpenCode session ever got a checkpoint request under default configuration.
- *
- * Real, probed replacement (zero real spend, isolated home, a local fixture provider;
- * `/tmp/.../scratchpad/oc-model-probe/probe3.py`'s own debug log is the evidence): the `context`
- * hook's own `input.model` DOES carry `{id, providerID}` directly -- no second call needed to
- * learn which model this session is on -- and the top-level `ctx.model.list()` (a real,
- * present method; `ctx.client` is not) returns every configured model with its own
- * `providerID`/`id`/`modelID` and `limit.context`. Matching `input.model` against that list is
- * the real source; a session whose model this list does not name, or any failure, leaves this
- * `undefined` -- `checkpoint.resolve_threshold` then answers "unresolved-no-model-limit" and
- * asks for nothing, rather than guessing a number.
- */
-async function modelContextLimit(ctx: any, input: any): Promise<number | undefined> {
-  try {
-    const providerID = input?.model?.providerID
-    const modelID = input?.model?.id
-    if (!providerID || !modelID) return undefined
-    const models = await ctx.model.list()
-    const list = models?.data ?? models ?? []
-    const match = list.find((m: any) => m.providerID === providerID && (m.id === modelID || m.modelID === modelID))
-    const limit = match?.limit?.context
-    return typeof limit === "number" && limit > 0 ? limit : undefined
-  } catch (error) {
-    dbg("modelContextLimit-error", input?.sessionID, String(error))
-    return undefined
-  }
-}
-
-async function checkpointRequestText(directory: string, sessionID: string, ctx: any, input: any): Promise<string> {
-  const limit = await modelContextLimit(ctx, input)
-  const args = ["--project", directory, "slice", "checkpoint-request", "--client", "opencode", "--session", sessionID]
-  if (limit) args.push("--opencode-model-limit", String(limit))
-  const { status, stdout } = await run(args)
-  return status === 0 ? stdout.trim() : ""
-}
-
 async function checkStoreForCompaction(directory: string, sessionID: string): Promise<boolean> {
   const { status, stdout } = await run(
     ["--project", directory, "slice", "compacted", "--client", "opencode", "--session", sessionID, "--json"])
@@ -234,19 +189,6 @@ export default {
       if (text) {
         input.system.push({ type: "text", text })
         dbg("delivery", sessionID, text.length)
-      }
-
-      // M3: the checkpoint request, independent of the after-compaction text above and never
-      // cached the same way -- the Python-side arithmetic (`checkpoint.decide_from_store`)
-      // already answers "" on every call after the one that found a crossing due, until either
-      // the hand-off lands or growth crosses a fresh threshold, so no per-session state is kept
-      // here at all; asking again every request costs one cheap, idempotent subprocess call.
-      if (directory) {
-        const checkpointText = await checkpointRequestText(directory, sessionID, ctx, input)
-        if (checkpointText) {
-          input.system.push({ type: "text", text: checkpointText })
-          dbg("checkpoint-request", sessionID, checkpointText.length)
-        }
       }
     })
 

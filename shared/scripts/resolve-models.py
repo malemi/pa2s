@@ -127,9 +127,9 @@ def load_requirements(path: pathlib.Path = REQUIREMENTS) -> dict:
 
 
 def load_agents(req: dict, path: pathlib.Path = MANIFEST) -> list[dict]:
-    """Agents with pinned models; Codex agents inherit the session model."""
+    """Agents with pinned models; Codex and Antigravity CLI agents inherit the session model."""
     entries = json.loads(path.read_text(encoding="utf-8")).values()
-    agents = sorted((e for e in entries if e["runtime"] != "codex"),
+    agents = sorted((e for e in entries if e["runtime"] not in ("codex", "agy")),
                     key=lambda e: (e["runtime"], e["name"]))
     for entry in agents:
         roles = req["runtimes"].get(entry["runtime"], {}).get("roles", {})

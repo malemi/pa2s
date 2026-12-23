@@ -177,7 +177,7 @@ class ImporterRecordsSessionNameTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fixture-named').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fixture-named/fixture-named-0001.jsonl'
@@ -281,7 +281,7 @@ class CmdResumeCLITests(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fixture-resume').mkdir(parents=True)
-        self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.claude_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
                         MRCALL_KIT_HOME=str(base / 'kit-home'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'),
@@ -432,6 +432,29 @@ class CmdResumeCLITests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn('fxr-older', out.stdout)
         self.assertIn('FXRESUME-OLDER-NEXT', out.stdout)
+
+    def test_excludes_the_asking_session_by_antigravity_conversation_id(self):
+        self._session_with_checkpoint('fxr-older', '2026-01-01', _block(next_='FXRESUME-OLDER-NEXT'))
+        conn = store.open_project_db(self.repo, self.env)
+        try:
+            store.upsert_session(conn, 'agy', 'agy-asking', str(self.repo), 'cli', 'gemini-4-neon', 2000.0, 2001.0)
+            conn.execute(
+                "INSERT INTO turns(client, session_id, turn_id, started_at, ended_at, final_answer, files_json, commands_json) "
+                "VALUES('agy', 'agy-asking', 't0', 2000.0, 2001.0, 'FXAGY-ASKING-ANSWER', '[]', '[]')"
+            )
+            conn.execute(
+                "INSERT INTO checkpoints(client, session_id, at, text, state, turn_id, context_tokens, missing_fields_json) "
+                "VALUES('agy', 'agy-asking', 2001.0, ?, 'received', 't0', 1000, '[]')",
+                (_block(next_='FXRESUME-AGY-ASKING-NEXT'),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        asking_env = dict(self.env, ANTIGRAVITY_CONVERSATION_ID='agy-asking')
+        out = self.run_cli('resume', env=asking_env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('fxr-older', out.stdout)
+        self.assertNotIn('FXRESUME-AGY-ASKING-NEXT', out.stdout)
 
     def test_a_placeholder_only_session_is_still_selected_but_shows_no_checkpoint(self):
         # Milestone review 1: a session that quotes the format leaves no CHECKPOINT, never no

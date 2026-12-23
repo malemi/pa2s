@@ -23,6 +23,17 @@ Historical notes archived verbatim from `docs/active-context.md`:
   documentation edits encounter the scope guard. Instruction loading also
   depends on coexistence settings; do not infer support from the version alone.
 
+## 2026-12-16 — Displaced board, dashboard, and cross-runtime supervision probe notes
+
+Deterministic CLI/HTTP/install suites, isolated XDG
+install/board/dashboard/uninstall trials, local supervision replays, passive
+Codex 0.169.0 reads, a Claude 2.1.323 adapter probe, and non-spawning CLI probes
+(`claude` 2.1.323 and `codex` 0.177.4 `supports_interrupt`, `codex app-server`
+`initialize`) pass;
+
+- `agy` and `muse` support shared skills and opt-in `board` (`--runtime`/`--session-id`), without `recall` readers or runtime hooks in the current repository.
+- Live mixed-runtime peer turns remain unexercised end-to-end: non-spawning probes check `claude` 2.1.323 and `codex` 0.177.4 `supports_interrupt` and `codex app-server` `initialize`, while `thread/list` in the sandboxed probe and Claude transcript reads without an active root session fail explicitly.
+
 ## 2026-12-16 — Shared board, cross-runtime supervision, and dashboard delivery
 
 Prior to closure of [the shared board and dashboard plan](execution-plans/2026-12-16-shared-board-and-dashboard.md):
@@ -34,6 +45,45 @@ enforces and what a model judges. Deterministic suites through the real CLI, thr
 local replays of recorded runs, passive native reads of Codex 0.169.0 sessions and
 a live probe of the Claude adapter on Claude Code 2.1.323 are verified. The native trial provides no evidence of lower lead spend or independent error detection. No
 supervision cron entry or supervisor session remains.
+
+## 2026-12-14 — Displaced agy probe, M1-M3 seal, and Codex trial notes
+
+Antigravity CLI
+is verified natively in isolated probe homes (`agy 1.5.30`, `tests/memory_agy_native.py`, requiring
+disposable `--auth-home` / `AGY_PROBE_AUTH_HOME` credentials outside live `$HOME`; see
+[runtime support](harness-runtime-support.md) for output symlink guards and atomic `summary.json`
+replacement against hard links) and is not installed from this worktree over live `$HOME`.
+
+The
+[memory plan](execution-plans/2026-12-06-session-recall.md) has completed M1 to M3 (inputs
+frozen, baseline sealed: `python3 -m unittest tests.test_session_recall_native_v2`), not M4
+to M7.
+
+- Antigravity CLI (`agy 1.5.30`) native verification ran in isolated probe homes on Linux using
+  `AGY_CLI_AUTO_COMPACT_OVERRIDE` for lowered compaction probes; `AGY_DEFAULT_WINDOW` (200,000
+  tokens) is the kit's fallback for checkpoint thresholds, while Antigravity CLI's server-default
+  compaction point and long multi-session degradation remain unobserved.
+
+The retained native trials produced no hand-off through that hook.
+
+## 2026-12-14 — Displaced supervision and bypass verification notes
+
+Deterministic suites through the real CLI, three
+local replays of recorded runs, passive native reads of Codex 0.169.0 sessions and
+a live probe of the Claude adapter on Claude Code 2.1.323 are verified. The native trial provides no evidence of lower lead spend or independent error detection.
+
+- The critic's documentation read boundary in the shipped build has no native
+  trial evidence; native evidence covers the M2 prototype and the pre-repair
+  integrated-v2 build. The operator waived a further native matrix.
+
+- Whole-lifecycle bypass remains possible. The deliberate native bypass still
+  completed without evidence creation or an independent runtime denial.
+
+## 2026-12-14 — Displaced session-recall trial notes
+
+A checkpoint is recorded from a real Claude Code session (2026-12-09, `missing_fields_json: []`); OpenCode's own round trip with a real model is still unobserved. Its mid-turn request on Claude Code is off: the API refused both real trials. Its frequency waits for M5.
+
+The OpenCode memory plugin is verified with a real model in isolated homes only; in the maintainer's installation it imported one headless session whose model call failed.
 
 ## 2026-12-10 — Session hand-off delivery
 

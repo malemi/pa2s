@@ -6,7 +6,7 @@ from pathlib import Path
 import stat
 import time
 
-from . import paths
+from . import checkpoint, paths
 from .reader import ReaderError, ScanResult, Message, Turn, Compaction, PromptEntry, session_file, finding
 
 
@@ -92,7 +92,7 @@ def read_session(entry, cursor, deadline=None, handle=None):
         messages.append(Message(item['id'], item.get('turn_id'), item.get('at'), item.get('text') or '',
                                  marked, item.get('prompt_source'), item.get('client_id')))
     turns = [Turn(turn['id'], turn.get('started_at'), turn.get('completed_at'), turn.get('final_answer'),
-                  turn.get('files', []), turn.get('commands', []))
+                  turn.get('files', []), turn.get('commands', []), checkpoint.valid_handoff(turn.get('checkpoint_text')))
              for turn in ended]
     compactions = [Compaction(record.get('at'), record.get('trigger'), record.get('pre_tokens'),
                                record.get('post_tokens'), state.get('model'), None)

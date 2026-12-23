@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 ---
 # Retire the automatic checkpoint request
 
@@ -131,6 +131,18 @@ removed variables finds nothing in current docs.
 3. Copy the control store into a fresh isolated `MRCALL_KIT_MEMORY_HOME` with no new client
    files; record per-table row counts; run `recall status --json`; assert no threshold or
    pending-request fields, the table is gone, and every other table's count is unchanged.
+
+## M3 finding — `/ai-new` hand-off missed on Claude Code
+
+The M3.2 run showed `/ai-new` printing a valid block that `recall resume` did not find: the
+Claude reader extracted blocks only from a turn's final answer, and `/ai-new` ends its turn with
+the resume line after running a command. The automatic request had masked this, because its
+block was the final answer. Fixed in scope, since `ai-new` is now the only hand-off path:
+`shared/session_scan.py` keeps the latest assistant text of a turn carrying the open delimiter,
+`claude_reader.py` and `opencode.py` pass its valid block as the turn's fallback checkpoint
+(`checkpoint.valid_handoff`), and `tests/test_memory_checkpoint.py` covers the split turn and the
+delimiter's single source. Verified natively: a fresh interactive session ran `/ai-new`, `/clear`
+and `/ai-resume <ID>`, and the resumed session restated the hand-off, with no rebuild.
 
 ## Closure
 

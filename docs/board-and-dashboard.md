@@ -5,8 +5,10 @@ Scope: Durable reference for the opt-in PA²S shared local coordination board (`
 <!-- doc-scope:end -->
 
 The `board` and `dashboard` features add local coordination and operator
-visibility across coding clients while keeping state on your machine under
-`${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/`. Both features are opt-in
+visibility across coding clients while keeping state on your machine by default
+under `${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/` (each component
+also accepts its own override: `MRCALL_KIT_BOARD_HOME` and
+`MRCALL_KIT_DASHBOARD_HOME`). Both features are opt-in
 (`--features board`, `--features dashboard`) and dormant after installation:
 `install.sh` writes code assets only and creates no SQLite databases or
 background processes.
@@ -30,8 +32,9 @@ recursive_triggers=ON` append-only enforcement, and `busy_timeout=10000`).
 
 - **Project normalization**: By default `--project` defaults to the canonical
   Git repository root resolved through `shared/memory/paths.py:project_root()`
-  (or its matching `git rev-parse` fallback when `memory` is absent), so linked
-  Git worktrees share one project stream with the main worktree. Read commands
+  (or a `git rev-parse` fallback when `memory` is absent, which collapses
+  standard `.git` linked worktrees to the main worktree root while keeping
+  `--show-toplevel` for external or custom-named Git directories). Read commands
   (`feed`, `active`, `status`) accept `--all-projects`.
 - **Entry kinds and workflow**:
   - `post` (`message`), `claim` / `release`: active claims refuse competing
@@ -72,9 +75,10 @@ The `dashboard` feature installs `$KIT_GLOBAL/dashboard`
 (`shared/scripts/dashboard.py` + `shared/dashboard/`) using Python's standard
 library HTTP server (`ThreadingHTTPServer`). It unifies project views from three
 local sources: `recall` (`shared/memory/`), `board` (`shared/board/`), and
-`supervision` (`shared/supervision/`). Because Antigravity (`agy`) and Muse
-Code (`muse`) currently have no `recall` readers or hooks, they participate in
-board coordination and visibility without `recall` history rows.
+`supervision` (`shared/supervision/`). Because Muse Code (`muse`) currently has
+no `recall` readers or hooks, it participates in board coordination and
+visibility without `recall` history rows; Antigravity (`agy`) participates in
+both `recall` history and `board` coordination.
 
 The dashboard reads board data with the standard library alone. Posting,
 lifting and replying require the `board` package. Both copy and symlink
@@ -96,9 +100,10 @@ Stop checks both the PID and process start time.
   `host`, `port`, `started_at`, and allowlisted `supervision_state_dirs`—never
   the bearer token.
 - **Session and CSRF protection**: Submitting query parameters named `token`,
-  `auth_token`, `access_token`, or `bearer` is rejected (`400`). `Host` and
-  `Origin`/`Sec-Fetch-Site` are verified against `127.0.0.1:<port>` and
-  `localhost:<port>`. `POST /login` validates the token via constant-time
+  `auth_token`, `access_token`, or `bearer` is rejected (`400`). `Host` is
+  verified against `127.0.0.1:<port>` and `localhost:<port>` on both `GET` and
+  `POST` requests, and `Origin`/`Sec-Fetch-Site` are verified on `POST`
+  requests. `POST /login` validates the token via constant-time
   comparison and sets an `HttpOnly; SameSite=Strict` `pa2s_dash` cookie plus an
   in-memory CSRF token required in `X-PA2S-CSRF` on state-changing routes (CLI
   clients may pass `Authorization: Bearer <token>`). Per RFC 6265 §8.5, cookies
@@ -184,7 +189,13 @@ threads. If the error reports a committed change, refresh before retrying.
 
 ## Uninstall and preservation
 
-`uninstall.sh` stops any running dashboard process via `dashboard stop` (removing
-stale or stopped `server.json` safely) before removing installed files.
+`uninstall.sh` first verifies ownership and presence of `$KIT_GLOBAL/dashboard`
+and `$KIT_GLOBAL/dashboard_app` (aborting non-zero before stopping the server
+or removing dashboard assets if either is missing or modified), then stops any
+running dashboard process at the `--dashboard-home` resolved from its own
+environment (`MRCALL_KIT_DASHBOARD_HOME` / `XDG_STATE_HOME`) via
+`dashboard stop` (removing stale or stopped `server.json` safely; instances
+started with a different explicit `--dashboard-home` remain running until
+stopped with that path) before removing installed files.
 Uninstall preserves `${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/board/board.sqlite3`,
 the `recall` database, supervision state roots, and the account ledger.

@@ -8,7 +8,8 @@ is not compatibility evidence.
 ## Automatic av
 
 The [retirement contract](runtime-completion.md) describes removal of owned
-automatic-av registrations on Codex, Claude Code and OpenCode. Fresh and repeated
+automatic-av registrations on Codex, Claude Code and OpenCode (Antigravity CLI
+omits `shortcuts`, `reread`, `scope-guard` and `verification-warnings`). Fresh and repeated
 installations keep automation off; manual av remains available. Prior native
 protocol and semantic trials describe a superseded automatic path, not a current
 completion guarantee. Already loaded native hooks/plugins may require restart.
@@ -30,6 +31,7 @@ referenced by the [delivery integration plan](execution-plans/2026-10-05-documen
 | Codex 0.160.0, dedicated instance of the app-server matching the local standalone session | 20/20 candidate trials passed: three each of explanation, development, documentation, and brief; six startup trials; one fast path and one review. | Engine behavior; visual interaction and actual context occupancy were not measured. |
 | OpenCode 1.18.32, `run --dir ABS --format json` | Explanation, documentation, startup, brief, and review each passed once. | Substantial development and interactive behavior were not tested. One incidental unsupported help-verification sentence remains in the explanation record. |
 | Claude Code 2.1.280, print mode with the tested ambient guard/router | Explanation and review passed. | Documentation editing was guard-blocked; router-induced session writes exceeded startup-only and brief-only scope. This configuration cannot support migration requiring startup and closure. |
+| Antigravity CLI (`agy 1.5.32`), `--output-format json -p` and interactive PTY | All eight cases in `tests/memory_agy_native.py` passed across isolated runs on `1.5.32`, including installer, global/project AGENTS loading, `doc-create`/`doc-start`/`doc-end` with `doc-critic` and finalized `--completion`, role tool separation (`reviewer`/`verify` expose `read_file` and `run_command` without `write_file`/`edit_file`, while `execute` exposes `write_file`/`edit_file`), hooks, PTY `/rename` + `/compact`, mid-turn compaction, [turn-end recording and manual hand-offs](memory.md#the-checkpoint). Earlier eight-case runs on `1.5.30` and `1.5.31` exercised the retired automatic hand-off request. | Native probes invoke `agy` with `--dangerously-skip-permissions`. Isolated probe homes on Linux require `--auth-home` / `AGY_PROBE_AUTH_HOME` whose resolved root, subdirs, and `antigravity-oauth-token*` lie outside live `$HOME` (validating and copying `installation_id` outside live `$HOME` when present, or generating a fresh UUID into the isolated probe home when absent; rejecting live-home or symlinked `summary.json`/case-dir targets, isolating `agy --version` in a fresh temp subdir, and replacing `summary.json` atomically so hard-linked targets keep their contents) with `AGY_CLI_AUTO_COMPACT_OVERRIDE` for lowered compaction probes. Antigravity CLI's server-default compaction threshold and long multi-session degradation were not exercised. |
 
 Measured OpenCode support requires explicit `--dir`; process cwd alone did not
 reliably route tools to the intended repository. Client-generated dependency
@@ -79,7 +81,9 @@ instruction files, requested scopes, tested runtime/configuration, and readable
 evidence artifacts with matching hashes. Every declared client must cover at
 least startup and documentation closure; additional requested scopes must also
 be supported. OpenCode's measured documentation paths do not imply evidence for
-substantial development. The measured Claude print configuration is refused.
+substantial development. The measured Claude print configuration is refused,
+and `doc-migrate.py --compatibility` accepts only the documented Codex and
+OpenCode client identities above (refusing `agy` as well as undeclared runtimes).
 
 The report is an evidence reference plus a caller attestation about current
 configuration. Hashes detect changes; they do not authenticate an agent's
@@ -95,7 +99,7 @@ configuration. Ordinary startup's median newly delivered parent payload fell
 from 19,611 to 7,875 UTF-8 bytes (59.84%). Known preload plus incremental delivery
 fell from 54,019 to 47,710 bytes (11.68%). The context-saving reminder changed the
 candidate startup median by 0.165%. The measured prototype's managed AGENTS
-block added 4,252 preloaded bytes; the shipped block is 4,324 bytes. Relocating
+block added 4,252 preloaded bytes; the shipped block is 4,831 bytes. Relocating
 that text was not counted as eliminating it. Hidden tool
 schemas and actual context occupancy were unavailable.
 

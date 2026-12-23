@@ -24,8 +24,8 @@ step "2. regenerating is a no-op (the generator is deterministic)"
 # In a scratch copy: regenerating the checkout itself would overwrite the very
 # hand edit step 1 just reported, and then blame it on the generator.
 SCRATCH="$(mktemp -d)"
-cp -r shared claude opencode codex "$SCRATCH"/
-outputs() { (cd "$SCRATCH" && find claude/agents opencode/agents codex/agents shared/skills/kit-role-rules codex/AGENTS.block.md -type f -exec md5sum {} + | sort); }
+cp -r shared claude opencode codex agy "$SCRATCH"/
+outputs() { (cd "$SCRATCH" && find claude/agents opencode/agents codex/agents agy/agents shared/skills/kit-role-rules codex/AGENTS.block.md agy/AGENTS.block.md -type f -exec md5sum {} + | sort); }
 python3 "$SCRATCH/shared/scripts/build-agents.py" >/dev/null
 FIRST="$(outputs)"
 python3 "$SCRATCH/shared/scripts/build-agents.py" >/dev/null
@@ -83,6 +83,25 @@ for path in sorted(pathlib.Path("codex/agents").glob("*.toml")):
     if role == "review":
         assert body["sandbox_mode"] == "read-only"
 print("OK: Codex TOML loads with complete role instructions and no model pin")
+
+for path in sorted(pathlib.Path("agy/agents").glob("*.md")):
+    text = path.read_text()
+    assert text.startswith("---\n"), f"{path} missing YAML frontmatter"
+    _, fm, body = text.split("---\n", 2)
+    assert "model:" not in fm, f"{path} pins a model"
+    assert "subagent: true" in fm, f"{path} missing subagent: true"
+    name = next(line.split(":", 1)[1].strip() for line in fm.splitlines() if line.startswith("name:"))
+    role = "review" if name == "reviewer" else name
+    assert "  - read_file" in fm and "  - run_command" in fm, f"{path} lacks read/run tools"
+    if role == "execute":
+        assert "  - write_file" in fm and "  - edit_file" in fm, f"{path} execute lacks write/edit tools"
+    else:
+        assert "write_file" not in fm and "edit_file" not in fm, f"{path} grants write tools to {role}"
+    for source in [roles / f"{role}.md", roles / "common.md",
+                   roles / "block-delivery-contract.md", roles / "block-proportional-execution.md",
+                   roles / "block-report-budget.md", roles / "worker-report.md"]:
+        assert source.read_text().strip() in body, f"{path} lacks {source}"
+print("OK: agy agent Markdown loads with complete role instructions, role-scoped tools, and no model pin")
 PY
 
 python3 - <<'PY' || FAIL=1
@@ -97,7 +116,7 @@ budgets = ("low", "medium", "high")
 for entry in agents.values():
     if entry["runtime"] == "claude":
         continue
-    paths = [root / entry["src"]] if entry["runtime"] == "codex" else [
+    paths = [root / entry["src"]] if entry["runtime"] in ("codex", "agy") else [
         root / entry["src"].format(budget=budget) for budget in budgets]
     for path in paths:
         body = (tomllib.loads(path.read_text())["developer_instructions"]
@@ -105,7 +124,7 @@ for entry in agents.values():
         assert checklist in body, f"{path} lacks the complete sc checklist"
         assert "## Final-answer re-read" in body, f"{path} lacks the pass instruction"
         assert "first required field" in body, f"{path} lacks fixed-report precedence"
-print("OK: every Claude, OpenCode, and Codex agent receives the complete sc checklist")
+print("OK: every Claude, OpenCode, Codex, and agy agent receives the complete sc checklist")
 PY
 
 step "4. the skill Claude preloads actually exists where install.sh ships it"
@@ -129,7 +148,7 @@ for stub in sorted(pathlib.Path("shared/roles/agents").glob("*.md")):
         bad.append(f"{stub} names a model")
 count = 0
 for e in agents.values():
-    if e["runtime"] == "codex":
+    if e["runtime"] in ("codex", "agy"):
         continue
     for budget, outcome in selection[e["runtime"]].items():
         path = pathlib.Path(e["src"].format(budget=budget))
@@ -149,15 +168,16 @@ step "6. an agent file no source renders is caught, and regenerating removes it"
 # The flat <runtime>/agents/<name>.md files are gone. One left behind, or put
 # back by hand, would ship a model no refresh chose.
 SCRATCH="$(mktemp -d)"
-cp -r shared claude opencode codex "$SCRATCH"/
+cp -r shared claude opencode codex agy "$SCRATCH"/
 cp claude/agents/medium/execute.md "$SCRATCH/claude/agents/execute.md"
 cp codex/agents/reviewer.toml "$SCRATCH/codex/agents/extra.toml"
+cp agy/agents/reviewer.md "$SCRATCH/agy/agents/extra.md"
 # The output is captured first: under pipefail, `--check | grep -q` would fail
 # on --check's own exit status, which is 1 exactly when it finds the file.
 CHECK="$(python3 "$SCRATCH/shared/scripts/build-agents.py" --check 2>&1)"
-if grep -q 'claude/agents/execute.md' <<< "$CHECK" && grep -q 'codex/agents/extra.toml' <<< "$CHECK"; then
+if grep -q 'claude/agents/execute.md' <<< "$CHECK" && grep -q 'codex/agents/extra.toml' <<< "$CHECK" && grep -q 'agy/agents/extra.md' <<< "$CHECK"; then
   GEN="$(python3 "$SCRATCH/shared/scripts/build-agents.py")"
-  if [ -e "$SCRATCH/claude/agents/execute.md" ] || [ -e "$SCRATCH/codex/agents/extra.toml" ]; then
+  if [ -e "$SCRATCH/claude/agents/execute.md" ] || [ -e "$SCRATCH/codex/agents/extra.toml" ] || [ -e "$SCRATCH/agy/agents/extra.md" ]; then
     echo "FAIL: regenerating left the unrendered file in place"; FAIL=1
   elif ! grep -q '^removed claude/agents/execute.md' <<< "$GEN"; then
     echo "FAIL: regenerating removed a file without naming it"; FAIL=1
@@ -171,7 +191,7 @@ rm -rf "$SCRATCH"
 
 step "7. the generator refuses a stub that names a model"
 SCRATCH="$(mktemp -d)"
-cp -r shared claude opencode codex "$SCRATCH"/
+cp -r shared claude opencode codex agy "$SCRATCH"/
 sed -i 's/^description:/model: hand-picked\ndescription:/' "$SCRATCH/shared/roles/agents/claude--execute.md"
 OUT="$(python3 "$SCRATCH/shared/scripts/build-agents.py" 2>&1)"; RC=$?
 if [ "$RC" -ne 0 ] && grep -q 'claude--execute.md names a model' <<< "$OUT"; then

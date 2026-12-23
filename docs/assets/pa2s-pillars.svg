@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 290" width="1200" height="290" role="img" aria-labelledby="pa2s-pillars-title pa2s-pillars-desc">
   <title id="pa2s-pillars-title">pa2s Three Pillars</title>
-  <desc id="pa2s-pillars-desc">Animated three pillars: 01 Session Continuity before compact, 02 Harness-Style Living Docs audited by doc-critic, 03 Multi-Client Coordination with a 5-client shared board, local dashboard, and Claude ↔ Codex supervision.</desc>
+  <desc id="pa2s-pillars-desc">Save a handoff before compaction and resume across Claude Code, Codex, Antigravity (agy), and OpenCode. Review living docs with doc-critic. Coordinate five clients through a local board and dashboard, with supervision across Claude Code and Codex.</desc>
   <defs>
     <pattern id="pil-dots-dark" width="8" height="8" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1.2" fill="#131313" fill-opacity="0.14" />
@@ -41,13 +41,13 @@
       <rect x="292" y="14" width="44" height="26" fill="#131313" />
       <text x="314" y="32" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#ffe142">#01</text>
 
-      <text x="22" y="32" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6" fill="#131313">01 · SESSION CONTINUITY</text>
-      <text x="22" y="78" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="40" fill="#131313">BEAT COMPACT.</text>
+      <text x="22" y="32" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="0.9" fill="#131313">01 · SESSION CONTINUITY</text>
+      <text x="22" y="78" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="36" fill="#131313">BEAT COMPACT.</text>
       <rect x="22" y="96" width="246" height="30" fill="#131313" />
       <circle class="pil-dot-1" cx="37" cy="111" r="4.5" fill="#ffe142" />
       <text x="50" y="116" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#ffe142">/ai-new  →  /ai-resume</text>
-      <text x="22" y="156" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#131313">Save key decisions before compact.</text>
-      <text x="22" y="179" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#131313">Resume in Claude, Codex or OpenCode.</text>
+      <text x="22" y="156" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#131313">Save a handoff before compaction.</text>
+      <text x="22" y="179" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#131313">Claude, Codex, agy &amp; OpenCode</text>
     </g>
   </g>
 
@@ -81,8 +81,8 @@
       <rect x="292" y="14" width="44" height="26" fill="#131313" />
       <text x="314" y="32" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#fffdf7">#03</text>
 
-      <text x="22" y="32" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6" fill="#ffe142">03 · MULTI-CLIENT COORDINATION</text>
-      <text x="22" y="78" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="40" fill="#fffdf7">MULTI-CLIENT.</text>
+      <text x="22" y="32" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="0.9" fill="#ffe142">03 · MULTI-CLIENT COORDINATION</text>
+      <text x="22" y="78" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="36" fill="#fffdf7">MULTI-CLIENT.</text>
       <rect x="22" y="96" width="292" height="30" fill="#131313" />
       <circle class="pil-dot-3" cx="37" cy="111" r="4.5" fill="#1e9b6c" />
       <text x="50" y="116" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#fffdf7">board · dashboard · supervisor</text>

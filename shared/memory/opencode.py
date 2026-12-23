@@ -61,9 +61,10 @@ import json
 import os
 import sqlite3
 import stat
+import urllib.parse
 from pathlib import Path
 
-from . import paths
+from . import checkpoint, paths
 from .reader import ReaderError, ScanResult, Message, Turn, Compaction, PromptEntry, session_file, finding
 
 
@@ -108,7 +109,8 @@ def _connect_ro(path):
     wal_present = Path(str(path) + '-wal').exists()
     mode = 'mode=ro' if wal_present else 'mode=ro&immutable=1'
     try:
-        conn = sqlite3.connect(f'file:{path}?{mode}', uri=True, timeout=10)
+        encoded = urllib.parse.quote(str(path), safe='/')
+        conn = sqlite3.connect(f'file:{encoded}?{mode}', uri=True, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA busy_timeout=10000')
         conn.execute('SELECT 1').fetchone()
@@ -544,7 +546,8 @@ def read_session(entry, cursor, env=None, deadline=None, handle=None):
             if typ == 'user':
                 if current is not None:
                     turns.append(Turn(current['id'], current['started_at'], current['ended_at'], current['final_answer'],
-                                      current['files'], current['commands']))
+                                      current['files'], current['commands'],
+                                      checkpoint.valid_handoff(current.get('checkpoint_text'))))
                 current = {'id': mid, 'started_at': at, 'ended_at': at, 'final_answer': None, 'files': [], 'commands': []}
                 if is_new:
                     raw_text = data.get('text')
@@ -570,6 +573,9 @@ def read_session(entry, cursor, env=None, deadline=None, handle=None):
                 text = _text_of(data.get('content'))
                 if text:
                     current['final_answer'] = text
+                    if checkpoint.has_open_delimiter(text):
+                        # The block may sit in an earlier message than the turn's last one.
+                        current['checkpoint_text'] = text
                 current['ended_at'] = at
                 files, commands, child_sessions = _tool_activity(data.get('content'))
                 current['files'].extend(files)
@@ -595,7 +601,8 @@ def read_session(entry, cursor, env=None, deadline=None, handle=None):
                                                       _model_label(last_assistant_model) or model, None))
         if current is not None:
             turns.append(Turn(current['id'], current['started_at'], current['ended_at'], current['final_answer'],
-                              current['files'], current['commands']))
+                              current['files'], current['commands'],
+                              checkpoint.valid_handoff(current.get('checkpoint_text'))))
 
         new_cursor = {'v1_seen': sorted(new_v1_seen), 'v2_seq': max_seq,
                       'cwd': working_dir, 'model': model, 'front_end': 'tui' if viewed else None,

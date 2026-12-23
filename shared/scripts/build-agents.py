@@ -41,7 +41,12 @@ STUBS = ROLES / "agents"
 MODELS = ROLES / "models.json"
 SKILL = ROOT / "shared" / "skills" / "kit-role-rules" / "SKILL.md"
 # Where the renderings live, one directory per runtime.
-AGENT_DIRS = (ROOT / "claude" / "agents", ROOT / "opencode" / "agents", ROOT / "codex" / "agents")
+AGENT_DIRS = (
+    ROOT / "claude" / "agents",
+    ROOT / "opencode" / "agents",
+    ROOT / "codex" / "agents",
+    ROOT / "agy" / "agents",
+)
 
 # The blocks that were byte-identical across nineteen agent files — 836 of the
 # 2281 lines in the layer. Which of them an agent carries is recorded per agent
@@ -207,16 +212,47 @@ def codex_body(entry: dict) -> str:
     return "\n".join(fields) + "\n"
 
 
-def targets() -> dict[pathlib.Path, str]:
-    template = read(ROLES / "codex-lead.template.md")
+def agy_body(entry: dict) -> str:
+    """Render one Antigravity CLI custom agent file without a model pin."""
+    key = f"agy--{entry['name']}"
+    stub = read(STUBS / f"{key}.md")
+    lines = stub.split("\n")
+    end = lines.index("---", 1)
+    if any(line.startswith("model:") for line in lines[1:end]):
+        raise SystemExit(f"shared/roles/agents/{key}.md names a model")
+    role = entry["role"]
+    parts = [
+        stub,
+        BANNER,
+        read(ROLES / CODEX_ROLE_FILES[role]),
+        read(ROLES / RULES_FILE),
+        *(read(ROLES / BLOCK_FILES[heading]) for heading in entry["blocks"]),
+        read(ROLES / REPORT_FILE),
+        reread_body(),
+    ]
+    return "\n\n".join(parts) + "\n"
+
+
+def _render_lead_block(template_name: str) -> str:
+    template = read(ROLES / template_name)
     if template.count("{{MANDATE_COMPLETION}}") != 1:
-        raise SystemExit("codex-lead.template.md needs one mandate placeholder")
-    lead = template.replace("{{MANDATE_COMPLETION}}", read(ROLES / "block-mandate-completion.md")) + "\n"
-    out = {SKILL: skill_body(), ROOT / "codex/AGENTS.block.md": lead}
+        raise SystemExit(f"{template_name} needs one mandate placeholder")
+    return template.replace("{{MANDATE_COMPLETION}}", read(ROLES / "block-mandate-completion.md")) + "\n"
+
+
+def targets() -> dict[pathlib.Path, str]:
+    out = {
+        SKILL: skill_body(),
+        ROOT / "codex/AGENTS.block.md": _render_lead_block("codex-lead.template.md"),
+        ROOT / "agy/AGENTS.block.md": _render_lead_block("agy-lead.template.md"),
+    }
     models = load_models()
     for entry in load_manifest().values():
         if entry["runtime"] == "codex":
             out[ROOT / entry["src"]] = codex_body(entry)
+            continue
+        if entry["runtime"] == "agy":
+            out[ROOT / entry["src"]] = agy_body(entry)
             continue
         for budget, roles in models[entry["runtime"]].items():
             out[ROOT / entry["src"].format(budget=budget)] = agent_body(entry, roles[entry["role"]])

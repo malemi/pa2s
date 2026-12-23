@@ -30,7 +30,7 @@ import shutil
 import tempfile
 
 
-CLIENTS = ("claude", "codex", "opencode")
+CLIENTS = ("claude", "codex", "opencode", "agy")
 # Activated only when named. The kit's Codex hooks have not been observed in a native
 # session since their command was last corrected (docs/memory.md, "Measured support"),
 # so a bare `recall on` leaves them out and says so.
@@ -38,39 +38,21 @@ NAMED_ONLY = ("codex",)
 # Per section 5a of the M2 design contract: Claude Code also gets StopFailure
 # and PreCompact; Codex needs neither (no comparable after-compaction need and
 # no failed-turn event observed in the probes).
-# M3 adds PostToolUse to Claude only: the one client whose `additionalContext` output this
-# milestone confirmed (docs/memory.md, "Inside a turn"), for the checkpoint request mid-turn
-# where the Stop boundary alone would wait too long. Codex is not given this event at all: its
-# own PostToolUse output field for a mid-turn addition is not yet observed native, so registering
-# it would only cost a hook call per tool use for no effect; its checkpoint request still reaches
-# it at the Stop boundary, already registered below.
 #
-# Milestone review of M3, round 2, finding R1: PostToolUse used to be registered
-# unconditionally, on the claim that its per-call cost "when nothing is due" was about 7ms. That
-# figure was measured in-process, leaving out the interpreter start and this script's own module
-# imports; measured the way Claude Code actually runs the hook (a fresh subprocess), the real
-# cost is about 0.10-0.12s even with the mid-turn request off -- and the request IS off by
-# default (`checkpoint.CLAUDE_POSTTOOLUSE_OPT_IN_ENV`, after two real trials found the real API
-# refusing the turn outright when it fired). Registering a hook that pays that cost on every
-# tool call of every session for no effect is not justified, so `claude_events()` below now
-# names PostToolUse only when that same opt-in is already on at the moment `recall on claude`
-# runs -- a default installation registers nothing for it and pays nothing per tool call. The
-# variable
-# name below MUST stay identical to `checkpoint.CLAUDE_POSTTOOLUSE_OPT_IN_ENV`
-# (`tests/test_memory_core.py::RegisterPostToolUseOptInTests` guards the two staying in sync).
-_CLAUDE_POSTTOOLUSE_OPT_IN_ENV = "MRCALL_KIT_SESSION_MEMORY_CLAUDE_POSTTOOLUSE_CHECKPOINT"
-_CLAUDE_BASE_EVENTS = ("Stop", "StopFailure", "SessionEnd", "SessionStart", "PreCompact")
+# The retired milestone M3 automatic checkpoint request used to add PostToolUse to this set,
+# conditionally, whenever its own mid-turn opt-in was set at the moment `recall on claude` ran
+# (docs/briefs/2026-12-17-retire-automatic-checkpoint.md retires that request entirely, on every
+# client). Claude never registers PostToolUse again: `refresh_registered_commands` and
+# `mutate_json` (`recall on claude`) both still remove a kit-owned PostToolUse group an earlier
+# install left registered, the same way either already removes any other kit-owned group this
+# version no longer wants.
+CLAUDE_EVENTS = ("Stop", "StopFailure", "SessionEnd", "SessionStart", "PreCompact")
 CODEX_EVENTS = ("Stop", "SessionEnd", "SessionStart")
-
-
-def _claude_posttooluse_opt_in() -> bool:
-    return os.environ.get(_CLAUDE_POSTTOOLUSE_OPT_IN_ENV, "").strip().lower() == "on"
+AGY_EVENTS = ("PreInvocation", "Stop")
 
 
 def claude_events() -> tuple[str, ...]:
-    if _claude_posttooluse_opt_in():
-        return _CLAUDE_BASE_EVENTS + ("PostToolUse",)
-    return _CLAUDE_BASE_EVENTS
+    return CLAUDE_EVENTS
 
 
 def home() -> Path:
@@ -102,6 +84,14 @@ def opencode_adapter() -> Path:
     return kit_dir() / "memory-opencode" / "memory.ts"
 
 
+def agy_config_dir() -> Path:
+    return home() / ".gemini" / "config"
+
+
+def agy_hooks_path() -> Path:
+    return agy_config_dir() / "hooks.json"
+
+
 def flag_path() -> Path:
     return kit_dir() / "memory.on"
 
@@ -111,6 +101,8 @@ def events(runtime: str) -> tuple[str, ...]:
         return claude_events()
     if runtime == "codex":
         return CODEX_EVENTS
+    if runtime == "agy":
+        return AGY_EVENTS
     raise ValueError(runtime)
 
 
@@ -126,8 +118,8 @@ def command(event: str, runtime: str) -> str:
     # the shell this whole string already runs under (both clients' own generic "command" hooks
     # are shell commands, confirmed by the existing quoting here): `; exit 0` forces the overall
     # exit status to 0 no matter what the command before it did, while leaving its stdout -- the
-    # `{"decision": "block", ...}` JSON a due checkpoint still needs to print -- untouched, since
-    # it is still the first (and only) command actually run. `is_owned_command` below still
+    # text `PreCompact` and the after-compaction `SessionStart` print for the client -- untouched,
+    # since it is still the first (and only) command actually run. `is_owned_command` below still
     # matches this exact prefix, so ownership detection (and so `recall off`/uninstall) is
     # unaffected.
     return f'python3 "{recall_entry()}" hook {event} --client {runtime}; exit 0'
@@ -138,6 +130,8 @@ def settings_path(runtime: str) -> Path:
         return home() / ".claude" / "settings.json"
     if runtime == "codex":
         return codex_home() / "hooks.json"
+    if runtime == "agy":
+        return agy_hooks_path()
     raise ValueError(runtime)
 
 
@@ -180,6 +174,8 @@ GENERIC_HOOK_TIMEOUT_SECONDS = 15
 
 def hook_for(event: str, runtime: str) -> dict[str, object]:
     hook: dict[str, object] = {"type": "command", "command": command(event, runtime)}
+    if runtime == "agy":
+        hook["name"] = "mrcall-memory"
     # Claude Code gives a SessionEnd hook about 1.4s (probe,
     # memory-probes-20261207/claude/NOTES.txt); Codex caps SessionEnd at 3s
     # regardless of what is asked (probe, .../codex/FINDINGS.txt Q2 EXTRA SRC).
@@ -297,8 +293,59 @@ def codex_trust(events_to_check: "tuple[str, ...] | None" = None) -> dict[str, o
     return {"entries": entries, "missing": missing, "disabled": disabled}
 
 
+def _safe_resolve(path: Path) -> Path:
+    try:
+        return path.resolve(strict=False)
+    except OSError:
+        return path
+
+
+def _recall_path_from_command(value: object) -> Path | None:
+    if not isinstance(value, str) or not value.startswith('python3 "'):
+        return None
+    end = value.find('" hook ', 9)
+    if end <= 9:
+        return None
+    return Path(value[9:end]).expanduser()
+
+
+def _resolve_no_follow_leaf(path: Path) -> Path:
+    if path.name in ("", ".", ".."):
+        return _safe_resolve(path)
+    return _safe_resolve(path.parent) / path.name
+
+
+def _matches_recall_entry(reg_recall: Path, entry: Path) -> bool:
+    reg = reg_recall.expanduser()
+    ent = entry.expanduser()
+    kit_target = _safe_resolve(ent.parent)
+    ent_in_kit = kit_target / ent.name
+    cur = _resolve_no_follow_leaf(reg)
+    seen: set[Path] = set()
+    for _ in range(32):
+        if cur == ent or cur == ent_in_kit:
+            return True
+        if cur.name == ent.name and _safe_resolve(cur.parent) == kit_target:
+            return True
+        if cur in seen:
+            break
+        seen.add(cur)
+        try:
+            if not cur.is_symlink():
+                break
+            raw = os.readlink(cur)
+        except OSError:
+            break
+        target = Path(raw)
+        if not target.is_absolute():
+            target = cur.parent / target
+        cur = _resolve_no_follow_leaf(target)
+    return _safe_resolve(reg) == ent_in_kit
+
+
 def is_owned_command(value: object) -> bool:
-    return isinstance(value, str) and value.startswith(f'python3 "{recall_entry()}" hook ')
+    reg = _recall_path_from_command(value)
+    return reg is not None and _matches_recall_entry(reg, recall_entry())
 
 
 def is_owned_group(value: object) -> bool:
@@ -341,15 +388,34 @@ def atomic_json(path: Path, value: dict[str, object], dry_run: bool) -> None:
         tmp.unlink(missing_ok=True)
 
 
+AGY_HOOK_GROUP = "mrcall-memory"
+
+
+def _hooks_key(runtime: str) -> str:
+    return AGY_HOOK_GROUP if runtime == "agy" else "hooks"
+
+
+def _is_flat_runtime(runtime: str) -> bool:
+    return runtime == "agy"
+
+
+def _owned_hook_in_slot(slot: object, runtime: str) -> dict[str, object] | None:
+    if _is_flat_runtime(runtime):
+        if isinstance(slot, dict) and is_owned_command(slot.get("command")):
+            return slot
+        return None
+    return _owned_hook_in_group(slot)
+
+
 def registered_events(runtime: str) -> set[str]:
     value = read_json(settings_path(runtime))
-    hooks = value.get("hooks", {})
+    hooks = value.get(_hooks_key(runtime), {})
     if not isinstance(hooks, dict):
         return set()
     found = set()
-    for event in events(runtime):
+    for event in hooks:
         groups = hooks.get(event)
-        if isinstance(groups, list) and any(is_owned_group(group) for group in groups):
+        if isinstance(groups, list) and any(_owned_hook_in_slot(group, runtime) is not None for group in groups):
             found.add(event)
     return found
 
@@ -369,24 +435,20 @@ def _owned_hook_in_group(group: object) -> dict[str, object] | None:
     return None
 
 
-def current_events(runtime: str) -> set[str]:
-    """Review finding 2: a registered event whose own stored hook entry is the kit's (matches
-    `is_owned_group`) but whose `command`/`timeout` no longer equals what `hook_for(event,
-    runtime)` would write today -- an old form left over from before this version's own fix
-    (the trailing `; exit 0`, or a timeout an earlier version never set) -- must not be reported
-    the same as a genuinely current one. `registered_events` alone cannot tell the two apart: it
-    only asks whether SOME owned command is present under this event, by prefix, which the old
-    and the new form share equally. This asks the stronger question, event by event.
+def _hook_matches(owned: dict[str, object], expected: dict[str, object], runtime: str) -> bool:
+    if owned.get("command") != expected.get("command") or owned.get("timeout") != expected.get("timeout"):
+        return False
+    if _is_flat_runtime(runtime):
+        return owned.get("name") == expected.get("name") and owned.get("type") == expected.get("type")
+    return True
 
-    Iterates `registered_events(runtime)` -- what is ACTUALLY present in the file -- never
-    `events(runtime)`, the set THIS process's own current environment would expect: an event
-    registered under a different environment (Claude's own PostToolUse, present only when the
-    mid-turn opt-in was set at `recall on claude` time) would otherwise never be checked at all
-    here, and so would be reported `stale` by `state()` below even when its own command/timeout
-    are, in fact, perfectly current -- the same confusion review round 2's own finding 2 names
-    for the upgrade path, now kept out of the read path too."""
+
+def current_events(runtime: str) -> set[str]:
+    """Review finding 2: a registered event whose own stored hook entry is the kit's
+    but whose `command`/`timeout` no longer equals what `hook_for(event, runtime)` would write
+    today must not be reported the same as a genuinely current one."""
     value = read_json(settings_path(runtime))
-    hooks = value.get("hooks", {})
+    hooks = value.get(_hooks_key(runtime), {})
     if not isinstance(hooks, dict):
         return set()
     found = set()
@@ -396,83 +458,110 @@ def current_events(runtime: str) -> set[str]:
             continue
         expected = hook_for(event, runtime)
         for group in groups:
-            owned = _owned_hook_in_group(group)
-            if owned is not None and owned.get("command") == expected.get("command") and \
-                    owned.get("timeout") == expected.get("timeout"):
+            owned = _owned_hook_in_slot(group, runtime)
+            if owned is not None and _hook_matches(owned, expected, runtime):
                 found.add(event)
                 break
     return found
 
 
 def refresh_registered_commands(runtime: str, dry_run: bool) -> bool:
-    """Review round 2, finding 2: upgrades ONLY the `command`/`timeout` of each event this
-    runtime ALREADY has one of the kit's own groups under, to whatever `hook_for` would write
-    right now -- never adds or removes an event, and never consults `events(runtime)` OR
-    `registered_events(runtime)` (both of which depend on the CALLING process's own
-    environment, e.g. Claude's mid-turn `PostToolUse` opt-in: `events()` only ever NAMES
-    `PostToolUse` when the opt-in is set in THIS process, and `registered_events()` only ever
-    CHECKS a key that `events()` names, so either one would silently skip a `PostToolUse` entry
-    that is genuinely still in the file while this process's own opt-in happens to be off) to
-    decide the set of events to touch at all. Scanning every key `hooks` itself actually holds
-    -- the exact same reason `mutate_json`'s own loop already scans `set(hooks) | expected`,
-    never `expected` alone -- is what lets an unrelated install (no opt-in set) still find and
-    refresh an opted-in `PostToolUse` hook instead of leaving it untouched by accident or,
-    through the OLDER upgrade path this replaces (`recall on RUNTIME`, which re-derives the
-    whole event SET from the same environment), removing it outright. `opencode` has no
-    per-event command/timeout to refresh at all (its own group is a single symlink,
-    `mutate_opencode`'s own concern); this is always a no-op for it. Returns whether anything
-    actually changed."""
+    """Review round 2, finding 2: upgrades the `command`/`timeout` of each event this runtime
+    ALREADY has one of the kit's own groups under, to whatever `hook_for` would write right now
+    -- never adds an event, and scans every key `hooks` itself actually holds, not only
+    `events(runtime)`, so an upgrade run touches exactly what is really in the file.
+
+    Also removes a kit-owned group under an event no longer in `events(runtime)` at all (never a
+    foreign hook on that same event) -- the one way this installed version retires an event a
+    previous one used to register, e.g. the `PostToolUse` entry an install made before
+    docs/briefs/2026-12-17-retire-automatic-checkpoint.md retired the automatic checkpoint
+    request that was PostToolUse's only use on Claude: a later, unrelated `install.sh` run must
+    still remove that stale entry rather than leave it registered (and paid for on every tool
+    call) forever.
+
+    `opencode` has no per-event command/timeout to refresh at all (its own group is a single
+    symlink, `mutate_opencode`'s own concern); this is always a no-op for it. Returns whether
+    anything actually changed."""
     if runtime == "opencode":
         return False
     path = settings_path(runtime)
     value = read_json(path)
-    hooks = value.get("hooks")
+    hooks = value.get(_hooks_key(runtime))
     if not isinstance(hooks, dict):
         return False
     changed = False
-    for event, groups in hooks.items():
+    expected = set(events(runtime))
+    for event in list(hooks.keys()):
+        groups = hooks.get(event)
         if not isinstance(groups, list):
             continue
-        expected = hook_for(event, runtime)
+        if event not in expected:
+            kept = [group for group in groups if _owned_hook_in_slot(group, runtime) is None]
+            if kept != groups:
+                changed = True
+                if kept:
+                    hooks[event] = kept
+                else:
+                    hooks.pop(event, None)
+            continue
+        expected_hook = hook_for(event, runtime)
         for group in groups:
-            owned = _owned_hook_in_group(group)
+            owned = _owned_hook_in_slot(group, runtime)
             if owned is None:
                 continue
-            if owned.get("command") != expected.get("command") or owned.get("timeout") != expected.get("timeout"):
-                owned["command"] = expected["command"]
-                owned["timeout"] = expected["timeout"]
+            if not _hook_matches(owned, expected_hook, runtime):
+                owned["command"] = expected_hook["command"]
+                owned["timeout"] = expected_hook["timeout"]
+                if _is_flat_runtime(runtime):
+                    owned["name"] = expected_hook["name"]
+                    owned["type"] = expected_hook["type"]
                 changed = True
+    if not hooks:
+        value.pop(_hooks_key(runtime), None)
     if changed:
         atomic_json(path, value, dry_run)
     return changed
 
 
+def _agy_group_disabled(value: dict[str, object]) -> bool:
+    hooks = value.get(_hooks_key("agy"))
+    return isinstance(hooks, dict) and hooks.get("enabled") is False
+
+
 def json_enabled(runtime: str) -> bool:
     expected = set(events(runtime))
-    return bool(expected) and registered_events(runtime) == expected
+    if not expected or registered_events(runtime) != expected:
+        return False
+    if runtime == "agy" and _agy_group_disabled(read_json(settings_path("agy"))):
+        return False
+    return True
 
 
 def mutate_json(runtime: str, enable: bool, dry_run: bool) -> bool:
     path = settings_path(runtime)
     value = read_json(path)
-    hooks = value.get("hooks")
+    hooks_key = _hooks_key(runtime)
+    hooks = value.get(hooks_key)
     if hooks is None and not enable:
         return False
     if hooks is None:
         hooks = {}
-        value["hooks"] = hooks
+        value[hooks_key] = hooks
     if not isinstance(hooks, dict):
-        raise RuntimeError(f"{path}: `hooks` must be a JSON object")
+        raise RuntimeError(f"{path}: `{hooks_key}` must be a JSON object")
     changed = False
+    if runtime == "agy" and enable and hooks.get("enabled") is False:
+        hooks.pop("enabled", None)
+        changed = True
     expected = set(events(runtime))
-    # Milestone review of M3, round 2, finding R1: Claude's own `events()` now depends on the
-    # mid-turn opt-in's CURRENT value, so a PostToolUse entry registered by an earlier `recall
-    # on claude` run -- made while the opt-in was on -- must still be found and removed here even
-    # though it is no longer in `expected`; iterating only over `expected`, as before, would
-    # leave it registered forever once the opt-in is turned back off. Scanning every event
-    # `hooks` already holds, not only `expected`, covers that removal the same way this loop
-    # already leaves a foreign (non-kit) hook on an unrelated event name untouched.
+    # Scanning every event `hooks` already holds, not only `expected`, is what removes a
+    # kit-owned group under an event this installed version no longer registers at all -- e.g.
+    # the `PostToolUse` entry an earlier install made for the retired milestone M3 automatic
+    # checkpoint request (docs/briefs/2026-12-17-retire-automatic-checkpoint.md) -- while this
+    # loop still leaves a foreign (non-kit) hook on an unrelated event name untouched.
     for event in set(hooks) | expected:
+        if runtime == "agy" and event == "enabled":
+            continue
         groups = hooks.get(event)
         want = enable and event in expected
         if groups is None and not want:
@@ -481,18 +570,20 @@ def mutate_json(runtime: str, enable: bool, dry_run: bool) -> bool:
             groups = []
             hooks[event] = groups
         if not isinstance(groups, list):
-            raise RuntimeError(f"{path}: `hooks.{event}` must be a JSON array")
-        kept = [group for group in groups if not is_owned_group(group)]
+            raise RuntimeError(f"{path}: `{hooks_key}.{event}` must be a JSON array")
+        kept = [group for group in groups if _owned_hook_in_slot(group, runtime) is None]
         if want:
-            kept.append({"hooks": [hook_for(event, runtime)]})
+            kept.append(hook_for(event, runtime) if _is_flat_runtime(runtime) else {"hooks": [hook_for(event, runtime)]})
         if kept != groups:
             hooks[event] = kept
             changed = True
         if not kept:
             hooks.pop(event, None)
             changed = True
+    if runtime == "agy" and not enable and all(k == "enabled" for k in hooks):
+        hooks.pop("enabled", None)
     if not hooks:
-        value.pop("hooks", None)
+        value.pop(hooks_key, None)
     if changed:
         atomic_json(path, value, dry_run)
     return changed
@@ -529,23 +620,91 @@ def mutate_opencode(enable: bool, dry_run: bool) -> bool:
     return False
 
 
+def _file_contains_all(path: Path, markers: tuple[str, ...]) -> bool:
+    try:
+        if not path.is_file():
+            return False
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return all(marker in text for marker in markers)
+
+
+def _has_kit_client_files(runtime: str) -> bool:
+    if runtime == "opencode":
+        return opencode_adapter().exists()
+    if runtime == "claude":
+        return _file_contains_all(
+            home() / ".claude" / "skills" / "recall" / "SKILL.md", ("MRCALL_KIT_HOME", "recall")
+        ) or _file_contains_all(
+            home() / ".claude" / "commands" / "ai-new.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
+        )
+    if runtime == "codex":
+        return _file_contains_all(
+            home() / ".agents" / "skills" / "recall" / "SKILL.md", ("MRCALL_KIT_HOME", "recall")
+        ) or _file_contains_all(
+            home() / ".agents" / "skills" / "ai-new" / "SKILL.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
+        )
+    if runtime == "agy":
+        return _file_contains_all(
+            agy_config_dir() / "skills" / "recall" / "SKILL.md", ("MRCALL_KIT_HOME", "recall")
+        ) or _file_contains_all(
+            agy_config_dir() / "skills" / "ai-new" / "SKILL.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
+        )
+    return False
+
+
+def _has_installed_client_layout() -> bool:
+    return (kit_dir() / "installed.tsv").exists() or any(
+        _has_kit_client_files(c) for c in ("claude", "codex", "agy")
+    )
+
+
 def installed(runtime: str) -> bool:
     if runtime == "opencode":
         return opencode_adapter().exists()
-    return recall_entry().exists()
+    if runtime == "agy":
+        return recall_entry().exists() and _has_kit_client_files("agy")
+    if not recall_entry().exists():
+        return False
+    if _has_installed_client_layout():
+        return _has_kit_client_files(runtime)
+    return True
+
+
+def _bare_on_targets(held: list[str]) -> list[str]:
+    """Select non-`NAMED_ONLY` clients actually installed on this machine for bare `recall on`."""
+    candidates = [name for name in CLIENTS if name not in held]
+    has_recall = recall_entry().exists()
+    layout_known = _has_installed_client_layout()
+    oc_installed = opencode_adapter().exists()
+    selected = []
+    for name in candidates:
+        if name == "opencode":
+            if oc_installed:
+                selected.append(name)
+        elif name == "claude":
+            if layout_known:
+                if has_recall and _has_kit_client_files("claude"):
+                    selected.append(name)
+            elif has_recall and not oc_installed:
+                selected.append(name)
+        elif name == "agy":
+            if has_recall and _has_kit_client_files("agy"):
+                selected.append(name)
+    return selected
 
 
 def any_registered() -> bool:
-    return bool(registered_events("claude")) or bool(registered_events("codex")) or opencode_enabled()
+    return (
+        bool(registered_events("claude"))
+        or bool(registered_events("codex"))
+        or bool(registered_events("agy"))
+        or opencode_enabled()
+    )
 
 
 def active_clients() -> list[str]:
-    """Review finding 2: which clients already have the kit's own memory hooks/plugin
-    registered right now, regardless of whether that registration is current -- the one
-    question `install.sh` needs to decide whether an install or an update should re-run
-    registration for a client, refreshing its own command string in place (`mutate_json`
-    already does that unconditionally whenever `enable=True` runs again; nothing here changes
-    a client's configuration itself)."""
     found = []
     if registered_events("claude"):
         found.append("claude")
@@ -553,6 +712,8 @@ def active_clients() -> list[str]:
         found.append("codex")
     if opencode_enabled():
         found.append("opencode")
+    if registered_events("agy"):
+        found.append("agy")
     return found
 
 
@@ -661,6 +822,8 @@ def seed_activated_clients(dry_run: bool = False) -> None:
 
     Locked against `_write_activated_clients` (N3, `_locked_activated_clients`'s own comment)
     so a concurrent `recall on X` never loses its own write to this one, or the reverse."""
+    if dry_run:
+        return
     activated = read_activated_clients()
     missing = [name for name in CLIENTS if name not in activated]
     if not missing:
@@ -672,7 +835,7 @@ def seed_activated_clients(dry_run: bool = False) -> None:
         for name in missing:
             if name in value:
                 continue
-            seed = opencode_enabled() if name == "opencode" else registered_events(name) == set(events(name))
+            seed = opencode_enabled() if name == "opencode" else json_enabled(name)
             value[name] = seed
             changed = True
         if changed:
@@ -702,7 +865,7 @@ def state() -> dict[str, object]:
     hooks untouched.
     """
     result: dict[str, object] = {}
-    for runtime in ("claude", "codex"):
+    for runtime in ("claude", "codex", "agy"):
         present = registered_events(runtime)
         current = current_events(runtime)
         expected = set(events(runtime))
@@ -741,11 +904,17 @@ def state() -> dict[str, object]:
                     "re-running `recall on codex` changes the hashed hook definition Codex "
                     "trusted before, so it must be trusted again there too"
                 )
+        disabled_in_cfg = runtime == "agy" and bool(present) and _agy_group_disabled(read_json(settings_path("agy")))
+        if disabled_in_cfg:
+            todo.append(
+                "Antigravity CLI has the `mrcall-memory` hook group disabled (`enabled = false`); "
+                "run `recall on agy` (or remove `enabled = false` in ~/.gemini/config/hooks.json) to re-enable it"
+            )
         result[runtime] = {
             "installed": installed(runtime),
             "registered_events": sorted(present),
             "expected_events": sorted(expected),
-            "enabled": present == expected and not stale,
+            "enabled": present == expected and not stale and not disabled_in_cfg,
             "todo": todo,
             "retention": retention(runtime),
         }
@@ -771,8 +940,22 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     enable = args.action == "on"
     held = [name for name in NAMED_ONLY if enable and not args.clients]
-    targets = args.clients or [name for name in CLIENTS if name not in held]
+    if args.clients:
+        targets = args.clients
+    elif enable:
+        targets = _bare_on_targets(held)
+    else:
+        targets = list(CLIENTS)
     try:
+        has_codex_only = (
+            enable
+            and not targets
+            and held
+            and recall_entry().exists()
+            and _has_kit_client_files("codex")
+        )
+        if enable and not targets and not has_codex_only:
+            raise RuntimeError("memory is not installed for any client")
         seed_activated_clients(args.dry_run)
         for runtime in targets:
             if enable and not installed(runtime):
@@ -781,15 +964,16 @@ def main(argv: list[str]) -> int:
                 mutate_opencode(enable, args.dry_run)
             else:
                 mutate_json(runtime, enable, args.dry_run)
-        if enable:
-            write_flag(args.dry_run)
-            record_activated_clients(targets, args.dry_run)
-        else:
-            clear_activated_clients(targets, args.dry_run)
-            if not any_registered():
-                remove_flag(args.dry_run)
-        verb = "would enable" if args.dry_run and enable else "would disable" if args.dry_run else "enabled" if enable else "disabled"
-        print(f"memory for {', '.join(targets)}: {verb}")
+        if targets:
+            if enable:
+                write_flag(args.dry_run)
+                record_activated_clients(targets, args.dry_run)
+            else:
+                clear_activated_clients(targets, args.dry_run)
+                if not any_registered():
+                    remove_flag(args.dry_run)
+            verb = "would enable" if args.dry_run and enable else "would disable" if args.dry_run else "enabled" if enable else "disabled"
+            print(f"memory for {', '.join(targets)}: {verb}")
         for name in held:
             print(f"memory for {name}: left as it is; `recall on {name}` activates it by name")
         return 0

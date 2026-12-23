@@ -1,16 +1,19 @@
 # Re-read pass by runtime
 
 The `reread` feature installs one editable checklist at
-`~/.config/mrcall-ai-kit/reread-checklist.md`. Its behavior depends on the
-runtime. The OpenCode and Codex paths are instructions to the answering model;
+`~/.config/mrcall-ai-kit/reread-checklist.md` and the `sc` command on Claude Code,
+Codex, and OpenCode (`agy` excludes optional `reread` / `sc`). The OpenCode and Codex paths are instructions to the answering model;
 they do not intercept a finished answer before delivery.
 
 Separately, every kit agent definition includes the six rules from the source
-checklist and tells the agent to check its final report. This applies whether
-or not the optional `reread` feature is installed. Required report headers and
-reviewer verdict placement still govern the opening line. Generated agents
-capture the source checklist at build time; editing the optional installed
-checklist changes `sc` but does not update those agent definitions. The agent
+checklist and tells the agent to check its final report, whether or not the
+optional `reread` feature is installed: Claude Code roles preload them through
+the `kit-role-rules` skill, while Codex, OpenCode, and Antigravity CLI (`agy`)'s
+five Markdown roles (`execute`, `debugger`, `verify`, `plan`, `reviewer`) embed
+them inline at build time. Required report headers and
+reviewer verdict placement still govern the opening line. Editing the optional
+installed checklist changes `sc` only and does not update `kit-role-rules` or
+embedded agent definitions. The agent
 pass is an instruction, not observable runtime enforcement.
 
 ## Mandate completion
@@ -31,36 +34,40 @@ the instruction itself creates no task database or per-answer reviewer.
 Automatic av no longer supplies a separate native continuation.
 
 The source is `shared/roles/block-mandate-completion.md`. It is composed into the
-Codex global kit block and generated final-report procedures. Codex doc-harness
-installation places the lead instruction in `~/.codex/AGENTS.md`; it applies even
-without a repository profile. OpenCode generated leads receive it inline. Claude
-kit workers receive it through their preloaded role skill; ordinary Claude leads
-are not covered by this new route. The optional operator-only `sc` procedure
-still uses the six-item editable checklist; its activation rules are unchanged.
+Codex and Antigravity CLI global kit blocks and generated final-report procedures. Codex doc-harness
+installation places the lead instruction in `~/.codex/AGENTS.md` and Antigravity CLI doc-harness
+installation places it in `~/.gemini/config/AGENTS.md`; it applies even without a repository profile.
+OpenCode generated leads receive it inline. Claude kit workers receive it through their preloaded
+role skill; ordinary Claude leads are not covered by this new route. The optional operator-only `sc`
+procedure still uses the six-item editable checklist; its activation rules are unchanged.
 
-Update an existing Codex install with `./install.sh --environment codex
---features doc-harness --mode copy --on-exist overwrite --yes`, then restart
-sessions. Choose symlink mode instead when that is the intended installation.
-The global AGENTS block and physical Codex role profiles require installer refresh
-even in symlink mode. Source-linked OpenCode agents and the Claude role skill
-reflect checkout edits without reinstalling; new sessions/workers may load those
-changes. `skip` preserves an existing block. Installation preserves
+Update an existing Codex or Antigravity CLI install with `./install.sh --environment codex
+--features doc-harness --mode copy --on-exist overwrite --yes` (or `--environment agy` for
+Antigravity CLI), then restart sessions. Choose symlink mode instead when that is the intended installation.
+The global AGENTS blocks (`~/.codex/AGENTS.md` and `~/.gemini/config/AGENTS.md`), physical Codex
+role profiles, and copied Antigravity CLI role profiles (`~/.gemini/config/agents/`) require installer
+refresh; in symlink mode, symlinked `agy` role Markdown files, source-linked OpenCode agents and the
+Claude role skill reflect checkout edits without reinstalling (though new sessions/workers may need a
+discovery refresh to load changes). `skip` preserves an existing block. Installation preserves
 operator-owned surrounding text; no repository migration is needed. Existing sessions require a restart to receive the refreshed global block.
 
 Native Codex CLI 0.163.0, isolated copy install, ephemeral workspace-write turns,
-and the operator's configured model/reasoning produced nine passing cases:
+and the operator's configured model/reasoning pass all nine measured cases under
+the retained parser and limits:
 multi-step completion, repair after a failed real check, supplied active-mandate
 status, supplied-plan resumption, missing publish authorization with independent
 preparation, read-only question, brief-only artifact, pause, and a one-command cap.
 Positive cases contain actual generated outputs and successful CLI checks; the
 repair records a failure followed by success. Negative cases preserve forbidden
-side-effect boundaries. Original logs and hash-bound reassessments are retained
+side-effect boundaries. Historical summary, workspace, and hash-bound result records (`invocation.json`, `result.json`, `result-reassessed.json`, `repo/`) without `events.jsonl` are retained
 under `/tmp/mrcall-ai-kit/mandate-completion/native/` on the acceptance host.
 
 The opt-in runner is `tests/mandate_completion_native.py`: `--self-check` runs free
 fixture/limit checks; `--run ABS_EVIDENCE_DIR` buys a native matrix; `--verify
-ABS_EVIDENCE_DIR` checks retained evidence without model calls. `--reassess` checks
-a complete matrix with the current assessor, preserving original records. The measured matrix contains nine conversations, 207.472 seconds in total, with
+ABS_EVIDENCE_DIR` and `--reassess` require a complete evidence directory (including
+`events.jsonl`) whose recorded `source_sha256` matches the current
+`shared/roles/block-mandate-completion.md` digest, so the historical directory above
+documents past results rather than supporting repeatable `--verify` runs after rule edits. The measured matrix contains nine conversations, 207.472 seconds in total, with
 no native retries.
 Reported cumulative input/cached-input/output/reasoning usage was
 713968/565888/5499/797 tokens; review-worker usage is separate. There is no
@@ -71,8 +78,9 @@ refuses more than ten conversations there, and kills its native process group
 at 180 seconds, oversized output, or an observed ninth tool item. These are
 runner limits, not a general host interception mechanism. Reusing another evidence
 directory does not authorize more spending. The monitor counts shell commands, file changes and external/delegated tool
-items. Retained evidence can also be checked against that allowance without
-calling a model.
+items. A complete retained evidence directory (including `events.jsonl` and a
+matching `source_sha256`) can be checked against that allowance with `--verify`
+without calling a model.
 
 These samples do not establish interactive behavior, long-session reliability,
 actual compaction persistence, lifecycle compliance, or native Claude/OpenCode

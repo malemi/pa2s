@@ -109,7 +109,9 @@ they are bugs:
    Regex is for structured input only.
 4. Picking a cheaper role or model to "save cost". Use the role the
    task needs. If unsure, use `verify`. A session never names a model:
-   the operator's `/ai-budget` sets what each role runs.
+   on Claude Code and OpenCode the operator's `/ai-budget` sets what
+   each role runs, while Codex and Antigravity CLI roles inherit the
+   session model.
 
 Correctness beats efficiency. Always. Delegate to subagents to spare
 context, never to spare cost.
@@ -133,7 +135,7 @@ and carries no duplicated inventory — other docs point here
 
 Thin index for AI tools. Pointers only; no duplicated durable prose.
 
-Reusable AI-tool config for **Claude Code**, **Codex**, and **OpenCode**: a
+Reusable AI-tool config for **Claude Code**, **Codex**, **OpenCode**, and **Antigravity CLI** (`agy`): a
 documentation harness plus (OpenCode-only) multi-model orchestration and
 migration tooling, and (Claude Code-only) an opt-in model router. User-facing
 overview lives in [`README.md`](README.md).
@@ -164,6 +166,8 @@ and the opt-in shared board and local dashboard in [`docs/board-and-dashboard.md
   `scripts/router-hook.py`).
 - `codex/` — Codex custom role agents and native skill entry points for the
   shared doc workflows, shortcuts and persistent supervision transport/skill.
+- `agy/` — Antigravity CLI (`agy`) custom role agents, native skill entry points
+  for the shared doc workflows and memory, and its global `AGENTS.block.md`.
 - `shared/supervision/` — persistent supervisor state, scheduler, policy and harness adapter.
 - `shared/board/` — opt-in local SQLite coordination board (`shared/scripts/board.py` + `shared/skills/board/`).
 - `shared/dashboard/` — opt-in `127.0.0.1` operator web UI (`shared/scripts/dashboard.py`).
@@ -175,9 +179,10 @@ and the opt-in shared board and local dashboard in [`docs/board-and-dashboard.md
   migration tooling.
 - `get.sh` / `install.sh` / `uninstall.sh` — one-line curl bootstrapper, global installer, and uninstaller.
 - `CHANGELOG.md` — release notes per version. `doc-end` cuts a release through
-  `shared/scripts/release.sh` after every passing closure whose `Unreleased` is not
-  empty, unless the operator withholds it (rule and
-  refusals: `docs/documentation-harness.md`, "Releasing").
+  `shared/scripts/release.sh` after a passing closure on the release branch (`main`)
+  with no unrelated tracked changes and a non-empty `Unreleased` section (or retries
+  the newest untagged `## vX.Y.Z` heading even when `Unreleased` is empty), unless
+  the operator withholds it (rule, skips and refusals: `docs/documentation-harness.md`, "Releasing").
 
 ### Conventions
 

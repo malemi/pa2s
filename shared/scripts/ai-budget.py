@@ -44,6 +44,7 @@ BUDGET_FILE = KIT / "budget"
 MANIFEST = KIT / "installed.tsv"
 RENDERINGS = KIT / "agents"
 CODEX_AGENTS = HOME / ".codex" / "agents"
+AGY_AGENTS = HOME / ".gemini" / "config" / "agents"
 RUNTIMES = {  # runtime → where it reads agents, and its name in the output
     "claude": (HOME / ".claude" / "agents", "Claude Code"),
     "opencode": (HOME / ".config" / "opencode" / "agents", "OpenCode"),
@@ -118,14 +119,18 @@ def agents(log: dict) -> list[dict]:
     return found
 
 
-def codex_role_note(log: dict) -> str:
-    roles = sorted(path.stem for path, (mode, src, _) in log.items()
-                   if path.parent == CODEX_AGENTS and path.suffix == ".toml"
-                   and mode in ("symlink", "copy") and still_the_kits(path, mode, src))
-    if not roles:
-        return ""
-    return ("Codex: " + ", ".join(roles) +
-            " inherit the session model; /ai-budget does not switch Codex models.")
+def session_model_role_notes(log: dict) -> list[str]:
+    notes = []
+    for label, directory, suffix in (
+        ("Codex", CODEX_AGENTS, ".toml"),
+        ("Antigravity CLI", AGY_AGENTS, ".md"),
+    ):
+        roles = sorted(path.stem for path, (mode, src, _) in log.items()
+                       if path.parent == directory and path.suffix == suffix
+                       and mode in ("symlink", "copy") and still_the_kits(path, mode, src))
+        if roles:
+            notes.append(f"{label}: {', '.join(roles)} inherit the session model; /ai-budget does not switch {label} models.")
+    return notes
 
 
 def current_budget() -> tuple[str, str]:
@@ -243,7 +248,7 @@ def main(argv: list[str]) -> int:
         return failed(2)
     log = installed()
     found = agents(log)
-    codex_note = codex_role_note(log)
+    role_notes = session_model_role_notes(log)
     budget, source = current_budget()
 
     if not argv:
@@ -252,10 +257,10 @@ def main(argv: list[str]) -> int:
               else f"Budget: {source} says '{budget}', which is not one of {', '.join(BUDGETS)}")
         lines = show(found, budget if valid else DEFAULT)
         print("\n".join(lines) if lines else
-              ("No budget-switched kit agents are installed." if codex_note else
+              ("No budget-switched kit agents are installed." if role_notes else
                "No kit agents are installed; the next install places this budget's renderings."))
-        if codex_note:
-            print(codex_note)
+        for note in role_notes:
+            print(note)
         return 0 if valid else failed(1)
 
     level = argv[0]
@@ -285,10 +290,10 @@ def main(argv: list[str]) -> int:
     print(f"Budget: {level}" + (" (unchanged)" if budget == level else f" (was {was})"))
     lines = show(found, level)
     print("\n".join(lines) if lines else
-          ("No budget-switched kit agents are installed." if codex_note else
+          ("No budget-switched kit agents are installed." if role_notes else
            "No kit agents are installed; the next install places this budget's renderings."))
-    if codex_note:
-        print(codex_note)
+    for note in role_notes:
+        print(note)
     for runtime, (_, label) in RUNTIMES.items():
         if any(a["runtime"] == runtime for a in found):
             print(f"{label}: {TAKES_EFFECT[runtime]}")

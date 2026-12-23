@@ -25,9 +25,9 @@ class DashboardError(ValueError):
 
 
 CLIENT_COVERAGE_NOTE = {
-    'supported_recall_readers': ['claude', 'codex', 'opencode'],
-    'missing_recall_readers': ['agy', 'muse'],
-    'note': 'agy and muse currently lack recall session readers on main; coordinate those sessions via the shared board CLI.',
+    'supported_recall_readers': ['claude', 'codex', 'opencode', 'agy'],
+    'missing_recall_readers': ['muse'],
+    'note': 'muse currently lacks a recall session reader; coordinate Muse Code sessions via the shared board CLI.',
 }
 
 TRUST_BOUNDARY_NOTE = (

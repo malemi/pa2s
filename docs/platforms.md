@@ -13,25 +13,26 @@ capabilities are tracked per platform rather than assumed uniform.
 
 | Platform | How it installs | Session handoffs & `recall` | Project workflow, roles & board | Budget & supervision support |
 |---|---|---|---|---|
-| **Claude Code** | `get.sh --clients claude` (`~/.claude/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`; `recall` skill + lifecycle hooks (`Stop`, `StopFailure`, `SessionStart`, `SessionEnd`, `PreCompact`). | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/router`. | Pre-rendered `/ai-budget` `.md` roles (`execute`, `verify`, `reviewer`, `debugger`); experimental `supervisor` (same or cross-runtime with Codex). |
-| **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$ai-new`, `$ai-resume`, `$recall`; turn/session hooks (`Stop`, `SessionStart`, `SessionEnd`) via one-time `/hooks` trust. | `$doc-create`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `supervisor` (same or cross-runtime with Claude Code). |
-| **Antigravity (`agy`)** | Discovers `~/.agents/skills` (shared skills via `get.sh --clients codex` or `all`) | No `recall` session reader or runtime hooks on `main`. | Shared skills in `~/.agents/skills` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`). | No role-agent pinning or native `supervisor` transport on `main` (`agy` participates via shared skills and the shared `board`). |
-| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`, `/recall` and `mrcall-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, `/orchestrator`, `/migrate-check`. | Pre-rendered `/ai-budget` roles (`execute`, `verify`, `debugger`, `build`, `plan`, `reviewer`, `orchestrator`); no `supervisor` (uses `/orchestrator`). |
-| **Muse Code (`muse`)** | Discovers `~/.agents/skills` (shared skills via `get.sh --clients codex` or `all`) | No `recall` session reader or runtime hooks. | Shared skills in `~/.agents/skills` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`). | No role-agent pinning or native supervision (`muse` uses shared skills and the shared `board`). |
+| **Claude Code** | `get.sh --clients claude` (`~/.claude/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`; `recall` skill + lifecycle hooks (`Stop`, `StopFailure`, `SessionStart`, `SessionEnd`, `PreCompact`). Real-model handoff verified. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/router`. | Pre-rendered `/ai-budget` `.md` roles (`execute`, `verify`, `reviewer`, `debugger`); experimental `supervisor` (same or cross-runtime with Codex). |
+| **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$ai-new`, `$ai-resume`, `$recall`; hooks (`Stop`, `SessionStart`, `SessionEnd`) via per-definition `/hooks` trust (renewed when a definition changes). Real-model handoff verified. | `$doc-create`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `supervisor` (same or cross-runtime with Claude Code). |
+| **Antigravity (`agy`)** | `get.sh --clients agy` (`~/.gemini/config/{skills,agents,AGENTS.md}`; also discovers `~/.agents/skills`) | Skills `/ai-new`, `/ai-resume`, `/recall`; flat hooks (`PreInvocation`, `Stop`) in `~/.gemini/config/hooks.json`, same-turn `after-compaction` restore, turn-end import. [Manual hand-offs and ID-free resume](https://github.com/malemi/pa2s/blob/main/docs/memory.md#the-checkpoint) verified on `1.5.32`. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `test-prune`, `ai-update-features`, `pa2s-tutorial`, `board` skill. | Session-model Markdown roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`); no native `supervisor` transport (participates via `recall` and `board`). |
+| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume` (fixture-only; **unverified with a real model**), `/recall`, and `mrcall-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/orchestrator` (`doc-harness`/`workers` for roles) and `/migrate-check`. | Pre-rendered `/ai-budget` `.md` roles (`verify`, `debugger`; plus `orchestration`/`workers`); uses `/orchestrator` rather than `supervisor`. |
+| **Muse Code (`muse`)** | Discovers `~/.agents/skills` (shared skills via `get.sh --clients codex` or single-skill link) | No `recall` session reader or runtime hooks. | Shared skills in `~/.agents/skills` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`). | No role-agent definitions (`muse` uses shared skills and opt-in `board`). |
 
-On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. The OpenCode handoff commands have been tested with a fixture provider only.
+On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
 ## Measured boundaries
 
 - **No cross-client hook parity**: Claude Code supports pre-delivery stop
-  hooks, mid-turn checkpoints (opt-in), and automatic growth checkpoints;
-  Codex `Stop` and `SessionEnd` hooks run at turn/session boundaries
-  (checkpoint requests are `Stop`-only), `SessionStart` (`source=compact`)
-  restores context after compaction, and registered Codex hooks require one-time
-  `/hooks` trust; OpenCode uses a `setup` plugin (`mrcall-memory.ts`) and has
-  no `PostToolUse` hook; Antigravity (`agy`) and Muse Code (`muse`) discover
-  shared skills under `~/.agents/skills/` and have no `recall` session readers
-  or runtime hooks on `main`.
+  hooks. Hand-offs are manual across clients (`/ai-new`, `$ai-new` on Codex).
+  Codex `Stop` and `SessionEnd` run at turn and session boundaries. `SessionStart` (`source=compact`)
+  restores context in-turn after automatic compaction, and registered Codex
+  hooks require per-definition `/hooks` trust (renewed whenever a registered
+  hook definition changes); OpenCode uses a `setup` plugin
+  (`mrcall-memory.ts`) and has no `PostToolUse` hook; Antigravity (`agy`) uses
+  flat `PreInvocation` and `Stop` hooks in `~/.gemini/config/hooks.json`,
+  excludes child subagent sessions, and omits `reread`, `shortcuts`, `scope-guard`,
+  `verification-warnings`, and `supervision`.
 - **Persistent supervision vs. `/orchestrator`**: `supervisor` is experimental,
   Linux-only, and limited to already-running **Claude Code** and **Codex**
   sessions (schema 3 same-runtime or cross-runtime Claude ↔ Codex; never spawns
@@ -51,9 +52,16 @@ On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `
   agent with shell access or (per RFC 6265 §8.5 cookie host-scoping) untrusted
   web services hosted on another port of `127.0.0.1`. See [Shared board and local operator dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
 - **Private machine record vs. shared repo**: `recall` and `board` data stay
-  privately on your machine under `~/.local/state/mrcall-ai-kit/`. A teammate who
+  privately on your machine under `~/.local/state/mrcall-ai-kit/` by default
+  (respecting `XDG_STATE_HOME`, `MRCALL_KIT_MEMORY_HOME`, and
+  `MRCALL_KIT_BOARD_HOME`). A teammate who
   pulls your Git repository gets committed briefs, plans, and decisions under
   `docs/` and `AGENTS.md`, never your local session store.
+- **Single-skill install for Muse**: if you only want
+  `ai-update-features` without configuring another client, symlink
+  `shared/skills/ai-update-features` into `~/.agents/skills/ai-update-features`
+  from a local checkout and start a fresh session (outside the installer's
+  ownership manifest).
 
 ## Further details
 

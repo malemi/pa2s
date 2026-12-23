@@ -3,11 +3,11 @@
 **[Install in one line](https://github.com/malemi/pa2s/blob/main/README.md#install) · [Quick Start](https://github.com/malemi/pa2s/blob/main/README.md#quick-start--play-with-it-in-60-seconds) · [Command Reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md) · [User Guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md) · [Platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)**
 
 <div align="center">
-  <img src="assets/pa2s-flow.svg" alt="Save with /ai-new or $ai-new, close or switch clients across Claude Code, Codex, and OpenCode, resume from Next with /ai-resume or $ai-resume" width="100%" />
+  <img src="assets/pa2s-flow.svg" alt="Save with /ai-new or $ai-new, close or switch clients across Claude Code, Codex, agy, and OpenCode, resume cleanly with /ai-resume or $ai-resume" width="100%" />
 </div>
 
 At 6:04 yesterday you finally reproduced the bug in **Codex**. At 9:02 this
-morning you open **Claude Code** or **OpenCode** and a fresh session
+morning you open **Antigravity (`agy`)** or **Claude Code** and a fresh session
 asks what you are working on.
 
 You can spend ten minutes re-explaining yesterday, or you can pick up straight
@@ -18,16 +18,17 @@ from the next step.
 ## 01 · MEMORY — *“What did we actually decide?”*
 
 When a project has session memory, PA²S indexes your conversations privately on
-your machine across **Claude Code**, **Codex**, and **OpenCode**. Instead of
-hunting through scrollback, just ask your agent:
+your machine across **Claude Code**, **Codex**, **Antigravity (`agy`)**, and
+**OpenCode**. Instead of hunting through scrollback, just ask your agent:
 
 ```text
 What did we decide yesterday about duplicate checkout invoices, and what did I reject?
 ```
 
-Your agent invokes `recall`, checks your own words alongside past answers, and
-brings back the exact decision — even if a compact summary dropped the nuance
-that mattered.
+Your agent invokes `recall` (a skill on Claude Code, Codex, and Antigravity
+CLI, `/recall` on OpenCode), searches your recorded prompts, assistant
+answers, and handoffs from imported sessions, and helps you recover prior
+decisions and rejections even after compaction.
 
 [What gets stored and where](https://github.com/malemi/pa2s/blob/main/docs/memory.md)
 
@@ -37,7 +38,7 @@ that mattered.
 
 Imagine a checkout service that sends two receipts whenever a payment request
 is retried. At the end of a debugging session in **Codex**, type `$ai-new`. The
-agent writes a structured seven-field handoff:
+agent writes a seven-field handoff only when you ask. Here is an example.
 
 - **Goal** — One payment produces one receipt, even on retry.
 - **Constraints** — Keep the payment gateway idempotency key untouched.
@@ -47,11 +48,18 @@ agent writes a structured seven-field handoff:
 - **Next** — Check whether both requests enqueue a notification job.
 - **Ask** — None.
 
-Next morning, close Codex, open **Claude Code** or **OpenCode** in
-the same repository, and type `/ai-resume`. No session ID to paste: PA²S reads
-your local per-project store, loads yesterday’s Codex handoff, and starts
-straight at checking the notification queue. The OpenCode handoff commands
-have been tested with a fixture provider only.
+Next morning, close Codex, open **Antigravity (`agy`)** or **Claude Code** in
+the same repository, and type `/ai-resume`. No session ID to paste to resume a
+project session (or pass an ID prefix or session name to target one
+explicitly): PA²S reads your local per-project store, selects among the
+project's other sessions (deprioritizing still-running Claude Code sessions when
+another candidate exists, so an older non-running candidate may be selected),
+loads its latest valid handoff when recorded and imported (falling back to
+available operator messages and the closing exchange when a session lacks a
+valid checkpoint or has an incomplete import), and helps you continue from
+`Next` or the available context.
+
+*(Claude Code, Codex, and Antigravity CLI handoffs are verified with a real model; OpenCode’s `/ai-new` and `/ai-resume` install the same way and are verified with a fixture provider only.)*
 
 ---
 
@@ -65,10 +73,10 @@ repository:
 - An **execution plan** tracks milestones, owners, and real-world checks.
 - A tiny **snapshot** (`docs/active-context.md`) holds what is true right now.
 
-Start in **Codex**, continue in **Claude Code**, run an in-session lead in
-**OpenCode**, or coordinate via the shared local `board` in **Antigravity
-(`agy`)** or **Muse Code (`muse`)**: the files in Git belong to the project,
-while each client contributes what its runtime supports.
+Start in **Codex**, continue in **Antigravity (`agy`)** or **Claude Code**, run
+an in-session lead in **OpenCode**, or coordinate via the shared local `board`
+with **Muse Code (`muse`)**: the files in Git belong to the project, while each
+client contributes what its runtime supports.
 
 [Check every platform’s capabilities](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)
 
@@ -96,7 +104,7 @@ Before writing a line of code for a substantial change, an independent
 **reviewer** checks the brief and plan for hidden gaps. During implementation,
 **debugger**, **execute**, and **verify** keep diagnosis separate from fixes.
 
-Claude Code and OpenCode use pre-rendered role models selected by `/ai-budget`. Codex roles inherit the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. Meanwhile, the harness-style docs loop — a thin `AGENTS.md`
+Claude Code and OpenCode use pre-rendered role models selected by `/ai-budget`. Codex and Antigravity (`agy`) roles inherit the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. Meanwhile, the harness-style docs loop — a thin `AGENTS.md`
 index plus a living `docs/active-context.md` snapshot — keeps every fresh session
 grounded, and when work wraps up, `doc-end` checks affected claims against
 actual code (`doc-critic`) and insists on real-user proof rather than unit mocks.
@@ -113,7 +121,7 @@ review — or want to run parallel specialist agents across **Claude Code** and
 **Antigravity (`agy`)**, and **Muse Code (`muse`)** share state through the
 local board?
 
-Opt into `--features board,dashboard,supervision` ([contract & boundary details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md))
+Opt into `--features doc-harness,memory,board,dashboard,supervision` ([contract & boundary details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md))
 to connect heterogeneous sessions through three local layers:
 
 - **Shared local `board`:** an owner-only local blackboard where **Claude Code**,
@@ -139,4 +147,7 @@ curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
 ```
 
 Then open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`** — or run
-`/ai-new` → `/ai-resume` (`$ai-new` → `$ai-resume` in Codex) right away.
+`/ai-new` → `/ai-resume` (Claude Code or Antigravity CLI; `$ai-new` → `$ai-resume`
+in Codex) right away.
+
+To uninstall: `curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/uninstall.sh | bash -s -- --yes` (pass `--dry-run` first to preview).

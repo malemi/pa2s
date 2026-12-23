@@ -11,17 +11,19 @@ import datetime
 import hashlib
 import importlib
 import importlib.util
+import inspect
 import json
 import os
 from pathlib import Path
 import sqlite3
 import sys
 import time
+import urllib.parse
 
 from . import store, paths, origin, match, checkpoint
 from .reader import ReaderError
 
-CLIENT_MODULES = {'claude': 'claude_reader', 'codex': 'codex_reader', 'opencode': 'opencode'}
+CLIENT_MODULES = {'claude': 'claude_reader', 'codex': 'codex_reader', 'opencode': 'opencode', 'agy': 'agy_reader'}
 
 # The first, untimed import of a whole machine's history (design contract section 3, "Speed":
 # "shows progress") reports one line per client here and one every this many newly scanned
@@ -60,31 +62,70 @@ def _belongs(working_dir, root):
     return resolved == str(root)
 
 
-def _touches(turn, root, working_dir=None):
-    """Whether any file `turn` changed lies under `root`: design contract, "Store" — "a turn
-    belongs to the repository of its working directory and to any repository whose files it
-    changed, so work done from a meta-repository reaches the child it touched" (gap I). A plain
-    path prefix check, not a `git rev-parse` per file: the importer already runs once per project
-    per file, and every reader's `files` are the client's own absolute paths.
+def _is_live_nested_git_init(raw_proj, prev_root, prev_is_wt, live_root, live_is_wt):
+    """True only when `raw_proj` became a standalone nested git repo inside `prev_root`."""
+    if live_is_wt:
+        return False
+    try:
+        real_raw = Path(os.path.realpath(raw_proj))
+        real_live = Path(live_root).resolve()
+    except OSError:
+        return False
+    if real_live != real_raw and real_live not in real_raw.parents:
+        return False
+    parent = real_live.parent
+    if parent == real_live:
+        return False
+    parent_root, parent_is_wt = paths.project_root_info(str(parent))
+    return parent_root == prev_root and bool(parent_is_wt) == bool(prev_is_wt)
 
-    A relative path in an edit (a client tool may record one) is resolved against the session's
-    own working directory, never against this process's current directory — resolving it with
-    the importer's own `os.getcwd()` would make a turn of one project appear to touch whichever
-    other project happened to be the caller's cwd at import time."""
-    prefix = str(Path(root).resolve()) + os.sep
-    base = Path(working_dir) if working_dir else None
-    for file_path in (turn.files or ()):
-        path = Path(file_path)
-        try:
-            if not path.is_absolute() and base is not None:
-                resolved = str((base / path).resolve())
+
+def _should_preserve_known_workspace(raw_proj, exact, live_root, live_is_wt):
+    """Keep a prior linked-worktree mapping unless `raw_proj` became a nested `git init`."""
+    if exact is None or not exact[1] or live_root is None or live_root == exact[0]:
+        return False
+    return not _is_live_nested_git_init(raw_proj, exact[0], exact[1], live_root, live_is_wt)
+
+
+def _resolve_project_with_catalog(raw_proj, catalog, session_id=None, cache=None, replace=False):
+    """Resolve a workspace path to its live Git root, falling back to `catalog` when absent."""
+    if not raw_proj:
+        return None
+    if cache is not None and raw_proj in cache:
+        return cache[raw_proj]
+    resolved, is_wt = paths.project_root_info(raw_proj)
+    if resolved is not None:
+        if catalog is not None and session_id:
+            exact = store.known_workspace_entry(catalog, session_id, raw_proj)
+            if _should_preserve_known_workspace(raw_proj, exact, resolved, is_wt):
+                resolved = exact[0]
             else:
-                resolved = str(path.resolve())
-        except OSError:
-            resolved = str(path)
-        if resolved == prefix[:-1] or resolved.startswith(prefix):
-            return True
-    return False
+                store.record_known_workspace(
+                    catalog, session_id, raw_proj, resolved, is_worktree=is_wt, replace=replace
+                )
+    elif catalog is not None and session_id and not os.path.exists(raw_proj):
+        resolved = store.known_workspace_project(catalog, session_id, raw_proj)
+    if cache is not None:
+        cache[raw_proj] = resolved
+    return resolved
+
+
+def _touches(turn, root, working_dir=None, touch_cache=None, catalog=None, session_id=None,
+             preserve_removed_worktrees=False, client=None, env=None):
+    """Whether any file `turn` changed belongs live or via `known_workspaces` to `root`."""
+    return store.turn_files_touch_project(
+        turn.files or (),
+        root,
+        working_dir=working_dir,
+        touch_cache=touch_cache,
+        catalog_conn=catalog,
+        session_id=session_id,
+        record_worktrees=True,
+        preserve_removed_worktrees=preserve_removed_worktrees,
+        client=client,
+        turn_id=getattr(turn, 'id', None),
+        env=env,
+    )
 
 
 def _load_ledger_module():
@@ -132,7 +173,8 @@ def _ledger_known(client_ids):
     if not path.exists():
         return set()
     try:
-        conn = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=10)
+        encoded = urllib.parse.quote(str(path), safe='/')
+        conn = sqlite3.connect(f'file:{encoded}?mode=ro', uri=True, timeout=10)
     except sqlite3.Error:
         return set()
     try:
@@ -169,7 +211,7 @@ def _reference(client, session_id, key):
     return 'op-' + hashlib.sha256(f'{client}:{session_id}:{key}'.encode()).hexdigest()[:10]
 
 
-def _history_key(entry, occurrence=0):
+def _history_key(entry, occurrence=0, client=None):
     """The part of a reference that depends only on the prompt-history entry itself, never on a
     session file's own internal id — so a message matched to this entry gets the same reference
     whether or not its session file still exists (design contract section 3, "stable references";
@@ -180,7 +222,13 @@ def _history_key(entry, occurrence=0):
     computed once in `_load_prompt_history` from the history alone — never from which message or
     import run happens to consume it — so two distinct entries that normalize alike keep two
     distinct, stable references "the same before and after the session file is deleted"."""
-    base = 'hist:' + match.normalize(entry.text)
+    norm = match.normalize(entry.text)
+    if client == 'agy':
+        prefix = 'loose:hist:' if not entry.session_id else 'hist:'
+        if occurrence == 0:
+            return prefix + norm
+        return f'occ:{occurrence}:{prefix}{norm}'
+    base = 'hist:' + norm
     return base if occurrence == 0 else f'{base}:{occurrence}'
 
 
@@ -248,6 +296,90 @@ def _match_prompt(by_session, loose, session_id, text, skip=0):
     return False, None
 
 
+def _align_agy_prompts(by_session, loose, client, session_id, messages, project_db, working_dir=None, catalog=None, root=None, turn_active_projects=None, use_loose_align_ats=True, pinned_matches=None, exclude_refs=None, rebuild=False):
+    """Align unseen non-kit `agy` messages monotonically to unclaimed history entries by `(norm, at)`."""
+    used_refs = {
+        row['reference']
+        for row in project_db.execute(
+            'SELECT reference FROM messages WHERE client=? AND session_id=? AND reference IS NOT NULL',
+            (client, session_id),
+        ).fetchall()
+    }
+    if pinned_matches:
+        for cand, occ in pinned_matches.values():
+            used_refs.add(_reference(client, session_id, _history_key(cand, occ, client=client)))
+    if exclude_refs:
+        used_refs.update(exclude_refs)
+    loose_align_ats = {}
+    if use_loose_align_ats and catalog is not None and root is not None and store._table_exists(project_db, '_layout_migration_preserved'):
+        loose_match_map = store.agy_loose_match_ats(catalog, root, session_id=session_id)
+        legacy_match_map = store.agy_loose_legacy_match_ats(catalog, root, session_id=session_id)
+        if loose_match_map or legacy_match_map:
+            for mrow in project_db.execute(
+                'SELECT msg_id, reference FROM _layout_migration_preserved WHERE client=? AND session_id=?',
+                (client, session_id),
+            ).fetchall():
+                matched_at = loose_match_map.get(mrow[0])
+                if matched_at is None and mrow[1]:
+                    matched_at = legacy_match_map.get(mrow[1])
+                if matched_at is not None:
+                    loose_align_ats[mrow[0]] = matched_at
+
+    _proj_cache = {}
+
+    def _proj(raw_proj):
+        return _resolve_project_with_catalog(raw_proj, catalog, session_id=session_id, cache=_proj_cache, replace=bool(rebuild))
+
+    sess_proj = _proj(working_dir)
+    msg_records = []
+    for idx, message in enumerate(messages):
+        if pinned_matches and message.id in pinned_matches:
+            continue
+        if store.message_exists(project_db, client, session_id, message.id):
+            continue
+        body = message.text.lstrip()
+        if body.startswith(origin.SUPERVISION_MARKERS) or origin.is_kit_envelope(message.text):
+            continue
+        if message.client_marked_origin in ('inter_agent', 'injected'):
+            continue
+        msg_proj = sess_proj
+        if turn_active_projects is not None and message.turn_id in turn_active_projects:
+            projs = turn_active_projects[message.turn_id]
+            if len(projs) == 1:
+                msg_proj = next(iter(projs))
+        align_at = loose_align_ats.get(message.id, message.at)
+        msg_records.append(((message.at is None, message.at or 0.0, idx),
+                            (message.id, match.normalize(message.text), align_at, msg_proj)))
+    msg_records.sort(key=lambda item: item[0])
+    msg_items = [item[1] for item in msg_records]
+
+    hist_records = []
+    hist_by_key = {}
+    for pool_order, pool in enumerate((by_session.get(session_id, ()), loose)):
+        for idx, (candidate, occurrence, normalized_candidate) in enumerate(pool):
+            if pool_order == 1:
+                cand_proj = _proj(getattr(candidate, 'project', None))
+                if cand_proj is None:
+                    continue
+                hist_proj = cand_proj
+            else:
+                hist_proj = None
+            key = _history_key(candidate, occurrence, client=client)
+            ref = _reference(client, session_id, key)
+            if ref in used_refs:
+                continue
+            hist_records.append(((candidate.at is None, candidate.at or 0.0, pool_order, idx),
+                                 (ref, normalized_candidate, candidate.at, hist_proj)))
+            hist_by_key[ref] = (candidate, occurrence)
+    hist_records.sort(key=lambda item: item[0])
+    hist_items = [item[1] for item in hist_records]
+    aligned = match.align_history_messages(msg_items, hist_items)
+    result = dict(pinned_matches) if pinned_matches else {}
+    for msg_id, ref in aligned.items():
+        result[msg_id] = hist_by_key[ref]
+    return result
+
+
 def _insert_operator_message(project_db, client, session_id, msg_id, turn_id, at, text, rule, key, state,
                              incomplete=False):
     """`insert_message` with origin='operator', retrying once under a message-id-qualified
@@ -289,7 +421,7 @@ def _change_signature(reader, entry, env, handle=None):
 
 
 def _import_entry(reader, client, project_db, catalog, root, entry, history_by_session, history_loose, rebuild,
-                  env=None, deadline=None, handle=None):
+                  env=None, deadline=None, handle=None, external_ref_holders=None, touch_cache=None):
     """`_import_entry_body` with a file-boundary safety net (task A2, the general defect behind
     the id-less-Codex-message fix: "a per-file exception aborts the project instead of becoming
     a finding, which is what plan check 10 and docs/memory.md promise"). A lone surrogate escape
@@ -301,7 +433,9 @@ def _import_entry(reader, client, project_db, catalog, root, entry, history_by_s
     every file after this one, aborting outright."""
     try:
         return _import_entry_body(reader, client, project_db, catalog, root, entry, history_by_session,
-                                  history_loose, rebuild, env=env, deadline=deadline, handle=handle)
+                                  history_loose, rebuild, env=env, deadline=deadline, handle=handle,
+                                  external_ref_holders=external_ref_holders,
+                                  touch_cache=touch_cache)
     except Exception as exc:
         if project_db.in_transaction:
             project_db.rollback()
@@ -315,7 +449,8 @@ def _import_entry(reader, client, project_db, catalog, root, entry, history_by_s
 
 
 def _import_entry_body(reader, client, project_db, catalog, root, entry, history_by_session, history_loose, rebuild,
-                       env=None, deadline=None, handle=None):
+                       env=None, deadline=None, handle=None, external_ref_holders=None,
+                       touch_cache=None):
     """Read and store one session file's own gain. Returns a stats-increment dict, or `None` for
     an unreadable/vanished path (already recorded as a finding) or a file this run skips because
     it has not changed.
@@ -332,6 +467,8 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
     `_change_signature` and `read_session` so neither opens (and, for a WAL-mode database,
     re-touches the `-shm` file for) a fresh connection per session.
     """
+    if entry.session_id and store.session_retired_for_root(catalog, client, entry.session_id, root):
+        return None
     inode, size = _stat(entry.path)
     if inode is None:
         store.record_finding(catalog, client, entry.path, 'unreadable', 'vanished before read', time.time())
@@ -349,6 +486,29 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
     # belonging fallback below still has it on a rebuild, the one case task A3/e10 is about.
     historical = store.get_file_state(catalog, client, entry.path, entry.session_id, root)
     previous = None if rebuild else historical
+    if (
+        client == 'agy'
+        and previous
+        and previous.get('own_belongs') is None
+        and not previous.get('working_dir')
+        and previous.get('status') in ('unrelated', 'partial', 'complete')
+    ):
+        try:
+            ws_known = bool(
+                entry.working_dir
+                or (
+                    hasattr(reader, 'session_workspace_known')
+                    and reader.session_workspace_known(entry, deadline=deadline)
+                )
+            )
+        except ReaderError as error:
+            store.record_finding(catalog, client, entry.path, 'unreadable', str(error), time.time())
+            return {'files_unreadable': 1}
+        if ws_known:
+            # Workspace metadata just became available for a session scanned before any
+            # working_dir/own_belongs was known: re-read from byte 0 once so earlier
+            # non-touch prompts (`msg-0`) are recovered cleanly while existing rows dedup.
+            previous = None
     if previous and previous.get('inode') == token_a and previous.get('size') == token_b and previous.get('status') in ('complete', 'unrelated'):
         if previous.get('own_belongs') is None:
             # Review round 2, finding 3: a catalog row written before the `own_belongs` column
@@ -369,13 +529,17 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                 catalog.commit()
         return {'files_skipped': 1}
     cursor = previous.get('cursor') if previous else None
+    if client == 'agy' and previous and previous.get('inode') != token_a:
+        cursor = None
     cursor = json.loads(cursor) if isinstance(cursor, str) else None
     try:
         result = reader.read_session(entry, cursor, deadline=deadline, handle=handle)
     except ReaderError as error:
         store.record_finding(catalog, client, entry.path, 'unreadable', str(error), time.time())
         return {'files_unreadable': 1}
-    stats = {'files_scanned': 1, 'messages_added': 0, 'turns_added': 0, 'compactions_added': 0, 'checkpoints_added': 0}
+    stats = {'files_scanned': 1, 'messages_added': 0, 'operator_messages_added': 0,
+             'turns_added': 0, 'compactions_added': 0,
+             'checkpoints_added': 0, 'findings_added': len(result.findings)}
     working_dir = model = front_end = None
     if hasattr(reader, 'session_meta'):
         working_dir, model, front_end = reader.session_meta(result.cursor)
@@ -389,6 +553,35 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
     model = model or entry.model
     session_id = (result.cursor or {}).get('session_id') if isinstance(result.cursor, dict) else None
     session_id = session_id or entry.session_id
+    if session_id and session_id != entry.session_id and store.session_retired_for_root(catalog, client, session_id, root):
+        return None
+    live_own_belongs = _belongs(working_dir, root)
+    if (
+        client == 'agy'
+        and cursor is not None
+        and previous
+        and previous.get('own_belongs') is None
+        and not previous.get('working_dir')
+        and live_own_belongs is True
+    ):
+        # Workspace metadata became visible between the pre-read check and `read_session`:
+        # discard the pre-workspace cursor now and re-scan from byte 0 so `msg-0` is kept.
+        cursor = None
+        try:
+            result = reader.read_session(entry, None, deadline=deadline, handle=handle)
+        except ReaderError as error:
+            store.record_finding(catalog, client, entry.path, 'unreadable', str(error), time.time())
+            return {'files_unreadable': 1}
+        stats['findings_added'] = len(result.findings)
+        if hasattr(reader, 'session_meta'):
+            working_dir, model, front_end = reader.session_meta(result.cursor)
+        name = reader.session_name(result.cursor) if hasattr(reader, 'session_name') else None
+        working_dir = working_dir or entry.working_dir
+        front_end = front_end or entry.front_end
+        model = model or entry.model
+        session_id = (result.cursor or {}).get('session_id') if isinstance(result.cursor, dict) else None
+        session_id = session_id or entry.session_id
+        live_own_belongs = _belongs(working_dir, root)
     # `live_own_belongs` is kept distinct from `effective_own_belongs` below and is the ONLY
     # value ever persisted to the catalog's own `own_belongs` column (`store.put_file_state`):
     # review finding 1 found the previous fallback borrowing `status` instead -- 'complete' is
@@ -399,6 +592,17 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
     # raw, undecorated result of THIS call's own resolution, never the fallback's own borrowed
     # answer, is what keeps that column honest for every future call to consult.
     live_own_belongs = _belongs(working_dir, root)
+    if client == 'agy' and working_dir and catalog is not None and session_id and os.path.exists(working_dir):
+        live_root, live_is_wt = paths.project_root_info(working_dir)
+        if live_root is not None:
+            exact = store.known_workspace_entry(catalog, session_id, working_dir)
+            if _should_preserve_known_workspace(working_dir, exact, live_root, live_is_wt):
+                live_own_belongs = (exact[0] == str(root))
+            else:
+                store.record_known_workspace(
+                    catalog, session_id, working_dir, live_root, is_worktree=live_is_wt, replace=bool(rebuild)
+                )
+    # (already computed above before checking live_own_belongs)
     effective_own_belongs = live_own_belongs
     if live_own_belongs is None and historical and historical.get('own_belongs') == 1:
         # Task A3/e10: this project's own catalog already recorded, from an EARLIER call whose
@@ -417,12 +621,497 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
         # DIFFERENT, still-existing project (`_belongs` returning `False`) still overrides
         # history: that is a real move, not a vanished path.
         effective_own_belongs = True
+    loose_for_matching = ([] if (client == 'opencode' and front_end != 'tui') else history_loose)
+    agy_matches = None
+    stored_turn_ids = set()
+    turn_explicit_projects = {}
+    if client == 'agy':
+        sess_hist_by_ref = {
+            _reference(client, session_id, _history_key(c, o, client=client)): (c, o, norm)
+            for c, o, norm in history_by_session.get(session_id, ())
+        }
+        saved_bound_refs = store.agy_bound_match_refs(catalog, session_id)
+        if store._table_exists(project_db, '_layout_migration_preserved'):
+            saved_bound_refs = dict(saved_bound_refs)
+            used_saved_refs = set(saved_bound_refs.values())
+            for prow in project_db.execute(
+                'SELECT msg_id, reference FROM _layout_migration_preserved WHERE client=? AND session_id=?',
+                (client, session_id),
+            ).fetchall():
+                pmid, pref = prow[0], prow[1]
+                if (
+                    pmid
+                    and not str(pmid).startswith('hist-')
+                    and pref
+                    and pmid not in saved_bound_refs
+                    and pref in sess_hist_by_ref
+                    and pref not in used_saved_refs
+                ):
+                    saved_bound_refs[pmid] = pref
+                    used_saved_refs.add(pref)
+        db_used_refs = {
+            r[0]
+            for r in project_db.execute(
+                'SELECT reference FROM messages WHERE client=? AND session_id=? AND reference IS NOT NULL',
+                (client, session_id),
+            ).fetchall()
+        }
+        issued_bound_pins = {}
+        if saved_bound_refs and sess_hist_by_ref:
+            for m in result.messages:
+                pref = saved_bound_refs.get(m.id)
+                if not pref or pref in db_used_refs:
+                    continue
+                if store.message_exists(project_db, client, session_id, m.id):
+                    continue
+                mbody = m.text.lstrip()
+                if mbody.startswith(origin.SUPERVISION_MARKERS) or origin.is_kit_envelope(m.text):
+                    continue
+                if m.client_marked_origin in ('inter_agent', 'injected'):
+                    continue
+                hist_entry = sess_hist_by_ref.get(pref)
+                if hist_entry is None:
+                    continue
+                cand, occ, norm = hist_entry
+                if match.normalize(m.text) == norm and match.history_time_matches(m.at, cand.at):
+                    issued_bound_pins[m.id] = (cand, occ)
+
+        reserved_bound_refs = {
+            pref
+            for pmid, pref in saved_bound_refs.items()
+            if pmid not in issued_bound_pins
+        }
+
+        agy_bound_matches = _align_agy_prompts(
+            history_by_session,
+            [],
+            client,
+            session_id,
+            result.messages,
+            project_db,
+            working_dir=working_dir,
+            catalog=catalog,
+            root=root,
+            use_loose_align_ats=False,
+            exclude_refs=reserved_bound_refs or None,
+            rebuild=rebuild,
+        )
+        stored_turn_ids = {
+            r[0]
+            for r in project_db.execute(
+                "SELECT DISTINCT turn_id FROM turns WHERE client='agy' AND session_id=? "
+                "UNION SELECT DISTINCT turn_id FROM messages WHERE client='agy' AND session_id=? AND turn_id IS NOT NULL",
+                (session_id, session_id),
+            ).fetchall()
+        }
+        _turn_proj_cache = {}
+
+        def _resolve_proj(raw_proj):
+            return _resolve_project_with_catalog(raw_proj, catalog, session_id=session_id, cache=_turn_proj_cache, replace=bool(rebuild))
+
+        sess_hist = sorted(
+            history_by_session.get(session_id, ()),
+            key=lambda pair: pair[0].at if pair[0].at is not None else 0,
+        )
+        sess_hist_index = {
+            _reference(client, session_id, _history_key(cand, occ, client=client)): idx
+            for idx, (cand, occ, _norm) in enumerate(sess_hist)
+        }
+        unseen_msg_norms = []
+        for msg in result.messages:
+            if store.message_exists(project_db, client, session_id, msg.id):
+                continue
+            body = msg.text.lstrip()
+            if body.startswith(origin.SUPERVISION_MARKERS) or origin.is_kit_envelope(msg.text):
+                continue
+            if msg.client_marked_origin in ('inter_agent', 'injected'):
+                continue
+            mnorm = match.normalize(msg.text)
+            if mnorm:
+                unseen_msg_norms.append((mnorm, msg.at))
+
+        initial_prev_explicit = None
+        initial_prev_at = None
+        initial_prev_ref = None
+        if isinstance(cursor, dict):
+            carried = cursor.get('last_explicit_projects')
+            if isinstance(carried, list) and carried:
+                initial_prev_explicit = {str(p) for p in carried if p}
+            initial_prev_at = cursor.get('last_explicit_at')
+            initial_prev_ref = cursor.get('last_explicit_ref')
+        initial_prev_marker = (
+            (initial_prev_at, sess_hist_index.get(initial_prev_ref, -1))
+            if initial_prev_at is not None
+            else None
+        )
+        sess_proj = _resolve_proj(working_dir)
+
+        def _latest_prior_sess_hist(at_limit, contending_refs, after_marker=None):
+            if at_limit is None:
+                return None
+            for idx in range(len(sess_hist) - 1, -1, -1):
+                cand, occ, _norm = sess_hist[idx]
+                ref = _reference(client, session_id, _history_key(cand, occ, client=client))
+                if ref in contending_refs:
+                    continue
+                if cand.at is None or cand.at > at_limit:
+                    continue
+                cand_marker = (cand.at, idx)
+                if after_marker is not None and cand_marker <= after_marker:
+                    continue
+                rp = _resolve_proj(getattr(cand, 'project', None))
+                if rp:
+                    return (rp, cand.at, ref, idx)
+            return None
+
+        def _resolve_turn_attribution(cur_bound_matches):
+            contending = set()
+            if cur_bound_matches:
+                for cand, occ in cur_bound_matches.values():
+                    contending.add(_reference(client, session_id, _history_key(cand, occ, client=client)))
+            if unseen_msg_norms:
+                for cand, occ, norm in sess_hist:
+                    ref = _reference(client, session_id, _history_key(cand, occ, client=client))
+                    if ref in reserved_bound_refs or ref in db_used_refs:
+                        continue
+                    if any(mnorm == norm and match.history_time_matches(mat, cand.at) for mnorm, mat in unseen_msg_norms):
+                        contending.add(ref)
+
+            t_explicit = {}
+            t_marker = {}
+            t_ref = {}
+            if cur_bound_matches:
+                for msg in result.messages:
+                    if not msg.turn_id:
+                        continue
+                    matched = cur_bound_matches.get(msg.id)
+                    if not matched:
+                        continue
+                    cand, occ = matched
+                    resolved_proj = _resolve_proj(getattr(cand, 'project', None))
+                    if resolved_proj:
+                        t_explicit.setdefault(msg.turn_id, set()).add(resolved_proj)
+                        ref = _reference(client, session_id, _history_key(cand, occ, client=client))
+                        if cand.at is not None:
+                            marker = (cand.at, sess_hist_index.get(ref, -1))
+                            prev_m = t_marker.get(msg.turn_id)
+                            if prev_m is None or marker > prev_m:
+                                t_marker[msg.turn_id] = marker
+                                t_ref[msg.turn_id] = ref
+
+            p_explicit = set(initial_prev_explicit) if initial_prev_explicit else None
+            p_marker = initial_prev_marker
+            p_ref = initial_prev_ref
+            c_turn_projects = {}
+            t_active_projects = {}
+            for turn in result.turns:
+                if turn.id in t_explicit:
+                    p_explicit = t_explicit[turn.id]
+                    if turn.id in t_marker:
+                        p_marker = t_marker[turn.id]
+                        p_ref = t_ref.get(turn.id)
+                    t_active_projects[turn.id] = p_explicit
+                    continue
+                newer = _latest_prior_sess_hist(turn.started_at, contending, after_marker=p_marker)
+                if turn.id in stored_turn_ids:
+                    if newer is not None:
+                        rp, nat, nref, nidx = newer
+                        stored_proj = {rp}
+                        p_explicit = stored_proj
+                        p_marker = (nat, nidx)
+                        p_ref = nref
+                    else:
+                        stored_proj = set(p_explicit) if p_explicit else None
+                    if stored_proj:
+                        c_turn_projects[turn.id] = stored_proj
+                        t_active_projects[turn.id] = stored_proj
+                    elif sess_proj:
+                        t_active_projects[turn.id] = {sess_proj}
+                    continue
+                if newer is not None:
+                    rp, nat, nref, nidx = newer
+                    resolved_cont = {rp}
+                    p_marker = (nat, nidx)
+                    p_ref = nref
+                else:
+                    resolved_cont = set(p_explicit) if p_explicit else None
+                if resolved_cont:
+                    t_explicit[turn.id] = resolved_cont
+                    p_explicit = resolved_cont
+                    t_active_projects[turn.id] = resolved_cont
+                elif sess_proj:
+                    t_active_projects[turn.id] = {sess_proj}
+            return contending, t_explicit, c_turn_projects, t_active_projects, p_explicit, p_marker, p_ref
+
+        def _bound_state_key(bound_dict):
+            return frozenset(
+                (mid, _reference(client, session_id, _history_key(c, o, client=client)))
+                for mid, (c, o) in bound_dict.items()
+            )
+
+        bound_matches = dict(agy_bound_matches or {})
+        best_bound = dict(issued_bound_pins) if issued_bound_pins else {}
+        seen_bound_states = {_bound_state_key(bound_matches)}
+        converged = False
+        max_iters = len(result.turns) + 2
+        for _ in range(max_iters):
+            (
+                batch_contending_refs,
+                turn_explicit_projects,
+                comp_turn_projects,
+                turn_active_projects,
+                prev_explicit,
+                prev_marker,
+                prev_explicit_ref,
+            ) = _resolve_turn_attribution(bound_matches)
+            agy_matches = _align_agy_prompts(
+                history_by_session,
+                loose_for_matching,
+                client,
+                session_id,
+                result.messages,
+                project_db,
+                working_dir=working_dir,
+                catalog=catalog,
+                root=root,
+                turn_active_projects=turn_active_projects,
+                use_loose_align_ats=False,
+                pinned_matches=issued_bound_pins or None,
+                exclude_refs=reserved_bound_refs or None,
+                rebuild=rebuild,
+            )
+            next_bound = {
+                mid: pair for mid, pair in agy_matches.items()
+                if getattr(pair[0], 'session_id', None)
+            }
+            if len(next_bound) > len(best_bound) or (len(next_bound) == len(best_bound) and next_bound):
+                best_bound = dict(next_bound)
+            next_key = _bound_state_key(next_bound)
+            if next_key == _bound_state_key(bound_matches):
+                converged = len(next_bound) >= len(best_bound)
+                break
+            if next_key in seen_bound_states:
+                break
+            seen_bound_states.add(next_key)
+            bound_matches = next_bound
+
+        if not converged:
+            pinned = dict(issued_bound_pins)
+            pinned.update(best_bound if len(best_bound) >= len(bound_matches) else bound_matches)
+            for _ in range(len(result.messages) + 1):
+                (
+                    batch_contending_refs,
+                    turn_explicit_projects,
+                    comp_turn_projects,
+                    turn_active_projects,
+                    prev_explicit,
+                    prev_marker,
+                    prev_explicit_ref,
+                ) = _resolve_turn_attribution(pinned)
+                agy_matches = _align_agy_prompts(
+                    history_by_session,
+                    loose_for_matching,
+                    client,
+                    session_id,
+                    result.messages,
+                    project_db,
+                    working_dir=working_dir,
+                    catalog=catalog,
+                    root=root,
+                    turn_active_projects=turn_active_projects,
+                    use_loose_align_ats=False,
+                    pinned_matches=pinned,
+                    exclude_refs=reserved_bound_refs or None,
+                    rebuild=rebuild,
+                )
+                final_bound = {
+                    mid: pair for mid, pair in agy_matches.items()
+                    if getattr(pair[0], 'session_id', None)
+                }
+                if _bound_state_key(final_bound) == _bound_state_key(pinned):
+                    break
+                pinned = final_bound
+
+        if isinstance(result.cursor, dict):
+            result.cursor['last_explicit_projects'] = sorted(prev_explicit) if prev_explicit else None
+            result.cursor['last_explicit_at'] = prev_marker[0] if prev_marker is not None else None
+            result.cursor['last_explicit_ref'] = prev_explicit_ref
+
+    turns_by_id = {turn.id: turn for turn in result.turns}
+    preserved_turn_ids = set(stored_turn_ids)
+    if store._table_exists(project_db, '_layout_migration_preserved_extra'):
+        for (row_json,) in project_db.execute(
+            "SELECT row_json FROM _layout_migration_preserved_extra WHERE table_name='turns'"
+        ).fetchall():
+            prow = json.loads(row_json)
+            if (
+                prow.get('client') == client
+                and prow.get('session_id') == session_id
+                and prow.get('turn_id')
+            ):
+                preserved_turn_ids.add(prow['turn_id'])
+
+    def _turn_belongs(turn):
+        if _touches(
+            turn,
+            root,
+            working_dir,
+            touch_cache=touch_cache,
+            catalog=catalog,
+            session_id=session_id,
+            preserve_removed_worktrees=(turn.id in preserved_turn_ids),
+            client=client,
+            env=env,
+        ):
+            return True
+        if client == 'agy' and turn.id in turn_explicit_projects:
+            return str(root) in turn_explicit_projects[turn.id]
+        if client == 'agy' and turn.id in stored_turn_ids:
+            return True
+        return bool(effective_own_belongs)
+
+    def _compaction_belongs(comp_idx, comp):
+        if client != 'agy':
+            return bool(effective_own_belongs)
+        comp_turn_ids = result.cursor.get('compaction_turn_ids') if isinstance(result.cursor, dict) else None
+        if isinstance(comp_turn_ids, list) and comp_idx < len(comp_turn_ids):
+            owning_turn_id = comp_turn_ids[comp_idx]
+            if owning_turn_id is not None:
+                if owning_turn_id in turns_by_id and _touches(
+                    turns_by_id[owning_turn_id],
+                    root,
+                    working_dir,
+                    touch_cache=touch_cache,
+                    catalog=catalog,
+                    session_id=session_id,
+                    preserve_removed_worktrees=(owning_turn_id in preserved_turn_ids),
+                    client=client,
+                    env=env,
+                ):
+                    return True
+                if owning_turn_id in stored_turn_ids:
+                    return True
+                resolved = turn_explicit_projects.get(owning_turn_id) or comp_turn_projects.get(owning_turn_id)
+                if resolved:
+                    return str(root) in resolved
+                return bool(effective_own_belongs)
+            newer = _latest_prior_sess_hist(comp.at, batch_contending_refs, after_marker=initial_prev_marker)
+            if newer is not None:
+                return str(root) == newer[0]
+            if initial_prev_explicit:
+                return str(root) in initial_prev_explicit
+            return bool(effective_own_belongs)
+        owning_turn = None
+        if comp.at is not None:
+            for turn in reversed(result.turns):
+                if turn.started_at is not None and turn.started_at <= comp.at:
+                    owning_turn = turn
+                    break
+        elif result.turns:
+            owning_turn = result.turns[-1]
+        if owning_turn is not None:
+            if (
+                _touches(
+                    owning_turn,
+                    root,
+                    working_dir,
+                    touch_cache=touch_cache,
+                    catalog=catalog,
+                    session_id=session_id,
+                    preserve_removed_worktrees=(owning_turn.id in preserved_turn_ids),
+                    client=client,
+                    env=env,
+                )
+                or owning_turn.id in stored_turn_ids
+            ):
+                return True
+            resolved = turn_explicit_projects.get(owning_turn.id) or comp_turn_projects.get(owning_turn.id)
+            if resolved:
+                return str(root) in resolved
+            return bool(effective_own_belongs)
+        newer = _latest_prior_sess_hist(comp.at, batch_contending_refs, after_marker=initial_prev_marker)
+        if newer is not None:
+            return str(root) == newer[0]
+        if initial_prev_explicit:
+            return str(root) in initial_prev_explicit
+        return bool(effective_own_belongs)
+
     # A turn whose working directory is elsewhere still belongs to `root` when it changed one of
     # this project's own files (gap I: "a session started in a parent directory" — a turn run
-    # from a meta-repository that edited a file inside this child repository).
-    turns = (result.turns if effective_own_belongs
-            else [turn for turn in result.turns if _touches(turn, root, working_dir)])
-    belongs = bool(effective_own_belongs or turns)
+    # from a meta-repository that edited a file inside this child repository) or when its matched
+    # `agy` history entry names a workspace inside `root`.
+    turns = [turn for turn in result.turns if _turn_belongs(turn)]
+    if client == 'agy' and turns and catalog is not None and store._table_exists(project_db, '_layout_migration_preserved'):
+        saved_loose_ids = set(store.agy_loose_match_ats(catalog, root, session_id=session_id).keys())
+        saved_legacy_refs = store.agy_loose_legacy_match_ats(catalog, root, session_id=session_id)
+        if saved_legacy_refs:
+            for mrow in project_db.execute(
+                'SELECT msg_id, reference FROM _layout_migration_preserved WHERE client=? AND session_id=?',
+                (client, session_id),
+            ).fetchall():
+                if mrow[1] and mrow[1] in saved_legacy_refs:
+                    saved_loose_ids.add(mrow[0])
+        if saved_loose_ids:
+            belonging_turn_ids = {turn.id for turn in turns}
+            excluded_ids = {turn.id for turn in result.turns} - belonging_turn_ids
+            belonging_messages = (
+                [m for m in result.messages if m.turn_id not in excluded_ids]
+                if effective_own_belongs
+                else [m for m in result.messages if m.turn_id in belonging_turn_ids]
+            )
+            if belonging_messages:
+                loose_anchor_messages = [m for m in belonging_messages if m.id in saved_loose_ids and m.id not in issued_bound_pins]
+                if loose_anchor_messages:
+                    loose_anchor_ids = {m.id for m in loose_anchor_messages}
+                    claimed_other_refs = {
+                        _reference(client, session_id, _history_key(c, o, client=client))
+                        for mid, (c, o) in agy_matches.items()
+                        if mid not in loose_anchor_ids
+                    }
+                    root_by_session = {
+                        session_id: [
+                            pair
+                            for pair in history_by_session.get(session_id, ())
+                            if _resolve_proj(getattr(pair[0], 'project', None)) == str(root)
+                        ]
+                    }
+                    refined = _align_agy_prompts(
+                        root_by_session,
+                        loose_for_matching,
+                        client,
+                        session_id,
+                        loose_anchor_messages,
+                        project_db,
+                        working_dir=working_dir,
+                        catalog=catalog,
+                        root=root,
+                        turn_active_projects=turn_active_projects,
+                        use_loose_align_ats=True,
+                        exclude_refs=(claimed_other_refs | reserved_bound_refs) or None,
+                        rebuild=rebuild,
+                    )
+                    for mid in loose_anchor_ids:
+                        agy_matches.pop(mid, None)
+                    for mid, val in refined.items():
+                        if mid in loose_anchor_ids:
+                            agy_matches[mid] = val
+    compactions = [comp for comp_idx, comp in enumerate(result.compactions) if _compaction_belongs(comp_idx, comp)]
+    belongs = bool(turns) or bool(compactions) or (bool(effective_own_belongs) and not result.turns and not result.compactions)
+    if client == 'agy' and external_ref_holders is not None and agy_matches:
+        if belongs:
+            _belonging_turn_ids = {turn.id for turn in turns}
+            _excluded_turn_ids = {turn.id for turn in result.turns} - _belonging_turn_ids
+            _belonging_msg_ids = (
+                {m.id for m in result.messages if m.turn_id not in _excluded_turn_ids}
+                if effective_own_belongs
+                else {m.id for m in result.messages if m.turn_id in _belonging_turn_ids}
+            )
+        else:
+            _belonging_msg_ids = set()
+        for mid, (cand, occ) in agy_matches.items():
+            if mid not in _belonging_msg_ids:
+                ext_ref = _reference(client, session_id, _history_key(cand, occ, client=client))
+                external_ref_holders[ext_ref] = (client, session_id, mid)
     for finding in result.findings:
         detail = finding.get('detail') if isinstance(finding, dict) else finding.detail
         kind = finding.get('kind') if isinstance(finding, dict) else finding.kind
@@ -441,9 +1130,15 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
         # all, exactly as if that call had not run, and the next one redoes it from scratch.
         project_db.execute('BEGIN')
         turn_ids = {turn.id for turn in turns}
-        messages = result.messages if effective_own_belongs else [message for message in result.messages if message.turn_id in turn_ids]
+        excluded_turn_ids = {turn.id for turn in result.turns} - turn_ids
+        messages = (
+            [message for message in result.messages if message.turn_id not in excluded_turn_ids]
+            if effective_own_belongs
+            else [message for message in result.messages if message.turn_id in turn_ids]
+        )
         ats = [message.at for message in messages if message.at is not None]
         ats += [turn.started_at for turn in turns if turn.started_at is not None]
+        ats += [comp.at for comp in compactions if comp.at is not None]
         first_at = min(ats) if ats else None
         last_at = max(ats) if ats else None
         # M3: opportunistic, never a reason to fail the import -- not every reader's cursor
@@ -478,7 +1173,6 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
         # A `run`/headless session's prompt happening to equal an unrelated, unsent TUI draft is
         # coincidence, never the operator's (design contract, "OpenCode origin"); gating the pool
         # per session rather than trusting rule 4's plain no-match keeps that prompt `unknown`.
-        loose_for_matching = ([] if (client == 'opencode' and front_end != 'tui') else history_loose)
         # How many existing operator messages of this session already carry a given normalized
         # text: the skip count that lets a repeated prompt or a paste with the same surrounding
         # text match the *next* history entry with that text, not the first one again (stable
@@ -488,37 +1182,57 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             match.normalize(row['text']) for row in project_db.execute(
                 'SELECT text FROM messages WHERE client=? AND session_id=? AND origin=?',
                 (client, session_id, 'operator')).fetchall())
+        has_any_history = bool(history_by_session or loose_for_matching)
         for message in messages:
             if store.message_exists(project_db, client, session_id, message.id):
                 continue
             normalized = match.normalize(message.text)
-            skip = existing_norm_counts[normalized]
-            prompt_match, matched_pair = _match_prompt(history_by_session, loose_for_matching, session_id,
-                                                        message.text, skip=skip)
+            if agy_matches is not None:
+                matched_pair = agy_matches.get(message.id)
+                prompt_match = (matched_pair is not None) if has_any_history else None
+            else:
+                skip = existing_norm_counts[normalized]
+                prompt_match, matched_pair = _match_prompt(
+                    history_by_session, loose_for_matching, session_id, message.text, skip=skip)
+            classify_text = (
+                ''
+                if (
+                    client == 'agy'
+                    and message.client_marked_origin == 'injected'
+                    and (
+                        origin.is_kit_envelope(message.text)
+                        or message.text.lstrip().startswith(origin.SUPERVISION_MARKERS)
+                    )
+                )
+                else message.text
+            )
             decided, rule = origin.classify(
-                message.text, message.at, message.client_marked_origin, prompt_match,
+                classify_text, message.at, message.client_marked_origin, prompt_match,
                 complete_history, started_after, known_to_ledger=getattr(message, 'client_id', None) in known_ids)
             if decided == 'operator':
                 if matched_pair is not None:
                     candidate, occurrence = matched_pair
-                    key = _history_key(candidate, occurrence)
+                    key = _history_key(candidate, occurrence, client=client)
                 else:
                     key = 'msg:' + str(message.id)
-                # Never from `candidate.incomplete`: that flag describes the prompt-history
-                # entry's own placeholder (a paste kept only as a cache hash there), not the text
-                # this message is actually about to store. A session whose file still exists
-                # always carries a paste expanded in full (claude_reader.py's own
-                # `_pastes_incomplete` docstring: "the session file ... always carries the paste
-                # expanded in full"), so the body this run is storing is never really lost (task
-                # item 8: "a message typed with a paste is marked incomplete only when the
-                # paste's body is really lost; when the session file holds the paste, the
-                # message holds it" -- the defect this fixes marked it incomplete anyway).
                 incomplete = False
                 state = 'imported' if not activated or (message.at or 0) < _activation_time() else 'open'
                 added = _insert_operator_message(project_db, client, session_id, message.id, message.turn_id,
                                                  message.at, message.text, rule, key, state, incomplete)
                 if added:
                     existing_norm_counts[normalized] += 1
+                    stats['operator_messages_added'] += 1
+                    if client == 'agy' and matched_pair is not None:
+                        if not getattr(candidate, 'session_id', None):
+                            store.record_agy_loose_match(catalog, root, session_id, message.id, candidate.at)
+                        else:
+                            expected_ref = _reference(client, session_id, key)
+                            stored_row = project_db.execute(
+                                'SELECT reference FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+                                (client, session_id, message.id),
+                            ).fetchone()
+                            if stored_row and stored_row[0] == expected_ref:
+                                store.record_agy_bound_match(catalog, root, session_id, message.id, expected_ref)
             else:
                 added = store.insert_message(project_db, client, session_id, message.id, message.turn_id,
                                              message.at, message.text, decided, rule, None, None)
@@ -527,12 +1241,12 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
         for turn in turns:
             if store.upsert_turn(project_db, client, session_id, turn):
                 stats['turns_added'] += 1
-        if effective_own_belongs:
-            for compaction in result.compactions:
-                if store.insert_compaction(project_db, client, session_id, compaction):
-                    stats['compactions_added'] += 1
+        for compaction in compactions:
+            if store.insert_compaction(project_db, client, session_id, compaction):
+                stats['compactions_added'] += 1
+        if effective_own_belongs or (client == 'agy' and turns):
             stats['checkpoints_added'] += _store_checkpoints(
-                project_db, client, session_id, result.turns, last_context_tokens)
+                project_db, client, session_id, turns, last_context_tokens)
         # Scoped to `belongs` (own session or one it only touched), matching every other record
         # this block writes for this session: the after-compaction text asks this same store for
         # the same session id regardless of which made it belong here (task item 7).
@@ -540,6 +1254,9 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             store.mark_import_incomplete(project_db, client, session_id, time.time())
         else:
             store.clear_import_incomplete(project_db, client, session_id)
+        project_db.commit()
+    elif not result.incomplete and store.import_incomplete(project_db, client, session_id):
+        store.clear_import_incomplete(project_db, client, session_id)
         project_db.commit()
     # 'partial', never 'complete' or 'unrelated', when the reader itself stopped short of the
     # deadline (task item 7, and task A4: a session started in a parent repository whose FIRST
@@ -574,11 +1291,16 @@ def _store_checkpoints(project_db, client, session_id, turns, context_tokens):
         body, missing = checkpoint.extract_checkpoint(final)
         if turn.commentary_checkpoint and not checkpoint.is_valid_checkpoint(body):
             body, missing = turn.commentary_checkpoint, []
-        if body is not None and store.insert_checkpoint(
-            project_db, client, session_id, turn.id, turn.ended_at or turn.started_at,
-            body, context_tokens, missing, refresh=client == 'codex' and checkpoint.is_valid_checkpoint(body),
-        ):
-            count += 1
+        if body is not None:
+            cp_at = getattr(turn, 'checkpoint_at', None)
+            if cp_at is None:
+                cp_at = turn.ended_at or turn.started_at
+            cp_tokens = getattr(turn, 'checkpoint_tokens', None) if client == 'agy' else context_tokens
+            if store.insert_checkpoint(
+                project_db, client, session_id, turn.id, cp_at,
+                body, cp_tokens, missing, refresh=client in ('codex', 'agy') and checkpoint.is_valid_checkpoint(body),
+            ):
+                count += 1
     return count
 
 
@@ -588,13 +1310,16 @@ def _merge(totals, increment):
 
 
 def _history_only_sessions(reader, client, project_db, catalog, root, history_by_session, discovered_ids,
-                           deadline=None):
+                           deadline=None, env=None, external_ref_holders=None, rebuild=False,
+                           moved_sessions=None, touch_cache=None):
     """Sessions a client's prompt history still holds whose own file is gone (gap A): every
     message such a session has is the prompt history's own, in order, each stored exactly as a
     file-sourced operator message would be, under the same stable reference (`_history_key`).
-    Only a reader that can tell which project a history-only session belongs to
-    (`history_project`, Claude's own `project` field) participates; without it the entries stay
-    unclassified rather than guessed into a project they may not belong to.
+    Only a reader that can tell which project a history-only session belongs to (`history_project`,
+    e.g. Claude's `project` field or Antigravity CLI's `workspace`) participates, excluding any
+    session IDs reported by `excluded_sessions` (such as `agy` child subagents); without
+    `history_project`, entries stay unclassified rather than guessed into a project they may not
+    belong to.
 
     `history_project` resolves a project root with a `git` subprocess (`paths.project_root`);
     called once per distinct `entry.project` string, memoized here, instead of once per
@@ -621,18 +1346,59 @@ def _history_only_sessions(reader, client, project_db, catalog, root, history_by
     """
     if not hasattr(reader, 'history_project'):
         return {'messages_added': 0, 'sessions_added': 0}
+    excluded_ids = set()
+    if hasattr(reader, 'excluded_sessions'):
+        try:
+            raw_excluded = reader.excluded_sessions(env)
+        except ReaderError:
+            return {'messages_added': 0, 'sessions_added': 0}
+        if raw_excluded is None:
+            return {'messages_added': 0, 'sessions_added': 0}
+        excluded_ids = set(raw_excluded)
     project_cache = {}
+    session_project_cache = {}
 
-    def cached_project(entry):
+    def cached_project(entry, sid):
         key = getattr(entry, 'project', None)
+        if not key:
+            return None
+        cache_key = (sid, key)
+        if cache_key in session_project_cache:
+            return session_project_cache[cache_key]
         if key not in project_cache:
-            project_cache[key] = reader.history_project(entry)
-        return project_cache[key]
+            live_root = reader.history_project(entry)
+            live_is_wt = False
+            if live_root is not None and os.path.exists(key):
+                info_root, info_wt = paths.project_root_info(key)
+                live_is_wt = bool(info_wt and info_root == live_root)
+            project_cache[key] = (live_root, live_is_wt)
+        live_root, live_is_wt = project_cache[key]
+        resolved = None
+        if live_root is not None:
+            if catalog is not None and sid:
+                exact = store.known_workspace_entry(catalog, sid, key)
+                if _should_preserve_known_workspace(key, exact, live_root, live_is_wt):
+                    resolved = exact[0]
+                else:
+                    store.record_known_workspace(
+                        catalog, sid, key, live_root, is_worktree=live_is_wt, replace=bool(rebuild)
+                    )
+                    resolved = live_root
+            else:
+                resolved = live_root
+        elif catalog is not None and sid and not os.path.exists(key):
+            resolved = store.known_workspace_project(catalog, sid, key)
+        session_project_cache[cache_key] = resolved
+        return resolved
 
     added_messages = added_sessions = 0
     for session_id, pairs in history_by_session.items():
         if deadline is not None and time.monotonic() > deadline:
             break
+        if session_id in excluded_ids:
+            continue
+        if store.session_retired_for_root(catalog, client, session_id, root):
+            continue
         file_backed = session_id in discovered_ids
         ordered = sorted(pairs, key=lambda pair: pair[0].at if pair[0].at is not None else 0)
         # The project a session's own prompt-history entries name (`entry.project`, resolved
@@ -648,27 +1414,98 @@ def _history_only_sessions(reader, client, project_db, catalog, root, history_by
         # per-turn belonging check (`_belongs`/`_touches`, main loop above) already protects an
         # ordinary file-sourced message; a built-in command has no turn of its own to run that
         # check against, so this is the one place it must run instead.
-        project = None
+        session_fallback_project = None
         for entry, _occurrence, _normalized in ordered:
-            project = cached_project(entry)
-            if project:
+            session_fallback_project = cached_project(entry, session_id)
+            if session_fallback_project:
                 break
-        if project != str(root):
+        matching = []
+        resolved_other = False
+        any_unresolved = False
+        for pair in ordered:
+            entry = pair[0]
+            entry_project = (
+                cached_project(entry, session_id)
+                if getattr(entry, 'project', None)
+                else session_fallback_project
+            )
+            if entry_project == str(root):
+                matching.append(pair)
+            else:
+                if entry_project is not None:
+                    resolved_other = True
+                else:
+                    any_unresolved = True
+                if client == 'agy' and external_ref_holders is not None and entry_project is not None:
+                    if not file_backed or match.is_command_with_args(entry.text):
+                        ext_ref = _reference(client, session_id, _history_key(entry, pair[1], client=client))
+                        external_ref_holders.setdefault(ext_ref, (client, session_id, f'ext-hist:{entry_project}:{pair[1]}'))
+        if not matching:
+            if (
+                not file_backed
+                and resolved_other
+                and not any_unresolved
+                and moved_sessions is not None
+                and catalog is not None
+            ):
+                file_rows = catalog.execute(
+                    'SELECT own_belongs, working_dir FROM files WHERE client=? AND session_id=? AND project_root=?',
+                    (client, session_id, str(root)),
+                ).fetchall()
+                is_touch_only = any(row[0] == 0 for row in file_rows)
+                wd_still_here = False
+                for _ob, f_wd in file_rows:
+                    if not f_wd:
+                        continue
+                    wd_resolved = _resolve_project_with_catalog(f_wd, catalog, session_id=session_id, replace=False)
+                    if wd_resolved is None or wd_resolved == str(root):
+                        wd_still_here = True
+                        break
+                touches_here = False
+                if (
+                    not is_touch_only
+                    and not wd_still_here
+                    and store._table_exists(project_db, '_layout_migration_preserved_extra')
+                ):
+                    pres_wd = next((row[1] for row in file_rows if row[1]), None)
+                    for tn, rjson in project_db.execute(
+                        'SELECT table_name, row_json FROM _layout_migration_preserved_extra'
+                    ).fetchall():
+                        if tn != 'turns':
+                            continue
+                        prow = json.loads(rjson)
+                        if prow.get('client') != client or prow.get('session_id') != session_id:
+                            continue
+                        if store._preserved_turn_touches_project(
+                            prow.get('files_json'),
+                            root,
+                            pres_wd,
+                            touch_cache=touch_cache,
+                            catalog_conn=catalog,
+                            session_id=session_id,
+                            client=client,
+                            turn_id=prow.get('turn_id'),
+                            env=env,
+                        ):
+                            touches_here = True
+                            break
+                if not is_touch_only and not wd_still_here and not touches_here:
+                    moved_sessions.add((client, session_id))
             continue
         if file_backed:
             # The file already covers everything but a built-in command with arguments (see the
-            # docstring above): narrow the candidates instead of walking `ordered` in full, so an
+            # docstring above): narrow the candidates instead of walking `matching` in full, so an
             # ordinary typed prompt — already stored from the file, under this very reference —
             # is never even considered for a second, "hist-"-numbered insertion here.
-            candidates = [pair for pair in ordered if match.is_command_with_args(pair[0].text)]
+            candidates = [pair for pair in matching if match.is_command_with_args(pair[0].text)]
             if not candidates:
                 continue
         else:
-            candidates = ordered
+            candidates = matching
             session_existed = store.session_exists(project_db, client, session_id)
             if not session_existed:
-                first_at = next((entry.at for entry, _occ, _norm in ordered if entry.at is not None), None)
-                last_at = next((entry.at for entry, _occ, _norm in reversed(ordered) if entry.at is not None), None)
+                first_at = next((entry.at for entry, _occ, _norm in candidates if entry.at is not None), None)
+                last_at = next((entry.at for entry, _occ, _norm in reversed(candidates) if entry.at is not None), None)
                 store.upsert_session(project_db, client, session_id, None, None, None, first_at, last_at)
                 added_sessions += 1
         activated = paths.is_active()
@@ -677,10 +1514,69 @@ def _history_only_sessions(reader, client, project_db, catalog, root, history_by
         # schemes can never collide if this ever ran over the very same `pairs` twice; `N` is
         # this filtered list's own fixed position, stable across reimports like `ordered`'s.
         prefix = 'hist-cmd-' if file_backed else 'hist-'
-        for index, (entry, occurrence, _normalized) in enumerate(candidates):
-            msg_id = prefix + str(index)
-            if store.message_exists(project_db, client, session_id, msg_id):
-                continue
+        superseded_loose_ats = {}
+        if client == 'agy':
+            loose_match_map = store.agy_loose_match_ats(catalog, root, session_id=session_id)
+            legacy_match_map = store.agy_loose_legacy_match_ats(catalog, root, session_id=session_id)
+            bound_refs_by_norm = {}
+            for entry, occurrence, normalized in candidates:
+                if match.is_bare_command_or_shell(entry.text):
+                    continue
+                bound_refs_by_norm.setdefault(normalized, set()).add(
+                    _reference(client, session_id, _history_key(entry, occurrence, client=client))
+                )
+            for row in project_db.execute(
+                "SELECT msg_id, text, reference, at FROM messages WHERE client='agy' AND session_id=? AND origin='operator'",
+                (session_id,),
+            ).fetchall():
+                ref = row['reference']
+                if not ref:
+                    continue
+                norm = match.normalize(row['text'])
+                if norm not in bound_refs_by_norm or ref in bound_refs_by_norm[norm]:
+                    continue
+                if row['msg_id'] in loose_match_map:
+                    matched_at = loose_match_map[row['msg_id']]
+                    superseded_loose_ats.setdefault(norm, []).append(
+                        matched_at if matched_at is not None else row['at']
+                    )
+                    continue
+                if ref in legacy_match_map:
+                    matched_at = legacy_match_map[ref]
+                    superseded_loose_ats.setdefault(norm, []).append(
+                        matched_at if matched_at is not None else row['at']
+                    )
+                    continue
+                loose_refs = {_reference('agy', session_id, 'loose:hist:' + norm)} | {
+                    _reference('agy', session_id, f'occ:{k}:loose:hist:{norm}') for k in range(1, 64)
+                }
+                if ref in loose_refs:
+                    superseded_loose_ats.setdefault(norm, []).append(row['at'])
+        superseded_indices = set()
+        if client == 'agy' and superseded_loose_ats:
+            cands_by_norm = {}
+            for index, (entry, occurrence, normalized) in enumerate(candidates):
+                if not entry.session_id or match.is_bare_command_or_shell(entry.text):
+                    continue
+                key = _history_key(entry, occurrence, client=client)
+                reference = _reference(client, session_id, key)
+                msg_id = prefix + reference[3:]
+                if store.message_exists(project_db, client, session_id, msg_id):
+                    continue
+                if project_db.execute('SELECT 1 FROM messages WHERE reference=?', (reference,)).fetchone():
+                    continue
+                cands_by_norm.setdefault(normalized, []).append((index, entry))
+            for norm, loose_ats in superseded_loose_ats.items():
+                cand_list = cands_by_norm.get(norm)
+                if not cand_list:
+                    continue
+                matched_pairs = match.match_timestamps(
+                    loose_ats,
+                    [entry.at for _cand_idx, entry in cand_list],
+                )
+                for _loose_idx, pos in matched_pairs:
+                    superseded_indices.add(cand_list[pos][0])
+        for index, (entry, occurrence, normalized) in enumerate(candidates):
             # A bare command/skill invocation (no arguments) or shell-mode input is never a
             # message, in a history-only session exactly as in a file-backed one (design
             # contract item 5: "a bare command and shell-mode input are not messages"; the
@@ -688,24 +1584,14 @@ def _history_only_sessions(reader, client, project_db, catalog, root, history_by
             # a file-backed import of the same session to have ever disagreed).
             if match.is_bare_command_or_shell(entry.text):
                 continue
-            # A session this project's store already held messages for (its file existed at an
-            # earlier import and has since been deleted — the realistic case, Claude's 30-day
-            # retention) must not have that same message re-added from the history now that the
-            # file is gone. `occurrence` is this entry's own fixed position among entries with
-            # this normalized text (computed once in `_load_prompt_history`, independent of
-            # whether the file ever existed), so the reference it derives is the exact one a
-            # file-backed import would have given this same entry — checking for that reference
-            # already distinguishes "already stored under this entry" from "a different entry
-            # with the same text, not yet stored" (gap A; "nothing is stored twice when both
-            # sources exist", and stable references for a repeated prompt or a paste with the
-            # same surrounding text). The same check is exactly what keeps a *file-backed*
-            # session's own built-in command from ever being inserted twice here: when its text
-            # happens to already be a real file message's own (a custom command stored "as
-            # typed" equals its own history text), that message's own insert already claimed
-            # this same reference earlier in this run (task item 2).
-            key = _history_key(entry, occurrence)
+            key = _history_key(entry, occurrence, client=client)
             reference = _reference(client, session_id, key)
+            msg_id = prefix + reference[3:] if client == 'agy' else prefix + str(index)
+            if store.message_exists(project_db, client, session_id, msg_id):
+                continue
             if project_db.execute('SELECT 1 FROM messages WHERE reference=?', (reference,)).fetchone():
+                continue
+            if index in superseded_indices:
                 continue
             state = 'imported' if not activated or (entry.at or 0) < _activation_time() else 'open'
             rule = 'history-only-session' if not file_backed else 'built-in-command-history-only'
@@ -724,10 +1610,10 @@ def import_project(root, env=None, budget_seconds=None, clients=None, rebuild=Fa
     # it only trusts a `files` row's `own_belongs`/`status` as THIS run's own finding, never a
     # stale reading an earlier run left behind for a session whose file this run never reached.
     wall_start = time.time()
-    root = str(root)
-    catalog = store.open_catalog_db(env)
-    project_db = store.open_project_db(root, env, rebuild=rebuild)
-    store.register_project(catalog, root, env)
+    root = paths.canonical_project_root(root, env=env)
+    if str(root).startswith('retired:'):
+        return {}
+    catalog, project_db = store.prepare_project_store(root, env=env, rebuild=rebuild)
     stats = {}
     timed_out = False
     deadline = (start + budget_seconds) if budget_seconds is not None else None
@@ -735,6 +1621,9 @@ def import_project(root, env=None, budget_seconds=None, clients=None, rebuild=Fa
     # ever reports progress, and only for a client that actually has new files to scan — a
     # no-op re-import of an already-seen machine stays silent.
     show_progress = budget_seconds is None
+    external_ref_holders = {}
+    moved_sessions = set()
+    touch_cache = {}
     try:
         for client in (clients or CLIENT_MODULES):
             if deadline is not None and time.monotonic() > deadline:
@@ -753,20 +1642,48 @@ def import_project(root, env=None, budget_seconds=None, clients=None, rebuild=Fa
             # every one of possibly hundreds of sessions on a no-op re-import) is what touched
             # the WAL's own `-shm` file 221 times for nothing new to read (task item 9).
             handle = reader.open_handle(env) if hasattr(reader, 'open_handle') else None
+            use_cursor = False
+            cursor_state = None
+            client_timed_out = False
             try:
-                file_iter = reader.discover_session_files(env, deadline=deadline, handle=handle)
+                disc_kwargs = {'deadline': deadline, 'handle': handle}
+                try:
+                    disc_params = inspect.signature(reader.discover_session_files).parameters
+                except (TypeError, ValueError):
+                    disc_params = {}
+                has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in disc_params.values())
+                if 'handle' not in disc_params and not has_varkw:
+                    disc_kwargs.pop('handle', None)
+                accepts_resume = 'resume_after' in disc_params or has_varkw
+                use_cursor = (
+                    accepts_resume
+                    and hasattr(reader, 'load_discovery_cursor')
+                    and hasattr(reader, 'save_discovery_cursor')
+                )
+                if use_cursor and budget_seconds is not None:
+                    resume_after = reader.load_discovery_cursor(env, project_root=root)
+                    disc_kwargs['resume_after'] = resume_after
+                    cursor_state = {'last_cid': resume_after, 'completed': False}
+                    if 'cursor_state' in disc_params or has_varkw:
+                        disc_kwargs['cursor_state'] = cursor_state
+                file_iter = reader.discover_session_files(env, **disc_kwargs)
                 for entry in file_iter:
                     if budget_seconds is not None and time.monotonic() - start > budget_seconds:
                         timed_out = True
+                        client_timed_out = True
                         break
                     discovered_ids.add(entry.session_id)
                     if entry.unreadable:
                         store.record_finding(catalog, client, entry.path, 'unreadable', entry.unreadable, time.time())
                         totals['files_unreadable'] += 1
+                        if cursor_state is not None and entry.session_id:
+                            cursor_state['last_cid'] = entry.session_id
                         continue
                     increment = _import_entry(reader, client, project_db, catalog, root, entry,
                                               history_by_session, history_loose, rebuild, env=env,
-                                              deadline=deadline, handle=handle)
+                                              deadline=deadline, handle=handle,
+                                              external_ref_holders=external_ref_holders,
+                                              touch_cache=touch_cache)
                     if increment:
                         _merge(totals, increment)
                         if show_progress and increment.get('files_scanned'):
@@ -778,6 +1695,25 @@ def import_project(root, env=None, budget_seconds=None, clients=None, rebuild=Fa
                             if client_scanned % PROGRESS_STEP == 0:
                                 sys.stderr.write(f'recall import: {client}: {client_scanned} files scanned\n')
                                 sys.stderr.flush()
+                    if cursor_state is not None and entry.session_id:
+                        file_state = store.get_file_state(catalog, client, entry.path, entry.session_id, root)
+                        entry_incomplete = bool(file_state and file_state.get('status') == 'partial')
+                        if entry_incomplete:
+                            timed_out = True
+                            client_timed_out = True
+                            break
+                        cursor_state['last_cid'] = entry.session_id
+                if deadline is not None and (
+                    time.monotonic() > deadline
+                    or (cursor_state is not None and not cursor_state.get('completed'))
+                ):
+                    timed_out = True
+                    client_timed_out = True
+                if use_cursor:
+                    if not client_timed_out:
+                        reader.save_discovery_cursor(env, None, project_root=root)
+                    elif budget_seconds is not None and cursor_state is not None and cursor_state.get('last_cid') is not None:
+                        reader.save_discovery_cursor(env, cursor_state['last_cid'], project_root=root)
             finally:
                 if handle is not None:
                     handle.close()
@@ -787,7 +1723,12 @@ def import_project(root, env=None, budget_seconds=None, clients=None, rebuild=Fa
                 project_db.execute('BEGIN')
                 try:
                     increment = _history_only_sessions(reader, client, project_db, catalog, root,
-                                                       history_by_session, discovered_ids, deadline=deadline)
+                                                       history_by_session, discovered_ids,
+                                                       deadline=deadline, env=env,
+                                                       external_ref_holders=external_ref_holders,
+                                                       rebuild=rebuild,
+                                                       moved_sessions=moved_sessions,
+                                                       touch_cache=touch_cache)
                     project_db.commit()
                 except BaseException:
                     project_db.rollback()
@@ -807,11 +1748,10 @@ def import_project(root, env=None, budget_seconds=None, clients=None, rebuild=Fa
         # `apply_preserved_store_only_records` below: that function's own `messages` branch
         # (milestone review 4, finding 1) trusts this call's identity/reference lookups to decide
         # whether a message was already handled.
-        store.apply_preserved_reconciliation(project_db)
+        store.apply_preserved_reconciliation(project_db, external_ref_holders=external_ref_holders)
         # Review finding 3: restores any turn/compaction/checkpoint/message the fresh pass above
         # could not re-derive (most often because the session's own file is gone), and every
-        # after-compaction delivery and checkpoint request regardless (the importer never writes
-        # either) -- except review round 2 finding 4, narrowed by review round 3 finding 1:
+        # after-compaction delivery regardless (the importer never writes it) -- except review round 2 finding 4, narrowed by review round 3 finding 1:
         # never for a session THIS SAME fresh pass just confirmed, live, belongs nowhere here
         # at all any more (own_belongs=0 AND status='unrelated', not a touch-only session's
         # permanent own_belongs=0 with status='complete') -- `catalog` and `wall_start` are
@@ -820,7 +1760,16 @@ def import_project(root, env=None, budget_seconds=None, clients=None, rebuild=Fa
         # joins this restore too, any origin, not only an operator message -- the gap the review
         # found for a touch-only session's own message once its file is gone. Also a no-op unless
         # `open_project_db` just rebuilt.
-        store.apply_preserved_store_only_records(project_db, catalog, root, wall_start)
+        store.apply_preserved_store_only_records(
+            project_db,
+            catalog,
+            root,
+            wall_start,
+            moved_sessions=moved_sessions,
+            external_ref_holders=external_ref_holders,
+            touch_cache=touch_cache,
+            env=env,
+        )
         project_db.commit()
     finally:
         project_db.close()
@@ -830,7 +1779,7 @@ def import_project(root, env=None, budget_seconds=None, clients=None, rebuild=Fa
     return stats
 
 
-def import_session(root, client, session_id, path=None, env=None, budget=None):
+def import_session(root, client, session_id, path=None, env=None, budget=None, working_dir=None):
     """Import exactly one session, bypassing the whole-catalog scan: what a turn-end/session-end
     hook calls (design contract section 5a, "Imports the session's own file"; gap G), and what
     `recall import --client CLIENT --session ID [--budget SECONDS]` runs (section 5a's own form,
@@ -850,9 +1799,44 @@ def import_session(root, client, session_id, path=None, env=None, budget=None):
     id after a resume has not been observed natively. If it named another, the hook's records
     and a later whole-project import's would sit under two sessions: no code merges them.
     """
-    root = str(root)
+    root = paths.canonical_project_root(root, env=env)
+    if str(root).startswith('retired:'):
+        return {}
     reader = _reader(client)
-    if not path and hasattr(reader, '_db_path'):
+    resolved_entry = None
+    if not path and hasattr(reader, 'resolve_session_file'):
+        try:
+            resolved_entry = reader.resolve_session_file(session_id, env=env)
+        except ReaderError as error:
+            catalog = store.open_catalog_db(env)
+            try:
+                target = str(paths.agy_home(env) / 'conversation_summaries.db') if client == 'agy' else session_id
+                store.record_finding(catalog, client, target, 'unreadable', str(error), time.time())
+                catalog.commit()
+            finally:
+                catalog.close()
+            return {client: {'files_unreadable': 1}}
+        if resolved_entry is None or resolved_entry.unreadable:
+            catalog = store.open_catalog_db(env)
+            try:
+                if resolved_entry is not None and resolved_entry.path:
+                    target = resolved_entry.path
+                elif hasattr(reader, 'transcript_path_for'):
+                    target = reader.transcript_path_for(session_id, env=env)
+                else:
+                    target = session_id
+                detail = (
+                    str(resolved_entry.unreadable)
+                    if resolved_entry is not None and resolved_entry.unreadable
+                    else 'transcript not found'
+                )
+                store.record_finding(catalog, client, target, 'unreadable', detail, time.time())
+                catalog.commit()
+            finally:
+                catalog.close()
+            return {client: {'files_unreadable': 1}}
+        path = resolved_entry.path
+    elif not path and hasattr(reader, '_db_path'):
         path = str(reader._db_path(env))
     if not path:
         return import_project(root, env=env, budget_seconds=budget if budget is not None else 1.0, clients=[client])
@@ -861,9 +1845,7 @@ def import_session(root, client, session_id, path=None, env=None, budget=None):
     # files) -- a hook's own ~1s to run (design contract 7a) depended on `read_session` always
     # finishing in one call, which a 39 MB/26 MB-compressed file does not guarantee.
     deadline = time.monotonic() + (budget if budget is not None else 1.0)
-    catalog = store.open_catalog_db(env)
-    project_db = store.open_project_db(root, env)
-    store.register_project(catalog, root, env)
+    catalog, project_db = store.prepare_project_store(root, env=env)
     # Task item 9: the one connection this single session's own `session_signature` and
     # `read_session` calls would otherwise each open for themselves.
     handle = reader.open_handle(env) if hasattr(reader, 'open_handle') else None
@@ -871,12 +1853,31 @@ def import_session(root, client, session_id, path=None, env=None, budget=None):
         history_by_session, history_loose = _load_prompt_history(reader, env)
         info = _stat(path)
         if info[0] is None:
+            store.record_finding(catalog, client, str(path), 'unreadable', 'vanished before read', time.time())
+            catalog.commit()
             return {client: {'files_unreadable': 1}}
         from .reader import session_file
-        entry = session_file(path, client, session_id)
+        if resolved_entry is not None:
+            entry = (
+                session_file(
+                    resolved_entry.path,
+                    resolved_entry.client,
+                    resolved_entry.session_id,
+                    working_dir=resolved_entry.working_dir or working_dir,
+                    front_end=resolved_entry.front_end,
+                    model=resolved_entry.model,
+                    unreadable=resolved_entry.unreadable,
+                )
+                if working_dir and not resolved_entry.working_dir
+                else resolved_entry
+            )
+        else:
+            entry = session_file(path, client, session_id, working_dir=working_dir)
+        touch_cache = {}
         increment = _import_entry(reader, client, project_db, catalog, root, entry,
                                   history_by_session, history_loose, rebuild=False, env=env,
-                                  deadline=deadline, handle=handle) or {}
+                                  deadline=deadline, handle=handle,
+                                  touch_cache=touch_cache) or {}
         return {client: increment}
     finally:
         if handle is not None:
@@ -933,76 +1934,4 @@ def refresh_codex_checkpoints(root, session_id, env=None, budget=2.0):
     finally:
         if project_db is not None:
             project_db.close()
-        catalog.close()
-
-
-def peek_live_occupancy(root, client, session_id, path=None, env=None, budget=None):
-    """Refreshes ONLY `sessions.last_context_tokens`/`last_context_window` for this session,
-    never messages, turns, compactions or checkpoints, and never loads or matches prompt
-    history at all.
-
-    Milestone review of M3, finding B5: Claude's own `PostToolUse` registration (register.py's
-    `claude_events()`; no other client registers it) called this module's own `import_session` on
-    every tool call, which always loads and normalizes the WHOLE prompt-history file first
-    (`_load_prompt_history`, unconditionally, before `_import_entry` even checks whether the
-    session file changed) -- measured 0.28-0.81s per call against this machine's real
-    ~8,800-line history, a cost PostToolUse's own arithmetic never needed: it asks only whether
-    this session's current occupancy crossed a threshold, never which messages are the
-    operator's own. This reads the session file alone, incrementally from the catalog's own
-    LAST-STORED cursor (`_import_entry`'s own cursor, i.e. wherever the last full `import_session`
-    -- always still run once per turn, at `Stop`, exactly as before M3 -- left off), the same
-    cursor-based `reader.read_session` call `_import_entry` already makes. It deliberately never
-    writes that cursor back to the catalog (`store.put_file_state` is never called here): the
-    next full import, whether from another peek or from this turn's own `Stop`, must still start
-    from the last FULL import's own position, never from a peek's, so nothing a peek reads is
-    ever skipped by the full import that follows, and nothing is ever double-counted either --
-    the full import classifies and stores every one of those same lines exactly once, on its own
-    schedule, unaffected by how many times a peek re-read them in between.
-
-    Any failure, or a reader with no live-occupancy cursor field at all, is a silent no-op: the
-    checkpoint arithmetic then answers from whatever the store already has, exactly as it did
-    before this function existed.
-    """
-    root = str(root)
-    reader = _reader(client)
-    if not path and hasattr(reader, '_db_path'):
-        path = str(reader._db_path(env))
-    if not path:
-        return
-    info = _stat(path)
-    if info[0] is None:
-        return
-    deadline = time.monotonic() + (budget if budget is not None else 0.3)
-    catalog = store.open_catalog_db(env)
-    project_db = store.open_project_db(root, env)
-    handle = reader.open_handle(env) if hasattr(reader, 'open_handle') else None
-    try:
-        from .reader import session_file
-        entry = session_file(path, client, session_id)
-        previous = store.get_file_state(catalog, client, entry.path, session_id, root)
-        cursor = previous.get('cursor') if previous else None
-        cursor = json.loads(cursor) if isinstance(cursor, str) else None
-        try:
-            result = reader.read_session(entry, cursor, deadline=deadline, handle=handle)
-        except ReaderError:
-            return
-        cursor_dict = result.cursor if isinstance(result.cursor, dict) else {}
-        last_context_tokens = cursor_dict.get('last_context_tokens')
-        last_context_window = cursor_dict.get('last_context_window')
-        if last_context_tokens is None and last_context_window is None:
-            return
-        working_dir = model = front_end = None
-        if hasattr(reader, 'session_meta'):
-            working_dir, model, front_end = reader.session_meta(result.cursor)
-        working_dir = working_dir or entry.working_dir
-        front_end = front_end or entry.front_end
-        model = model or entry.model
-        project_db.execute('BEGIN')
-        store.upsert_session(project_db, client, session_id, working_dir, front_end, model, None, None,
-                             last_context_tokens=last_context_tokens, last_context_window=last_context_window)
-        project_db.commit()
-    finally:
-        if handle is not None:
-            handle.close()
-        project_db.close()
         catalog.close()

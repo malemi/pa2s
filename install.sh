@@ -4,8 +4,8 @@ set -euo pipefail
 # ──────────────────────────────────────────────────────────────────────────
 # mrcall-ai-kit installer
 #
-# Installs reusable AI-tool config into your GLOBAL Claude Code, Codex, and/or OpenCode
-# config. Interactive by default; pass flags for non-interactive / CI use.
+# Installs reusable AI-tool config into your GLOBAL Claude Code, Codex, OpenCode,
+# and/or Antigravity CLI config. Interactive by default; pass flags for non-interactive / CI use.
 #
 # Content is routed by tool-compatibility:
 #   shared/    cross-tool  — the doc-harness (doc-* commands, doc-critic skill)
@@ -19,9 +19,11 @@ set -euo pipefail
 #              script, /router command)
 #   opencode/  OpenCode-only — orchestrator and its leads, the role agents,
 #              migrate-from-cc
+#   agy/       Antigravity CLI — doc-* skills, composed role agents, and global
+#              AGENTS block under ~/.gemini/config/
 #
 # Flags (any provided value skips its prompt):
-#   --environment claude|codex|opencode|all|both (or comma-separated list, e.g. claude,codex)
+#   --environment claude|codex|opencode|agy|all|both (or comma-separated list, e.g. claude,agy)
 #   --features    doc-harness,orchestration,workers,migrate,router,reread,scope-guard,verification-warnings,supervision,memory,board,dashboard,shortcuts (or: all)
 #   --activate-scope-guard claude|codex|opencode|all (explicit hook opt-in)
 #   --mode        symlink|copy
@@ -36,6 +38,9 @@ CC_DIR="$HOME/.claude"
 OC_DIR="$HOME/.config/opencode"
 CODEX_SKILLS_DIR="$HOME/.agents/skills"
 CODEX_AGENTS_DIR="$HOME/.codex/agents"
+AGY_CONFIG_DIR="$HOME/.gemini/config"
+AGY_SKILLS_DIR="$AGY_CONFIG_DIR/skills"
+AGY_AGENTS_DIR="$AGY_CONFIG_DIR/agents"
 KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"   # tool-independent home for doc-check.py
 MANIFEST="$KIT_GLOBAL/installed.tsv"       # append-only install log, read by ./uninstall.sh
 BACKUPS="$KIT_GLOBAL/backups"              # --on-exist backup of a directory, outside every scan path
@@ -58,7 +63,7 @@ list_entries() { # $1=dir → comma-joined basenames (strip .md), or (none)
 
 print_help() {
   cat <<'EOF'
-mrcall-ai-kit installer — global AI-tool config for Claude Code, Codex, and/or OpenCode.
+mrcall-ai-kit installer — global AI-tool config for Claude Code, Codex, OpenCode, and/or Antigravity CLI.
 Interactive by default; pass flags for non-interactive / CI use.
 
 Usage: ./install.sh [--environment LIST] [--features LIST|all]
@@ -67,9 +72,9 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
                     [--activate-verification-warnings RUNTIMES|all]
                     [--yes] [--dry-run] [--help]
 
-  --environment: which AI tools to install for. claude, codex, opencode, a
-              comma-separated combination (e.g. claude,codex), or a shorthand:
-              both = Claude Code + OpenCode, all = all three. A runtime you do
+  --environment: which AI tools to install for. claude, codex, opencode, agy, a
+              comma-separated combination (e.g. claude,agy), or a shorthand:
+              both = Claude Code + OpenCode, all = all four. A runtime you do
               not have installed is harmless — the files land in its config
               directory and nothing reads them until it exists. Features that
               only make sense elsewhere are skipped with a note.
@@ -116,7 +121,7 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
 What gets installed
 ───────────────────
 EOF
-  echo "  doc-harness    [cross-tool → Claude Code + Codex + OpenCode]"
+  echo "  doc-harness    [cross-tool → Claude Code + Codex + OpenCode + Antigravity CLI]"
   echo "     commands:   $(list_entries "$SCRIPT_DIR/shared/commands")"
   echo "     skills:     ai-update-features, doc-critic, kit-role-rules, pa2s-tutorial, test-prune (Codex omits kit-role-rules)"
   echo "     scripts:    doc-check.py + doc-compat.py + doc-evidence.py + doc-keywords.py + doc-migrate.py + skill-path.py + AGENTS.block.md + legacy/, and ai-help, ai-tutorial and"
@@ -124,6 +129,7 @@ EOF
   echo "     agents:     $(list_entries "$SCRIPT_DIR/claude/agents/medium")  [Claude Code only — the role"
   echo "                 agents the doc-* commands delegate to; installed with doc-harness]"
   echo "     Codex:      debugger, execute, plan, reviewer, verify custom agents (-> ~/.codex/agents/)"
+  echo "     Antigravity: debugger, execute, plan, reviewer, verify custom agents (-> ~/.gemini/config/agents/), doc-* skills (-> ~/.gemini/config/skills/), and global block (-> ~/.gemini/config/AGENTS.md)"
   echo "                 auto-av: removes owned automatic registrations; retains inactive management assets."
   echo
   echo "  shortcuts      [cross-tool -> Claude Code + OpenCode as typed commands; Codex differs, see below]"
@@ -155,7 +161,7 @@ EOF
   echo "     agents:     $CC_ROLES + the kit-role-rules skill  (installed with doc-harness too, if selected)"
   echo "     script:     router-hook.py  (-> ~/.config/mrcall-ai-kit/, a dormant UserPromptSubmit hook)"
   echo
-  echo "  reread         [cross-tool; guarantee differs by runtime]
+  echo "  reread         [Claude Code + Codex + OpenCode; skipped on agy; guarantee differs by runtime]
      Claude Code: /sc <question> uses a Stop hook before delivery; /sc on/off
                  controls every answer. Answers under SC_MIN_CHARS (500 by default)
                  skip the pass.
@@ -166,40 +172,40 @@ EOF
                  or always-on mode. Their pass depends on the model following
                  the instruction.
 
-  scope-guard    [cross-tool -> every selected runtime; opt-in hook/plugin]"
+  scope-guard    [Claude Code + Codex + OpenCode; skipped on agy; opt-in hook/plugin]"
   echo "     installs:   common engine, registration helper, runtime adapter, command/skill"
   echo "     activation: dormant by default; interactive prompt or --activate-scope-guard"
   echo
-  echo "  verification-warnings [cross-tool -> every selected runtime; optional advisory]"
+  echo "  verification-warnings [Claude Code + Codex + OpenCode; skipped on agy; optional advisory]"
   echo "     installs:   receipt checks and optional notifications; dormant until explicit on. Native UI unverified."
   echo
   echo "  memory         [cross-tool -> every selected runtime; dormant until \`recall on\`]"
   echo "     installs:   the recall entry point, the memory store/readers, a recall skill for"
-  echo "                 Claude Code and Codex, the OpenCode plugin and command, and ai-new/"
-  echo "                 ai-resume (a command, a Codex skill, and an OpenCode command each) to"
-  echo "                 checkpoint a session now and resume another one with no session id --"
-  echo "                 confirmed with a real model on Claude Code and Codex; OpenCode's own"
-  echo "                 commands install but are UNVERIFIED with a real model (fixture-only)."
-  echo "     activation: \`recall on [CLIENT...]\` registers each client's turn-end/compaction"
-  echo "                 hooks (Claude Code, Codex) or plugin (OpenCode) and writes the kit's own"
-  echo "                 activation flag. Installing the feature alone creates no flag, no hook,"
-  echo "                 no store. Codex still requires the operator to trust the hooks once;"
-  echo "                 \`recall status\` reads that trust from Codex's own config.toml."
+  echo "                 Claude Code, Codex, and Antigravity CLI, the OpenCode plugin and command,"
+  echo "                 and ai-new/ai-resume (a command, a Codex skill, an OpenCode command, and an"
+  echo "                 Antigravity CLI skill each) to checkpoint a session now and resume another one"
+  echo "                 with no session id -- confirmed with a real model on Claude Code, Codex,"
+  echo "                 and Antigravity CLI; OpenCode's own commands install but are"
+  echo "                 UNVERIFIED with a real model (fixture-only)."
+  echo "     activation: \`recall on [CLIENT...]\` registers each client's hooks (Claude Code, Codex,"
+  echo "                 Antigravity CLI) or plugin (OpenCode) and writes the kit's own activation flag."
+  echo "                 Installing the feature alone creates no flag, no hook, no store. Codex still"
+  echo "                 requires the operator to trust the hooks once; \`recall status\` reads that"
+  echo "                 trust from Codex's own config.toml."
   echo
-  echo "  board          [cross-tool; opt-in local SQLite coordination board; dormant]"
+  echo "  board          [cross-tool -> Claude Code + Codex + OpenCode + Antigravity CLI; opt-in local SQLite coordination board; dormant]"
   echo "     installs:   $KIT_GLOBAL/board CLI + board_app module + client-agnostic board skill"
   echo "                 Creates no state directory or database until first CLI write."
   echo
   echo "  dashboard      [GLOBAL; opt-in local-only PA²S operator dashboard; dormant]"
   echo "     installs:   $KIT_GLOBAL/dashboard CLI/server + dashboard_app module"
   echo "                 Binds 127.0.0.1 only when explicitly started; installs no cron or running process."
-  echo "Destinations: Claude Code -> ~/.claude/{commands,skills,agents}/ ; Codex -> ~/.agents/skills/ + ~/.codex/{agents,AGENTS.md} ; OpenCode -> ~/.config/opencode/{commands,skills,agents}/"
-  echo "Agents: every kit agent is rendered once per budget (low, medium, high), each with the"
-  echo "        models the kit resolved for it. All three renderings go to ~/.config/mrcall-ai-kit/agents/;"
-  echo "        the runtime gets the one for this machine's budget, read from ~/.config/mrcall-ai-kit/budget"
-  echo "        (medium when that file is absent). /ai-budget low|medium|high, installed with doc-harness,"
-  echo "        switches them without the checkout."
-  echo "Environment alias: both = Claude Code + OpenCode; all = all three tools."
+  echo "Destinations: Claude Code -> ~/.claude/{commands,skills,agents}/ ; Codex -> ~/.agents/skills/ + ~/.codex/{agents,AGENTS.md} ; OpenCode -> ~/.config/opencode/{commands,skills,agents}/ ; Antigravity CLI -> ~/.gemini/config/{skills,agents,AGENTS.md}"
+  echo "Agents: Claude Code and OpenCode agents are rendered once per budget (low, medium, high),"
+  echo "        each with the models the kit resolved for it; all three renderings go to"
+  echo "        ~/.config/mrcall-ai-kit/agents/ and /ai-budget low|medium|high switches them."
+  echo "        Codex and Antigravity CLI render a single profile per role and inherit the session model."
+  echo "Environment alias: both = Claude Code + OpenCode; all = all four tools."
   echo "Global install only. A repo's own docs/ is bootstrapped separately by invoking the doc-create workflow."
 }
 
@@ -250,10 +256,11 @@ echo "  kit:         $SCRIPT_DIR"
 echo -n "  Claude Code: "; [[ -d "$CC_DIR" ]] && echo "found ($CC_DIR)" || echo "not found"
 echo -n "  OpenCode:    "; [[ -d "$OC_DIR" ]] && echo "found ($OC_DIR)" || echo "not found"
 echo -n "  Codex:       "; [[ -d "$HOME/.codex" || -d "$CODEX_SKILLS_DIR" ]] && echo "found ($CODEX_SKILLS_DIR)" || echo "not found"
+echo -n "  Antigravity: "; [[ -d "$HOME/.gemini/antigravity-cli" || -d "$AGY_CONFIG_DIR" ]] && echo "found ($AGY_CONFIG_DIR)" || echo "not found"
 echo
 
 # ── Resolve environment(s) ─────────────────────────────────────────────────
-WANT_CC=false ; WANT_CODEX=false ; WANT_OC=false
+WANT_CC=false ; WANT_CODEX=false ; WANT_OC=false ; WANT_AGY=false
 if [[ -n "$ENVIRONMENT" ]]; then
   IFS=',' read -r -a requested_envs <<< "$ENVIRONMENT"
   for env_item in "${requested_envs[@]}"; do
@@ -261,18 +268,20 @@ if [[ -n "$ENVIRONMENT" ]]; then
       claude)   WANT_CC=true ;;
       codex)    WANT_CODEX=true ;;
       opencode) WANT_OC=true ;;
+      agy)      WANT_AGY=true ;;
       both)     WANT_CC=true; WANT_OC=true ;;
-      all)      WANT_CC=true; WANT_CODEX=true; WANT_OC=true ;;
-      *) echo "--environment must be claude, codex, opencode, both, all, or a comma-separated combination" >&2; exit 1 ;;
+      all)      WANT_CC=true; WANT_CODEX=true; WANT_OC=true; WANT_AGY=true ;;
+      *) echo "--environment must be claude, codex, opencode, agy, both, all, or a comma-separated combination" >&2; exit 1 ;;
     esac
   done
 else
   need_tty_or_flag "--environment"
-  ask_yn "Install for Claude Code?" "$([[ -d $CC_DIR ]] && echo y || echo n)" && WANT_CC=true
-  ask_yn "Install for Codex?"       "$([[ -d $HOME/.codex || -d $CODEX_SKILLS_DIR ]] && echo y || echo n)" && WANT_CODEX=true
-  ask_yn "Install for OpenCode?"    "$([[ -d $OC_DIR ]] && echo y || echo n)" && WANT_OC=true
+  ask_yn "Install for Claude Code?"     "$([[ -d $CC_DIR ]] && echo y || echo n)" && WANT_CC=true
+  ask_yn "Install for Codex?"           "$([[ -d $HOME/.codex || -d $CODEX_SKILLS_DIR ]] && echo y || echo n)" && WANT_CODEX=true
+  ask_yn "Install for OpenCode?"        "$([[ -d $OC_DIR ]] && echo y || echo n)" && WANT_OC=true
+  ask_yn "Install for Antigravity CLI?" "$([[ -d $HOME/.gemini/antigravity-cli || -d $AGY_CONFIG_DIR ]] && echo y || echo n)" && WANT_AGY=true
 fi
-$WANT_CC || $WANT_CODEX || $WANT_OC || { echo "Nothing selected. Exiting." >&2; exit 1; }
+$WANT_CC || $WANT_CODEX || $WANT_OC || $WANT_AGY || { echo "Nothing selected. Exiting." >&2; exit 1; }
 
 # ── Resolve features (offer OC-only content only if OpenCode is selected) ───
 want_feature() { [[ ",$FEATURES," == *",$1,"* || "$FEATURES" == all ]]; }
@@ -326,6 +335,24 @@ fi
 if ! $WANT_CODEX && ! $WANT_CC && $DO_SUPERVISION; then
   echo "supervision requires Claude Code or Codex; ignoring it (neither selected)." >&2
   DO_SUPERVISION=false
+fi
+if $WANT_AGY && ! $WANT_CC && ! $WANT_CODEX && ! $WANT_OC; then
+  if $DO_REREAD; then
+    echo "reread is not supported on Antigravity CLI; skipping reread for agy." >&2
+    DO_REREAD=false
+  fi
+  if $DO_SCOPE; then
+    echo "scope-guard is not supported on Antigravity CLI; skipping scope-guard for agy." >&2
+    DO_SCOPE=false
+  fi
+  if $DO_WARNINGS; then
+    echo "verification-warnings is not supported on Antigravity CLI; skipping verification-warnings for agy." >&2
+    DO_WARNINGS=false
+  fi
+  if $DO_SHORTCUTS; then
+    echo "shortcuts is not supported on Antigravity CLI; skipping shortcuts for agy." >&2
+    DO_SHORTCUTS=false
+  fi
 fi
 # Scope-guard activation is always a separate opt-in. `--yes` only skips the
 # final installer confirmation and never enables a hook by itself.
@@ -390,6 +417,52 @@ BUDGET=medium ; BUDGET_FROM="the default, $BUDGET_FILE is absent"
 if [[ -f "$BUDGET_FILE" ]]; then
   BUDGET="$(tr -d '[:space:]' < "$BUDGET_FILE")" ; BUDGET_FROM="$BUDGET_FILE"
 fi
+
+item_digest() {
+  python3 - "$1" <<'DIGEST'
+from pathlib import Path
+import hashlib, json, os, stat, sys
+root = Path(sys.argv[1])
+items = [root]
+if root.is_dir() and not root.is_symlink():
+    for base, directories, files in os.walk(root, followlinks=False):
+        # Kept identical to uninstall.sh's own copy of this function (review A1a): a `__pycache__`
+        # that running `recall` leaves inside an installed copy-mode directory must never enter
+        # either digest, or the two would disagree about this directory's own unchanged content.
+        directories[:] = [name for name in directories if name != '__pycache__']
+        items.extend(Path(base) / name for name in directories + files)
+records = []
+for item in sorted(items):
+    mode = item.lstat().st_mode
+    payload = os.readlink(item) if item.is_symlink() else hashlib.sha256(item.read_bytes()).hexdigest() if item.is_file() else ''
+    records.append([str(item.relative_to(root)), stat.S_IFMT(mode), stat.S_IMODE(mode), payload])
+print(hashlib.sha256(json.dumps(records, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest())
+DIGEST
+}
+
+unchanged_installed_item() { # Only execute/update assets the manifest still owns.
+  [[ -f "$MANIFEST" ]] || return 1
+  local entry mode source recorded_hash
+  entry="$(D="$1" awk -F'\t' '$3 == ENVIRON["D"] { m=$2; s=$4; h=$6 } END { print m "\t" s "\t" h }' "$MANIFEST")"
+  IFS=$'\t' read -r mode source recorded_hash <<< "$entry"
+  case "$mode" in
+    symlink) [[ -L "$1" && "$(readlink "$1")" == "$source" ]] ;;
+    copy) [[ -e "$1" && ! -L "$1" && -n "$recorded_hash" && "$(item_digest "$1")" == "$recorded_hash" ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+verify_installed_source() { # $1=checkout source $2=installed destination (fail preflight under skip on foreign file)
+  local src="$1" dst="$2"
+  [[ -e "$dst" || -L "$dst" ]] || return 0
+  if [[ -L "$dst" ]]; then
+    [[ "$(readlink "$dst")" == "$src" ]] && return 0
+  elif [[ -f "$dst" ]]; then
+    cmp -s "$src" "$dst" && return 0
+    unchanged_installed_item "$dst" && return 0
+  fi
+  return 1
+}
 
 # ── Build the plan: arrays of "src|dst" ────────────────────────────────────
 PLAN_SRC=() ; PLAN_DST=() ; AGENTS_PLANNED=false
@@ -473,6 +546,37 @@ if $DO_DOC; then
     add_one "$SCRIPT_DIR/codex/scripts/agent-roster.py" "$KIT_GLOBAL/codex-agent-roster.py"
     add_one "$SCRIPT_DIR/codex/AGENTS.block.md" "$KIT_GLOBAL/codex-AGENTS.block.md"
     python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check --home "$HOME"
+  fi
+  if $WANT_AGY; then
+    for command in doc-create doc-start doc-end; do
+      add_one "$SCRIPT_DIR/agy/skills/$command" "$AGY_SKILLS_DIR/$command"
+    done
+    add_one "$SCRIPT_DIR/shared/skills/doc-critic" "$AGY_SKILLS_DIR/doc-critic"
+    add_one "$SCRIPT_DIR/shared/skills/test-prune" "$AGY_SKILLS_DIR/test-prune"
+    add_one "$SCRIPT_DIR/shared/skills/ai-update-features" "$AGY_SKILLS_DIR/ai-update-features"
+    add_one "$SCRIPT_DIR/shared/skills/pa2s-tutorial" "$AGY_SKILLS_DIR/pa2s-tutorial"
+    for agent in "$SCRIPT_DIR/agy/agents"/*.md; do
+      add_one "$agent" "$AGY_AGENTS_DIR/$(basename "$agent")"
+    done
+    add_one "$SCRIPT_DIR/codex/scripts/agent-roster.py" "$KIT_GLOBAL/agy-agent-roster.py"
+    add_one "$SCRIPT_DIR/agy/AGENTS.block.md" "$KIT_GLOBAL/agy-AGENTS.block.md"
+    if [[ "$ON_EXIST" == skip ]]; then
+      for pair in \
+        "$SCRIPT_DIR/codex/scripts/agent-roster.py|$KIT_GLOBAL/agy-agent-roster.py" \
+        "$SCRIPT_DIR/agy/AGENTS.block.md|$KIT_GLOBAL/agy-AGENTS.block.md"; do
+        src="${pair%%|*}" ; dst="${pair#*|}"
+        if ! verify_installed_source "$src" "$dst"; then
+          echo "Antigravity helper conflict: $dst is foreign or modified. Use --on-exist backup or overwrite; no files were installed." >&2
+          exit 1
+        fi
+      done
+      if [[ -e "$KIT_GLOBAL/agy-AGENTS.block.sha256" || -L "$KIT_GLOBAL/agy-AGENTS.block.sha256" ]] &&
+         { [[ -L "$KIT_GLOBAL/agy-AGENTS.block.sha256" ]] || ! unchanged_installed_item "$KIT_GLOBAL/agy-AGENTS.block.sha256"; }; then
+        echo "Antigravity helper conflict: $KIT_GLOBAL/agy-AGENTS.block.sha256 is foreign or modified. Use --on-exist backup or overwrite; no files were installed." >&2
+        exit 1
+      fi
+    fi
+    python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check --home "$HOME" --target .gemini/config/AGENTS.md --marker agy-agents
   fi
   if $WANT_OC; then
     add_dir "$SCRIPT_DIR/shared/commands" "$OC_DIR/commands"
@@ -597,6 +701,43 @@ if $DO_MEMORY; then
     add_one "$SCRIPT_DIR/codex/skills/ai-new" "$CODEX_SKILLS_DIR/ai-new"
     add_one "$SCRIPT_DIR/codex/skills/ai-resume" "$CODEX_SKILLS_DIR/ai-resume"
   fi
+  if $WANT_AGY; then
+    add_one "$SCRIPT_DIR/agy/skills/recall" "$AGY_SKILLS_DIR/recall"
+    add_one "$SCRIPT_DIR/agy/skills/ai-new" "$AGY_SKILLS_DIR/ai-new"
+    add_one "$SCRIPT_DIR/agy/skills/ai-resume" "$AGY_SKILLS_DIR/ai-resume"
+    if [[ "$ON_EXIST" == skip ]] && [[ -e "$KIT_GLOBAL/recall" || -L "$KIT_GLOBAL/recall" || -e "$KIT_GLOBAL/session_scan.py" || -L "$KIT_GLOBAL/session_scan.py" || -e "$KIT_GLOBAL/memory" || -L "$KIT_GLOBAL/memory" ]]; then
+      if ! python3 - "$KIT_GLOBAL" "$SCRIPT_DIR" <<'AGY_MEM_CHECK'
+import os, pathlib, sys
+kit = pathlib.Path(sys.argv[1])
+src = pathlib.Path(sys.argv[2])
+
+def same_file(dst_p, src_p):
+    if not dst_p.is_file():
+        return False
+    try:
+        return dst_p.read_bytes() == src_p.read_bytes()
+    except OSError:
+        return False
+
+if os.path.lexists(kit / 'recall'):
+    if not same_file(kit / 'recall', src / 'shared' / 'scripts' / 'session_recall.py'):
+        sys.exit(1)
+if os.path.lexists(kit / 'session_scan.py'):
+    if not same_file(kit / 'session_scan.py', src / 'shared' / 'session_scan.py'):
+        sys.exit(1)
+if os.path.lexists(kit / 'memory'):
+    if not (kit / 'memory').is_dir():
+        sys.exit(1)
+    for src_file in sorted((src / 'shared' / 'memory').glob('*.py')):
+        if not same_file(kit / 'memory' / src_file.name, src_file):
+            sys.exit(1)
+AGY_MEM_CHECK
+      then
+        echo "Antigravity memory upgrade conflict under --on-exist skip: existing $KIT_GLOBAL/recall or $KIT_GLOBAL/memory lacks 'agy' support. Re-run with --on-exist overwrite or --on-exist backup; no files were installed." >&2
+        exit 1
+      fi
+    fi
+  fi
   if $WANT_OC; then
     add_one "$SCRIPT_DIR/opencode/commands/recall.md" "$OC_DIR/commands/recall.md"
     add_one "$SCRIPT_DIR/opencode/commands/ai-new.md" "$OC_DIR/commands/ai-new.md"
@@ -617,6 +758,7 @@ if $DO_BOARD; then
   add_one "$SCRIPT_DIR/shared/board" "$KIT_GLOBAL/board_app"
   $WANT_CC    && add_one "$SCRIPT_DIR/shared/skills/board" "$CC_DIR/skills/board"
   $WANT_CODEX && add_one "$SCRIPT_DIR/shared/skills/board" "$CODEX_SKILLS_DIR/board"
+  $WANT_AGY   && add_one "$SCRIPT_DIR/shared/skills/board" "$AGY_SKILLS_DIR/board"
   $WANT_OC    && add_one "$SCRIPT_DIR/shared/skills/board" "$OC_DIR/skills/board"
 fi
 if $DO_DASHBOARD; then
@@ -725,6 +867,7 @@ selected_for() { # $1=destination → this run installs for the runtime it belon
     "$CC_DIR"/*)           $WANT_CC ;;
     "$OC_DIR"/*)           $WANT_OC ;;
     "$CODEX_SKILLS_DIR"/*) $WANT_CODEX ;;
+    "$AGY_CONFIG_DIR"/*)   $WANT_AGY ;;
     *)                     true ;;
   esac
 }
@@ -847,28 +990,6 @@ if ! $DRY_RUN && ! $ASSUME_YES; then
 fi
 
 # ── Execute ────────────────────────────────────────────────────────────────
-item_digest() {
-  python3 - "$1" <<'DIGEST'
-from pathlib import Path
-import hashlib, json, os, stat, sys
-root = Path(sys.argv[1])
-items = [root]
-if root.is_dir() and not root.is_symlink():
-    for base, directories, files in os.walk(root, followlinks=False):
-        # Kept identical to uninstall.sh's own copy of this function (review A1a): a `__pycache__`
-        # that running `recall` leaves inside an installed copy-mode directory must never enter
-        # either digest, or the two would disagree about this directory's own unchanged content.
-        directories[:] = [name for name in directories if name != '__pycache__']
-        items.extend(Path(base) / name for name in directories + files)
-records = []
-for item in sorted(items):
-    mode = item.lstat().st_mode
-    payload = os.readlink(item) if item.is_symlink() else hashlib.sha256(item.read_bytes()).hexdigest() if item.is_file() else ''
-    records.append([str(item.relative_to(root)), stat.S_IFMT(mode), stat.S_IMODE(mode), payload])
-print(hashlib.sha256(json.dumps(records, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest())
-DIGEST
-}
-
 record_install() { # $1=mode $2=dest $3=src $4=backup — append one manifest line
   mkdir -p "$KIT_GLOBAL"
   local content_hash=""
@@ -899,18 +1020,6 @@ same_installed_item() { # $1=source $2=destination
 prior_backup() { # $1=destination -> latest backup recorded for it
   [[ -f "$MANIFEST" ]] || return 0
   D="$1" awk -F'\t' '$3 == ENVIRON["D"] { b = $5 } END { print b }' "$MANIFEST"
-}
-
-unchanged_installed_item() { # Only execute/update assets the manifest still owns.
-  [[ -f "$MANIFEST" ]] || return 1
-  local entry mode source recorded_hash
-  entry="$(D="$1" awk -F'\t' '$3 == ENVIRON["D"] { m=$2; s=$4; h=$6 } END { print m "\t" s "\t" h }' "$MANIFEST")"
-  IFS=$'\t' read -r mode source recorded_hash <<< "$entry"
-  case "$mode" in
-    symlink) [[ -L "$1" && "$(readlink "$1")" == "$source" ]] ;;
-    copy) [[ -e "$1" && ! -L "$1" && -n "$recorded_hash" && "$(item_digest "$1")" == "$recorded_hash" ]] ;;
-    *) return 1 ;;
-  esac
 }
 
 install_item() { # $1=src $2=dst
@@ -991,10 +1100,11 @@ fi
 # above onward never runs at all once the operator declines, so an upgrade here never writes
 # anything a declined install should not have. Finding 2: the upgrade itself
 # (`register.refresh_registered_commands`) touches only the command/timeout of an event this
-# runtime ALREADY has registered -- never the SET of events, which `register.py on CLIENT`
-# would otherwise re-derive from THIS installer's own environment (an unrelated install with
-# no PostToolUse opt-in set would silently remove an operator's own already-registered,
-# opted-in PostToolUse hook). Unconditional on $DO_MEMORY -- this also runs an UPDATE that does
+# runtime ALREADY has registered, and removes a kit-owned group under an event this installed
+# version no longer registers at all -- e.g. the `PostToolUse` entry an earlier install made
+# for the retired milestone M3 automatic checkpoint request
+# (docs/briefs/2026-12-17-retire-automatic-checkpoint.md) -- leaving a foreign hook on that same
+# event untouched either way. Unconditional on $DO_MEMORY -- this also runs an UPDATE that does
 # not reselect the feature this time, as long as it was registered by an earlier run.
 #
 # Review round 3, finding 2: this loads the CHECKOUT's own `shared/memory/register.py`, never
@@ -1002,10 +1112,9 @@ fi
 # (the interactive default), an update over an older copy-mode install leaves that installed
 # file exactly as it was, which can predate `active_clients()` entirely and raise
 # `AttributeError` for every such run, selecting memory this time or not. `register.py`'s own
-# `kit_dir()`/`codex_home()` already read the real environment (`MRCALL_KIT_HOME`,
-# `CLAUDE_CONFIG_DIR`, `CODEX_HOME`) this same installer run targets, so running the checkout's
-# own, always-current copy in-process reaches the exact same client files an up-to-date
-# installed copy would -- no separate "point it at the installed home" step is needed. Either
+# `register.py`'s `codex_home()` reads `CODEX_HOME` and `MRCALL_KIT_HOME` is pinned to `$KIT_GLOBAL`
+# so active-client detection and hook refresh target this installation (and its symlink aliases)
+# rather than an unrelated inherited `MRCALL_KIT_HOME`. Either
 # way, a failure here (a missing module on a stripped-down checkout, a permission error, a
 # traceback from client config this version of `register.py` cannot parse) is reported as a
 # warning line and never aborts the install: every step after this one, scope-guard and
@@ -1017,14 +1126,20 @@ MEMORY_REGISTER_SOURCE="$SCRIPT_DIR/shared/memory/register.py"
 # calls refresh_registered_commands at all, only echoes the plan above) and never when the
 # refresh itself printed the warning just above.
 MEMORY_REFRESH_STATUS=""
+SELECTED_CLIENTS=""
+$WANT_CC && SELECTED_CLIENTS="$SELECTED_CLIENTS claude"
+$WANT_CODEX && SELECTED_CLIENTS="$SELECTED_CLIENTS codex"
+$WANT_OC && SELECTED_CLIENTS="$SELECTED_CLIENTS opencode"
+$WANT_AGY && SELECTED_CLIENTS="$SELECTED_CLIENTS agy"
 if [[ -f "$MEMORY_REGISTER_SOURCE" ]]; then
   MEMORY_REFRESH_ERR="$(mktemp)"
-  if ACTIVE_MEMORY_CLIENTS="$(python3 -c "
+  if ACTIVE_MEMORY_CLIENTS="$(MRCALL_KIT_HOME="$KIT_GLOBAL" python3 -c "
 import importlib.util
 spec = importlib.util.spec_from_file_location('register', '$MEMORY_REGISTER_SOURCE')
 register = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(register)
-print(' '.join(register.active_clients()))
+selected = set('$SELECTED_CLIENTS'.split())
+print(' '.join(c for c in register.active_clients() if c in selected))
 " 2>"$MEMORY_REFRESH_ERR")"; then
     if [[ -n "$ACTIVE_MEMORY_CLIENTS" ]]; then
       if $DRY_RUN; then
@@ -1032,7 +1147,7 @@ print(' '.join(register.active_clients()))
         MEMORY_REFRESH_STATUS="dry"
       else
         echo "Refreshing the memory hook command/timeout already active for: $ACTIVE_MEMORY_CLIENTS"
-        if python3 -c "
+        if MRCALL_KIT_HOME="$KIT_GLOBAL" python3 -c "
 import importlib.util
 spec = importlib.util.spec_from_file_location('register', '$MEMORY_REGISTER_SOURCE')
 register = importlib.util.module_from_spec(spec)
@@ -1079,6 +1194,40 @@ if $DO_DOC && $WANT_CODEX; then
       --block "$KIT_GLOBAL/codex-AGENTS.block.md" --on-exist "$ON_EXIST"
   fi
 fi
+if $DO_DOC && $WANT_AGY; then
+  AGY_BLOCK_SHA="$KIT_GLOBAL/agy-AGENTS.block.sha256"
+  if $DRY_RUN; then
+    echo "  [dry]    install kit block in $AGY_CONFIG_DIR/AGENTS.md"
+  elif ! verify_installed_source "$SCRIPT_DIR/codex/scripts/agent-roster.py" "$KIT_GLOBAL/agy-agent-roster.py" ||
+       ! verify_installed_source "$SCRIPT_DIR/agy/AGENTS.block.md" "$KIT_GLOBAL/agy-AGENTS.block.md"; then
+    echo "Antigravity block install skipped: preserved helper or template is foreign or modified." >&2
+    exit 1
+  else
+    sha_before="" ; sha_bak=""
+    if [[ -f "$AGY_BLOCK_SHA" && ! -L "$AGY_BLOCK_SHA" ]]; then
+      sha_before="$(item_digest "$AGY_BLOCK_SHA")"
+    fi
+    if [[ "$ON_EXIST" == backup && ( -e "$AGY_BLOCK_SHA" || -L "$AGY_BLOCK_SHA" ) ]] && ! unchanged_installed_item "$AGY_BLOCK_SHA"; then
+      sha_bak="$(backup_path "$AGY_BLOCK_SHA")"
+      if [[ -e "$sha_bak" || -L "$sha_bak" ]]; then sha_bak="$(next_backup_path "$sha_bak")"; fi
+      move_aside "$AGY_BLOCK_SHA" "$sha_bak"
+      sha_before=""
+    elif [[ "$ON_EXIST" == overwrite && ( -e "$AGY_BLOCK_SHA" || -L "$AGY_BLOCK_SHA" ) ]]; then
+      rm -rf "$AGY_BLOCK_SHA"
+      sha_before=""
+    fi
+    python3 "$KIT_GLOBAL/agy-agent-roster.py" on --home "$HOME" \
+      --target .gemini/config/AGENTS.md --marker agy-agents \
+      --block "$KIT_GLOBAL/agy-AGENTS.block.md" \
+      --digest-file "$AGY_BLOCK_SHA" --on-exist "$ON_EXIST"
+    if [[ -f "$AGY_BLOCK_SHA" && ! -L "$AGY_BLOCK_SHA" ]]; then
+      sha_after="$(item_digest "$AGY_BLOCK_SHA")"
+      if [[ -n "$sha_bak" || -z "$sha_before" || "$sha_after" != "$sha_before" ]]; then
+        record_install copy "$AGY_BLOCK_SHA" "$SCRIPT_DIR/agy/AGENTS.block.md" "$sha_bak"
+      fi
+    fi
+  fi
+fi
 if $DO_DOC; then
   if $DRY_RUN; then
     echo "  [dry]    retire owned old completion hooks and automatic-av registrations for selected runtimes"
@@ -1106,9 +1255,11 @@ fi
 $WANT_CC && echo "  Claude Code: restart sessions to pick up new commands/skills/agents."
 $WANT_CODEX && echo "  Codex:       restart sessions to discover skills and agents under ~/.agents/skills and ~/.codex/agents."
 $WANT_OC && echo "  OpenCode:    restart sessions to pick up new commands/skills/agents."
+$WANT_AGY && echo "  Antigravity: restart sessions to pick up new skills, agents, and AGENTS.md under ~/.gemini/config/."
 $AGENTS_PLANNED && echo "  Agents: Claude Code/OpenCode read the $BUDGET budget's renderings ($BUDGET_FROM)."
 $DO_DOC && echo "  Automatic av: owned registrations are retired when management assets are trusted; foreign registrations are preserved. Loaded plugins may require a session restart."
 $DO_DOC && $WANT_CODEX && echo "  Codex agents: roles inherit the session model; /ai-budget does not switch them."
+$DO_DOC && $WANT_AGY && echo "  Antigravity agents: roles inherit the session model; /ai-budget does not switch them."
 $DO_DOC  && echo "  Next: inside a repo, invoke the doc-create workflow to bootstrap its docs/."
 $DO_ROUTER && echo "  Router installed but dormant: run /router on to activate (then restart and switch to Haiku)."
 if $DO_REREAD; then

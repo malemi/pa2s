@@ -12,15 +12,36 @@ if command -v dash >/dev/null 2>&1; then
 fi
 echo "POSIX syntax check: PASS"
 
-# 2. Direct install.sh --environment comma-separated list.
+# 2. Direct install.sh --environment comma-separated list (including agy).
 h_multi="$TEST_ROOT/multi-env"
 mkdir -p "$h_multi"
-HOME="$h_multi" "$KIT_DIR/install.sh" --environment claude,codex --features memory --mode copy --on-exist skip --yes >/dev/null
+HOME="$h_multi" "$KIT_DIR/install.sh" --environment claude,agy --features doc-harness,memory --mode copy --on-exist skip --yes >/dev/null
 test -f "$h_multi/.claude/commands/ai-new.md"
-test -f "$h_multi/.agents/skills/ai-new/SKILL.md"
+test -f "$h_multi/.gemini/config/skills/ai-new/SKILL.md"
+test -f "$h_multi/.gemini/config/skills/doc-start/SKILL.md"
+test -f "$h_multi/.gemini/config/agents/reviewer.md"
+test ! -e "$h_multi/.codex"
 test ! -e "$h_multi/.config/opencode"
 test ! -e "$h_multi/.config/mrcall-ai-kit/memory.on"
-echo "install.sh comma-separated --environment: PASS"
+echo "install.sh comma-separated --environment (claude,agy): PASS"
+
+# 2b. Piped get.sh --clients agy --activate-memory --yes, auto-detect, and piped uninstall cleanup.
+h_agy="$TEST_ROOT/agy-get"
+mkdir -p "$h_agy/.gemini/antigravity-cli"
+out_agy="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_agy" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --activate-memory --yes)"
+echo "$out_agy" | grep -q "agy: hooks active"
+test -f "$h_agy/.gemini/config/skills/ai-new/SKILL.md"
+test -f "$h_agy/.gemini/config/skills/ai-resume/SKILL.md"
+test -f "$h_agy/.gemini/config/skills/doc-start/SKILL.md"
+test -f "$h_agy/.gemini/config/agents/reviewer.md"
+test -f "$h_agy/.gemini/config/AGENTS.md"
+grep -q 'recall\\" hook Stop' "$h_agy/.gemini/config/hooks.json"
+grep -q 'recall\\" hook PreInvocation' "$h_agy/.gemini/config/hooks.json"
+cat "$KIT_DIR/uninstall.sh" | env -u MRCALL_KIT_HOME HOME="$h_agy" bash -s -- --yes >/dev/null
+test ! -e "$h_agy/.gemini/config/skills/ai-new"
+test ! -e "$h_agy/.gemini/config/agents/reviewer.md"
+! grep -q 'mrcall-ai-kit/recall' "$h_agy/.gemini/config/hooks.json"
+echo "piped get.sh agy auto-detect + activate + uninstall: PASS"
 
 # 3. Piped get.sh non-interactive (--yes) keeps hooks dormant while on-demand resume works.
 h_dormant="$TEST_ROOT/dormant"
@@ -62,8 +83,63 @@ test -f "$h_active/.config/mrcall-ai-kit/memory.on"
 grep -q 'recall\\" hook Stop' "$h_active/.claude/settings.json"
 grep -q 'recall\\" hook Stop' "$h_active/.codex/hooks.json"
 test ! -e "$h_active/.config/opencode"
+echo "$out_active" | grep -q "claude: hooks active"
+echo "$out_active" | grep -q "codex: hooks registered (trust in Codex /hooks to run)"
+if echo "$out_active" | grep -q "codex: hooks active"; then
+  echo "expected untrusted Codex install not to claim 'codex: hooks active'" >&2
+  exit 1
+fi
 echo "$out_active" | grep -q "/hooks"
 echo "piped get.sh --clients claude,codex --activate-memory --yes: PASS"
+
+# Codex config.toml with disabled Stop entry should surface re-enable + /hooks reminder
+codex_hooks_path="$h_active/.codex/hooks.json"
+cat > "$h_active/.codex/config.toml" <<EOF
+[hooks.state."$codex_hooks_path:session_start:0:0"]
+trusted_hash = "abc"
+enabled = true
+
+[hooks.state."$codex_hooks_path:session_end:0:0"]
+trusted_hash = "def"
+enabled = true
+
+[hooks.state."$codex_hooks_path:stop:0:0"]
+trusted_hash = "ghi"
+enabled = false
+EOF
+out_disabled="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_active" PA2S_SOURCE_DIR="$KIT_DIR" \
+  sh -s -- --clients codex --no-activate-memory --yes)"
+echo "$out_disabled" | grep -q "codex: hooks registered (re-enable in Codex /hooks to run)"
+if echo "$out_disabled" | grep -q "codex: hooks active"; then
+  echo "expected disabled Codex hook entry not to claim 'codex: hooks active'" >&2
+  exit 1
+fi
+echo "$out_disabled" | grep -q "/hooks"
+echo "get.sh Codex disabled hook trust report: PASS"
+
+# Codex config.toml with enabled trust entries (without exact definition verification) should warn to check /hooks
+cat > "$h_active/.codex/config.toml" <<EOF
+[hooks.state."$codex_hooks_path:session_start:0:0"]
+trusted_hash = "abc"
+enabled = true
+
+[hooks.state."$codex_hooks_path:session_end:0:0"]
+trusted_hash = "def"
+enabled = true
+
+[hooks.state."$codex_hooks_path:stop:0:0"]
+trusted_hash = "ghi"
+enabled = true
+EOF
+out_unverified="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_active" PA2S_SOURCE_DIR="$KIT_DIR" \
+  sh -s -- --clients codex --no-activate-memory --yes)"
+echo "$out_unverified" | grep -q "codex: hooks registered (trust entries present; check Codex /hooks if definitions changed)"
+if echo "$out_unverified" | grep -q "codex: hooks active"; then
+  echo "expected unverified Codex hook trust not to claim 'codex: hooks active'" >&2
+  exit 1
+fi
+echo "$out_unverified" | grep -q "/hooks"
+echo "get.sh Codex unverified hook trust report: PASS"
 
 # 4b. --no-activate-memory keeps hooks dormant even if explicit.
 h_noact="$TEST_ROOT/noact"
@@ -155,6 +231,55 @@ test -f "$h_pty/.config/mrcall-ai-kit/memory.on"
 grep -q 'recall\\" hook Stop' "$h_pty/.claude/settings.json"
 echo "piped get.sh interactive /dev/tty pty: PASS"
 
+# 7b. Direct TTY get.sh --yes --features doc-harness,scope-guard must stay non-interactive.
+h_pty_yes="$TEST_ROOT/pty-yes-scope"
+mkdir -p "$h_pty_yes/.claude"
+python3 - "$KIT_DIR/get.sh" "$KIT_DIR" "$h_pty_yes" <<'PY'
+import fcntl, os, pty, select, subprocess, sys, termios
+
+get_sh, kit_dir, home = sys.argv[1:]
+master, slave = pty.openpty()
+env = os.environ.copy()
+for k in ("MRCALL_KIT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+    env.pop(k, None)
+env["HOME"] = home
+env["PA2S_SOURCE_DIR"] = kit_dir
+
+proc = subprocess.Popen(
+    ["sh", get_sh, "--yes", "--clients", "claude", "--features", "doc-harness,scope-guard"],
+    stdin=slave,
+    stdout=slave,
+    stderr=slave,
+    env=env,
+    preexec_fn=lambda: (os.setsid(), fcntl.ioctl(slave, termios.TIOCSCTTY, 0)),
+    close_fds=True,
+)
+os.close(slave)
+buf = b""
+while True:
+    r, _, _ = select.select([master], [], [], 15)
+    if not r:
+        proc.kill()
+        raise TimeoutError(f"PTY hung waiting for prompt under get.sh --yes:\n{buf.decode('utf-8', 'replace')}")
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    buf += chunk
+os.close(master)
+rc = proc.wait(timeout=15)
+out = buf.decode("utf-8", "replace")
+assert rc == 0, f"TTY get.sh --yes exited {rc}:\n{out}"
+assert "Activate scope guard" not in out, f"Unexpected interactive scope-guard prompt:\n{out}"
+PY
+if [ -f "$h_pty_yes/.claude/settings.json" ] && grep -q 'scope_guard' "$h_pty_yes/.claude/settings.json"; then
+  echo "expected scope-guard to remain dormant under get.sh --yes" >&2
+  exit 1
+fi
+echo "direct tty get.sh --yes --features doc-harness,scope-guard stays non-interactive: PASS"
+
 # 8. Standalone piped uninstall.sh removes get.sh copy-mode install cleanly.
 cat "$KIT_DIR/uninstall.sh" | env -u MRCALL_KIT_HOME HOME="$h_active" bash -s -- --yes >/dev/null
 test ! -e "$h_active/.config/mrcall-ai-kit/recall"
@@ -203,3 +328,240 @@ finally:
 PY
 test -f "$h_url/.agents/skills/ai-new/SKILL.md"
 echo "piped get.sh PA2S_ARCHIVE_URL tarball download: PASS"
+
+# 11. Pinned older release archive (without agy/) must not send agy from clean home or auto-detect, and must reject explicit --clients agy.
+old_tar="$TEST_ROOT/v9.15.0.tar.gz"
+if git -C "$KIT_DIR" rev-parse --verify -q "v9.15.0^{commit}" >/dev/null 2>&1; then
+  git -C "$KIT_DIR" archive --format=tar.gz --prefix="mrcall-ai-kit-v9.15.0/" v9.15.0 -o "$old_tar"
+else
+  mock_old="$TEST_ROOT/mock-old/mrcall-ai-kit-v9.15.0"
+  mkdir -p "$mock_old"
+  cat >"$mock_old/install.sh" <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  case "$arg" in
+    *agy*) echo "unsupported environment: $arg" >&2; exit 1 ;;
+  esac
+done
+echo "[dry-run] legacy installer ok: $*"
+SH
+  chmod +x "$mock_old/install.sh"
+  tar -czf "$old_tar" -C "$TEST_ROOT/mock-old" mrcall-ai-kit-v9.15.0
+fi
+
+h_old_clean="$TEST_ROOT/old-clean"
+mkdir -p "$h_old_clean"
+out_old_clean="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_clean" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --ref v9.15.0 --yes --dry-run)"
+echo "$out_old_clean" | grep -q "Installing PA²S for: claude,codex,opencode ("
+! echo "$out_old_clean" | grep -q "Installing PA²S for: .*agy"
+
+h_old_det="$TEST_ROOT/old-detected"
+mkdir -p "$h_old_det/.gemini/antigravity-cli" "$h_old_det/.codex"
+out_old_det="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_det" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --ref v9.15.0 --yes --dry-run)"
+echo "$out_old_det" | grep -q "Installing PA²S for: codex ("
+! echo "$out_old_det" | grep -q "Installing PA²S for: .*agy"
+
+if err_old_agy="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_clean" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients agy --ref v9.15.0 --yes --dry-run 2>&1)"; then
+  echo "expected explicit --clients agy against pre-agy archive to fail" >&2
+  exit 1
+fi
+echo "$err_old_agy" | grep -q "does not support agy"
+
+h_old_active="$TEST_ROOT/old-active-agy"
+proj_old_active="$TEST_ROOT/proj-old-active"
+mkdir -p "$h_old_active/.gemini/antigravity-cli" "$h_old_active/.codex" "$proj_old_active"
+git -C "$proj_old_active" init -q
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_active" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients codex,agy --activate-memory --yes >/dev/null
+if err_downgrade="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_active" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes 2>&1)"; then
+  echo "expected pre-agy reinstall with active agy hooks to fail cleanly" >&2
+  exit 1
+fi
+echo "$err_downgrade" | grep -q "does not support agy, which currently has active memory hooks"
+echo "$err_downgrade" | grep -qF "python3 \"$h_old_active/.config/mrcall-ai-kit/recall\" off agy"
+test -f "$h_old_active/.config/mrcall-ai-kit/memory/agy_reader.py"
+out_keep_agy="$(env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_active" MRCALL_KIT_MEMORY_HOME="$TEST_ROOT/mem-old-active" python3 "$h_old_active/.config/mrcall-ai-kit/recall" --project "$proj_old_active" --json import --client agy --session missing-id)"
+echo "$out_keep_agy" | grep -q '"files_unreadable": 1'
+
+python3 - "$h_old_active/.gemini/config/hooks.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding='utf-8'))
+d['mrcall-memory']['enabled'] = False
+json.dump(d, open(p, 'w', encoding='utf-8'))
+PY
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_active" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes --dry-run >/dev/null
+HOME="$h_old_active" python3 "$h_old_active/.config/mrcall-ai-kit/recall" on agy >/dev/null
+suggested_cmd="$(printf '%s\n' "$err_downgrade" | sed -n "s/.*run '\\([^']*\\)' first.*/\\1/p")"
+test -n "$suggested_cmd"
+env -u MRCALL_KIT_HOME HOME="$h_old_active" PATH="/usr/bin:/bin" sh -c "$suggested_cmd" >/dev/null
+if grep -q 'mrcall-memory' "$h_old_active/.gemini/config/hooks.json"; then
+  echo "expected standard suggested off command to clear mrcall-memory hooks" >&2
+  exit 1
+fi
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_active" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes --dry-run >/dev/null
+
+h_old_root="$TEST_ROOT/old-root-hooks"
+mkdir -p "$h_old_root/.gemini/config" "$h_old_root/.codex"
+cat >"$h_old_root/.gemini/config/hooks.json" <<'JSON'
+{"PreInvocation": [{"type": "command", "command": "python3 \"/tmp/x/recall\" hook PreInvocation --client agy; exit 0"}]}
+JSON
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_root" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes --dry-run >/dev/null
+
+# Foreign handler with name='mrcall-memory' but foreign command stays untouched by recall off agy and does not block pre-agy downgrade.
+h_old_foreign="$TEST_ROOT/old-foreign-name"
+mkdir -p "$h_old_foreign/.gemini/antigravity-cli" "$h_old_foreign/.codex"
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_foreign" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients codex,agy --activate-memory --yes >/dev/null
+python3 - "$h_old_foreign/.gemini/config/hooks.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding='utf-8'))
+d['mrcall-memory']['Stop'].append({'type': 'command', 'name': 'mrcall-memory', 'command': 'printf foreign'})
+json.dump(d, open(p, 'w', encoding='utf-8'))
+PY
+env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_foreign" python3 "$h_old_foreign/.config/mrcall-ai-kit/recall" off agy >/dev/null
+grep -q 'printf foreign' "$h_old_foreign/.gemini/config/hooks.json"
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_foreign" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes --dry-run >/dev/null
+
+# Interactive PTY with agy canonical group disabled ('enabled': false) must offer activation prompt and enable agy hooks.
+h_pty_agy_off="$TEST_ROOT/pty-agy-disabled"
+mkdir -p "$h_pty_agy_off/.gemini/antigravity-cli"
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_pty_agy_off" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients agy --activate-memory --yes >/dev/null
+python3 - "$h_pty_agy_off/.gemini/config/hooks.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding='utf-8'))
+d['mrcall-memory']['enabled'] = False
+json.dump(d, open(p, 'w', encoding='utf-8'))
+PY
+python3 - "$KIT_DIR/get.sh" "$KIT_DIR" "$h_pty_agy_off" <<'PY'
+import os, pty, select, subprocess, sys
+get_sh, kit_dir, home = sys.argv[1:]
+master, slave = pty.openpty()
+env = os.environ.copy()
+for k in ("MRCALL_KIT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+    env.pop(k, None)
+env["HOME"] = home
+env["PA2S_SOURCE_DIR"] = kit_dir
+proc = subprocess.Popen(
+    ["sh", "-c", f'cat "{get_sh}" | sh'],
+    stdin=subprocess.DEVNULL,
+    stdout=slave,
+    stderr=slave,
+    env=env,
+    preexec_fn=lambda: (os.setsid(), __import__("fcntl").ioctl(slave, __import__("termios").TIOCSCTTY, 0)),
+    close_fds=True,
+)
+os.close(slave)
+buf = b""
+sent_clients = False
+sent_memory = False
+while True:
+    r, _, _ = select.select([master], [], [], 20)
+    if not r:
+        raise TimeoutError(f"PTY timeout; output so far:\n{buf.decode('utf-8', 'replace')}")
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    buf += chunk
+    text = buf.decode("utf-8", "replace")
+    if not sent_clients and "Install for [" in text:
+        os.write(master, b"\n")
+        sent_clients = True
+    if not sent_memory and "Enable automatic session memory now for [agy]?" in text:
+        os.write(master, b"y\n")
+        sent_memory = True
+os.close(master)
+rc = proc.wait(timeout=20)
+out = buf.decode("utf-8", "replace")
+assert rc == 0, f"PTY install exited {rc}:\n{out}"
+assert sent_clients and sent_memory, f"Missing expected interactive prompts:\n{out}"
+assert "agy: hooks active" in out, out
+PY
+
+# Alternate MRCALL_KIT_HOME symlinked to ~/.config/mrcall-ai-kit: active agy hooks written under MRCALL_KIT_HOME must block downgrade until recall off agy runs, with or without MRCALL_KIT_HOME set.
+h_old_alt="$TEST_ROOT/old-alt-kithome"
+alt_kit="$TEST_ROOT/alt-kit-link"
+mkdir -p "$h_old_alt/.gemini/antigravity-cli" "$h_old_alt/.codex"
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_alt" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients codex,agy --no-activate-memory --yes >/dev/null
+ln -s "$h_old_alt/.config/mrcall-ai-kit" "$alt_kit"
+HOME="$h_old_alt" MRCALL_KIT_HOME="$alt_kit" python3 "$alt_kit/recall" on agy >/dev/null
+if err_alt="$(cat "$KIT_DIR/get.sh" | env -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_alt" MRCALL_KIT_HOME="$alt_kit" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes 2>&1)"; then
+  echo "expected pre-agy reinstall with active alternate-MRCALL_KIT_HOME agy hooks to fail cleanly" >&2
+  exit 1
+fi
+echo "$err_alt" | grep -q "does not support agy, which currently has active memory hooks"
+if err_alt_unset="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_alt" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes 2>&1)"; then
+  echo "expected pre-agy reinstall without MRCALL_KIT_HOME to detect symlinked-kit agy hooks" >&2
+  exit 1
+fi
+echo "$err_alt_unset" | grep -q "does not support agy, which currently has active memory hooks"
+echo "$err_alt_unset" | grep -q "MRCALL_KIT_HOME=\"$h_old_alt/.config/mrcall-ai-kit\" python3 \"$h_old_alt/.config/mrcall-ai-kit/recall\" off agy"
+test -f "$h_old_alt/.config/mrcall-ai-kit/memory/agy_reader.py"
+env -u MRCALL_KIT_HOME HOME="$h_old_alt" python3 "$h_old_alt/.config/mrcall-ai-kit/recall" off agy >/dev/null
+if [ -f "$h_old_alt/.gemini/config/hooks.json" ] && grep -q 'mrcall-memory' "$h_old_alt/.gemini/config/hooks.json"; then
+  echo "expected recall off agy without MRCALL_KIT_HOME to clear mrcall-memory hooks" >&2
+  exit 1
+fi
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_alt" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --dry-run --yes >/dev/null
+cat "$KIT_DIR/get.sh" | env -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_alt" MRCALL_KIT_HOME="$alt_kit" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes --dry-run >/dev/null
+
+# --mode symlink with component/../recall and renamed file symlink aliases: get.sh must block downgrade with working off command
+h_old_sym="$TEST_ROOT/old-sym-alias"
+sym_alias_dir="$TEST_ROOT/sym-alias-dir"
+mkdir -p "$h_old_sym/.gemini/antigravity-cli" "$h_old_sym/.codex" "$sym_alias_dir"
+HOME="$h_old_sym" "$KIT_DIR/install.sh" --environment codex,agy --features doc-harness,memory --mode symlink --on-exist skip --yes >/dev/null
+mkdir -p "$h_old_sym/.config/mrcall-ai-kit/sub"
+ln -s "$h_old_sym/.config/mrcall-ai-kit/sub" "$sym_alias_dir/component"
+ln -s "component/../recall" "$sym_alias_dir/rel-comp-alias"
+ln -s "$h_old_sym/.config/mrcall-ai-kit/recall" "$sym_alias_dir/recall-alias"
+python3 - "$h_old_sym/.gemini/config/hooks.json" "$sym_alias_dir/rel-comp-alias" "$sym_alias_dir/recall-alias" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+comp_alias, renamed_alias = sys.argv[2], sys.argv[3]
+p.parent.mkdir(parents=True, exist_ok=True)
+data = {
+    'mrcall-memory': {
+        'PreInvocation': [{'type': 'command', 'name': 'mrcall-memory', 'command': f'python3 "{comp_alias}" hook PreInvocation --client agy; exit 0', 'timeout': 15}],
+        'Stop': [{'type': 'command', 'name': 'mrcall-memory', 'command': f'python3 "{renamed_alias}" hook Stop --client agy; exit 0', 'timeout': 15}],
+    }
+}
+p.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+PY
+if err_sym="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_sym" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes 2>&1)"; then
+  echo "expected pre-agy reinstall with --mode symlink alias hooks to fail cleanly" >&2
+  exit 1
+fi
+expected_off="MRCALL_KIT_HOME=\"$h_old_sym/.config/mrcall-ai-kit\" python3 \"$h_old_sym/.config/mrcall-ai-kit/recall\" off agy"
+echo "$err_sym" | grep -q "does not support agy, which currently has active memory hooks"
+echo "$err_sym" | grep -qF "$expected_off"
+test -f "$h_old_sym/.config/mrcall-ai-kit/memory/agy_reader.py"
+HOME="$h_old_sym" sh -c "$expected_off" >/dev/null
+if grep -q 'mrcall-memory' "$h_old_sym/.gemini/config/hooks.json"; then
+  echo "expected suggested off command to remove symlink alias hooks" >&2
+  exit 1
+fi
+cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_sym" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --dry-run --yes >/dev/null
+echo "piped get.sh pinned pre-agy release compatibility: PASS"
+
+# Next Steps must stay scoped to the selected features (doc-harness vs memory)
+h_next_doc="$TEST_ROOT/next-doc-only"
+mkdir -p "$h_next_doc/.gemini/antigravity-cli"
+out_next_doc="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_next_doc" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients agy --features doc-harness --yes)"
+echo "$out_next_doc" | grep -q '/doc-create'
+if echo "$out_next_doc" | grep -qE '/ai-new|/ai-resume'; then
+  echo "expected --features doc-harness Next Steps to omit /ai-new and /ai-resume" >&2
+  exit 1
+fi
+
+h_next_mem="$TEST_ROOT/next-mem-only"
+mkdir -p "$h_next_mem/.gemini/antigravity-cli"
+out_next_mem="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_next_mem" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients agy --features memory --no-activate-memory --yes)"
+echo "$out_next_mem" | grep -q '/ai-new'
+if echo "$out_next_mem" | grep -q '/doc-create'; then
+  echo "expected --features memory Next Steps to omit /doc-create" >&2
+  exit 1
+fi
+echo "piped get.sh feature-scoped Next Steps: PASS"

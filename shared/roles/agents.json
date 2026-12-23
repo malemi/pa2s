@@ -1,4 +1,59 @@
 {
+  "agy--debugger": {
+    "blocks": [
+      "## Delivery contract",
+      "## Proportional execution",
+      "## Report budget"
+    ],
+    "name": "debugger",
+    "role": "debugger",
+    "runtime": "agy",
+    "src": "agy/agents/debugger.md"
+  },
+  "agy--execute": {
+    "blocks": [
+      "## Delivery contract",
+      "## Proportional execution",
+      "## Report budget"
+    ],
+    "name": "execute",
+    "role": "execute",
+    "runtime": "agy",
+    "src": "agy/agents/execute.md"
+  },
+  "agy--plan": {
+    "blocks": [
+      "## Delivery contract",
+      "## Proportional execution",
+      "## Report budget"
+    ],
+    "name": "plan",
+    "role": "plan",
+    "runtime": "agy",
+    "src": "agy/agents/plan.md"
+  },
+  "agy--reviewer": {
+    "blocks": [
+      "## Delivery contract",
+      "## Proportional execution",
+      "## Report budget"
+    ],
+    "name": "reviewer",
+    "role": "review",
+    "runtime": "agy",
+    "src": "agy/agents/reviewer.md"
+  },
+  "agy--verify": {
+    "blocks": [
+      "## Delivery contract",
+      "## Proportional execution",
+      "## Report budget"
+    ],
+    "name": "verify",
+    "role": "verify",
+    "runtime": "agy",
+    "src": "agy/agents/verify.md"
+  },
   "claude--debugger": {
     "blocks": [
       "## Delivery contract",

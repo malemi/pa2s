@@ -25,33 +25,70 @@ if [ -z "${TUTORIAL:-}" ]; then
 fi
 
 WANT="${1:-}"
+kit_home="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
 
 here="Codex"
-[ -n "${CLAUDECODE:-}" ] && here="Claude Code"
-[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode"
+tutorial_cmd='~/.config/mrcall-ai-kit/ai-tutorial.sh'
+help_cmd='~/.config/mrcall-ai-kit/ai-help.sh'
+[ -n "${CLAUDECODE:-}" ] && here="Claude Code" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
+[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
+[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI" && tutorial_cmd='~/.config/mrcall-ai-kit/ai-tutorial.sh' && help_cmd='~/.config/mrcall-ai-kit/ai-help.sh'
 
 # Where an installed artifact would be, per runtime. A capability counts as
 # present when its proof path exists under any root we are showing.
 roots() {
   case "$here" in
-    "Claude Code") printf '%s\n' "$HOME/.claude" ;;
-    OpenCode)      printf '%s\n' "$HOME/.config/opencode" ;;
-    Codex)         printf '%s\n' "$HOME/.agents" ;;
+    "Claude Code")     printf '%s\n' "$HOME/.claude" ;;
+    OpenCode)          printf '%s\n' "$HOME/.config/opencode" ;;
+    Codex)             printf '%s\n%s\n' "$HOME/.agents" "$HOME/.codex" ;;
+    "Antigravity CLI") printf '%s\n%s\n' "$HOME/.gemini/config" "$HOME/.agents" ;;
   esac
-  [ "$WANT" = all ] && printf '%s\n%s\n%s\n' \
-    "$HOME/.claude" "$HOME/.config/opencode" "$HOME/.agents"
+  [ "$WANT" = all ] && printf '%s\n%s\n%s\n%s\n%s\n' \
+    "$HOME/.claude" "$HOME/.config/opencode" "$HOME/.agents" "$HOME/.codex" "$HOME/.gemini/config"
 }
 
 have() { # $1 = proof path relative to a runtime root
-  local proof="$1" root
+  local proof="$1" root name
   while read -r root; do
     [ -n "$root" ] || continue
+    if [ "$root" = "$HOME/.agents" ]; then
+      if [ "$here" = "Antigravity CLI" ] && [ "$WANT" != all ]; then
+        case "$proof" in
+          skills/ai-update-features/SKILL.md) [ -e "$root/$proof" ] && return 0 ;;
+        esac
+        continue
+      fi
+      case "$proof" in
+        skills/*/SKILL.md) [ -e "$root/$proof" ] && return 0 ;;
+        commands/*.md)
+          name="${proof#commands/}"; name="${name%.md}"
+          [ -e "$root/skills/$name/SKILL.md" ] && return 0
+          if [ "$proof" = "commands/ai-help.md" ] && [ -e "$kit_home/ai-help.sh" ] && \
+             [ -e "$root/skills/doc-start/SKILL.md" ]; then
+            return 0
+          fi ;;
+      esac
+      continue
+    fi
     [ -e "$root/$proof" ] && return 0
-    # Codex ships commands as skills: commands/x.md -> skills/x/SKILL.md
     case "$proof" in
       commands/*.md)
-        local name="${proof#commands/}"; name="${name%.md}"
-        [ -e "$root/skills/$name/SKILL.md" ] && return 0 ;;
+        # Codex/Antigravity ship commands as skills: commands/x.md -> skills/x/SKILL.md
+        name="${proof#commands/}"; name="${name%.md}"
+        [ -e "$root/skills/$name/SKILL.md" ] && return 0
+        # Codex/Antigravity install ai-help as a global shell script beside doc-harness rather than a command/skill
+        if [ "$proof" = "commands/ai-help.md" ] && [ -e "$kit_home/ai-help.sh" ] && \
+           { [ -e "$root/commands/doc-start.md" ] || [ -e "$root/skills/doc-start/SKILL.md" ]; }; then
+          return 0
+        fi ;;
+      skills/*/SKILL.md)
+        # OpenCode/Claude can ship skills as commands: skills/x/SKILL.md -> commands/x.md
+        name="${proof#skills/}"; name="${name%/SKILL.md}"
+        [ -e "$root/commands/$name.md" ] && return 0 ;;
+      agents/*.md)
+        # Codex ships custom role agents as TOML under ~/.codex/agents/
+        name="${proof#agents/}"; name="${name%.md}"
+        [ "$root" = "$HOME/.codex" ] && [ -e "$root/agents/$name.toml" ] && return 0 ;;
       scripts/dashboard.py)
         [ -e "$HOME/.config/mrcall-ai-kit/dashboard" ] && return 0 ;;
     esac
@@ -85,9 +122,9 @@ done < "$TUTORIAL"
 if [ "$shown" -eq 0 ]; then
   if [ -n "$WANT" ] && [ "$WANT" != all ]; then
     if [ "$matched" -eq 1 ]; then
-      echo "Section '$WANT' is not installed for $here. Run /ai-tutorial with no argument for what you have."
+      echo "Section '$WANT' is not installed for $here. Run $tutorial_cmd with no argument for what you have."
     else
-      echo "No section named '$WANT'. Run /ai-tutorial with no argument for what you have."
+      echo "No section named '$WANT'. Run $tutorial_cmd with no argument for what you have."
     fi
   else
     echo "Nothing from this kit is installed for $here."
@@ -95,4 +132,4 @@ if [ "$shown" -eq 0 ]; then
   exit 0
 fi
 
-[ "$WANT" = all ] || printf '\n---\nShowing what is installed for %s. `/ai-tutorial all` for every runtime, `/ai-help` for the bare inventory.\n' "$here"
+[ "$WANT" = all ] || printf '\n---\nShowing what is installed for %s. `%s all` for every runtime, `%s` for the bare inventory.\n' "$here" "$tutorial_cmd" "$help_cmd"

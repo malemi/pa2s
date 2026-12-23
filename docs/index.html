@@ -1131,16 +1131,16 @@
 
           <div class="install-box" aria-label="One-line installer">
             <div class="install-tabs" role="tablist" aria-label="Install presets">
-              <button type="button" class="tab-btn active" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh" data-note="Detects Claude Code, Codex, and OpenCode; installs handoffs, workflows, and shared skills (populating ~/.agents/skills/ when Codex or ~/.agents/skills/ is detected, or via --clients codex/all; interactive prompts, automatic backups, no sudo).">Default</button>
-              <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --clients all --activate-memory --yes" data-note="Non-interactive install across Claude Code, Codex, and OpenCode (including ~/.agents/skills/) with turn-end capture &amp; compaction-restore hooks enabled.">+ Auto Hooks</button>
+              <button type="button" class="tab-btn active" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh" data-note="Detects Claude Code, Codex, OpenCode, and Antigravity (agy); installs handoffs, workflows, and shared skills (populating ~/.agents/skills/ when Codex is selected) — interactive prompts, automatic backups, no sudo.">Default</button>
+              <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --clients all --activate-memory --yes" data-note="Non-interactive install across all four supported clients with turn-end capture &amp; compaction-restore hooks enabled; Codex hooks require per-definition /hooks trust (renewed on definition changes).">+ Auto Hooks</button>
               <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes" data-note="Adds the owner-only shared local board and dormant 127.0.0.1 operator dashboard.">+ Board &amp; Dashboard</button>
-              <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --dry-run" data-note="Previews every file and directory action without writing anything to your home directory.">Dry Run</button>
+              <button type="button" class="tab-btn" data-cmd="curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --dry-run" data-note="Previews every file and directory action without modifying your user config or state (get.sh still downloads and extracts the archive in TMPDIR).">Dry Run</button>
             </div>
             <div class="cmd-row" id="cmd-row">
               <pre class="cmd-code" id="install-cmd">curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh</pre>
               <button type="button" class="copy-btn" data-copy-target="install-cmd">Copy</button>
             </div>
-            <p class="install-note" id="install-note">Detects Claude Code, Codex, and OpenCode; installs handoffs, workflows, and shared skills (populating ~/.agents/skills/ when Codex or ~/.agents/skills/ is detected, or via --clients codex/all; interactive prompts, automatic backups, no sudo).</p>
+            <p class="install-note" id="install-note">Detects Claude Code, Codex, OpenCode, and Antigravity (agy); installs handoffs, workflows, and shared skills (populating ~/.agents/skills/ when Codex is selected) — interactive prompts, automatic backups, no sudo.</p>
           </div>
         </div>
 
@@ -1151,7 +1151,7 @@
               <span class="dot-r"></span>
               <span class="dot-y"></span>
               <span class="dot-g"></span>
-              <span>## HAND-OFF · CODEX → CLAUDE / OPENCODE</span>
+              <span>## HAND-OFF · CODEX → CLAUDE / AGY</span>
             </div>
             <div class="handoff-body">
               <div><span class="k">Goal:</span> Stop duplicate checkout receipts</div>
@@ -1276,8 +1276,9 @@
           </p>
 
           <div class="client-tabs" role="tablist" aria-label="Select coding client">
-            <button type="button" class="client-btn active" data-save="/ai-new" data-reset="/clear (or close &amp; switch)" data-resume="/ai-resume" data-desc="Slash commands + full lifecycle hooks (Stop, PreCompact, growth checkpoints).">Claude Code</button>
+            <button type="button" class="client-btn active" data-save="/ai-new" data-reset="/clear (or close &amp; switch)" data-resume="/ai-resume" data-desc="Slash commands + lifecycle hooks (Stop, PreCompact); handoffs are written on request with /ai-new.">Claude Code</button>
             <button type="button" class="client-btn" data-save="$ai-new" data-reset="/new (or close &amp; switch)" data-resume="$ai-resume" data-desc="Skill invocation via $ prefix + turn-boundary hooks via /hooks trust.">Codex</button>
+            <button type="button" class="client-btn" data-save="/ai-new" data-reset="New session (or close &amp; switch)" data-resume="/ai-resume" data-desc="Native skills (/ai-new, /ai-resume, /recall, /doc-*), session-model Markdown roles, opt-in board, and flat PreInvocation/Stop hooks in ~/.gemini/config/hooks.json.">Antigravity (agy)</button>
             <button type="button" class="client-btn" data-save="/ai-new" data-reset="New session (or close &amp; switch)" data-resume="/ai-resume" data-desc="Slash commands + optional mrcall-memory.ts plugin. The OpenCode handoff commands have been tested with a fixture provider only.">OpenCode</button>
           </div>
 
@@ -1286,19 +1287,19 @@
               <div class="step-num">Step 01 · Distill &amp; Index</div>
               <h3>Save Handoff</h3>
               <span class="step-cmd" id="c-save">/ai-new</span>
-              <p>Writes <code>Goal</code>, <code>Constraints</code>, <code>Decided</code>, <code>Rejected</code>, <code>State</code>, <code>Next</code>, and <code>Ask</code> while keeping verbatim Q&amp;A locally.</p>
+              <p>Writes <code>Goal</code>, <code>Constraints</code>, <code>Decided</code>, <code>Rejected</code>, <code>State</code>, <code>Next</code>, and <code>Ask</code> while hooks or <code>recall import</code> index messages locally.</p>
             </div>
             <div class="step-card">
               <div class="step-num">Step 02 · Clean Window</div>
               <h3>Reset or Switch</h3>
               <span class="step-cmd" id="c-reset">/clear (or close &amp; switch)</span>
-              <p id="c-desc">Slash commands + full lifecycle hooks (Stop, PreCompact, growth checkpoints).</p>
+              <p id="c-desc">Slash commands + lifecycle hooks (Stop, PreCompact); handoffs are written on request with /ai-new.</p>
             </div>
             <div class="step-card">
               <div class="step-num">Step 03 · Build Clean</div>
-              <h3>Resume at Next</h3>
+              <h3>Resume Cleanly</h3>
               <span class="step-cmd" id="c-resume">/ai-resume</span>
-              <p>Finds the project’s latest other session automatically — zero IDs to paste — and picks up at <code>Next</code>.</p>
+              <p>Selects another project session automatically on Claude Code, Codex, and <code>agy</code> (deprioritizing still-running Claude Code sessions when another candidate exists; pass an ID prefix or name to target a specific session; OpenCode lacks ID self-exclusion) and loads the latest valid handoff when recorded and imported, plus available operator messages and closing exchange.</p>
             </div>
           </div>
         </div>
@@ -1396,7 +1397,7 @@
       <div class="container">
         <div class="section-head">
           <h2>Roles &amp; <em>/ai-budget</em></h2>
-          <p class="section-sub">Claude Code includes <code>execute</code>, <code>debugger</code>, <code>verify</code> and <code>reviewer</code> with <code>doc-harness</code>. Codex also includes <code>plan</code> and inherits the session model. On OpenCode, <code>doc-harness</code> includes <code>verify</code> and <code>debugger</code>. Add <code>workers</code> for <code>execute</code> and <code>orchestration</code> for <code>build</code>, <code>plan</code>, <code>reviewer</code> and <code>orchestrator</code>.</p>
+          <p class="section-sub">Claude Code includes <code>execute</code>, <code>debugger</code>, <code>verify</code> and <code>reviewer</code> with <code>doc-harness</code>. Codex and <code>agy</code> also include <code>plan</code> and inherit the session model. On OpenCode, <code>doc-harness</code> includes <code>verify</code> and <code>debugger</code>. Add <code>workers</code> for <code>execute</code> and <code>orchestration</code> for <code>build</code>, <code>plan</code>, <code>reviewer</code> and <code>orchestrator</code>.</p>
         </div>
 
         <div class="split-2">
@@ -1415,9 +1416,9 @@
             <h3>One Machine Budget</h3>
             <ul class="role-list">
               <li><span class="badge-inline">/ai-budget</span> Inspect active tier and each installed role’s model on Claude Code &amp; OpenCode.</li>
-              <li><span class="badge-inline">low | medium | high</span> Switch pre-rendered role budgets offline with zero checkout needed.</li>
+              <li><span class="badge-inline">low | medium | high</span> Switch pre-rendered role budgets offline in <code>copy</code>-mode installs (<code>symlink</code> mode uses your checkout).</li>
               <li><span class="badge-inline">Claude &amp; OpenCode</span> High-stakes roles (<code>reviewer</code>, <code>verify</code>, <code>debugger</code>) use pre-rendered models for your tier.</li>
-              <li><span class="badge-inline">Codex</span> Custom TOML agents in <code>~/.codex/agents/</code> inherit your active session model.</li>
+              <li><span class="badge-inline">Codex &amp; agy</span> Custom TOML (<code>~/.codex/agents/</code>) and Markdown (<code>~/.gemini/config/agents/</code>) role agents inherit your active session model.</li>
             </ul>
           </div>
         </div>
@@ -1452,30 +1453,31 @@
                 <th>Capability</th>
                 <th>Claude Code</th>
                 <th>Codex</th>
+                <th>Antigravity (agy)</th>
                 <th>OpenCode</th>
                 <th>What it does</th>
                 <th>Feature</th>
               </tr>
             </thead>
             <tbody id="cmd-tbody">
-              <tr data-cat="continuity"><td><strong>ai-new</strong></td><td><code>/ai-new</code></td><td><code>$ai-new</code></td><td><code>/ai-new</code></td><td>Save a 7-field handoff before <code>compact</code> or switching clients.</td><td><code>memory</code></td></tr>
-              <tr data-cat="continuity"><td><strong>ai-resume</strong></td><td><code>/ai-resume</code></td><td><code>$ai-resume</code></td><td><code>/ai-resume</code></td><td>Resume the latest other session (no ID) and pick up at <code>Next</code>.</td><td><code>memory</code></td></tr>
-              <tr data-cat="continuity"><td><strong>recall</strong></td><td><code>recall</code> skill</td><td><code>$recall</code></td><td><code>/recall</code></td><td>Search private per-project session history in plain language.</td><td><code>memory</code></td></tr>
-              <tr data-cat="tutorial"><td><strong>pa2s-tutorial</strong></td><td>Ask <code>"I want to do a pa2s tutorial"</code></td><td>Ask or <code>$pa2s-tutorial</code></td><td>Ask <code>"I want to do a pa2s tutorial"</code></td><td>Interactive, step-by-step hands-on tutorial (shared skill for <code>agy</code> &amp; Muse).</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="tutorial"><td><strong>ai-help / ai-tutorial</strong></td><td><code>/ai-help</code>, <code>/ai-tutorial</code></td><td>—</td><td><code>/ai-help</code>, <code>/ai-tutorial</code></td><td>Inspect installed artifacts on disk and print capability notes.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="harness"><td><strong>doc-create</strong></td><td><code>/doc-create</code></td><td><code>$doc-create</code></td><td><code>/doc-create</code></td><td>Bootstrap <code>AGENTS.md</code>, <code>docs/</code>, briefs, and execution plans.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="harness"><td><strong>doc-start</strong></td><td><code>/doc-start</code></td><td><code>$doc-start</code></td><td><code>/doc-start</code></td><td>Load live snapshot, run <code>doc-check.py</code>, and surface open requests.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="harness"><td><strong>doc-end &amp; doc-critic</strong></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>$doc-end</code>, <code>$doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td>Audit docs against code, run final review, and advance baseline.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="roles"><td><strong>ai-budget</strong></td><td><code>/ai-budget [tier]</code></td><td>—</td><td><code>/ai-budget [tier]</code></td><td>Inspect or switch role model tiers (<code>low</code>, <code>medium</code>, <code>high</code>).</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="roles"><td><strong>Role agents</strong></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code>, <code>build</code>, <code>orchestrator</code></td><td>Isolated role agents keeping diagnosis, coding, and review separate.</td><td><code>doc-harness</code> / <code>workers</code> / <code>orchestration</code></td></tr>
-              <tr data-cat="collab"><td><strong>board</strong></td><td><code>board</code> skill</td><td><code>$board</code></td><td><code>board</code> skill</td><td>Owner-only local SQLite blackboard across all 5 clients (claims, <code>HOLD</code>/<code>VETO</code>).</td><td><code>board</code></td></tr>
-              <tr data-cat="collab"><td><strong>dashboard</strong></td><td colspan="3"><code>python3 ~/.config/mrcall-ai-kit/dashboard start</code></td><td>Dormant <code>127.0.0.1</code> web UI for handoffs, board activity and stored spend. Previews, activation and park replies require <code>supervision</code>.</td><td><code>dashboard</code></td></tr>
-              <tr data-cat="collab"><td><strong>supervisor</strong></td><td><code>supervisor</code> skill</td><td><code>$supervisor</code></td><td>—</td><td>Experimental Linux external PM watcher over running Claude ↔ Codex sessions.</td><td><code>supervision</code></td></tr>
-              <tr data-cat="collab"><td><strong>/orchestrator</strong></td><td>—</td><td>—</td><td><code>/orchestrator</code></td><td>In-session OpenCode engineering lead driving review gates.</td><td><code>orchestration</code></td></tr>
-              <tr data-cat="extras"><td><strong>ai-update-features</strong></td><td>Skill</td><td><code>$ai-update-features</code></td><td>Skill</td><td>Build or refresh customer feature catalogs from local Git history (5 clients).</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="extras"><td><strong>test-prune</strong></td><td>Skill</td><td><code>$test-prune</code></td><td>Skill</td><td>Consolidate redundant tests safely (5 clients).</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="extras"><td><strong>nr / av / sc</strong></td><td><code>/nr</code>, <code>/av</code>, <code>/sc</code></td><td><code>$nr</code>, <code>$av</code>, <code>$sc</code></td><td><code>/nr</code>, <code>/av</code>, <code>/sc</code></td><td>One-turn no-tools answer (<code>nr</code>), resume lead stance (<code>av</code>), re-read pass (<code>sc</code>).</td><td><code>shortcuts</code> / <code>reread</code></td></tr>
-              <tr data-cat="extras"><td><strong>/router / guards / migrate</strong></td><td><code>/router</code>, <code>/scope-guard</code>, <code>/verification-warnings</code></td><td><code>$scope-guard</code>, <code>$verification-warnings</code></td><td><code>/migrate-check</code>, <code>/scope-guard</code>, <code>/verification-warnings</code></td><td>Prompt router (Claude), inline doc edit guard, receipt warnings, OC migration.</td><td><code>router</code> / opt-in</td></tr>
+              <tr data-cat="continuity"><td><strong>ai-new</strong></td><td><code>/ai-new</code></td><td><code>$ai-new</code></td><td><code>/ai-new</code></td><td><code>/ai-new</code></td><td>Manually save a 7-field handoff before <code>compact</code> or switching clients.</td><td><code>memory</code></td></tr>
+              <tr data-cat="continuity"><td><strong>ai-resume</strong></td><td><code>/ai-resume</code></td><td><code>$ai-resume</code></td><td><code>/ai-resume</code></td><td><code>/ai-resume</code></td><td>Resume another project session (no ID; deprioritizes still-running Claude sessions; pass ID/name to target; OpenCode lacks self-exclusion), loading <code>Next</code> when a valid checkpoint exists or available operator messages.</td><td><code>memory</code></td></tr>
+              <tr data-cat="continuity"><td><strong>recall</strong></td><td><code>recall</code> skill</td><td><code>$recall</code></td><td><code>/recall</code></td><td><code>/recall</code></td><td>Search private per-project session history in plain language.</td><td><code>memory</code></td></tr>
+              <tr data-cat="tutorial"><td><strong>pa2s-tutorial</strong></td><td>Ask <code>"I want to do a pa2s tutorial"</code></td><td>Ask or <code>$pa2s-tutorial</code></td><td>Ask or <code>/pa2s-tutorial</code></td><td>Ask <code>"I want to do a pa2s tutorial"</code></td><td>Interactive, step-by-step hands-on tutorial (also shared for Muse).</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="tutorial"><td><strong>ai-help / ai-tutorial</strong></td><td><code>/ai-help</code>, <code>/ai-tutorial</code></td><td><code>~/.config/mrcall-ai-kit/ai-{help,tutorial}.sh</code></td><td><code>~/.config/mrcall-ai-kit/ai-{help,tutorial}.sh</code></td><td><code>/ai-help</code>, <code>/ai-tutorial</code></td><td>Inspect installed artifacts on disk and print capability notes.</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="harness"><td><strong>doc-create</strong></td><td><code>/doc-create</code></td><td><code>$doc-create</code></td><td><code>/doc-create</code></td><td><code>/doc-create</code></td><td>Bootstrap <code>AGENTS.md</code>, <code>docs/</code>, briefs, and execution plans.</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="harness"><td><strong>doc-start</strong></td><td><code>/doc-start</code></td><td><code>$doc-start</code></td><td><code>/doc-start</code></td><td><code>/doc-start</code></td><td>Load live snapshot, run <code>doc-check.py</code>, and surface open requests.</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="harness"><td><strong>doc-end &amp; doc-critic</strong></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>$doc-end</code>, <code>$doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td>Audit docs against code, run final review, and advance baseline.</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="roles"><td><strong>ai-budget</strong></td><td><code>/ai-budget [tier]</code></td><td>—</td><td>—</td><td><code>/ai-budget [tier]</code></td><td>Offline tier switcher (<code>low</code>, <code>medium</code>, <code>high</code>; Codex &amp; <code>agy</code> inherit session model).</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="roles"><td><strong>Role agents</strong></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code>, <code>build</code>, <code>orchestrator</code></td><td>Isolated role agents (OpenCode <code>execute</code> via <code>workers</code>; <code>build</code>/<code>plan</code>/<code>reviewer</code>/<code>orchestrator</code> via <code>orchestration</code>).</td><td><code>doc-harness</code> / <code>workers</code> / <code>orchestration</code></td></tr>
+              <tr data-cat="collab"><td><strong>board</strong></td><td><code>board</code> skill</td><td><code>$board</code></td><td><code>board</code> skill</td><td><code>board</code> skill</td><td>Owner-only local SQLite blackboard across all 5 clients (claims, <code>HOLD</code>/<code>VETO</code>).</td><td><code>board</code></td></tr>
+              <tr data-cat="collab"><td><strong>dashboard</strong></td><td colspan="4"><code>python3 ~/.config/mrcall-ai-kit/dashboard start</code></td><td>Local <code>127.0.0.1</code> web UI for handoffs, board activity and stored spend. Board writes require <code>board</code>. Previews, activation and park replies require <code>supervision</code>.</td><td><code>dashboard</code></td></tr>
+              <tr data-cat="collab"><td><strong>supervisor</strong></td><td><code>supervisor</code> skill</td><td><code>$supervisor</code></td><td>—</td><td>—</td><td>Experimental Linux external PM watcher over running Claude ↔ Codex sessions.</td><td><code>supervision</code></td></tr>
+              <tr data-cat="collab"><td><strong>/orchestrator</strong></td><td>—</td><td>—</td><td>—</td><td><code>/orchestrator</code></td><td>In-session OpenCode lead delegating <code>verify</code>/<code>debugger</code> (<code>doc-harness</code>/<code>workers</code>), <code>execute</code> (<code>workers</code>), and <code>reviewer</code>.</td><td><code>orchestration</code></td></tr>
+              <tr data-cat="extras"><td><strong>ai-update-features</strong></td><td>Skill</td><td><code>$ai-update-features</code></td><td>Skill</td><td>Skill</td><td>Build or refresh customer feature catalogs from local Git history (5 clients).</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="extras"><td><strong>test-prune</strong></td><td>Skill</td><td><code>$test-prune</code></td><td>Skill</td><td>Skill</td><td>Consolidate redundant tests safely (5 clients).</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="extras"><td><strong>nr / av / sc</strong></td><td><code>/nr</code>, <code>/av</code>, <code>/sc</code></td><td><code>$nr</code>, <code>$av</code>, <code>$sc</code></td><td>—</td><td><code>/nr</code>, <code>/av</code>, <code>/sc</code></td><td>One-turn no-tools answer (<code>nr</code>), resume lead stance (<code>av</code>), re-read pass (<code>sc</code>).</td><td><code>shortcuts</code> / <code>reread</code></td></tr>
+              <tr data-cat="extras"><td><strong>/router / guards / migrate</strong></td><td><code>/router</code>, <code>/scope-guard</code>, <code>/verification-warnings</code></td><td><code>$scope-guard</code>, <code>$verification-warnings</code></td><td>—</td><td><code>/migrate-check</code>, <code>/scope-guard</code>, <code>/verification-warnings</code></td><td>Prompt router (Claude), inline doc edit guard, receipt warnings, OC migration.</td><td><code>router</code> / opt-in</td></tr>
             </tbody>
           </table>
         </div>
@@ -1510,14 +1512,14 @@
               <tr>
                 <td><strong>Codex</strong></td>
                 <td><code>get.sh --clients codex</code></td>
-                <td><code>$ai-new</code>, <code>$ai-resume</code>, <code>$recall</code>, hooks via <code>/hooks</code> trust (real-model verified)</td>
+                <td><code>$ai-new</code>, <code>$ai-resume</code>, <code>$recall</code>, hooks via per-definition <code>/hooks</code> trust renewed on definition change (real-model verified)</td>
                 <td><code>$doc-*</code>, <code>$doc-critic</code>, TOML roles, <code>board</code>, <code>supervisor</code> (Claude ↔ Codex)</td>
               </tr>
               <tr>
                 <td><strong>Antigravity (<code>agy</code>)</strong></td>
-                <td>Discovers <code>~/.agents/skills</code></td>
-                <td>No <code>recall</code> session reader or runtime hooks on <code>main</code>.</td>
-                <td>Shared skills (<code>pa2s-tutorial</code>, <code>board</code>, <code>doc-critic</code>, <code>test-prune</code>, <code>ai-update-features</code>)</td>
+                <td><code>get.sh --clients agy</code> (<code>~/.gemini/config/</code>)</td>
+                <td><code>/ai-new</code>, <code>/ai-resume</code>, <code>/recall</code>, flat <code>PreInvocation</code>/<code>Stop</code> hooks (eight native cases verified on <code>1.5.32</code> across isolated runs)</td>
+                <td><code>/doc-*</code>, <code>doc-critic</code>, <code>pa2s-tutorial</code>, session-model Markdown roles, <code>board</code></td>
               </tr>
               <tr>
                 <td><strong>OpenCode</strong></td>
@@ -1554,7 +1556,7 @@
         </div>
       </div>
       <p class="footer-note">
-        <strong>pa2s</strong> — Persistent Agents Across Sessions. Private session transcripts, <code>recall</code>, and the local <code>board</code> stay on your machine under <code>~/.local/state/mrcall-ai-kit/</code>; durable briefs, execution plans, and <code>docs/active-context.md</code> travel with Git.
+        <strong>pa2s</strong> — Persistent Agents Across Sessions. Native session transcripts stay in each client’s own local directory; the private <code>recall</code> index and local <code>board</code> stay on your machine under <code>~/.local/state/mrcall-ai-kit/</code> by default (overridable via <code>XDG_STATE_HOME</code>, <code>MRCALL_KIT_MEMORY_HOME</code>, and <code>MRCALL_KIT_BOARD_HOME</code>), while durable briefs, execution plans, and <code>docs/active-context.md</code> travel with Git.
       </p>
       <p class="footer-note">Copyright by Mario Alemi</p>
     </div>
@@ -1644,10 +1646,10 @@
           meterClass: 'saved',
           meterLabel: 'HANDOFF SAVED · COMPACT DODGED',
           lines: [
-            '<span class="tag y">$ai-new</span> Analyzing discussion into 7-field checkpoint + indexing verbatim Q&amp;A locally...',
+            '<span class="tag y">$ai-new</span> Analyzing discussion into 7-field checkpoint while hooks or <code>recall import</code> index messages...',
             '<span class="k">Goal:</span> Stop duplicate checkout receipts &nbsp;·&nbsp; <span class="k">Constraints:</span> Keep gateway idempotency key untouched',
             '<span class="k">Decided:</span> Dedupe in worker queue &nbsp;·&nbsp; <span class="k">Rejected:</span> Gateway patch (already charges once)',
-            '<span class="tag ok">✓ SAVED</span> Local recall indexed 14 verbatim Q&amp;A turns. Safe to close Codex or /new.'
+            '<span class="tag ok">✓ SAVED</span> 7-field handoff saved (messages indexed separately). Safe to close Codex or /new.'
           ]
         },
         {
@@ -1656,7 +1658,7 @@
           meterLabel: '8% · FRESH WINDOW · RESUMED',
           lines: [
             '<span class="tag">CLAUDE CODE</span> Opened fresh session in the same repo and ran <code>/ai-resume</code> (zero session IDs).',
-            '<span class="k">Loaded:</span> Latest other project session (<code>codex</code>) · 7 fields + closing exchange.',
+            '<span class="k">Loaded:</span> Selected project session (<code>codex</code>) · handoff, operator messages after it &amp; closing exchange.',
             '<span class="k">Next:</span> Check retry idempotency in queue &amp; run the webhook replay test.',
             '<span class="tag ok">READY TO BUILD</span> The new session has the next step.'
           ]

@@ -617,6 +617,7 @@ class CommittedData(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("agent models differ", run.stdout)
         self.assertNotIn("codex /", run.stdout)
+        self.assertNotIn("agy /", run.stdout)
 
     def test_every_agent_role_is_resolved_and_no_other(self) -> None:
         # A role no agent plays would still take part in raising a ceiling.

@@ -207,6 +207,23 @@ def _load_memory():
     return importer, mpaths, mstore, slices, register
 
 
+def _resolve_project_worktree(args, mpaths):
+    """Resolve `args.project` (or cwd) to `(root, is_linked, checkout_root)` via `project_worktree_info`."""
+    start = Path(args.project).resolve() if getattr(args, "project", None) else Path.cwd()
+    root, is_wt, checkout_root = mpaths.project_worktree_info(start)
+    if root is None:
+        if getattr(args, "project", None):
+            raise ValueError(f"not inside a Git repository: {args.project}")
+        raise ValueError("not inside a Git repository; pass --project PATH")
+    return root, is_wt, checkout_root
+
+
+def _resolve_project_with_checkout(args, mpaths):
+    """Resolve `args.project` (or cwd) to `(root, checkout_root)` via `project_worktree_info`."""
+    root, _is_wt, checkout_root = _resolve_project_worktree(args, mpaths)
+    return root, checkout_root
+
+
 def _resolve_project(args, mpaths):
     """Task item 3 (review A5): `--project PATH` must resolve the same way the no-argument path
     already does -- to the repository's own root (a linked worktree's main worktree, never the
@@ -216,24 +233,32 @@ def _resolve_project(args, mpaths):
     plugin, which always passes `--project`) never asked for that. A PATH that is not inside a
     Git repository at all is refused outright, the same as the no-argument case, rather than
     silently creating a store keyed to that non-project path."""
-    start = Path(args.project).resolve() if getattr(args, "project", None) else Path.cwd()
-    root = mpaths.project_root(start)
-    if root is None:
-        if getattr(args, "project", None):
-            raise ValueError(f"not inside a Git repository: {args.project}")
-        raise ValueError("not inside a Git repository; pass --project PATH")
-    return root
+    return _resolve_project_with_checkout(args, mpaths)[0]
 
 
-def _project_roots(args, mpaths, mstore):
-    """The one project this invocation targets, or every project the catalog knows, for --all-projects."""
+def _project_roots(args, mpaths, mstore, consolidate_dedup=False):
+    """The one project (plus any unmerged legacy aliases) this invocation targets, or all for --all-projects."""
     if getattr(args, "all_projects", False):
+        mstore.recover_pending_retirements()
         catalog = mstore.open_catalog_db()
         try:
-            return [row["root"] for row in catalog.execute("SELECT root FROM projects")]
+            raw_roots = [row["root"] for row in catalog.execute("SELECT root FROM projects ORDER BY root")]
         finally:
             catalog.close()
-    return [_resolve_project(args, mpaths)]
+        if not consolidate_dedup:
+            return raw_roots
+        seen = set()
+        out = []
+        for raw_root in raw_roots:
+            canon = mpaths.canonical_project_root(raw_root)
+            if canon not in seen:
+                seen.add(canon)
+                out.append(canon)
+        return out
+    start = Path(args.project).resolve() if getattr(args, "project", None) else Path.cwd()
+    root, _checkout_root = _resolve_project_with_checkout(args, mpaths)
+    mstore.recover_pending_retirements(root=root, start=start)
+    return [root] + mpaths.project_alias_roots(root, start=start)
 
 
 def _refresh(root, importer, budget=10):
@@ -258,7 +283,7 @@ def _readable_time(at):
 
 
 def cmd_search(args, importer, mpaths, mstore):
-    roots = _project_roots(args, mpaths, mstore)
+    roots = _project_roots(args, mpaths, mstore, consolidate_dedup=True)
     terms = " ".join(args.query).split()
     if not terms:
         raise ValueError("Enter one or more search terms")
@@ -266,8 +291,17 @@ def cmd_search(args, importer, mpaths, mstore):
         raise ValueError(f"--context must not be negative, got {args.context}")
     match = " AND ".join('"' + word.replace('"', '""') + '"' for word in terms)
     hits = []
-    for root in roots:
-        _refresh(root, importer)
+    all_projects = getattr(args, "all_projects", False)
+    for idx, root in enumerate(roots):
+        if idx > 0 and not mpaths.project_db_path(root, ensure=False).exists():
+            if not all_projects or not mpaths.project_alias_roots(root):
+                continue
+        if all_projects and not str(root).startswith("retired:"):
+            retired = mstore.quarantine_replaced_project_store(root)
+            if retired:
+                root = retired
+        if not str(root).startswith("retired:"):
+            _refresh(root, importer)
         conn = mstore.open_project_db(root)
         try:
             clause = "is_operator=1" if args.operator else "1=1"
@@ -378,6 +412,21 @@ def _bounded_next(text):
     return encoded[:room].decode('utf-8', 'ignore') + _OTHER_SESSION_CUT_MARK
 
 
+def _exclude_self():
+    exclude = set()
+    claude_sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if claude_sid:
+        exclude.add(("claude", claude_sid))
+    codex_tid = os.environ.get("CODEX_THREAD_ID")
+    if codex_tid:
+        exclude.add(("codex", codex_tid))
+    if os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+        exclude.add(("agy", os.environ["ANTIGRAVITY_CONVERSATION_ID"]))
+    if os.environ.get("ANTIGRAVITY_ROOT_CONVERSATION_ID"):
+        exclude.add(("agy", os.environ["ANTIGRAVITY_ROOT_CONVERSATION_ID"]))
+    return exclude
+
+
 def cmd_resume(args, importer, mpaths, mstore):
     """M4 ("First deliverable: continuity into a new session"): `recall resume [NAME]` prints,
     for the project's most recent OTHER session (or, when `NAME` is given, the session with
@@ -403,13 +452,7 @@ def cmd_resume(args, importer, mpaths, mstore):
     import_incomplete = bool(refreshed and refreshed.get("timed_out"))
     conn = mstore.open_project_db(root)
     try:
-        exclude = set()
-        claude_sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
-        if claude_sid:
-            exclude.add(("claude", claude_sid))
-        codex_tid = os.environ.get("CODEX_THREAD_ID")
-        if codex_tid:
-            exclude.add(("codex", codex_tid))
+        exclude = _exclude_self()
         name_tokens = getattr(args, "name", None) or []
         name = " ".join(name_tokens) if name_tokens else None
         target = None
@@ -520,7 +563,26 @@ def cmd_resume(args, importer, mpaths, mstore):
 
 
 def cmd_show(args, importer, mpaths, mstore):
-    for root in _project_roots(args, mpaths, mstore):
+    all_projects = getattr(args, "all_projects", False)
+    if not all_projects:
+        start = Path(args.project).resolve() if getattr(args, "project", None) else Path.cwd()
+        root = _resolve_project(args, mpaths)
+        mstore.recover_pending_retirements(root=root, start=start)
+        mstore.quarantine_replaced_project_store(root, start=start)
+        aliases = mpaths.project_alias_roots(root, start=start)
+        if aliases:
+            mstore.consolidate_legacy_stores(root, aliases)
+        roots = [root]
+    else:
+        roots = _project_roots(args, mpaths, mstore)
+    for root in roots:
+        exists = (
+            mpaths.project_db_path(root, ensure=False).exists()
+            if all_projects
+            else mpaths.has_live_project_store(root)
+        )
+        if not exists:
+            continue
         conn = mstore.open_project_db(root)
         try:
             row = conn.execute("SELECT * FROM messages WHERE reference=?", (args.ref,)).fetchone()
@@ -574,7 +636,15 @@ def cmd_reconcile(args, importer, mpaths, mstore):
     # `--to`. Exactly one of the two is required.
     if bool(args.to) == bool(args.nothing):
         raise ValueError("recall reconcile needs exactly one of --to PATH or --nothing")
+    start = Path(args.project).resolve() if getattr(args, "project", None) else Path.cwd()
     root = _resolve_project(args, mpaths)
+    mstore.recover_pending_retirements(root=root, start=start)
+    mstore.quarantine_replaced_project_store(root, start=start)
+    aliases = mpaths.project_alias_roots(root, start=start)
+    if aliases:
+        mstore.consolidate_legacy_stores(root, aliases)
+    if not mpaths.project_db_path(root, ensure=False).exists():
+        raise ValueError(f"{args.refs[0]} is not an operator message of this project")
     conn = mstore.open_project_db(root)
     try:
         # Vocabulary (design contract section 1): `--nothing` records the state `nothing-durable`
@@ -603,74 +673,12 @@ def cmd_reconcile(args, importer, mpaths, mstore):
         conn.close()
 
 
-def _checkpoint_audit(conn):
-    """M3, `recall status --audit`: every compaction with no VALID checkpoint recorded between
-    it and the previous one (or the session's own first message, for the first compaction) --
-    "compactions with no checkpoint since the previous one" (design contract). One row per such
-    gap: client, session, the compaction's own time and model. "Valid" is the plan M4 rule
-    (`memory.checkpoint.is_valid_checkpoint`): a row whose fields are empty, placeholders, or the
-    request's own field descriptions is not a checkpoint, even though it is still a stored row."""
-    import memory.checkpoint as checkpoint
-    compactions = conn.execute(
-        "SELECT client, session_id, at, model FROM compactions ORDER BY client, session_id, at").fetchall()
-    valid_ats = {}
-    for row in conn.execute("SELECT client, session_id, at, text FROM checkpoints"):
-        if checkpoint.is_valid_checkpoint(row["text"]):
-            valid_ats.setdefault((row["client"], row["session_id"]), []).append(row["at"])
-    gaps = []
-    previous_at = {}
-    for row in compactions:
-        key = (row["client"], row["session_id"])
-        lower = previous_at.get(key, 0) or 0
-        has_checkpoint = any(lower < at <= row["at"] for at in valid_ats.get(key, []))
-        if not has_checkpoint:
-            gaps.append({"client": row["client"], "session_id": row["session_id"], "at": row["at"],
-                        "model": row["model"]})
-        previous_at[key] = row["at"]
-    return gaps
-
-
-def _resolved_thresholds(conn):
-    """M3, `recall status`: the threshold `checkpoint.py` resolves right now for each client this
-    project has a session for, with the most recently observed window where one exists (Codex),
-    so the reported number matches what the next hook call would actually use. `codex.enabled`
-    reports the opt-in separately (`checkpoint.codex_checkpoint_enabled`): the resolved threshold
-    for Codex is shown either way, since `recall status` should never hide a real number, but a
-    request there never fires unless that flag is also true."""
-    import memory.checkpoint as checkpoint
-    result = {}
-    for client in ("claude", "codex", "opencode"):
-        row = conn.execute(
-            "SELECT last_context_window FROM sessions WHERE client=? AND last_context_window IS NOT NULL "
-            "ORDER BY last_at DESC LIMIT 1", (client,)).fetchone()
-        window = row["last_context_window"] if row else None
-        result[client] = checkpoint.resolve_threshold(client, model_context_window=window)
-        if client == "codex":
-            result[client]["enabled"] = checkpoint.codex_checkpoint_enabled()
-    return result
-
-
-def _pending_checkpoint_requests(conn):
-    rows = conn.execute(
-        "SELECT client, session_id, at, context_tokens, threshold FROM checkpoint_requests "
-        "WHERE answered_at IS NULL ORDER BY at DESC").fetchall()
-    return [dict(row) for row in rows]
-
-
 def cmd_status(args, importer, mpaths, mstore):
     root = _resolve_project(args, mpaths)
     _refresh(root, importer)
     conn = mstore.open_project_db(root)
     catalog = mstore.open_catalog_db()
     try:
-        if getattr(args, "audit", False):
-            gaps = _checkpoint_audit(conn)
-            print(json.dumps(gaps) if args.json else
-                  (f"{len(gaps)} compaction(s) with no checkpoint since the previous one." if gaps
-                   else "No compaction without a checkpoint since the previous one."))
-            for gap in ([] if args.json else gaps):
-                print(f"  {gap['client']}/{gap['session_id']} at {gap['at']} ({gap['model']})")
-            return
         counts = {}
         for row in conn.execute("SELECT client, origin, state, count(*) AS n FROM messages GROUP BY client, origin, state"):
             counts.setdefault(row["client"], {}).setdefault(row["origin"], {})[row["state"] or "n/a"] = row["n"]
@@ -713,31 +721,26 @@ def cmd_status(args, importer, mpaths, mstore):
             recent_failures = f"unknown: {exc}"
         hook_log = {"failure_count": len(hook_log_lines), "recent": hook_log_lines[-5:],
                     "recent_failures": recent_failures}
-        # M3 (a plan deliverable): the threshold the resolver would use right now for each
-        # client, the count of valid checkpoints recorded, and any request still unanswered.
-        # "Valid" is the plan M4 rule (`memory.checkpoint.is_valid_checkpoint`): a stored row
-        # whose fields are empty, placeholders or the request's own field descriptions is not
-        # counted here, even though the row itself is never deleted.
+        # A plan M4 deliverable: the count of valid checkpoints recorded per client. "Valid" is
+        # the plan M4 rule (`memory.checkpoint.is_valid_checkpoint`): a stored row whose fields
+        # are empty or placeholders is not counted here, even though the row itself is never
+        # deleted.
         import memory.checkpoint as checkpoint
         checkpoint_counts = {}
         for row in conn.execute("SELECT client, text FROM checkpoints"):
             if checkpoint.is_valid_checkpoint(row["text"]):
                 checkpoint_counts[row["client"]] = checkpoint_counts.get(row["client"], 0) + 1
-        thresholds = _resolved_thresholds(conn)
-        pending_requests = _pending_checkpoint_requests(conn)
         result = {"store": str(db_path), "size_bytes": db_path.stat().st_size if db_path.exists() else 0,
                   "counts": counts, "findings": findings, "compactions": compactions,
                   "after_compaction_deliveries": after_compaction_deliveries, "activation": activation,
                   "last_import_at": last_import_at, "hook_log": hook_log,
-                  "checkpoints": checkpoint_counts, "checkpoint_thresholds": thresholds,
-                  "checkpoint_requests_pending": pending_requests}
+                  "checkpoints": checkpoint_counts}
         print(json.dumps(result, indent=2) if args.json else
               f"Store: {result['store']} ({result['size_bytes']} bytes)\nCounts: {counts}\n"
               f"Findings: {len(findings)}\nCompactions recorded: {len(compactions)}\n"
               f"After-compaction deliveries: {after_compaction_deliveries}\nActivation: {activation}\n"
               f"Last import: {last_import_at}\nHook log: {hook_log}\n"
-              f"Checkpoints: {checkpoint_counts}\nResolved thresholds: {thresholds}\n"
-              f"Pending checkpoint requests: {pending_requests}")
+              f"Checkpoints: {checkpoint_counts}")
     finally:
         conn.close()
         catalog.close()
@@ -748,7 +751,7 @@ def cmd_on_off(args, importer, mpaths, mstore):
     sys.exit(register.main([args.command] + list(args.clients) + extra))
 
 
-def _store_creation_allowed(root, mpaths):
+def _store_creation_allowed(root, mpaths, checkout_root=None, start=None, is_linked=None):
     """Whether a store may be CREATED for `root` by an automatic, client-driven call -- a hook
     entry, or the OpenCode plugin's own `recall import --client ...`/`recall slice after-
     compaction --client ...` calls, neither ever typed by hand -- rather than a plain `recall
@@ -757,9 +760,11 @@ def _store_creation_allowed(root, mpaths):
     project's store at its first event only when the repository already carries the harness
     profile"; task B4: the plugin's own two client-scoped calls lacked this gate entirely, so an
     OpenCode turn in any Git repository at all -- harness profile or not -- created one)."""
-    db_path = mpaths.project_db_path(root, ensure=False)
-    profile = Path(root) / "docs" / ".doc-profile"
-    return db_path.exists() or profile.exists()
+    if mpaths.has_live_project_store(root) or mpaths.project_alias_roots(root, start=start):
+        return True
+    return mpaths.has_harness_profile(
+        start or checkout_root or root, root=root, checkout_root=checkout_root, is_linked=is_linked
+    )
 
 
 def cmd_import(args, importer, mpaths, mstore):
@@ -771,7 +776,8 @@ def cmd_import(args, importer, mpaths, mstore):
         register.seed_activated_clients()
     except Exception:
         pass
-    root = _resolve_project(args, mpaths)
+    start = Path(args.project).resolve() if getattr(args, "project", None) else Path.cwd()
+    root, is_wt, checkout_root = _resolve_project_worktree(args, mpaths)
     if args.client:
         # `recall import --client CLIENT --session ID [--budget SECONDS]` (design contract
         # section 5a): the OpenCode plugin's own idempotent import of one session at turn end.
@@ -784,7 +790,9 @@ def cmd_import(args, importer, mpaths, mstore):
         # and Codex's own self-import through this same form (D12, round 2: a mid-turn automatic
         # compaction's own message, not yet through any turn-end import) is a documented
         # exception that must keep working regardless of the harness profile.
-        if args.client == 'opencode' and not _store_creation_allowed(root, mpaths):
+        if args.client == 'opencode' and not _store_creation_allowed(
+            root, mpaths, checkout_root=checkout_root, start=start, is_linked=is_wt
+        ):
             print(json.dumps({args.client: {}}) if args.json else str({args.client: {}}))
             return
         stats = importer.import_session(root, args.client, args.session, budget=args.budget)
@@ -806,29 +814,27 @@ def cmd_accounting(args, importer, mpaths, mstore):
 
 
 def cmd_forget(args, importer, mpaths, mstore):
+    start = Path(args.project).resolve() if getattr(args, "project", None) else Path.cwd()
     root = _resolve_project(args, mpaths)
-    db_path = mpaths.project_db_path(root)
     if not args.yes:
         raise ValueError("recall forget needs --yes to confirm")
-    db_path.unlink(missing_ok=True)
-    # Non-blocking finding of the milestone review: a `-wal`/`-shm` left by a concurrent
-    # connection (WAL mode, store.PROJECT_SCHEMA) or a `-journal` from an interrupted write
-    # survived the database file's own deletion; a later `recall import` creating a fresh
-    # database next to a leftover `-wal` risks SQLite replaying stale pages into it.
-    for suffix in ("-wal", "-shm", "-journal"):
-        Path(str(db_path) + suffix).unlink(missing_ok=True)
-    # Deleting only the project database left the store-root catalog's own rows for this
-    # project in place, each still marked 'complete'/'unrelated' from before the forget; the
-    # next `recall import` then found every client file unchanged and skipped every one of
-    # them, leaving the freshly empty database empty forever short of `--rebuild` (task item 3:
-    # "forget --yes followed by import gives the same store as a first import").
+    mstore.quarantine_replaced_project_store(root, start=start)
+    aliases = mpaths.project_alias_roots(root, start=start)
+    all_targets = [root] + [a for a in aliases if a != root]
+    removed = []
     catalog = mstore.open_catalog_db()
     try:
-        mstore.forget_project(catalog, root)
+        for target in all_targets:
+            db_path = mpaths.project_db_path(target, ensure=False)
+            db_path.unlink(missing_ok=True)
+            for suffix in ("-wal", "-shm", "-journal"):
+                Path(str(db_path) + suffix).unlink(missing_ok=True)
+            mstore.forget_project(catalog, target)
+            removed.append(str(db_path))
         catalog.commit()
     finally:
         catalog.close()
-    print(f"Removed {db_path}.")
+    print(f"Removed {removed[0]}.")
 
 
 def _hook_log(mpaths, client, event, detail):
@@ -856,116 +862,46 @@ def _hook_log(mpaths, client, event, detail):
         pass  # the hook entry itself must never fail because its own logging did.
 
 
-def _emit_checkpoint_request_if_due(client, event, session_id, root, payload):
-    """M3: at a turn boundary (`Stop`) or mid-turn where the client allows it (`PostToolUse`),
-    ask arithmetic alone whether this session's own checkpoint is due, and if so print the one
-    JSON form Claude Code's and Codex's generic hooks already share (`{"decision": "block",
-    "reason": ...}` for `Stop`, continuing the turn once -- the same technique `claude/scripts/
-    reread-hook.py` and the retired `shared/scripts/auto_av.py` demonstrate; `checkpoint.py`'s own
-    docstring records why the new logic lives here instead of in either of those two files;
-    `{"hookSpecificOutput": {...,"additionalContext": ...}}` for `PostToolUse`, Claude's own
-    documented mid-turn channel).
-
-    Never loops: `payload.get("stop_hook_active")` (Claude's own replay flag on the second of the
-    two calls a block produces) is an unconditional "never block again" guard, belt-and-braces
-    over the arithmetic's own self-limiting re-arming rule (`checkpoint._latest_mark`: a still-
-    pending request already becomes the next baseline, so the ordinary one-response lag this
-    design accepts elsewhere never produces a second request for the same crossing on its own).
-    """
-    import memory.checkpoint as checkpoint
-    if checkpoint.checkpoint_off() or not session_id:
-        return
-    if event == "Stop" and payload.get("stop_hook_active"):
-        return
-    if event not in ("Stop", "PostToolUse"):
-        return
-    # Lead decision, 2026-12-09 (docs/memory.md, "Real-model compliance"): Codex's own checkpoint
-    # request is opt-in, off by default, because no real trial recorded a hand-off there --
-    # asking anyway would cost the operator a real extra turn for nothing. `checkpoint.decide_
-    # from_store` is never even called for Codex here unless the opt-in is set.
-    if client == "codex" and not checkpoint.codex_checkpoint_enabled():
-        return
-    # Lead decision, 2026-12-09 (checkpoint.CLAUDE_POSTTOOLUSE_OPT_IN_ENV's own comment): two
-    # real trials reproduced the real Claude API refusing the turn outright
-    # ("[reasoning_extraction]") when the request was delivered mid-turn. Repeated here (not
-    # only in `_do_hook`'s own earlier, cheaper check) so this function stays correct even if a
-    # caller reaches it directly, the same defence-in-depth the Codex gate just above already
-    # has.
-    if event == "PostToolUse" and client == "claude" and not checkpoint.claude_posttooluse_checkpoint_enabled():
-        return
-    # Session-close repair, 2026-12-09 (checkpoint.CLAUDE_HEADLESS_OPT_IN_ENV's own comment): a
-    # non-interactive Claude Code run (`claude -p`/`--print`) gets this same block and its
-    # printed result changes to the hand-off, which a script reading that output never expects.
-    # Off by default; an interactive terminal session is unaffected.
-    if (client == "claude" and checkpoint.claude_session_is_headless(root, session_id)
-            and not checkpoint.claude_headless_checkpoint_enabled()):
-        return
-    decision = checkpoint.decide_from_store(root, client, session_id)
-    if not decision["due"]:
-        return
-    checkpoint.record_request(root, client, session_id, decision["current_tokens"], decision)
-    if event == "Stop":
-        print(json.dumps({"decision": "block", "reason": checkpoint.REQUEST_TEXT}))
-    elif event == "PostToolUse" and client == "claude":
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                                 "additionalContext": checkpoint.REQUEST_TEXT}}))
-    # Codex's own PostToolUse output field is not confirmed native (docs/memory.md, "Inside a
-    # turn"); its row there reads "turn boundary only" until that is observed, so no output is
-    # printed for client == "codex" here -- the Stop branch above still covers it at the boundary.
-
-
 def _do_hook(client, event, payload, importer, mpaths, slices):
     """The hook's actual work, independent of how `client`/`event`/`payload` were obtained
-    (argparse's own `hook` subcommand, or the tolerant entry point below that bypasses it)."""
-    cwd = payload.get("cwd") or str(Path.cwd())
-    root = mpaths.project_root(cwd)
+    (argparse's own `hook` subcommand, or the tolerant entry point below that bypasses it).
+
+    `event == "PostToolUse"` is no longer registered for any client (the retired milestone M3
+    automatic checkpoint request was its only use, docs/briefs/2026-12-17-retire-automatic-
+    checkpoint.md); it returns at once below, before any import, so a call still reaching this
+    from a stale registration an earlier install left behind pays nothing per tool call."""
+    workspace_paths = payload.get("workspacePaths")
+    first_ws = workspace_paths[0] if isinstance(workspace_paths, list) and workspace_paths else None
+    if isinstance(first_ws, str) and first_ws.startswith("file://"):
+        import memory.agy_reader as agy_reader
+        first_ws = agy_reader._uri_to_path(first_ws)
+    cwd = payload.get("cwd") or first_ws or str(Path.cwd())
+    root, is_wt, checkout_root = mpaths.project_worktree_info(cwd)
     if root is None:
         return
-    if not _store_creation_allowed(root, mpaths):
+    if not _store_creation_allowed(root, mpaths, checkout_root=checkout_root, start=cwd, is_linked=is_wt):
         # Dormant outside a harness repository: "a hook creates a project's store at its first
         # event when the repository carries the harness profile; elsewhere a store exists only
         # after `recall import` was run there by hand" (design contract 5a; D8).
         return
-    session_id = payload.get("session_id")
-    if event == "PostToolUse" and client in ("claude", "codex"):
-        # Milestone review of M3, finding B5: this used to fall through to the SAME full
-        # `importer.import_session` call as every other event below -- which always loads and
-        # normalizes the WHOLE prompt history first, regardless of whether anything changed
-        # (`importer._load_prompt_history`'s own docstring) -- on every tool call, measured
-        # 0.28-0.81s per call against this machine's real ~8,800-line history. PostToolUse's own
-        # arithmetic never needed message classification at all, only this session's live
-        # occupancy, so it takes its own cheap path instead: the off-switch first (one env read,
-        # no file opened at all when the checkpoint cannot fire anyway -- the actual state of
-        # this machine today), then `importer.peek_live_occupancy` (that function's own
-        # docstring: the session file alone, never prompt history, never messages/turns/
-        # compactions). `Stop`'s own full import below is unchanged, still exactly what it cost
-        # before M3.
-        import memory.checkpoint as checkpoint
-        if checkpoint.checkpoint_off() or not session_id:
-            return
-        if client == "codex" and not checkpoint.codex_checkpoint_enabled():
-            return
-        # Lead decision, 2026-12-09 (checkpoint.CLAUDE_POSTTOOLUSE_OPT_IN_ENV's own comment):
-        # two real trials reproduced the real Claude API refusing the turn outright
-        # ("[reasoning_extraction]") when the checkpoint request was delivered mid-turn, right
-        # after a tool result. Opt-in, off by default; Stop's own delivery is unaffected.
-        if client == "claude" and not checkpoint.claude_posttooluse_checkpoint_enabled():
-            return
-        try:
-            importer.peek_live_occupancy(root, client, session_id, path=payload.get("transcript_path"))
-        except Exception as exc:
-            _hook_log(mpaths, client, event, exc)
-            return
-        try:
-            _emit_checkpoint_request_if_due(client, event, session_id, root, payload)
-        except Exception as exc:
-            _hook_log(mpaths, client, event, exc)
+    if event == "PostToolUse":
+        # `register.py` no longer registers PostToolUse for any client (it existed only for the
+        # retired milestone M3 automatic checkpoint request); a call still arriving here from a
+        # stale registration an earlier install left behind returns at once, with no import, so
+        # an install that was not refreshed pays nothing per tool call.
         return
+    session_id = payload.get("session_id") or payload.get("conversationId")
+    root_conversation_id = payload.get("rootConversationId")
+    if client == "agy" and root_conversation_id and session_id and session_id != root_conversation_id:
+        return
+    transcript_path = payload.get("transcript_path") or payload.get("transcriptPath")
+    if client == "agy":
+        import memory.agy_reader as agy_reader
+        transcript_path = agy_reader.transcript_path_for(session_id, raw_path=transcript_path)
     # Milestone review 2 (2026-12-09), finding 1: a hook entry (every event below this point
     # already pays for a full session import) is one of the write-capable paths that seeds the
     # per-client activation record for whichever client this installation has not yet decided
-    # (`register.seed_activated_clients`'s own docstring). Kept out of the cheaper `PostToolUse`
-    # branch above, which `B5` measured deliberately minimal; never lets a seeding problem stop
+    # (`register.seed_activated_clients`'s own docstring); never lets a seeding problem stop
     # the hook itself.
     try:
         register.seed_activated_clients()
@@ -974,7 +910,13 @@ def _do_hook(client, event, payload, importer, mpaths, slices):
     try:
         # Imports this hook's own session only (design contract 5a; gap G): a whole-catalog scan,
         # even budgeted, measured over one second end to end on this machine's real stores.
-        importer.import_session(root, client, session_id, path=payload.get("transcript_path"))
+        importer.import_session(
+            root,
+            client,
+            session_id,
+            path=transcript_path,
+            working_dir=cwd if client == "agy" else None,
+        )
     except Exception as exc:
         _hook_log(mpaths, client, event, exc)
         return
@@ -986,11 +928,10 @@ def _do_hook(client, event, payload, importer, mpaths, slices):
     elif event == "PreCompact" and client == "claude":
         print("<mrcall-kit-memory kind=\"after-compaction\">The session's own operator messages and latest "
               "checkpoint are restored after this compaction; summarize accordingly.</mrcall-kit-memory>")
-    elif event == "Stop" and client in ("claude", "codex"):
-        try:
-            _emit_checkpoint_request_if_due(client, event, session_id, root, payload)
-        except Exception as exc:
-            _hook_log(mpaths, client, event, exc)
+    elif event == "PreInvocation" and client == "agy" and session_id:
+        text = slices.claim_after_compaction_delivery(root, client, session_id)
+        if text:
+            print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}))
 
 
 def cmd_hook(args, importer, mpaths, mstore):
@@ -1069,19 +1010,13 @@ def cmd_slice(args, importer, mpaths, mstore):
         # A store that does not exist yet is never created just to answer the startup text (same
         # rule as `slices.startup_slice` itself): the bounded top-up below only ever refreshes a
         # store that already exists, by hand or by an activated hook.
-        existed = mpaths.project_db_path(root, ensure=False).exists()
+        existed = mpaths.has_live_project_store(root)
         refreshed = _refresh(root, importer, budget=STARTUP_REFRESH_BUDGET) if existed else None
         # Task item 5 (review A7): the asking session's own open message and its own closing
         # exchange must never be read back to itself as another session's record -- the same
         # exclusion `cmd_resume` already applies, by whichever of these two environment
         # variables the running client sets (not established on OpenCode either way).
-        exclude = set()
-        claude_sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
-        if claude_sid:
-            exclude.add(("claude", claude_sid))
-        codex_tid = os.environ.get("CODEX_THREAD_ID")
-        if codex_tid:
-            exclude.add(("codex", codex_tid))
+        exclude = _exclude_self()
         result = slices.startup_slice(root, exclude=exclude)
         # `import_incomplete` answers "did the import behind this text finish" -- meaningless,
         # and left off, when there was no store to import at all: `existed` is exactly when
@@ -1101,33 +1036,9 @@ def cmd_slice(args, importer, mpaths, mstore):
         root = _resolve_project(args, mpaths)
         result = {"compacted": slices.has_compaction(root, args.client, args.session)}
         print(json.dumps(result) if args.json else str(result))
-    elif args.kind == "checkpoint-request":
-        # M3, OpenCode's own entry point: the plugin's `context` hook calls this before every
-        # request (the same hook already used for after-compaction delivery) and, on a due
-        # answer, adds `text` as a system part the SAME way -- this process never calls
-        # `ctx.client` itself, so it cannot inject anything on its own. `--opencode-model-limit`
-        # is the one input only the plugin can supply: the model's own configured context size,
-        # which this process has no file or socket to read live (`checkpoint.resolve_threshold`'s
-        # own docstring).
-        root = _resolve_project(args, mpaths)
-        if not args.session or not _store_creation_allowed(root, mpaths):
-            print(json.dumps({"text": ""}) if args.json else "")
-            return
-        try:
-            importer.import_session(root, "opencode", args.session, budget=AFTER_COMPACTION_IMPORT_BUDGET)
-        except Exception as exc:
-            sys.stderr.write(f"recall: import before checkpoint-request slice did not complete: {exc}\n")
-        import memory.checkpoint as checkpoint
-        text = ""
-        if not checkpoint.checkpoint_off():
-            decision = checkpoint.decide_from_store(root, "opencode", args.session,
-                                                     opencode_model_limit=args.opencode_model_limit)
-            if decision["due"]:
-                checkpoint.record_request(root, "opencode", args.session, decision["current_tokens"], decision)
-                text = checkpoint.REQUEST_TEXT
-        print(json.dumps({"text": text}) if args.json else text)
     else:
-        root = _resolve_project(args, mpaths)
+        start = Path(args.project).resolve() if getattr(args, "project", None) else Path.cwd()
+        root, is_wt, checkout_root = _resolve_project_worktree(args, mpaths)
         # The same store-creation gate as cmd_import's --client branch above, now for every
         # client, not opencode alone: round 4's own reproduction found `recall slice
         # after-compaction --client claude|codex ...`, called directly rather than through
@@ -1139,7 +1050,9 @@ def cmd_slice(args, importer, mpaths, mstore):
         # directly and already applied `_store_creation_allowed` itself before doing so. This
         # command's own self-import is reachable ONLY as a standalone CLI call (by hand, or by a
         # test), for every client alike, so it must refuse exactly like the plugin's own call does.
-        gated_out = args.session and not _store_creation_allowed(root, mpaths)
+        gated_out = args.session and not _store_creation_allowed(
+            root, mpaths, checkout_root=checkout_root, start=start, is_linked=is_wt
+        )
         if args.client and args.session and not gated_out:
             try:
                 importer.import_session(root, args.client, args.session, budget=AFTER_COMPACTION_IMPORT_BUDGET)
@@ -1239,12 +1152,11 @@ def recall_main(argv):
     reconcile_p.add_argument("--to")
     reconcile_p.add_argument("--nothing", action="store_true")
 
-    status_p = sub.add_parser("status", parents=[common_sub])
-    status_p.add_argument("--audit", action="store_true")
+    sub.add_parser("status", parents=[common_sub])
 
     import_p = sub.add_parser("import", parents=[common_sub])
     import_p.add_argument("--rebuild", action="store_true")
-    import_p.add_argument("--client", choices=("claude", "codex", "opencode"))
+    import_p.add_argument("--client", choices=("claude", "codex", "opencode", "agy"))
     import_p.add_argument("--session")
     import_p.add_argument("--budget", type=float)
 
@@ -1255,13 +1167,12 @@ def recall_main(argv):
 
     hook_p = sub.add_parser("hook", parents=[common_sub])
     hook_p.add_argument("event")
-    hook_p.add_argument("--client", required=True, choices=("claude", "codex"))
+    hook_p.add_argument("--client", required=True, choices=("claude", "codex", "agy"))
 
     slice_p = sub.add_parser("slice", parents=[common_sub])
-    slice_p.add_argument("kind", choices=("startup", "after-compaction", "compacted", "checkpoint-request"))
+    slice_p.add_argument("kind", choices=("startup", "after-compaction", "compacted"))
     slice_p.add_argument("--client")
     slice_p.add_argument("--session")
-    slice_p.add_argument("--opencode-model-limit", type=int)
 
     for name in ("on", "off"):
         on_off_p = sub.add_parser(name, parents=[common_sub])
@@ -1311,7 +1222,7 @@ def recall_main(argv):
         return
     try:
         handler(args, importer, mpaths, mstore)
-    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, importer.ReaderError) as exc:
         parser.exit(1, f"recall: {exc}\n")
 
 

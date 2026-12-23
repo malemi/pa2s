@@ -269,7 +269,9 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         st, _, body = _raw_http(port, 'GET', '/api/overview', headers={'Cookie': cookie_pair})
         self.assertEqual(st, 200, body)
         ov = json.loads(body)['result']
-        self.assertIn('agy and muse currently lack recall session readers on main', ov['client_coverage']['note'])
+        self.assertIn('agy', ov['client_coverage']['supported_recall_readers'])
+        self.assertEqual(ov['client_coverage']['missing_recall_readers'], ['muse'])
+        self.assertIn('muse currently lacks a recall session reader', ov['client_coverage']['note'])
         self.assertIn('same-UID', ov['trust_boundary'])
 
         # Cookie POST without or wrong X-PA2S-CSRF -> 403

@@ -1,19 +1,24 @@
 """The per-project SQLite store and the store-root catalog of client files."""
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
+import fcntl
+import hashlib
 import json
 import os
+from pathlib import Path
 import sqlite3
 import time
+import urllib.parse
 
-from . import paths
+from . import match, paths
 
 
 PROJECT_SCHEMA = """
 PRAGMA journal_mode=WAL;
--- M3: `last_context_tokens` is this session's own live occupancy, as of the most recent read --
--- a reader's own cursor carries it opportunistically (Codex and OpenCode already tracked it for
--- their own compaction records; Claude's `session_scan.py` now does too), never recomputed from
--- the client file again just to answer a threshold question.
+-- `last_context_tokens` is this session's own live occupancy, as of the most recent read -- a
+-- reader's own cursor carries it opportunistically (Codex and OpenCode already tracked it for
+-- their own compaction records; Claude's `session_scan.py` now does too). Recorded as general
+-- session metadata; nothing in this version reads it back (the retired milestone M3 automatic
+-- checkpoint request was its only reader -- docs/briefs/2026-12-17-retire-automatic-checkpoint.md).
 -- `name` (M4, "First deliverable": `recall resume NAME`) is the operator's OWN name for the
 -- session, never a title the client generates on its own -- Claude Code's `custom-title` record
 -- only (`claude_reader.session_name`); Codex's session index carries a generated name that a
@@ -49,12 +54,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS compactions_idx ON compactions(client, session
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
     text, locator UNINDEXED, client UNINDEXED, session_id UNINDEXED, at UNINDEXED,
     origin UNINDEXED, is_operator UNINDEXED, reference UNINDEXED);
--- M3: one row per VALID hand-off `shared/memory/checkpoint.py` extracted from a turn's own
--- final answer. `turn_id` is the dedup key (a reader that re-emits an already-seen turn, or a
--- turn whose final answer this call only now completed, must not duplicate the one checkpoint
--- that turn's own answer carries); `context_tokens` is this session's own live occupancy at
--- request time, carried through so a LATER session's re-arming arithmetic
--- (`checkpoint._latest_mark`) never has to re-read a client file to find it again.
+-- One row per hand-off `shared/memory/checkpoint.py` extracted from a turn's own final answer
+-- (written through `ai-new`, never asked for automatically --
+-- docs/briefs/2026-12-17-retire-automatic-checkpoint.md). `turn_id` is the dedup key (a reader
+-- that re-emits an already-seen turn, or a turn whose final answer this call only now
+-- completed, must not duplicate the one checkpoint that turn's own answer carries);
+-- `context_tokens` is this session's own live occupancy at write time, carried through so a
+-- later reader never has to re-read a client file to find it again.
 -- `turn_id` defaults to '' rather than staying NULL for a checkpoint this module itself always
 -- supplies one for (`importer.py`'s own call never omits it): SQLite's UPSERT target must name a
 -- real UNIQUE/PRIMARY KEY constraint, and a UNIQUE index still lets any number of NULLs through
@@ -63,14 +69,6 @@ CREATE TABLE IF NOT EXISTS checkpoints(
     client TEXT NOT NULL, session_id TEXT NOT NULL, at REAL, text TEXT, state TEXT,
     turn_id TEXT NOT NULL, context_tokens INTEGER, missing_fields_json TEXT,
     UNIQUE(client, session_id, turn_id));
--- M3: one row per time the checkpoint request was actually issued (the Stop-block reason text,
--- or the OpenCode system part); `answered_at` is set once a later VALID checkpoint lands for
--- this session, so `recall status` can show "any request left unanswered" (design contract) and
--- so the re-arming arithmetic treats a still-pending request's own `context_tokens` as the
--- current baseline (never re-requesting on bare repetition, only on further growth).
-CREATE TABLE IF NOT EXISTS checkpoint_requests(
-    client TEXT NOT NULL, session_id TEXT NOT NULL, at REAL, context_tokens INTEGER,
-    threshold INTEGER, window_size INTEGER, source TEXT, answered_at REAL);
 -- D13 (native, round 2): one row per delivery of the after-compaction text. On a client with no
 -- hook after a compaction at all (none of the three, today) and on OpenCode specifically -- the
 -- client itself stores the `context` hook's own text nowhere -- this row and the plugin's own
@@ -107,7 +105,7 @@ CREATE TABLE IF NOT EXISTS incomplete_imports(
 LAYOUT_VERSION = 3
 
 _PROJECT_TABLES = ('sessions', 'turns', 'messages', 'compactions', 'search', 'checkpoints',
-                   'after_compaction_deliveries', 'checkpoint_requests')
+                   'after_compaction_deliveries')
 
 
 class LayoutMismatch(ValueError):
@@ -151,8 +149,11 @@ def _migrate_v2_to_v3(conn):
       `'legacy-' || rowid` turn_id -- unique by construction, since `rowid` already is -- and
       `context_tokens`/`missing_fields_json` left NULL (truthfully: the v2 shape never recorded
       either). No v2 `checkpoints` row is dropped.
-    - `checkpoint_requests` did not exist at v2 at all; created fresh, empty -- there is nothing
-      to preserve for a table that recorded nothing before this version.
+    - `checkpoint_requests` did not exist at v2 at all; created fresh, empty, by this migration
+      -- there was nothing to preserve for a table that recorded nothing before this version.
+      (The table itself was retired by docs/briefs/2026-12-17-retire-automatic-checkpoint.md;
+      `_drop_checkpoint_requests_table`, called right after this migration returns, drops it
+      again before `open_project_db` hands the connection back.)
     """
     session_cols = {row[1] for row in conn.execute('PRAGMA table_info(sessions)')}
     if 'last_context_tokens' not in session_cols:
@@ -211,6 +212,37 @@ def _ensure_sessions_name_column(conn):
         conn.execute('COMMIT')
 
 
+def _drop_checkpoint_requests_table(conn):
+    """Idempotent, and deliberately NOT tied to `LAYOUT_VERSION`, the same as
+    `_ensure_sessions_name_column` just above -- the retired milestone M3 automatic checkpoint
+    request (docs/briefs/2026-12-17-retire-automatic-checkpoint.md) is the only thing that ever
+    wrote `checkpoint_requests`; dropping it here, in place, rather than bumping the layout
+    version, is what lets an OLDER installed copy of this module -- one that still runs
+    `CREATE TABLE IF NOT EXISTS checkpoint_requests(...)` as part of `PROJECT_SCHEMA` -- keep
+    opening the exact same store this version just touched: it simply recreates the table empty
+    again on its own next open, and this function drops it again the next time a current copy
+    opens it. No stored row is anything but request bookkeeping (the brief's own assumption), and
+    nothing else in this version reads or restores one.
+
+    Called on every `open_project_db` of an existing store, not only right after a v2->v3
+    migration -- a store already at `LAYOUT_VERSION` from before this change still carries the
+    table until its first open under this version. The cheap existence check happens twice, once
+    uncontended before any lock, and once again after `BEGIN IMMEDIATE` actually takes the write
+    lock, in case a concurrent opener's own call already dropped it while this one was waiting --
+    the same double-checked-locking shape `_ensure_sessions_name_column` already uses."""
+    if not _table_exists(conn, 'checkpoint_requests'):
+        return
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        if _table_exists(conn, 'checkpoint_requests'):
+            conn.execute('DROP TABLE checkpoint_requests')
+    except Exception:
+        conn.execute('ROLLBACK')
+        raise
+    else:
+        conn.execute('COMMIT')
+
+
 CATALOG_SCHEMA = """
 PRAGMA journal_mode=WAL;
 -- `own_belongs` (review finding 1): the last time `importer._belongs` reached a DEFINITE
@@ -238,8 +270,28 @@ CREATE TABLE IF NOT EXISTS findings(
 CREATE TABLE IF NOT EXISTS prompt_history_seen(
     client TEXT NOT NULL, key TEXT NOT NULL, project_root TEXT NOT NULL,
     PRIMARY KEY(client, key, project_root));
+CREATE TABLE IF NOT EXISTS agy_loose_matches(
+    project_root TEXT NOT NULL, session_id TEXT NOT NULL, msg_id TEXT NOT NULL,
+    matched_at REAL,
+    PRIMARY KEY(project_root, session_id, msg_id));
+CREATE TABLE IF NOT EXISTS agy_bound_matches(
+    project_root TEXT NOT NULL, session_id TEXT NOT NULL, msg_id TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    PRIMARY KEY(project_root, session_id, msg_id));
+CREATE TABLE IF NOT EXISTS known_workspaces(
+    session_id TEXT NOT NULL, workspace_path TEXT NOT NULL, project_root TEXT NOT NULL,
+    is_worktree INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(session_id, workspace_path));
+CREATE TABLE IF NOT EXISTS known_worktree_turns(
+    client TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+    workspace_path TEXT NOT NULL, project_root TEXT NOT NULL,
+    PRIMARY KEY(client, session_id, turn_id, workspace_path));
 CREATE TABLE IF NOT EXISTS projects(
-    root TEXT PRIMARY KEY, db_path TEXT NOT NULL, activated_at REAL);
+    root TEXT PRIMARY KEY, db_path TEXT NOT NULL, activated_at REAL, common_dir TEXT, common_dir_ino INTEGER);
+CREATE TABLE IF NOT EXISTS pending_retirements(
+    old_root TEXT PRIMARY KEY, retired_root TEXT NOT NULL,
+    old_db_path TEXT NOT NULL, retired_db_path TEXT NOT NULL, activated_at REAL,
+    common_dir TEXT, common_dir_ino INTEGER);
 """
 
 
@@ -308,16 +360,15 @@ def _read_reconciliation_states(conn):
 # compaction's own sizes; a checkpoint's own hand-off text) -- a rebuild dropping and re-
 # deriving these tables the same way it does `messages` loses them outright, since nothing in
 # `_history_only_sessions` (messages only) or any reader recreates a turn, a compaction or a
-# checkpoint from a file that no longer exists. `after_compaction_deliveries` and
-# `checkpoint_requests` are strictly WORSE: the importer never writes either table at all (only
-# `shared/scripts/session_recall.py`'s own hook entries do, outside any import), so EVERY
-# rebuild empties them, session file present or not. All four tables are snapshotted here and
-# restored by `apply_preserved_store_only_records` after the fresh pass -- the exact same
-# preserve/restore shape `_read_reconciliation_states`/`apply_preserved_reconciliation` already
-# use for `messages`, kept as a separate pair originally because those four tables have no
-# reconciliation state of their own to merge: either a fresh row already exists for its own
-# identity (trusted fully, the row is left alone) or it does not (the preserved row is
-# reinserted verbatim).
+# checkpoint from a file that no longer exists. `after_compaction_deliveries` is strictly WORSE:
+# the importer never writes it at all (only `shared/scripts/session_recall.py`'s own hook
+# entries do, outside any import), so EVERY rebuild emptied it, session file present or not.
+# These tables are snapshotted here and restored by `apply_preserved_store_only_records` after
+# the fresh pass -- the exact same preserve/restore shape `_read_reconciliation_states`/
+# `apply_preserved_reconciliation` already use for `messages`, kept as a separate pair originally
+# because these tables have no reconciliation state of their own to merge: either a fresh row
+# already exists for its own identity (trusted fully, the row is left alone) or it does not (the
+# preserved row is reinserted verbatim).
 #
 # Milestone review 4, finding 1 (review's own `rev/f12.py`): `_read_reconciliation_states`/
 # `apply_preserved_reconciliation` only ever UPDATE a `messages` row the fresh pass (or the
@@ -331,8 +382,12 @@ def _read_reconciliation_states(conn):
 # `importer.import_project`) reproduced, under its own identity OR its own reference, is
 # reinserted verbatim here, together with its own `search` row, for ANY origin -- not only an
 # operator message -- removing the exception this used to need.
-_STORE_ONLY_TABLES = ('turns', 'compactions', 'checkpoints', 'after_compaction_deliveries', 'checkpoint_requests',
-                      'messages')
+#
+# `checkpoint_requests` used to sit in this tuple too, for the same "the importer never writes
+# it" reason; it was dropped from the schema entirely
+# (docs/briefs/2026-12-17-retire-automatic-checkpoint.md retired the table its own automatic
+# checkpoint request bookkept), so there is nothing left to preserve or restore for it.
+_STORE_ONLY_TABLES = ('turns', 'compactions', 'checkpoints', 'after_compaction_deliveries', 'messages')
 
 
 def _read_store_only_records(conn):
@@ -383,10 +438,10 @@ def _session_moved_away(catalog_conn, client, session_id, project_root, since):
 # session not excluded by `_session_moved_away`, including one whose file this rebuild's own
 # fresh pass just read -- so a stale row an older reader wrote (a message under a retired id
 # scheme, a record a reader fix now correctly excludes) never went away, surviving every later
-# `--rebuild` forever, short of `recall forget`. These four tables are the ones the importer
-# itself ever writes (`after_compaction_deliveries`/`checkpoint_requests` are not: only a hook or
-# the OpenCode plugin writes either, so nothing fresh ever competes with their own preserved
-# row, read or not -- that pair stays unconditional, exactly as review finding 3 first set it up).
+# `--rebuild` forever, short of `recall forget`. These are the tables the importer itself ever
+# writes (`after_compaction_deliveries` is not: only a hook or the OpenCode plugin writes it, so
+# nothing fresh ever competes with its own preserved row, read or not -- it stays unconditional,
+# exactly as review finding 3 first set it up).
 # When the file WAS read this round, the fresh pass had a full, current opportunity to re-derive
 # every record of this session's own; `--rebuild`'s own contract ("drops and re-derives every
 # record", docs/memory.md) means trusting that pass completely, not patching its gaps from a
@@ -417,13 +472,144 @@ def _session_fully_read_this_rebuild(catalog_conn, client, session_id, project_r
     keeps that segment's own rows exactly as they last stood, while a segment still read keeps
     getting re-derived fresh every time, same as a single-file session always has."""
     total, read = catalog_conn.execute(
-        'SELECT COUNT(*), SUM(CASE WHEN last_scanned_at>=? THEN 1 ELSE 0 END) '
+        "SELECT COUNT(*), SUM(CASE WHEN last_scanned_at>=? AND status != 'partial' THEN 1 ELSE 0 END) "
         'FROM files WHERE client=? AND session_id=? AND project_root=?',
         (since, client, session_id, str(project_root))).fetchone()
     return bool(total) and total == read
 
 
-def apply_preserved_store_only_records(conn, catalog_conn, project_root, since):
+def _project_db_has_turn(project_root, client, session_id, turn_id, env=None, cache=None):
+    key = ('_has_turn', str(project_root), client, session_id, turn_id)
+    if cache is not None and key in cache:
+        return cache[key]
+    db_path = paths.project_db_path(project_root, env=env, ensure=False)
+    found = False
+    if db_path.exists():
+        uri = f'file:{urllib.parse.quote(str(db_path), safe="/")}?mode=ro'
+        try:
+            conn = sqlite3.connect(uri, uri=True, timeout=5)
+        except sqlite3.Error:
+            conn = None
+        if conn is not None:
+            try:
+                found = (
+                    conn.execute(
+                        'SELECT 1 FROM turns WHERE client=? AND session_id=? AND turn_id=?',
+                        (client, session_id, turn_id),
+                    ).fetchone()
+                    is not None
+                )
+            except sqlite3.Error:
+                found = False
+            finally:
+                conn.close()
+    if cache is not None:
+        cache[key] = found
+    return found
+
+
+def turn_files_touch_project(files, project_root, working_dir=None, touch_cache=None,
+                             catalog_conn=None, session_id=None, record_worktrees=False,
+                             preserve_removed_worktrees=False, client=None, turn_id=None, env=None):
+    """Return whether any path in `files` belongs live or via `known_workspaces` to `project_root`."""
+    if not files:
+        return False
+    cache = touch_cache if touch_cache is not None else {}
+    resolved_root = str(Path(project_root).resolve())
+    if resolved_root not in cache:
+        cache[resolved_root] = paths.project_worktree_info(resolved_root, env=env)
+    cached_root = cache[resolved_root]
+    root_owner = cached_root[0] if isinstance(cached_root, tuple) else cached_root
+    if root_owner is not None:
+        matched = False
+        for file_path in files:
+            owner, is_linked, toplevel, dir_exists, resolved_str = paths.path_project_root_info(
+                file_path, working_dir=working_dir, cache=cache
+            )
+            if (
+                record_worktrees
+                and owner is not None
+                and toplevel
+                and (is_linked or toplevel != owner)
+                and catalog_conn is not None
+                and session_id
+            ):
+                record_known_workspace(
+                    catalog_conn, session_id, toplevel, owner, is_worktree=is_linked, replace=False
+                )
+                if client and turn_id:
+                    record_known_worktree_turn(
+                        catalog_conn, client, session_id, turn_id, toplevel, owner
+                    )
+            effective_owner = owner
+            if not dir_exists and catalog_conn is not None and session_id:
+                turn_kw = (
+                    known_worktree_turn_match(catalog_conn, client, session_id, turn_id, resolved_str)
+                    if (client and turn_id)
+                    else None
+                )
+                if turn_kw is not None and not os.path.exists(turn_kw[0]):
+                    effective_owner = str(Path(turn_kw[1]).resolve())
+                else:
+                    kw = known_workspace_match(catalog_conn, session_id, resolved_str)
+                    if kw is not None and not os.path.exists(kw[0]):
+                        known_root = str(Path(kw[1]).resolve())
+                        if (
+                            client
+                            and turn_id
+                            and _project_db_has_turn(known_root, client, session_id, turn_id, env=env, cache=cache)
+                        ):
+                            effective_owner = known_root
+                            if record_worktrees:
+                                record_known_worktree_turn(
+                                    catalog_conn, client, session_id, turn_id, kw[0], known_root
+                                )
+                        elif preserve_removed_worktrees and (owner is None or known_root == root_owner):
+                            effective_owner = known_root
+                            if record_worktrees and client and turn_id:
+                                record_known_worktree_turn(
+                                    catalog_conn, client, session_id, turn_id, kw[0], known_root
+                                )
+            if effective_owner == root_owner:
+                matched = True
+        return matched
+    prefix = resolved_root + os.sep
+    base = Path(working_dir) if working_dir else None
+    for file_path in files:
+        path = Path(file_path)
+        try:
+            resolved = str((base / path).resolve()) if (not path.is_absolute() and base is not None) else str(path.resolve())
+        except OSError:
+            resolved = str(path)
+        if resolved == prefix[:-1] or resolved.startswith(prefix):
+            return True
+    return False
+
+
+def _preserved_turn_touches_project(files_json, project_root, working_dir=None, touch_cache=None,
+                                    catalog_conn=None, session_id=None, client=None, turn_id=None, env=None):
+    """Return whether a preserved turn's `files_json` edits any file owned by `project_root`."""
+    try:
+        files = json.loads(files_json) if files_json else ()
+    except (TypeError, ValueError):
+        return False
+    return turn_files_touch_project(
+        files,
+        project_root,
+        working_dir=working_dir,
+        touch_cache=touch_cache,
+        catalog_conn=catalog_conn,
+        session_id=session_id,
+        preserve_removed_worktrees=True,
+        client=client,
+        turn_id=turn_id,
+        env=env,
+    )
+
+
+def apply_preserved_store_only_records(conn, catalog_conn, project_root, since,
+                                       moved_sessions=None, external_ref_holders=None,
+                                       touch_cache=None, env=None):
     """Reinserts, from the side table `_read_store_only_records` populated before the rebuild's
     own `DROP TABLE`, a row of `turns`/`compactions`/`checkpoints`/`messages` ONLY for a session
     not EVERY one of whose known files this rebuild's own fresh pass read
@@ -435,12 +621,12 @@ def apply_preserved_store_only_records(conn, catalog_conn, project_root, since):
     1). The existing identity/reference checks below still apply row by row, so when only SOME
     of a session's segments were read, a row either table already reproduced for a read segment
     is left alone and only a row neither reproduces -- a now-unreadable segment's own -- is
-    reinserted verbatim. Every row of `after_compaction_deliveries`/`checkpoint_requests` is still
-    restored unconditionally, whether or not any file was read (the importer never writes either,
-    rebuild or not, so nothing fresh ever competes with the preserved one) -- UNLESS
-    `_session_moved_away` says this rebuild's own fresh pass actually read this exact session's
-    file and found it belongs to a different, still-existing project now, in which case nothing of
-    its is restored into this one at all, for any of the six kinds. Must run AFTER
+    reinserted verbatim. Every row of `after_compaction_deliveries` is still restored
+    unconditionally, whether or not any file was read (the importer never writes it, rebuild or
+    not, so nothing fresh ever competes with the preserved one) -- UNLESS `_session_moved_away`
+    says this rebuild's own fresh pass actually read this exact session's file and found it
+    belongs to a different, still-existing project now, in which case nothing of its is restored
+    into this one at all, for any of the five kinds. Must run AFTER
     `apply_preserved_reconciliation` (see `importer.import_project`), whose own identity/reference
     lookups this function's own `messages` branch relies on to decide whether a row was already
     handled by it. `since` is threaded straight through to `_session_moved_away` and
@@ -451,13 +637,25 @@ def apply_preserved_store_only_records(conn, catalog_conn, project_root, since):
     restored = 0
     moved_cache = {}
     read_cache = {}
+    claimed_hist_ids = set()
     rows = conn.execute('SELECT table_name, row_json FROM _layout_migration_preserved_extra').fetchall()
+    active_rows = []
+    session_wds = {}
     for table_name, row_json in rows:
         row = json.loads(row_json)
         session_key = (row['client'], row['session_id'])
+        if session_key not in session_wds and catalog_conn is not None:
+            wd_row = catalog_conn.execute(
+                'SELECT working_dir FROM files WHERE client=? AND session_id=? AND project_root=? '
+                'AND working_dir IS NOT NULL LIMIT 1',
+                (row['client'], row['session_id'], str(project_root)),
+            ).fetchone()
+            session_wds[session_key] = wd_row[0] if wd_row else None
         if session_key not in moved_cache:
-            moved_cache[session_key] = _session_moved_away(catalog_conn, row['client'], row['session_id'],
-                                                            project_root, since)
+            moved_cache[session_key] = (
+                bool(moved_sessions and session_key in moved_sessions)
+                or _session_moved_away(catalog_conn, row['client'], row['session_id'], project_root, since)
+            )
         if moved_cache[session_key]:
             continue
         if table_name in _READER_WRITABLE_STORE_ONLY_TABLES:
@@ -466,67 +664,143 @@ def apply_preserved_store_only_records(conn, catalog_conn, project_root, since):
                     catalog_conn, row['client'], row['session_id'], project_root, since)
             if read_cache[session_key]:
                 continue
-        if table_name == 'turns':
-            exists = conn.execute(
-                'SELECT 1 FROM turns WHERE client=? AND session_id=? AND turn_id=?',
-                (row['client'], row['session_id'], row['turn_id'])).fetchone()
-            if exists:
+        active_rows.append((table_name, row))
+
+    skipped_indices = set()
+    external_refs = set(external_ref_holders.keys()) if external_ref_holders else set()
+    if external_refs:
+        local_cache = touch_cache if touch_cache is not None else {}
+        touching_turns = {
+            (r['client'], r['session_id'], r['turn_id'])
+            for tn, r in active_rows
+            if tn == 'turns'
+            and _preserved_turn_touches_project(
+                r.get('files_json'),
+                project_root,
+                session_wds.get((r['client'], r['session_id'])),
+                touch_cache=local_cache,
+                catalog_conn=catalog_conn,
+                session_id=r['session_id'],
+                client=r['client'],
+                turn_id=r['turn_id'],
+                env=env,
+            )
+        }
+        turns_with_skipped_msgs = set()
+        for active_idx, (table_name, row) in enumerate(active_rows):
+            if table_name != 'messages':
                 continue
-            conn.execute(
-                'INSERT INTO turns(client, session_id, turn_id, started_at, ended_at, final_answer, '
-                'files_json, commands_json) VALUES(?,?,?,?,?,?,?,?)',
-                (row['client'], row['session_id'], row['turn_id'], row['started_at'], row['ended_at'],
-                 row['final_answer'], row['files_json'], row['commands_json']))
-            locator = f"{row['client']}:{row['session_id']}:turn:{row['turn_id']}"
-            if row['final_answer'] and not conn.execute(
-                    'SELECT 1 FROM search WHERE locator=?', (locator,)).fetchone():
-                conn.execute(
-                    'INSERT INTO search(text, locator, client, session_id, at, origin, is_operator, reference) '
-                    'VALUES(?,?,?,?,?,?,0,NULL)',
-                    (row['final_answer'], locator, row['client'], row['session_id'], row['ended_at'], 'assistant'))
+            ref = row.get('reference')
+            if ref not in external_refs:
+                continue
+            tkey = (row['client'], row['session_id'], row.get('turn_id'))
+            if row.get('turn_id') is None or tkey not in touching_turns:
+                skipped_indices.add(active_idx)
+                if row.get('turn_id') is not None:
+                    turns_with_skipped_msgs.add(tkey)
+        if turns_with_skipped_msgs:
+            turns_with_kept_msgs = {
+                (r['client'], r['session_id'], r['turn_id'])
+                for idx, (tn, r) in enumerate(active_rows)
+                if tn == 'messages' and r.get('turn_id') is not None and idx not in skipped_indices
+            }
+            for active_idx, (table_name, row) in enumerate(active_rows):
+                if table_name != 'turns':
+                    continue
+                tkey = (row['client'], row['session_id'], row['turn_id'])
+                if tkey not in turns_with_skipped_msgs or tkey in touching_turns or tkey in turns_with_kept_msgs:
+                    continue
+                has_conn_msg = conn.execute(
+                    'SELECT 1 FROM messages WHERE client=? AND session_id=? AND turn_id=?',
+                    (row['client'], row['session_id'], row['turn_id']),
+                ).fetchone()
+                if not has_conn_msg:
+                    skipped_indices.add(active_idx)
+
+    preserved_refs = {
+        row['reference']
+        for active_idx, (table_name, row) in enumerate(active_rows)
+        if active_idx not in skipped_indices and table_name == 'messages' and row.get('reference') is not None
+    }
+    agy_loose_candidates = {}
+    matched_hist_by_idx = {}
+    loose_match_map = agy_loose_match_ats(catalog_conn, project_root)
+    legacy_loose_map = agy_loose_legacy_match_ats(catalog_conn, project_root)
+    for active_idx, (table_name, row) in enumerate(active_rows):
+        if active_idx in skipped_indices:
+            continue
+        if (
+            table_name != 'messages'
+            or row['client'] != 'agy'
+            or row['origin'] != 'operator'
+            or row['reference'] is None
+        ):
+            continue
+        exists_by_id = conn.execute(
+            'SELECT 1 FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+            (row['client'], row['session_id'], row['msg_id']),
+        ).fetchone()
+        if exists_by_id:
+            continue
+        exists_by_ref = conn.execute(
+            'SELECT 1 FROM messages WHERE reference=?', (row['reference'],)
+        ).fetchone()
+        if exists_by_ref:
+            continue
+        key = (row['session_id'], match.normalize(row['text'] or ''))
+        matched_at = loose_match_map.get((row['session_id'], row['msg_id']))
+        if matched_at is None:
+            matched_at = legacy_loose_map.get((row['session_id'], row['reference']))
+        effective_at = matched_at if matched_at is not None else row['at']
+        agy_loose_candidates.setdefault(key, []).append((active_idx, effective_at))
+
+    if agy_loose_candidates:
+        hist_by_key = {}
+        for hrow in conn.execute(
+            "SELECT rowid, session_id, msg_id, text, at, reference FROM messages "
+            "WHERE client='agy' AND origin='operator' AND msg_id LIKE 'hist-%' ORDER BY rowid"
+        ).fetchall():
+            if hrow['reference'] in preserved_refs:
+                continue
+            hkey = (hrow['session_id'], match.normalize(hrow['text'] or ''))
+            if hkey in agy_loose_candidates:
+                hist_by_key.setdefault(hkey, []).append((hrow['rowid'], hrow['msg_id'], hrow['at']))
+        for key, p_list in agy_loose_candidates.items():
+            h_list = hist_by_key.get(key)
+            if not h_list:
+                continue
+            matched_pairs = match.match_timestamps(
+                [p_at for _p_idx, p_at in p_list],
+                [h_at for _h_rowid, _h_msg_id, h_at in h_list],
+            )
+            for li, ri in matched_pairs:
+                p_idx = p_list[li][0]
+                h_msg_id = h_list[ri][1]
+                claimed_hist_ids.add((key[0], h_msg_id))
+                matched_hist_by_idx[p_idx] = h_msg_id
+
+    for active_idx, (table_name, row) in enumerate(active_rows):
+        if active_idx in skipped_indices:
+            continue
+        if table_name == 'turns':
+            _upsert_consolidated_turn(conn, row)
+            _sync_consolidated_turn_search(conn, row['client'], row['session_id'], row['turn_id'])
             restored += 1
         elif table_name == 'compactions':
-            exists = conn.execute(
-                'SELECT 1 FROM compactions WHERE client=? AND session_id=? AND at=?',
-                (row['client'], row['session_id'], row['at'])).fetchone()
-            if exists:
-                continue
-            conn.execute(
-                'INSERT INTO compactions(client, session_id, at, trigger_kind, pre_tokens, post_tokens, '
-                'model, window_size) VALUES(?,?,?,?,?,?,?,?)',
-                (row['client'], row['session_id'], row['at'], row['trigger_kind'], row['pre_tokens'],
-                 row['post_tokens'], row['model'], row['window_size']))
+            _upsert_consolidated_compaction(conn, row)
             restored += 1
         elif table_name == 'checkpoints':
-            exists = conn.execute(
-                'SELECT 1 FROM checkpoints WHERE client=? AND session_id=? AND turn_id=?',
-                (row['client'], row['session_id'], row['turn_id'])).fetchone()
-            if exists:
-                continue
-            conn.execute(
-                'INSERT INTO checkpoints(client, session_id, at, text, state, turn_id, context_tokens, '
-                'missing_fields_json) VALUES(?,?,?,?,?,?,?,?)',
-                (row['client'], row['session_id'], row['at'], row['text'], row['state'], row['turn_id'],
-                 row['context_tokens'], row['missing_fields_json']))
+            _upsert_consolidated_checkpoint(conn, row)
             restored += 1
         elif table_name == 'after_compaction_deliveries':
-            conn.execute(
-                'INSERT INTO after_compaction_deliveries(client, session_id, at, bytes, compaction_at) '
-                'VALUES(?,?,?,?,?)',
-                (row['client'], row['session_id'], row['at'], row['bytes'], row['compaction_at']))
-            restored += 1
-        elif table_name == 'checkpoint_requests':
-            conn.execute(
-                'INSERT INTO checkpoint_requests(client, session_id, at, context_tokens, threshold, '
-                'window_size, source, answered_at) VALUES(?,?,?,?,?,?,?,?)',
-                (row['client'], row['session_id'], row['at'], row['context_tokens'], row['threshold'],
-                 row['window_size'], row['source'], row['answered_at']))
+            _upsert_consolidated_delivery(conn, row)
             restored += 1
         elif table_name == 'messages':
             # Milestone review 4, finding 1: a row by IDENTITY means the fresh pass reproduced
             # this exact message itself (and `apply_preserved_reconciliation`, which always runs
             # first, already patched its reconciliation state back in) -- never reinsert over
-            # it. A row by REFERENCE alone (identity gone, reference still unique in the table)
+            # it unless the live row is partial/empty (`incomplete` or missing `text`/`turn_id`/`at`/`state`).
+            # A row by REFERENCE alone (identity gone, reference still unique in the table)
             # means the history-only path recreated it under a different `msg_id` (e8), which
             # `apply_preserved_reconciliation` already found and fixed up too -- reinserting here
             # would duplicate it and, worse, collide with `messages`'s own UNIQUE reference
@@ -536,12 +810,53 @@ def apply_preserved_store_only_records(conn, catalog_conn, project_root, since):
             # file is gone (its history-only entries resolve to the OTHER project, never this
             # one, so nothing ever re-derives it here at all).
             exists = conn.execute(
-                'SELECT 1 FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+                'SELECT turn_id, at, text, state, reference, origin, origin_rule, reconciled_to, incomplete '
+                'FROM messages WHERE client=? AND session_id=? AND msg_id=?',
                 (row['client'], row['session_id'], row['msg_id'])).fetchone()
-            if not exists and row['reference'] is not None:
-                exists = conn.execute('SELECT 1 FROM messages WHERE reference=?', (row['reference'],)).fetchone()
             if exists:
+                if (
+                    not exists['text']
+                    or exists['turn_id'] is None
+                    or exists['at'] is None
+                    or exists['state'] is None
+                    or exists['incomplete']
+                ):
+                    t_origin, t_is_op, target_ref = _merge_existing_target_message(conn, exists, row)
+                    _sync_target_search_entry(
+                        conn, row['client'], row['session_id'], row['msg_id'], t_origin, t_is_op, target_ref
+                    )
+                    restored += 1
                 continue
+            matched_hist = None
+            if row['reference'] is not None:
+                ref_row = conn.execute(
+                    'SELECT client, session_id, msg_id, turn_id FROM messages WHERE reference=?',
+                    (row['reference'],),
+                ).fetchone()
+                if ref_row is not None:
+                    # For agy, preserve transcript-backed metadata (turn_id, original msg_id) when
+                    # rebuild fell back to a synthetic hist-* placeholder under the same reference.
+                    if (
+                        row['client'] == 'agy'
+                        and ref_row[0] == 'agy'
+                        and ref_row[1] == row['session_id']
+                        and str(ref_row[2]).startswith('hist-')
+                        and ref_row[3] is None
+                        and (row['turn_id'] is not None or not str(row['msg_id']).startswith('hist-'))
+                    ):
+                        matched_hist = ref_row[2]
+                        claimed_hist_ids.add((row['session_id'], matched_hist))
+                    else:
+                        continue
+            if matched_hist is None:
+                matched_hist = matched_hist_by_idx.get(active_idx)
+            if matched_hist is not None:
+                conn.execute(
+                    'DELETE FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+                    (row['client'], row['session_id'], matched_hist),
+                )
+                hlocator = f"{row['client']}:{row['session_id']}:msg:{matched_hist}"
+                conn.execute('DELETE FROM search WHERE locator=?', (hlocator,))
             conn.execute(
                 'INSERT INTO messages(client, session_id, msg_id, turn_id, at, text, origin, origin_rule, '
                 'reference, state, reconciled_to, incomplete) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -560,7 +875,7 @@ def apply_preserved_store_only_records(conn, catalog_conn, project_root, since):
     return restored
 
 
-def apply_preserved_reconciliation(conn):
+def apply_preserved_reconciliation(conn, external_ref_holders=None):
     """Copies back, by the message's own `(client, session_id, msg_id)` identity, what a layout
     rebuild preserved from the store's previous shape, then drops the side table holding it. A
     no-op when this project's database was not just rebuilt (the common case on every ordinary
@@ -607,15 +922,11 @@ def apply_preserved_reconciliation(conn):
     preserved = conn.execute(
         'SELECT client, session_id, msg_id, reference, state, reconciled_to, origin, origin_rule '
         'FROM _layout_migration_preserved').fetchall()
-    fixed = 0
+    resolved_updates = []
+    seen_targets = set()
     for client, session_id, msg_id, reference, state, reconciled_to, origin, origin_rule in preserved:
-        current = conn.execute(
-            'SELECT reference FROM messages WHERE client=? AND session_id=? AND msg_id=?',
-            (client, session_id, msg_id)).fetchone()
-        if current is None and reference is not None:
-            # e8: the exact identity triple is gone; the same stable reference may have landed
-            # on a freshly-recreated row under a different msg_id (the history-only path's own
-            # numbering). `messages.reference` is unique, so at most one row can match.
+        current = None
+        if str(msg_id).startswith('hist-') and reference is not None:
             by_reference = conn.execute(
                 'SELECT client, session_id, msg_id, reference FROM messages WHERE reference=?',
                 (reference,)).fetchone()
@@ -623,32 +934,96 @@ def apply_preserved_reconciliation(conn):
                 client, session_id, msg_id = by_reference[0], by_reference[1], by_reference[2]
                 current = (by_reference[3],)
         if current is None:
+            current = conn.execute(
+                'SELECT reference FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+                (client, session_id, msg_id)).fetchone()
+        if current is None and reference is not None:
+            # e8: the exact identity triple is gone; the same stable reference may have landed
+            # on a freshly-recreated row under a different msg_id (the history-only path's own
+            # numbering). `messages.reference` is unique, so at most one row can match.
+            by_reference = conn.execute(
+                'SELECT client, session_id, msg_id, reference FROM messages WHERE reference=?',
+                (reference,)).fetchone()
+            if by_reference is not None and str(by_reference[2]).startswith('hist-'):
+                client, session_id, msg_id = by_reference[0], by_reference[1], by_reference[2]
+                current = (by_reference[3],)
+        if current is None:
             continue  # this message was not re-derived at all this time (its own file and history-only path both gone).
-        locator = f'{client}:{session_id}:msg:{msg_id}'
-        if current[0] is None:
-            # The fresh re-derive could not reproduce an operator classification for this
-            # message at all: fall back to everything this store once had for it.
-            conn.execute(
-                'UPDATE messages SET reference=?, state=?, reconciled_to=?, origin=?, origin_rule=? '
-                'WHERE client=? AND session_id=? AND msg_id=?',
-                (reference, state, reconciled_to, origin, origin_rule, client, session_id, msg_id))
-            conn.execute('UPDATE search SET reference=?, origin=?, is_operator=1 WHERE locator=?',
-                         (reference, origin, locator))
-        else:
-            # The fresh re-derive is still `operator`: its own origin/origin_rule are trusted
-            # (both already agree `operator` here, by construction), but the reference itself
-            # (e9) is pinned back to the preserved value whenever the fresh pass computed a
-            # different one -- the one promise this function keeps unconditionally.
-            if reference is not None and current[0] != reference:
-                conn.execute('UPDATE messages SET reference=? WHERE client=? AND session_id=? AND msg_id=?',
-                            (reference, client, session_id, msg_id))
-                conn.execute('UPDATE search SET reference=? WHERE locator=?', (reference, locator))
-            conn.execute(
-                'UPDATE messages SET state=COALESCE(?, state), reconciled_to=COALESCE(?, reconciled_to) '
-                'WHERE client=? AND session_id=? AND msg_id=?',
-                (state, reconciled_to, client, session_id, msg_id))
-        fixed += 1
-    conn.execute('DROP TABLE _layout_migration_preserved')
+        target_key = (client, session_id, msg_id)
+        if target_key in seen_targets:
+            continue
+        seen_targets.add(target_key)
+        resolved_updates.append((client, session_id, msg_id, current[0], reference, state, reconciled_to, origin, origin_rule))
+
+    reassigned = {}
+    claimed_refs = set()
+    for tc, ts, tm, cur_ref, target_ref, _state, _reconciled_to, _origin, _origin_rule in resolved_updates:
+        if target_ref is not None and cur_ref != target_ref and target_ref not in claimed_refs:
+            reassigned[(tc, ts, tm)] = target_ref
+            claimed_refs.add(target_ref)
+
+    changed = True
+    while changed and reassigned:
+        changed = False
+        for target_key, target_ref in list(reassigned.items()):
+            holder = conn.execute(
+                'SELECT client, session_id, msg_id FROM messages WHERE reference=?',
+                (target_ref,)).fetchone()
+            if holder is not None and (holder[0], holder[1], holder[2]) not in reassigned:
+                del reassigned[target_key]
+                changed = True
+                continue
+            if external_ref_holders:
+                ext_holder = external_ref_holders.get(target_ref)
+                if ext_holder is not None and ext_holder != target_key and ext_holder not in reassigned:
+                    del reassigned[target_key]
+                    changed = True
+
+    fixed = 0
+    started_tx = not conn.in_transaction
+    if started_tx:
+        conn.execute('BEGIN')
+    try:
+        for tc, ts, tm, cur_ref, _target_ref, _state, _reconciled_to, _origin, _origin_rule in resolved_updates:
+            if (tc, ts, tm) in reassigned and cur_ref is not None:
+                conn.execute(
+                    'UPDATE messages SET reference=NULL WHERE client=? AND session_id=? AND msg_id=?',
+                    (tc, ts, tm))
+        for tc, ts, tm, cur_ref, target_ref, state, reconciled_to, origin, origin_rule in resolved_updates:
+            locator = f'{tc}:{ts}:msg:{tm}'
+            if cur_ref is None:
+                # The fresh re-derive could not reproduce an operator classification for this
+                # message at all: fall back to everything this store once had for it (skipping
+                # a locked reference rather than violating UNIQUE if held elsewhere).
+                assign_ref = target_ref if (tc, ts, tm) in reassigned else None
+                conn.execute(
+                    'UPDATE messages SET reference=?, state=?, reconciled_to=?, origin=?, origin_rule=? '
+                    'WHERE client=? AND session_id=? AND msg_id=?',
+                    (assign_ref, state, reconciled_to, origin, origin_rule, tc, ts, tm))
+                conn.execute('UPDATE search SET reference=?, origin=?, is_operator=1 WHERE locator=?',
+                             (assign_ref, origin, locator))
+            else:
+                # The fresh re-derive is still `operator`: its own origin/origin_rule are trusted
+                # (both already agree `operator` here, by construction), but the reference itself
+                # (e9) is pinned back to the preserved value whenever the fresh pass computed a
+                # different one and no outside holder retains it.
+                if (tc, ts, tm) in reassigned:
+                    conn.execute(
+                        'UPDATE messages SET reference=? WHERE client=? AND session_id=? AND msg_id=?',
+                        (target_ref, tc, ts, tm))
+                    conn.execute('UPDATE search SET reference=? WHERE locator=?', (target_ref, locator))
+                conn.execute(
+                    'UPDATE messages SET state=COALESCE(?, state), reconciled_to=COALESCE(?, reconciled_to) '
+                    'WHERE client=? AND session_id=? AND msg_id=?',
+                    (state, reconciled_to, tc, ts, tm))
+            fixed += 1
+        conn.execute('DROP TABLE _layout_migration_preserved')
+        if started_tx:
+            conn.execute('COMMIT')
+    except Exception:
+        if started_tx:
+            conn.execute('ROLLBACK')
+        raise
     return fixed
 
 
@@ -707,6 +1082,11 @@ def open_project_db(root, env=None, rebuild=False):
             # when about to rebuild: `PROJECT_SCHEMA` below already creates the column fresh, so
             # adding it here first would only be dropped a moment later.
             _ensure_sessions_name_column(conn)
+            # Retires the automatic checkpoint request's own table in place, the same way:
+            # skipped when about to rebuild. The rebuild drops and recreates only `_PROJECT_TABLES`,
+            # which no longer names `checkpoint_requests`, so a leftover table survives the
+            # rebuild and this call drops it on the next ordinary open.
+            _drop_checkpoint_requests_table(conn)
         if rebuild:
             # Milestone review 5, finding 1's own repair exposed a pre-existing race this
             # project's own non-blocking "two rebuilds at once" case had always had, masked by
@@ -721,7 +1101,24 @@ def open_project_db(root, env=None, rebuild=False):
             # racing a second drop into the middle of the first's own fresh import.
             conn.execute('BEGIN IMMEDIATE')
             try:
+                leftover_preserved = {}
+                if _table_exists(conn, '_layout_migration_preserved') or _table_exists(
+                    conn, '_layout_migration_preserved_extra'
+                ):
+                    _restore_target_interrupted_rebuild(conn, str(root))
+                    if _table_exists(conn, '_layout_migration_preserved'):
+                        for prow in conn.execute(
+                            'SELECT client, session_id, msg_id, reference, state, reconciled_to, origin, origin_rule '
+                            'FROM _layout_migration_preserved'
+                        ).fetchall():
+                            leftover_preserved[(prow[0], prow[1], prow[2])] = (
+                                prow[3], prow[4], prow[5], prow[6], prow[7]
+                            )
+                    conn.execute('DROP TABLE IF EXISTS _layout_migration_preserved')
+                    conn.execute('DROP TABLE IF EXISTS _layout_migration_preserved_extra')
                 preserved = _read_reconciliation_states(conn)
+                for pkey, pval in leftover_preserved.items():
+                    preserved.setdefault(pkey, pval)
                 preserved_extra = _read_store_only_records(conn)
                 for name in _PROJECT_TABLES:
                     conn.execute(f'DROP TABLE IF EXISTS {name}')
@@ -738,7 +1135,7 @@ def open_project_db(root, env=None, rebuild=False):
                                       in preserved.items()])
                 if preserved_extra:
                     # Review finding 3: `turns`/`compactions`/`checkpoints`/`messages`/
-                    # `after_compaction_deliveries`/`checkpoint_requests` hold data no client
+                    # `after_compaction_deliveries` hold data no client
                     # file can ever reproduce once a session's own file is gone; see
                     # `_read_store_only_records`'s own docstring. One flat side table, tagged by
                     # its own source table name, rather than one side table per record shape --
@@ -760,6 +1157,96 @@ def open_project_db(root, env=None, rebuild=False):
     return conn
 
 
+def _migrate_agy_loose_matches(conn, env):
+    """Preserve legacy `(project_root, session_id, reference)` loose-match timestamps when upgrading
+    to the `(project_root, session_id, msg_id)` catalog layout, resolving `reference -> msg_id`
+    against existing per-project stores and holding unresolved entries in `agy_loose_matches_legacy`."""
+    loose_cols = {row[1] for row in conn.execute('PRAGMA table_info(agy_loose_matches)')}
+    if not loose_cols or 'msg_id' in loose_cols:
+        return
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        loose_cols = {row[1] for row in conn.execute('PRAGMA table_info(agy_loose_matches)')}
+        if not loose_cols or 'msg_id' in loose_cols:
+            conn.execute('COMMIT')
+            return
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS agy_loose_matches_legacy(
+                project_root TEXT NOT NULL, session_id TEXT NOT NULL, reference TEXT NOT NULL,
+                matched_at REAL,
+                PRIMARY KEY(project_root, session_id, reference))
+        """)
+        conn.execute("""
+            INSERT OR REPLACE INTO agy_loose_matches_legacy(project_root, session_id, reference, matched_at)
+            SELECT project_root, session_id, reference, matched_at FROM agy_loose_matches
+        """)
+        conn.execute('DROP TABLE agy_loose_matches')
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS agy_loose_matches(
+                project_root TEXT NOT NULL, session_id TEXT NOT NULL, msg_id TEXT NOT NULL,
+                matched_at REAL,
+                PRIMARY KEY(project_root, session_id, msg_id))
+        """)
+        registered = {
+            row['root']: row['db_path']
+            for row in conn.execute('SELECT root, db_path FROM projects').fetchall()
+        }
+        legacy_rows = conn.execute(
+            'SELECT project_root, session_id, reference, matched_at FROM agy_loose_matches_legacy'
+        ).fetchall()
+        by_root = {}
+        for row in legacy_rows:
+            by_root.setdefault(row['project_root'], []).append(row)
+        for project_root, entries in by_root.items():
+            candidates = []
+            reg_db = registered.get(project_root)
+            if reg_db:
+                candidates.append(Path(reg_db))
+            computed_db = paths.project_db_path(project_root, env, ensure=False)
+            if computed_db not in candidates:
+                candidates.append(computed_db)
+            ref_to_msg_id = None
+            for cand_path in candidates:
+                if not cand_path.is_file():
+                    continue
+                pconn = None
+                try:
+                    pconn = sqlite3.connect(f'{cand_path.resolve().as_uri()}?mode=ro', uri=True, timeout=5)
+                    ref_to_msg_id = {
+                        (mrow[0], mrow[1]): mrow[2]
+                        for mrow in pconn.execute(
+                            "SELECT session_id, reference, msg_id FROM messages WHERE client='agy' AND reference IS NOT NULL"
+                        ).fetchall()
+                    }
+                    break
+                except (sqlite3.Error, OSError):
+                    ref_to_msg_id = None
+                finally:
+                    if pconn is not None:
+                        pconn.close()
+            if not ref_to_msg_id:
+                continue
+            for row in entries:
+                msg_id = ref_to_msg_id.get((row['session_id'], row['reference']))
+                if msg_id:
+                    conn.execute(
+                        'INSERT OR IGNORE INTO agy_loose_matches(project_root, session_id, msg_id, matched_at) VALUES(?,?,?,?)',
+                        (project_root, row['session_id'], msg_id, row['matched_at']),
+                    )
+                    conn.execute(
+                        'DELETE FROM agy_loose_matches_legacy WHERE project_root=? AND session_id=? AND reference=?',
+                        (project_root, row['session_id'], row['reference']),
+                    )
+        remaining = conn.execute('SELECT COUNT(*) FROM agy_loose_matches_legacy').fetchone()[0]
+        if remaining == 0:
+            conn.execute('DROP TABLE agy_loose_matches_legacy')
+    except Exception:
+        conn.execute('ROLLBACK')
+        raise
+    else:
+        conn.execute('COMMIT')
+
+
 def open_catalog_db(env=None):
     path = paths.catalog_db_path(env)
     conn = _busy_connect(path)
@@ -772,16 +1259,72 @@ def open_catalog_db(env=None):
     columns = {row[1] for row in conn.execute('PRAGMA table_info(files)')}
     if 'own_belongs' not in columns:
         conn.execute('ALTER TABLE files ADD COLUMN own_belongs INTEGER')
+    loose_cols = {row[1] for row in conn.execute('PRAGMA table_info(agy_loose_matches)')}
+    if loose_cols and 'msg_id' not in loose_cols:
+        _migrate_agy_loose_matches(conn, env)
+    kw_cols = {row[1] for row in conn.execute('PRAGMA table_info(known_workspaces)')}
+    if kw_cols and 'session_id' not in kw_cols:
+        conn.execute('DROP TABLE known_workspaces')
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS known_workspaces('
+            'session_id TEXT NOT NULL, workspace_path TEXT NOT NULL, project_root TEXT NOT NULL, '
+            'is_worktree INTEGER NOT NULL DEFAULT 0, '
+            'PRIMARY KEY(session_id, workspace_path))'
+        )
+    kw_cols = {row[1] for row in conn.execute('PRAGMA table_info(known_workspaces)')}
+    if kw_cols and 'is_worktree' not in kw_cols:
+        conn.execute('ALTER TABLE known_workspaces ADD COLUMN is_worktree INTEGER NOT NULL DEFAULT 1')
+        for sid, wpath, proot in conn.execute(
+            'SELECT session_id, workspace_path, project_root FROM known_workspaces'
+        ).fetchall():
+            is_main_root = os.path.normpath(wpath) == os.path.normpath(proot)
+            if not is_main_root and os.path.exists(wpath) and os.path.exists(proot):
+                try:
+                    is_main_root = os.path.realpath(wpath) == os.path.realpath(proot)
+                except OSError:
+                    is_main_root = False
+            if is_main_root:
+                conn.execute(
+                    'UPDATE known_workspaces SET is_worktree=0 WHERE session_id=? AND workspace_path=?',
+                    (sid, wpath),
+                )
+    proj_cols = {row[1] for row in conn.execute('PRAGMA table_info(projects)')}
+    if proj_cols and 'common_dir' not in proj_cols:
+        conn.execute('ALTER TABLE projects ADD COLUMN common_dir TEXT')
+    if proj_cols and 'common_dir_ino' not in proj_cols:
+        conn.execute('ALTER TABLE projects ADD COLUMN common_dir_ino INTEGER')
+    ret_cols = {row[1] for row in conn.execute('PRAGMA table_info(pending_retirements)')}
+    if ret_cols and 'common_dir' not in ret_cols:
+        conn.execute('ALTER TABLE pending_retirements ADD COLUMN common_dir TEXT')
+    if ret_cols and 'common_dir_ino' not in ret_cols:
+        conn.execute('ALTER TABLE pending_retirements ADD COLUMN common_dir_ino INTEGER')
     paths.ensure_private_file_mode(path)
     return conn
 
 
 def register_project(catalog_conn, root, env=None):
-    db_path = str(paths.project_db_path(root, env))
+    root_str = str(root)
+    db_path = str(paths.project_db_path(root_str, env))
+    common_dir = None
+    common_dir_ino = None
+    if os.path.exists(root_str):
+        raw_common = paths._git_stdout_path(
+            ['git', '-C', root_str, 'rev-parse', '--path-format=absolute', '--git-common-dir']
+        )
+        if raw_common is not None:
+            resolved_common = Path(raw_common).resolve()
+            common_dir = str(resolved_common)
+            try:
+                common_dir_ino = os.stat(resolved_common).st_ino
+            except OSError:
+                common_dir_ino = None
     catalog_conn.execute(
-        'INSERT INTO projects(root, db_path, activated_at) VALUES(?,?,?) '
-        'ON CONFLICT(root) DO UPDATE SET db_path=excluded.db_path',
-        (str(root), db_path, time.time()))
+        'INSERT INTO projects(root, db_path, activated_at, common_dir, common_dir_ino) VALUES(?,?,?,?,?) '
+        'ON CONFLICT(root) DO UPDATE SET db_path=excluded.db_path, '
+        'common_dir=COALESCE(excluded.common_dir, projects.common_dir), '
+        'common_dir_ino=COALESCE(excluded.common_dir_ino, projects.common_dir_ino)',
+        (root_str, db_path, time.time(), common_dir, common_dir_ino),
+    )
 
 
 def session_exists(conn, client, session_id):
@@ -818,8 +1361,10 @@ def upsert_session(conn, client, session_id, working_dir, front_end, model, firs
 
 
 def session_live_occupancy(conn, client, session_id):
-    """`(last_context_tokens, last_context_window)` for `checkpoint.py`'s own threshold
-    arithmetic; `(None, None)` for a session not yet recorded."""
+    """`(last_context_tokens, last_context_window)`, this session's own live occupancy as of
+    the most recent read; `(None, None)` for a session not yet recorded. No current caller
+    (the retired milestone M3 automatic checkpoint request was its only reader --
+    docs/briefs/2026-12-17-retire-automatic-checkpoint.md); kept as general session metadata."""
     row = conn.execute('SELECT last_context_tokens, last_context_window FROM sessions WHERE client=? AND session_id=?',
                        (client, session_id)).fetchone()
     return (row['last_context_tokens'], row['last_context_window']) if row else (None, None)
@@ -828,8 +1373,7 @@ def session_live_occupancy(conn, client, session_id):
 def session_front_end(conn, client, session_id):
     """The front end `importer.py` last observed for this session (`session_meta`'s own third
     element): the client's own `entrypoint` string (`'cli'` for Claude Code's terminal
-    client, `'sdk-cli'` for a headless `claude --print`/`claude -p` run, confirmed native --
-    checkpoint.py's own `claude_session_is_headless` reads this for the headless opt-in gate).
+    client, `'sdk-cli'` for a headless `claude --print`/`claude -p` run, confirmed native).
     `None` when the session has no row yet."""
     row = conn.execute('SELECT front_end FROM sessions WHERE client=? AND session_id=?',
                        (client, session_id)).fetchone()
@@ -1009,31 +1553,30 @@ def insert_compaction(conn, client, session_id, compaction):
 
 def insert_checkpoint(conn, client, session_id, turn_id, at, text, context_tokens, missing_fields, *, refresh=False):
     """Store one checkpoint per turn. A reader may refresh an older projection with
-    a valid authoritative block. Repeated reads of the same block are a no-op.
-    A newly stored or corrected checkpoint answers the requests due by its time."""
+    a valid authoritative block. Repeated reads of the same block are a no-op."""
     cursor = conn.execute("""
         INSERT INTO checkpoints(client, session_id, at, text, state, turn_id, context_tokens, missing_fields_json)
         VALUES(?,?,?,?,?,?,?,?)
         ON CONFLICT(client, session_id, turn_id) DO UPDATE SET
             at=excluded.at, text=excluded.text, missing_fields_json=excluded.missing_fields_json,
-            context_tokens=COALESCE(checkpoints.context_tokens, excluded.context_tokens)
+            context_tokens=CASE
+                WHEN excluded.client='agy' THEN excluded.context_tokens
+                ELSE COALESCE(excluded.context_tokens, checkpoints.context_tokens)
+            END
         WHERE ? AND COALESCE(excluded.at, 0) >= COALESCE(checkpoints.at, 0)
-          AND excluded.text != checkpoints.text
+          AND (
+              excluded.text != checkpoints.text
+              OR (
+                  excluded.client = 'agy'
+                  AND (
+                      COALESCE(excluded.at, 0) > COALESCE(checkpoints.at, 0)
+                      OR excluded.context_tokens IS NOT checkpoints.context_tokens
+                  )
+              )
+          )
     """, (client, session_id, at, _sanitize_text(text), 'received', turn_id, context_tokens,
           json.dumps(list(missing_fields or [])), refresh))
-    if cursor.rowcount == 0:
-        return False
-    conn.execute(
-        'UPDATE checkpoint_requests SET answered_at=? WHERE client=? AND session_id=? AND answered_at IS NULL AND at<=?',
-        (at, client, session_id, at))
-    return True
-
-
-def insert_checkpoint_request(conn, client, session_id, at, context_tokens, threshold, window_size, source):
-    conn.execute(
-        'INSERT INTO checkpoint_requests(client, session_id, at, context_tokens, threshold, window_size, source, '
-        'answered_at) VALUES(?,?,?,?,?,?,?,NULL)',
-        (client, session_id, at, context_tokens, threshold, window_size, source))
+    return cursor.rowcount != 0
 
 
 def insert_after_compaction_delivery(conn, client, session_id, at, num_bytes, compaction_at=None):
@@ -1175,6 +1718,13 @@ def forget_project(catalog_conn, project_root):
     catalog_conn.execute('DELETE FROM files WHERE project_root=?', (project_root,))
     catalog_conn.execute('DELETE FROM prompt_history_seen WHERE project_root=?', (project_root,))
     catalog_conn.execute('DELETE FROM codex_checkpoint_replays WHERE project_root=?', (project_root,))
+    catalog_conn.execute('DELETE FROM agy_loose_matches WHERE project_root=?', (project_root,))
+    catalog_conn.execute('DELETE FROM agy_bound_matches WHERE project_root=?', (project_root,))
+    catalog_conn.execute('DELETE FROM known_workspaces WHERE project_root=?', (project_root,))
+    if _table_exists(catalog_conn, 'known_worktree_turns'):
+        catalog_conn.execute('DELETE FROM known_worktree_turns WHERE project_root=?', (project_root,))
+    if _table_exists(catalog_conn, 'agy_loose_matches_legacy'):
+        catalog_conn.execute('DELETE FROM agy_loose_matches_legacy WHERE project_root=?', (project_root,))
     catalog_conn.execute('DELETE FROM projects WHERE root=?', (project_root,))
 
 
@@ -1223,3 +1773,1214 @@ def prompt_seen(catalog_conn, client, key, project_root):
 def mark_prompt_seen(catalog_conn, client, key, project_root):
     catalog_conn.execute('INSERT OR IGNORE INTO prompt_history_seen(client, key, project_root) VALUES(?,?,?)',
                          (client, key, str(project_root)))
+
+
+def record_agy_loose_match(catalog_conn, project_root, session_id, msg_id, matched_at):
+    """Record the matched loose history entry timestamp for rebuild/recovery disambiguation."""
+    if not msg_id:
+        return
+    catalog_conn.execute(
+        'INSERT OR REPLACE INTO agy_loose_matches(project_root, session_id, msg_id, matched_at) VALUES(?,?,?,?)',
+        (str(project_root), session_id, msg_id, matched_at),
+    )
+
+
+def agy_loose_match_ats(catalog_conn, project_root, session_id=None):
+    """Return recorded loose history timestamps keyed by `msg_id` or `(session_id, msg_id)`."""
+    if catalog_conn is None or not _table_exists(catalog_conn, 'agy_loose_matches'):
+        return {}
+    if session_id is not None:
+        rows = catalog_conn.execute(
+            'SELECT msg_id, matched_at FROM agy_loose_matches WHERE project_root=? AND session_id=?',
+            (str(project_root), session_id),
+        ).fetchall()
+        return {row[0]: row[1] for row in rows}
+    rows = catalog_conn.execute(
+        'SELECT session_id, msg_id, matched_at FROM agy_loose_matches WHERE project_root=?',
+        (str(project_root),),
+    ).fetchall()
+    return {(row[0], row[1]): row[2] for row in rows}
+
+
+def agy_loose_legacy_match_ats(catalog_conn, project_root, session_id=None):
+    """Return unmigrated legacy loose timestamps keyed by `reference` or `(session_id, reference)`."""
+    if catalog_conn is None or not _table_exists(catalog_conn, 'agy_loose_matches_legacy'):
+        return {}
+    if session_id is not None:
+        rows = catalog_conn.execute(
+            'SELECT reference, matched_at FROM agy_loose_matches_legacy WHERE project_root=? AND session_id=?',
+            (str(project_root), session_id),
+        ).fetchall()
+        return {row[0]: row[1] for row in rows}
+    rows = catalog_conn.execute(
+        'SELECT session_id, reference, matched_at FROM agy_loose_matches_legacy WHERE project_root=?',
+        (str(project_root),),
+    ).fetchall()
+    return {(row[0], row[1]): row[2] for row in rows}
+
+
+def record_agy_bound_match(catalog_conn, project_root, session_id, msg_id, reference):
+    """Record an issued session-bound reference for an `agy` transcript message."""
+    if catalog_conn is None or not msg_id or not reference or str(msg_id).startswith('hist-'):
+        return
+    catalog_conn.execute(
+        'INSERT OR REPLACE INTO agy_bound_matches(project_root, session_id, msg_id, reference) VALUES(?,?,?,?)',
+        (str(project_root), session_id, msg_id, reference),
+    )
+
+
+def agy_bound_match_refs(catalog_conn, session_id):
+    """Return unambiguous `{msg_id: reference}` pins across active projects for `session_id`."""
+    if catalog_conn is None or not _table_exists(catalog_conn, 'agy_bound_matches'):
+        return {}
+    rows = catalog_conn.execute(
+        'SELECT msg_id, reference FROM agy_bound_matches WHERE session_id=?',
+        (session_id,),
+    ).fetchall()
+    refs_by_msg = {}
+    msgs_by_ref = {}
+    for msg_id, ref in rows:
+        refs_by_msg.setdefault(msg_id, set()).add(ref)
+        msgs_by_ref.setdefault(ref, set()).add(msg_id)
+    return {
+        msg_id: next(iter(refs))
+        for msg_id, refs in refs_by_msg.items()
+        if len(refs) == 1 and len(msgs_by_ref[next(iter(refs))]) == 1
+    }
+
+
+def record_known_workspace(catalog_conn, session_id, workspace_path, project_root,
+                           is_worktree=False, replace=False):
+    """Remember a live `(session_id, workspace_path) -> project_root` mapping for worktree rebuilds."""
+    if catalog_conn is None or not session_id or not workspace_path or not project_root:
+        return
+    verb = 'INSERT OR REPLACE' if replace else 'INSERT OR IGNORE'
+    norm = os.path.normpath(str(workspace_path))
+    root = str(project_root)
+    wt_flag = 1 if is_worktree else 0
+    catalog_conn.execute(
+        f'{verb} INTO known_workspaces(session_id, workspace_path, project_root, is_worktree) VALUES(?,?,?,?)',
+        (session_id, norm, root, wt_flag),
+    )
+    if os.path.exists(norm):
+        real = os.path.realpath(norm)
+        if real != norm:
+            catalog_conn.execute(
+                f'{verb} INTO known_workspaces(session_id, workspace_path, project_root, is_worktree) VALUES(?,?,?,?)',
+                (session_id, real, root, wt_flag),
+            )
+
+
+def known_workspace_entry(catalog_conn, session_id, workspace_path):
+    """Return `(project_root, is_worktree)` for exact `(session_id, workspace_path)` only."""
+    if catalog_conn is None or not session_id or not workspace_path or not _table_exists(catalog_conn, 'known_workspaces'):
+        return None
+    norm = os.path.normpath(str(workspace_path))
+    candidates = [norm]
+    if os.path.exists(norm):
+        real = os.path.realpath(norm)
+        if real != norm:
+            candidates.append(real)
+    for key in candidates:
+        row = catalog_conn.execute(
+            'SELECT project_root, is_worktree FROM known_workspaces WHERE session_id=? AND workspace_path=?',
+            (session_id, key),
+        ).fetchone()
+        if row is not None:
+            return (row[0], bool(row[1]))
+    return None
+
+
+def known_workspace_match(catalog_conn, session_id, workspace_path):
+    """Return `(matched_workspace_path, project_root, is_worktree)` for exact path or ancestor."""
+    if catalog_conn is None or not session_id or not workspace_path or not _table_exists(catalog_conn, 'known_workspaces'):
+        return None
+    norm = os.path.normpath(str(workspace_path))
+    row = catalog_conn.execute(
+        'SELECT workspace_path, project_root, is_worktree FROM known_workspaces '
+        'WHERE session_id=? AND workspace_path=?',
+        (session_id, norm),
+    ).fetchone()
+    if row is not None:
+        return (row[0], row[1], bool(row[2]))
+    for parent in Path(norm).parents:
+        parent_str = str(parent)
+        if not parent_str or parent_str == os.sep:
+            continue
+        row = catalog_conn.execute(
+            'SELECT workspace_path, project_root, is_worktree FROM known_workspaces '
+            'WHERE session_id=? AND workspace_path=?',
+            (session_id, parent_str),
+        ).fetchone()
+        if row is not None:
+            return (row[0], row[1], bool(row[2]))
+    return None
+
+
+def known_workspace_project(catalog_conn, session_id, workspace_path):
+    """Return a recorded project root for `(session_id, workspace_path)` or its ancestors."""
+    matched = known_workspace_match(catalog_conn, session_id, workspace_path)
+    return matched[1] if matched is not None else None
+
+
+def record_known_worktree_turn(catalog_conn, client, session_id, turn_id, workspace_path, project_root):
+    """Record a historical turn's owning repository for a live linked/nested worktree."""
+    if catalog_conn is None or not client or not session_id or not turn_id or not workspace_path or not project_root:
+        return
+    norm = os.path.normpath(str(workspace_path))
+    root = str(project_root)
+    catalog_conn.execute(
+        'INSERT OR IGNORE INTO known_worktree_turns(client, session_id, turn_id, workspace_path, project_root) '
+        'VALUES(?,?,?,?,?)',
+        (client, session_id, turn_id, norm, root),
+    )
+    if os.path.exists(norm):
+        real = os.path.realpath(norm)
+        if real != norm:
+            catalog_conn.execute(
+                'INSERT OR IGNORE INTO known_worktree_turns(client, session_id, turn_id, workspace_path, project_root) '
+                'VALUES(?,?,?,?,?)',
+                (client, session_id, turn_id, real, root),
+            )
+
+
+def known_worktree_turn_match(catalog_conn, client, session_id, turn_id, file_path):
+    """Return `(matched_workspace_path, project_root)` for a turn that previously touched `file_path`."""
+    if (
+        catalog_conn is None
+        or not client
+        or not session_id
+        or not turn_id
+        or not file_path
+        or not _table_exists(catalog_conn, 'known_worktree_turns')
+    ):
+        return None
+    norm = os.path.normpath(str(file_path))
+    row = catalog_conn.execute(
+        'SELECT workspace_path, project_root FROM known_worktree_turns '
+        'WHERE client=? AND session_id=? AND turn_id=? AND workspace_path=?',
+        (client, session_id, turn_id, norm),
+    ).fetchone()
+    if row is not None:
+        return (row[0], row[1])
+    for parent in Path(norm).parents:
+        parent_str = str(parent)
+        if not parent_str or parent_str == os.sep:
+            continue
+        row = catalog_conn.execute(
+            'SELECT workspace_path, project_root FROM known_worktree_turns '
+            'WHERE client=? AND session_id=? AND turn_id=? AND workspace_path=?',
+            (client, session_id, turn_id, parent_str),
+        ).fetchone()
+        if row is not None:
+            return (row[0], row[1])
+    return None
+
+
+def _rekey_catalog_project(catalog_conn, old_root, target_root):
+    for table in (
+        'files',
+        'prompt_history_seen',
+        'codex_checkpoint_replays',
+        'agy_loose_matches',
+        'agy_bound_matches',
+        'known_workspaces',
+        'known_worktree_turns',
+        'agy_loose_matches_legacy',
+    ):
+        if not _table_exists(catalog_conn, table):
+            continue
+        catalog_conn.execute(f'UPDATE OR IGNORE {table} SET project_root=? WHERE project_root=?', (target_root, old_root))
+        catalog_conn.execute(f'DELETE FROM {table} WHERE project_root=?', (old_root,))
+    catalog_conn.execute('DELETE FROM projects WHERE root=?', (old_root,))
+
+
+def _disambiguate_consolidated_reference(conn, client, session_id, msg_id, reserved_refs=None):
+    """Return an unused `op-` reference when merging a distinct colliding message."""
+    reserved = reserved_refs or ()
+    candidate = 'op-' + hashlib.sha256(f'{client}:{session_id}:msg:{msg_id}'.encode()).hexdigest()[:10]
+    suffix = 0
+    while candidate in reserved or reference_taken(conn, candidate, client, session_id, msg_id):
+        suffix += 1
+        candidate = 'op-' + hashlib.sha256(
+            f'{client}:{session_id}:msg:{msg_id}:merge:{suffix}'.encode()
+        ).hexdigest()[:10]
+    return candidate
+
+
+def _read_legacy_consolidation_rows(old_conn, old_root):
+    """Collect live and interrupted-rebuild recovery rows from `old_conn`."""
+    sessions = [dict(r) for r in old_conn.execute('SELECT * FROM sessions').fetchall()]
+    turns = [dict(r) for r in old_conn.execute('SELECT * FROM turns').fetchall()]
+    messages = [dict(r) for r in old_conn.execute('SELECT * FROM messages').fetchall()]
+    compactions = [dict(r) for r in old_conn.execute('SELECT * FROM compactions').fetchall()]
+    checkpoints = [dict(r) for r in old_conn.execute('SELECT * FROM checkpoints').fetchall()]
+    after_compaction_deliveries = [
+        dict(r) for r in old_conn.execute('SELECT * FROM after_compaction_deliveries').fetchall()
+    ]
+
+    msg_by_id = {(r['client'], r['session_id'], r['msg_id']): r for r in messages}
+    if _table_exists(old_conn, '_layout_migration_preserved_extra'):
+        delivery_by_key = {(r['client'], r['session_id'], r['at']): r for r in after_compaction_deliveries}
+        for table_name, row_json in old_conn.execute(
+            'SELECT table_name, row_json FROM _layout_migration_preserved_extra'
+        ).fetchall():
+            row = json.loads(row_json)
+            if table_name == 'turns':
+                turns.append(row)
+            elif table_name == 'messages':
+                key = (row['client'], row['session_id'], row['msg_id'])
+                if key not in msg_by_id:
+                    row.setdefault('reconciled_to', None)
+                    row.setdefault('incomplete', 0)
+                    msg_by_id[key] = row
+                    messages.append(row)
+                else:
+                    msg = msg_by_id[key]
+                    if msg.get('turn_id') is None and row.get('turn_id') is not None:
+                        msg['turn_id'] = row['turn_id']
+                    if msg.get('at') is None and row.get('at') is not None:
+                        msg['at'] = row['at']
+                    if not msg.get('text') and row.get('text'):
+                        msg['text'] = row['text']
+                    if row.get('origin') == 'operator' and msg.get('origin') != 'operator':
+                        msg['origin'] = 'operator'
+                        msg['origin_rule'] = row.get('origin_rule')
+                    if msg.get('reference') is None and row.get('reference') is not None:
+                        msg['reference'] = row['reference']
+                    if row.get('state') in ('reconciled', 'nothing-durable') and msg.get('state') not in ('reconciled', 'nothing-durable'):
+                        msg['state'] = row['state']
+                        msg['reconciled_to'] = row.get('reconciled_to')
+                    elif msg.get('state') is None and row.get('state') is not None:
+                        msg['state'] = row['state']
+                        msg['reconciled_to'] = row.get('reconciled_to')
+                    if not row.get('incomplete'):
+                        msg['incomplete'] = 0
+            elif table_name == 'compactions':
+                compactions.append(row)
+            elif table_name == 'checkpoints':
+                row.setdefault('turn_id', '')
+                row.setdefault('context_tokens', None)
+                row.setdefault('missing_fields_json', None)
+                checkpoints.append(row)
+            elif table_name == 'after_compaction_deliveries':
+                key = (row['client'], row['session_id'], row['at'])
+                if key not in delivery_by_key:
+                    delivery_by_key[key] = row
+                    after_compaction_deliveries.append(row)
+                else:
+                    dlv = delivery_by_key[key]
+                    for col in ('bytes', 'compaction_at'):
+                        if dlv.get(col) is None and row.get(col) is not None:
+                            dlv[col] = row[col]
+
+    unmatched_preserved = []
+    if _table_exists(old_conn, '_layout_migration_preserved'):
+        for p_row in old_conn.execute(
+            'SELECT client, session_id, msg_id, reference, state, reconciled_to, origin, origin_rule '
+            'FROM _layout_migration_preserved'
+        ).fetchall():
+            key = (p_row['client'], p_row['session_id'], p_row['msg_id'])
+            if key in msg_by_id:
+                msg = msg_by_id[key]
+                if p_row['origin'] == 'operator' and msg['origin'] != 'operator':
+                    msg['origin'] = 'operator'
+                    msg['origin_rule'] = p_row['origin_rule']
+                if msg['reference'] is None and p_row['reference'] is not None:
+                    msg['reference'] = p_row['reference']
+                if p_row['state'] in ('reconciled', 'nothing-durable') and msg['state'] not in ('reconciled', 'nothing-durable'):
+                    msg['state'] = p_row['state']
+                    msg['reconciled_to'] = p_row['reconciled_to']
+            else:
+                unmatched_preserved.append(dict(p_row))
+
+    seen_sessions = {(r['client'], r['session_id']) for r in sessions}
+    session_times = {}
+    for seq, fields in (
+        (messages, ('at',)),
+        (turns, ('started_at', 'ended_at')),
+        (checkpoints, ('at',)),
+        (compactions, ('at',)),
+        (after_compaction_deliveries, ('at',)),
+    ):
+        for r in seq:
+            key = (r['client'], r['session_id'])
+            if key in seen_sessions:
+                continue
+            vals = [r[f] for f in fields if r.get(f) is not None]
+            if key not in session_times:
+                session_times[key] = [min(vals) if vals else None, max(vals) if vals else None]
+            elif vals:
+                cur_first, cur_last = session_times[key]
+                session_times[key] = [
+                    min(cur_first, *vals) if cur_first is not None else min(vals),
+                    max(cur_last, *vals) if cur_last is not None else max(vals),
+                ]
+    for (c, sid), (first_at, last_at) in session_times.items():
+        sessions.append({
+            'client': c, 'session_id': sid, 'working_dir': old_root, 'front_end': None, 'model': None,
+            'first_at': first_at, 'last_at': last_at, 'last_context_tokens': None,
+            'last_context_window': None, 'name': None,
+        })
+    return {
+        'sessions': sessions, 'turns': turns, 'messages': messages, 'compactions': compactions,
+        'checkpoints': checkpoints,
+        'after_compaction_deliveries': after_compaction_deliveries,
+        'unmatched_preserved': unmatched_preserved,
+    }
+
+
+def _merge_existing_target_message(target_conn, existing, row, reserved_refs=None):
+    """Merge legacy/preserved metadata, classification, reference and state onto an existing `target_conn` row."""
+    reserved = reserved_refs or ()
+    row_d = dict(row)
+    promoted_to_operator = (row_d['origin'] == 'operator' and existing['origin'] != 'operator')
+    target_origin = 'operator' if promoted_to_operator else existing['origin']
+    target_origin_rule = row_d['origin_rule'] if promoted_to_operator else existing['origin_rule']
+    target_turn_id = existing['turn_id'] if existing['turn_id'] is not None else row_d.get('turn_id')
+    target_at = existing['at'] if existing['at'] is not None else row_d.get('at')
+    target_text = existing['text'] if existing['text'] else (row_d.get('text') or existing['text'])
+    target_incomplete = (
+        0 if (existing['incomplete'] and ('incomplete' in row_d) and not row_d['incomplete']) else existing['incomplete']
+    )
+    target_ref = existing['reference']
+    if target_ref is None and row_d['reference'] is not None:
+        if row_d['reference'] in reserved or reference_taken(
+            target_conn, row_d['reference'], row_d['client'], row_d['session_id'], row_d['msg_id']
+        ):
+            target_ref = _disambiguate_consolidated_reference(
+                target_conn, row_d['client'], row_d['session_id'], row_d['msg_id'], reserved_refs=reserved
+            )
+        else:
+            target_ref = row_d['reference']
+    if row_d['state'] in ('reconciled', 'nothing-durable') and existing['state'] not in ('reconciled', 'nothing-durable'):
+        target_state, target_reconciled_to = row_d['state'], row_d['reconciled_to']
+    elif promoted_to_operator and existing['state'] not in ('reconciled', 'nothing-durable') and row_d['state'] is not None:
+        target_state, target_reconciled_to = row_d['state'], row_d['reconciled_to']
+    elif existing['state'] is None and row_d.get('state') is not None:
+        target_state, target_reconciled_to = row_d['state'], row_d['reconciled_to']
+    else:
+        target_state, target_reconciled_to = existing['state'], existing['reconciled_to']
+    if (
+        target_turn_id, target_at, target_text, target_origin, target_origin_rule,
+        target_ref, target_state, target_reconciled_to, target_incomplete,
+    ) != (
+        existing['turn_id'], existing['at'], existing['text'], existing['origin'],
+        existing['origin_rule'], existing['reference'], existing['state'],
+        existing['reconciled_to'], existing['incomplete'],
+    ):
+        target_conn.execute(
+            'UPDATE messages SET turn_id=?, at=?, text=?, origin=?, origin_rule=?, '
+            'reference=?, state=?, reconciled_to=?, incomplete=? '
+            'WHERE client=? AND session_id=? AND msg_id=?',
+            (target_turn_id, target_at, target_text, target_origin, target_origin_rule,
+             target_ref, target_state, target_reconciled_to, target_incomplete,
+             row_d['client'], row_d['session_id'], row_d['msg_id']),
+        )
+    return target_origin, 1 if target_origin == 'operator' else 0, target_ref
+
+
+def _sync_target_search_entry(target_conn, s_client, s_sess_id, s_msg_id, s_origin, s_is_op, s_ref):
+    """Ensure `target_conn.search` has an entry matching the merged `messages` row."""
+    locator = f'{s_client}:{s_sess_id}:msg:{s_msg_id}'
+    msg_row = target_conn.execute(
+        'SELECT text, at FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+        (s_client, s_sess_id, s_msg_id),
+    ).fetchone()
+    existing_s = target_conn.execute(
+        'SELECT text, at, origin, is_operator, reference FROM search WHERE locator=?',
+        (locator,),
+    ).fetchone()
+    if existing_s is None:
+        if msg_row is not None:
+            target_conn.execute(
+                'INSERT INTO search(text, locator, client, session_id, at, origin, is_operator, reference) '
+                'VALUES(?,?,?,?,?,?,?,?)',
+                (msg_row['text'], locator, s_client, s_sess_id, msg_row['at'], s_origin, s_is_op, s_ref),
+            )
+        return
+    target_text = msg_row['text'] if msg_row is not None else existing_s['text']
+    target_at = msg_row['at'] if msg_row is not None else existing_s['at']
+    if (existing_s['text'], existing_s['at'], existing_s['origin'], existing_s['is_operator'], existing_s['reference']) != (
+        target_text, target_at, s_origin, s_is_op, s_ref
+    ):
+        target_conn.execute(
+            'UPDATE search SET text=?, at=?, origin=?, is_operator=?, reference=? WHERE locator=?',
+            (target_text, target_at, s_origin, s_is_op, s_ref, locator),
+        )
+
+
+def _upsert_consolidated_session(target_conn, row):
+    """Insert or enrich a session row without discarding populated target fields."""
+    target_conn.execute(
+        'INSERT INTO sessions(client, session_id, working_dir, front_end, model, '
+        'first_at, last_at, last_context_tokens, last_context_window, name) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?) '
+        'ON CONFLICT(client, session_id) DO UPDATE SET '
+        'working_dir=COALESCE(sessions.working_dir, excluded.working_dir), '
+        'front_end=COALESCE(sessions.front_end, excluded.front_end), '
+        'model=COALESCE(sessions.model, excluded.model), '
+        'first_at=CASE '
+        '    WHEN sessions.first_at IS NULL THEN excluded.first_at '
+        '    WHEN excluded.first_at IS NULL THEN sessions.first_at '
+        '    ELSE MIN(sessions.first_at, excluded.first_at) '
+        'END, '
+        'last_at=CASE '
+        '    WHEN sessions.last_at IS NULL THEN excluded.last_at '
+        '    WHEN excluded.last_at IS NULL THEN sessions.last_at '
+        '    ELSE MAX(sessions.last_at, excluded.last_at) '
+        'END, '
+        'last_context_tokens=COALESCE(sessions.last_context_tokens, excluded.last_context_tokens), '
+        'last_context_window=COALESCE(sessions.last_context_window, excluded.last_context_window), '
+        'name=COALESCE(sessions.name, excluded.name)',
+        (row['client'], row['session_id'], row['working_dir'], row['front_end'], row['model'],
+         row['first_at'], row['last_at'], row['last_context_tokens'],
+         row['last_context_window'], row['name']),
+    )
+
+
+def _upsert_consolidated_turn(target_conn, row):
+    """Insert or enrich a turn row, preferring completed answers/logs over incomplete partials."""
+    target_conn.execute(
+        'INSERT INTO turns(client, session_id, turn_id, started_at, ended_at, '
+        'final_answer, files_json, commands_json) VALUES(?,?,?,?,?,?,?,?) '
+        'ON CONFLICT(client, session_id, turn_id) DO UPDATE SET '
+        'started_at=CASE '
+        '    WHEN turns.started_at IS NULL THEN excluded.started_at '
+        '    WHEN excluded.started_at IS NULL THEN turns.started_at '
+        '    ELSE MIN(turns.started_at, excluded.started_at) '
+        'END, '
+        'ended_at=CASE '
+        '    WHEN turns.ended_at IS NULL THEN excluded.ended_at '
+        '    WHEN excluded.ended_at IS NULL THEN turns.ended_at '
+        '    ELSE MAX(turns.ended_at, excluded.ended_at) '
+        'END, '
+        "final_answer=CASE "
+        "    WHEN excluded.final_answer IS NOT NULL AND excluded.final_answer != '' AND ("
+        "        turns.final_answer IS NULL OR turns.final_answer = '' "
+        "        OR (turns.ended_at IS NULL AND excluded.ended_at IS NOT NULL) "
+        "        OR (turns.ended_at IS NOT NULL AND excluded.ended_at IS NOT NULL AND excluded.ended_at > turns.ended_at) "
+        "        OR (turns.ended_at IS NULL AND excluded.ended_at IS NULL AND length(excluded.final_answer) > length(turns.final_answer))"
+        "    ) THEN excluded.final_answer "
+        "    ELSE COALESCE(NULLIF(turns.final_answer, ''), excluded.final_answer) "
+        "END, "
+        "files_json=CASE "
+        "    WHEN excluded.files_json IS NOT NULL AND excluded.files_json != '[]' AND excluded.files_json != '' AND ("
+        "        turns.files_json IS NULL OR turns.files_json = '[]' OR turns.files_json = '' "
+        "        OR (turns.ended_at IS NULL AND excluded.ended_at IS NOT NULL) "
+        "        OR (turns.ended_at IS NOT NULL AND excluded.ended_at IS NOT NULL AND excluded.ended_at > turns.ended_at)"
+        "    ) THEN excluded.files_json "
+        "    ELSE COALESCE(NULLIF(NULLIF(turns.files_json, '[]'), ''), excluded.files_json) "
+        "END, "
+        "commands_json=CASE "
+        "    WHEN excluded.commands_json IS NOT NULL AND excluded.commands_json != '[]' AND excluded.commands_json != '' AND ("
+        "        turns.commands_json IS NULL OR turns.commands_json = '[]' OR turns.commands_json = '' "
+        "        OR (turns.ended_at IS NULL AND excluded.ended_at IS NOT NULL) "
+        "        OR (turns.ended_at IS NOT NULL AND excluded.ended_at IS NOT NULL AND excluded.ended_at > turns.ended_at)"
+        "    ) THEN excluded.commands_json "
+        "    ELSE COALESCE(NULLIF(NULLIF(turns.commands_json, '[]'), ''), excluded.commands_json) "
+        "END",
+        (row['client'], row['session_id'], row['turn_id'], row['started_at'], row['ended_at'],
+         row['final_answer'], row['files_json'], row['commands_json']),
+    )
+
+
+def _upsert_consolidated_compaction(target_conn, row):
+    """Insert or enrich a compaction row on conflict without losing size/model fields."""
+    target_conn.execute(
+        'INSERT INTO compactions(client, session_id, at, trigger_kind, pre_tokens, '
+        'post_tokens, model, window_size) VALUES(?,?,?,?,?,?,?,?) '
+        'ON CONFLICT(client, session_id, at) DO UPDATE SET '
+        'trigger_kind=COALESCE(compactions.trigger_kind, excluded.trigger_kind), '
+        'pre_tokens=COALESCE(compactions.pre_tokens, excluded.pre_tokens), '
+        'post_tokens=COALESCE(compactions.post_tokens, excluded.post_tokens), '
+        'model=COALESCE(compactions.model, excluded.model), '
+        'window_size=COALESCE(compactions.window_size, excluded.window_size)',
+        (row['client'], row['session_id'], row['at'], row['trigger_kind'], row['pre_tokens'],
+         row['post_tokens'], row['model'], row['window_size']),
+    )
+
+
+def _checkpoint_missing_fields(raw_json):
+    if not raw_json:
+        return []
+    try:
+        parsed = json.loads(raw_json)
+    except (TypeError, ValueError):
+        return ['invalid']
+    return parsed if isinstance(parsed, list) else ['invalid']
+
+
+def _checkpoint_is_complete(row):
+    from . import checkpoint as _checkpoint
+    text = row['text']
+    return bool(text) and not _checkpoint_missing_fields(row['missing_fields_json']) and _checkpoint.is_valid_checkpoint(text)
+
+
+def _upsert_consolidated_checkpoint(target_conn, row):
+    """Insert or enrich a checkpoint row on conflict, preferring a valid complete handoff."""
+    turn_id = row['turn_id'] or ''
+    existing = target_conn.execute(
+        'SELECT at, text, state, context_tokens, missing_fields_json FROM checkpoints '
+        'WHERE client=? AND session_id=? AND turn_id=?',
+        (row['client'], row['session_id'], turn_id),
+    ).fetchone()
+    if existing is None:
+        target_conn.execute(
+            'INSERT INTO checkpoints(client, session_id, at, text, state, turn_id, '
+            'context_tokens, missing_fields_json) VALUES(?,?,?,?,?,?,?,?)',
+            (row['client'], row['session_id'], row['at'], row['text'], row['state'],
+             turn_id, row['context_tokens'], row['missing_fields_json']),
+        )
+        return
+    cur_complete = _checkpoint_is_complete(existing)
+    new_complete = _checkpoint_is_complete(row)
+    cur_missing = _checkpoint_missing_fields(existing['missing_fields_json'])
+    new_missing = _checkpoint_missing_fields(row['missing_fields_json'])
+    cur_has_text = bool(existing['text'])
+    new_has_text = bool(row['text'])
+    prefer_new = False
+    if new_complete != cur_complete:
+        prefer_new = new_complete
+    elif new_complete and cur_complete:
+        if (row['at'] or 0.0) > (existing['at'] or 0.0):
+            prefer_new = True
+    elif new_has_text != cur_has_text:
+        prefer_new = new_has_text
+    elif new_has_text and cur_has_text and len(new_missing) < len(cur_missing):
+        prefer_new = True
+    chosen = row if prefer_new else existing
+    other = existing if prefer_new else row
+    same_snapshot = (
+        cur_complete == new_complete
+        and existing['text'] == row['text']
+        and existing['at'] == row['at']
+    )
+    merged_at = chosen['at'] if chosen['at'] is not None else other['at']
+    merged_ctx = (
+        chosen['context_tokens']
+        if (chosen['context_tokens'] is not None or not same_snapshot)
+        else other['context_tokens']
+    )
+    merged_state = chosen['state'] if chosen['state'] is not None else other['state']
+    target_conn.execute(
+        'UPDATE checkpoints SET at=?, text=?, state=?, context_tokens=?, missing_fields_json=? '
+        'WHERE client=? AND session_id=? AND turn_id=?',
+        (merged_at, chosen['text'], merged_state, merged_ctx, chosen['missing_fields_json'],
+         row['client'], row['session_id'], turn_id),
+    )
+
+
+def _upsert_consolidated_delivery(target_conn, row):
+    """Insert or fill NULL metadata on an after_compaction_deliveries row."""
+    existing = target_conn.execute(
+        'SELECT bytes, compaction_at FROM after_compaction_deliveries '
+        'WHERE client=? AND session_id=? AND at IS ?',
+        (row['client'], row['session_id'], row['at']),
+    ).fetchone()
+    if existing is None:
+        target_conn.execute(
+            'INSERT INTO after_compaction_deliveries(client, session_id, at, bytes, compaction_at) '
+            'VALUES(?,?,?,?,?)',
+            (row['client'], row['session_id'], row['at'], row['bytes'], row['compaction_at']),
+        )
+        return
+    merged_bytes = existing['bytes'] if existing['bytes'] is not None else row['bytes']
+    merged_cat = existing['compaction_at'] if existing['compaction_at'] is not None else row['compaction_at']
+    if (merged_bytes, merged_cat) != (existing['bytes'], existing['compaction_at']):
+        target_conn.execute(
+            'UPDATE after_compaction_deliveries SET bytes=?, compaction_at=? '
+            'WHERE client=? AND session_id=? AND at IS ?',
+            (merged_bytes, merged_cat, row['client'], row['session_id'], row['at']),
+        )
+
+
+def _sync_consolidated_turn_search(target_conn, client, session_id, turn_id):
+    """Keep the FTS turn entry aligned with the merged `turns` row."""
+    t_row = target_conn.execute(
+        'SELECT final_answer, ended_at FROM turns WHERE client=? AND session_id=? AND turn_id=?',
+        (client, session_id, turn_id),
+    ).fetchone()
+    if t_row is None or not t_row['final_answer']:
+        return
+    tloc = f'{client}:{session_id}:turn:{turn_id}'
+    existing = target_conn.execute('SELECT text, at FROM search WHERE locator=?', (tloc,)).fetchone()
+    if existing is None:
+        target_conn.execute(
+            'INSERT INTO search(text, locator, client, session_id, at, origin, is_operator, reference) '
+            'VALUES(?,?,?,?,?,?,0,NULL)',
+            (t_row['final_answer'], tloc, client, session_id, t_row['ended_at'], 'assistant'),
+        )
+    elif existing['text'] != t_row['final_answer'] or existing['at'] != t_row['ended_at']:
+        target_conn.execute(
+            'UPDATE search SET text=?, at=? WHERE locator=?',
+            (t_row['final_answer'], t_row['ended_at'], tloc),
+        )
+
+
+def _restore_target_interrupted_rebuild(target_conn, target_root):
+    """Restore any pending interrupted `--rebuild` recovery rows on `target_conn` inside its transaction."""
+    has_extra = _table_exists(target_conn, '_layout_migration_preserved_extra')
+    has_pres = _table_exists(target_conn, '_layout_migration_preserved')
+    if not has_extra and not has_pres:
+        return set()
+    recovered = _read_legacy_consolidation_rows(target_conn, target_root)
+    for row in recovered['sessions']:
+        _upsert_consolidated_session(target_conn, row)
+    for row in recovered['turns']:
+        _upsert_consolidated_turn(target_conn, row)
+        _sync_consolidated_turn_search(target_conn, row['client'], row['session_id'], row['turn_id'])
+    for row in recovered['compactions']:
+        _upsert_consolidated_compaction(target_conn, row)
+    for row in recovered['checkpoints']:
+        _upsert_consolidated_checkpoint(target_conn, row)
+    for row in recovered['after_compaction_deliveries']:
+        _upsert_consolidated_delivery(target_conn, row)
+    for row in recovered['messages']:
+        existing = target_conn.execute(
+            'SELECT turn_id, at, text, state, reference, origin, origin_rule, reconciled_to, incomplete '
+            'FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+            (row['client'], row['session_id'], row['msg_id']),
+        ).fetchone()
+        if existing is not None:
+            t_origin, t_is_op, target_ref = _merge_existing_target_message(target_conn, existing, row)
+        else:
+            target_ref = row['reference']
+            if target_ref is not None and reference_taken(
+                target_conn, target_ref, row['client'], row['session_id'], row['msg_id']
+            ):
+                target_ref = _disambiguate_consolidated_reference(
+                    target_conn, row['client'], row['session_id'], row['msg_id']
+                )
+            target_conn.execute(
+                'INSERT INTO messages(client, session_id, msg_id, turn_id, at, text, origin, '
+                'origin_rule, reference, state, reconciled_to, incomplete) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                (row['client'], row['session_id'], row['msg_id'], row['turn_id'], row['at'], row['text'],
+                 row['origin'], row['origin_rule'], target_ref, row['state'], row['reconciled_to'],
+                 row['incomplete']),
+            )
+            t_origin, t_is_op = row['origin'], (1 if row['origin'] == 'operator' else 0)
+        _sync_target_search_entry(
+            target_conn, row['client'], row['session_id'], row['msg_id'], t_origin, t_is_op, target_ref
+        )
+    if has_extra:
+        target_conn.execute('DROP TABLE IF EXISTS _layout_migration_preserved_extra')
+    still_unmatched = []
+    for p_row in recovered['unmatched_preserved']:
+        existing = target_conn.execute(
+            'SELECT turn_id, at, text, state, reference, origin, origin_rule, reconciled_to, incomplete '
+            'FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+            (p_row['client'], p_row['session_id'], p_row['msg_id']),
+        ).fetchone()
+        if existing is not None:
+            t_origin, t_is_op, target_ref = _merge_existing_target_message(target_conn, existing, p_row)
+            _sync_target_search_entry(
+                target_conn, p_row['client'], p_row['session_id'], p_row['msg_id'], t_origin, t_is_op, target_ref
+            )
+        else:
+            still_unmatched.append(p_row)
+    if has_pres:
+        if not still_unmatched:
+            target_conn.execute('DROP TABLE IF EXISTS _layout_migration_preserved')
+            return set()
+        target_conn.execute('DELETE FROM _layout_migration_preserved')
+        target_conn.executemany(
+            'INSERT OR IGNORE INTO _layout_migration_preserved VALUES(?,?,?,?,?,?,?,?)',
+            [(r['client'], r['session_id'], r['msg_id'], r['reference'],
+              r['state'], r['reconciled_to'], r['origin'], r['origin_rule'])
+             for r in still_unmatched],
+        )
+    return {r['reference'] for r in still_unmatched if r.get('reference') is not None}
+
+
+def _consolidate_legacy_stores_locked(target_root, alias_roots, env=None, catalog=None):
+    """Merge split legacy stores sharing a Git common dir into `target_root` while `_retire_lock` is held."""
+    if not alias_roots:
+        return
+    target_root = str(target_root)
+    target_db_path = paths.project_db_path(target_root, env=env, ensure=False)
+    for old_root in alias_roots:
+        old_root = str(old_root)
+        if not old_root or old_root == target_root:
+            continue
+        old_db_path = paths.project_db_path(old_root, env=env, ensure=False)
+        if not old_db_path.exists() or old_db_path == target_db_path:
+            continue
+        target_conn = open_project_db(target_root, env=env)
+        old_conn = open_project_db(old_root, env=env)
+        owns_cat = catalog is None
+        cat_conn = open_catalog_db(env) if owns_cat else catalog
+        started_cat_tx = not cat_conn.in_transaction
+        try:
+            search_truth = {}
+            turn_keys = []
+            agy_ref_updates = []
+            legacy = _read_legacy_consolidation_rows(old_conn, old_root)
+            target_conn.execute('BEGIN IMMEDIATE')
+            if started_cat_tx:
+                cat_conn.execute('BEGIN IMMEDIATE')
+            else:
+                cat_conn.execute('SAVEPOINT consolidate_cat')
+            target_reserved_refs = _restore_target_interrupted_rebuild(target_conn, target_root)
+            for row in legacy['sessions']:
+                _upsert_consolidated_session(target_conn, row)
+            for row in legacy['turns']:
+                _upsert_consolidated_turn(target_conn, row)
+                turn_keys.append((row['client'], row['session_id'], row['turn_id']))
+            for row in legacy['messages']:
+                locator = f"{row['client']}:{row['session_id']}:msg:{row['msg_id']}"
+                existing = target_conn.execute(
+                    'SELECT turn_id, at, text, state, reference, origin, origin_rule, reconciled_to, incomplete '
+                    'FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+                    (row['client'], row['session_id'], row['msg_id']),
+                ).fetchone()
+                if existing is not None:
+                    t_origin, t_is_op, target_ref = _merge_existing_target_message(
+                        target_conn, existing, row, reserved_refs=target_reserved_refs
+                    )
+                    search_truth[locator] = (
+                        row['client'], row['session_id'], row['msg_id'], t_origin, t_is_op, target_ref
+                    )
+                    if row['client'] == 'agy' and target_ref is not None and target_ref != row['reference']:
+                        agy_ref_updates.append((row['session_id'], row['msg_id'], row['reference'], target_ref))
+                    continue
+                ref = row['reference']
+                target_ref = ref
+                if ref is not None:
+                    ref_hit = target_conn.execute(
+                        'SELECT 1 FROM messages WHERE reference=?',
+                        (ref,),
+                    ).fetchone()
+                    if ref_hit is not None or ref in target_reserved_refs:
+                        target_ref = _disambiguate_consolidated_reference(
+                            target_conn, row['client'], row['session_id'], row['msg_id'],
+                            reserved_refs=target_reserved_refs,
+                        )
+                        if row['client'] == 'agy':
+                            agy_ref_updates.append((row['session_id'], row['msg_id'], ref, target_ref))
+                search_truth[locator] = (
+                    row['client'], row['session_id'], row['msg_id'],
+                    row['origin'], 1 if row['origin'] == 'operator' else 0, target_ref,
+                )
+                target_conn.execute(
+                    'INSERT INTO messages(client, session_id, msg_id, turn_id, at, text, origin, '
+                    'origin_rule, reference, state, reconciled_to, incomplete) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (row['client'], row['session_id'], row['msg_id'], row['turn_id'], row['at'], row['text'],
+                     row['origin'], row['origin_rule'], target_ref, row['state'], row['reconciled_to'],
+                     row['incomplete']),
+                )
+            for p_row in legacy['unmatched_preserved']:
+                existing = target_conn.execute(
+                    'SELECT turn_id, at, text, state, reference, origin, origin_rule, reconciled_to, incomplete '
+                    'FROM messages WHERE client=? AND session_id=? AND msg_id=?',
+                    (p_row['client'], p_row['session_id'], p_row['msg_id']),
+                ).fetchone()
+                if existing is not None:
+                    locator = f"{p_row['client']}:{p_row['session_id']}:msg:{p_row['msg_id']}"
+                    t_origin, t_is_op, target_ref = _merge_existing_target_message(
+                        target_conn, existing, p_row, reserved_refs=target_reserved_refs
+                    )
+                    search_truth[locator] = (
+                        p_row['client'], p_row['session_id'], p_row['msg_id'], t_origin, t_is_op, target_ref
+                    )
+                    if p_row['client'] == 'agy' and target_ref is not None and target_ref != p_row['reference']:
+                        agy_ref_updates.append((p_row['session_id'], p_row['msg_id'], p_row['reference'], target_ref))
+                else:
+                    target_conn.execute(
+                        'CREATE TABLE IF NOT EXISTS _layout_migration_preserved(client TEXT, session_id TEXT, msg_id TEXT, '
+                        'reference TEXT, state TEXT, reconciled_to TEXT, origin TEXT, origin_rule TEXT, '
+                        'PRIMARY KEY(client, session_id, msg_id))'
+                    )
+                    target_conn.execute(
+                        'INSERT OR IGNORE INTO _layout_migration_preserved VALUES(?,?,?,?,?,?,?,?)',
+                        (p_row['client'], p_row['session_id'], p_row['msg_id'], p_row['reference'],
+                         p_row['state'], p_row['reconciled_to'], p_row['origin'], p_row['origin_rule']),
+                    )
+            for row in legacy['compactions']:
+                _upsert_consolidated_compaction(target_conn, row)
+            for row in legacy['checkpoints']:
+                _upsert_consolidated_checkpoint(target_conn, row)
+            for row in legacy['after_compaction_deliveries']:
+                _upsert_consolidated_delivery(target_conn, row)
+            for row in old_conn.execute('SELECT * FROM incomplete_imports').fetchall():
+                target_conn.execute(
+                    'INSERT OR IGNORE INTO incomplete_imports(client, session_id, at) VALUES(?,?,?)',
+                    (row['client'], row['session_id'], row['at']),
+                )
+            for row in old_conn.execute(
+                'SELECT text, locator, client, session_id, at, origin, is_operator, reference FROM search'
+            ).fetchall():
+                if row['locator'] in search_truth:
+                    _, _, _, s_origin, s_is_op, s_ref = search_truth[row['locator']]
+                else:
+                    s_origin, s_is_op, s_ref = row['origin'], row['is_operator'], row['reference']
+                exists = target_conn.execute(
+                    'SELECT origin, is_operator, reference FROM search WHERE client=? AND session_id=? AND locator=?',
+                    (row['client'], row['session_id'], row['locator']),
+                ).fetchone()
+                if exists is None:
+                    target_conn.execute(
+                        'INSERT INTO search(text, locator, client, session_id, at, origin, is_operator, reference) '
+                        'VALUES(?,?,?,?,?,?,?,?)',
+                        (row['text'], row['locator'], row['client'], row['session_id'], row['at'],
+                         s_origin, s_is_op, s_ref),
+                    )
+                elif (exists['origin'], exists['is_operator'], exists['reference']) != (s_origin, s_is_op, s_ref):
+                    target_conn.execute(
+                        'UPDATE search SET origin=?, is_operator=?, reference=? '
+                        'WHERE client=? AND session_id=? AND locator=?',
+                        (s_origin, s_is_op, s_ref, row['client'], row['session_id'], row['locator']),
+                    )
+            for locator, (s_client, s_sess_id, s_msg_id, s_origin, s_is_op, s_ref) in search_truth.items():
+                _sync_target_search_entry(
+                    target_conn, s_client, s_sess_id, s_msg_id, s_origin, s_is_op, s_ref
+                )
+            for t_client, t_sess_id, t_id in turn_keys:
+                _sync_consolidated_turn_search(target_conn, t_client, t_sess_id, t_id)
+            if _table_exists(cat_conn, 'agy_bound_matches'):
+                for sess_id, msg_id, old_ref, new_ref in agy_ref_updates:
+                    cat_conn.execute(
+                        'UPDATE agy_bound_matches SET reference=? WHERE project_root IN (?, ?) AND session_id=? AND msg_id=?',
+                        (new_ref, old_root, target_root, sess_id, msg_id),
+                    )
+            if _table_exists(cat_conn, 'agy_loose_matches_legacy'):
+                for sess_id, msg_id, old_ref, new_ref in agy_ref_updates:
+                    if old_ref is not None:
+                        cat_conn.execute(
+                            'UPDATE OR IGNORE agy_loose_matches_legacy SET reference=? '
+                            'WHERE project_root=? AND session_id=? AND reference=?',
+                            (new_ref, old_root, sess_id, old_ref),
+                        )
+            register_project(cat_conn, target_root, env)
+            _rekey_catalog_project(cat_conn, old_root, target_root)
+            target_conn.commit()
+            if started_cat_tx:
+                cat_conn.commit()
+            else:
+                cat_conn.execute('RELEASE SAVEPOINT consolidate_cat')
+        except Exception:
+            if target_conn.in_transaction:
+                target_conn.rollback()
+            if started_cat_tx:
+                if cat_conn.in_transaction:
+                    cat_conn.rollback()
+            else:
+                cat_conn.execute('ROLLBACK TO SAVEPOINT consolidate_cat')
+                cat_conn.execute('RELEASE SAVEPOINT consolidate_cat')
+            raise
+        finally:
+            if owns_cat:
+                cat_conn.close()
+            old_conn.close()
+            target_conn.close()
+        old_db_path.unlink(missing_ok=True)
+        for suffix in ('-wal', '-shm', '-journal'):
+            Path(str(old_db_path) + suffix).unlink(missing_ok=True)
+
+
+def consolidate_legacy_stores(target_root, alias_roots, env=None):
+    """Merge split legacy stores sharing a Git common dir into `target_root` and retire aliases."""
+    if not alias_roots:
+        return
+    with _project_locks([target_root, *alias_roots], env=env):
+        _consolidate_legacy_stores_locked(target_root, alias_roots, env=env)
+
+
+@contextmanager
+def _project_locks(roots, env=None):
+    unique = sorted({str(r) for r in roots if r}, key=paths.project_slug)
+    projects_dir = paths.store_root(env) / 'projects'
+    paths.ensure_private_dir(projects_dir)
+    with ExitStack() as stack:
+        for root_str in unique:
+            lock_path = projects_dir / f'.{paths.project_slug(root_str)}.lock'
+            handle = stack.enter_context(open(lock_path, 'a+b'))
+            paths.ensure_private_file_mode(lock_path)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            stack.callback(fcntl.flock, handle.fileno(), fcntl.LOCK_UN)
+        yield
+
+
+@contextmanager
+def _retire_lock(env=None, root=None):
+    if root is not None:
+        with _project_locks([root], env=env):
+            yield
+        return
+    store_dir = paths.store_root(env)
+    paths.ensure_private_dir(store_dir)
+    lock_path = store_dir / '.retire.lock'
+    with open(lock_path, 'a+b') as handle:
+        paths.ensure_private_file_mode(lock_path)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _recover_pending_retirements_locked(catalog, only_root=None):
+    if only_root is not None:
+        rows = catalog.execute(
+            'SELECT old_root, retired_root, old_db_path, retired_db_path, activated_at, common_dir, common_dir_ino '
+            'FROM pending_retirements WHERE old_root=?',
+            (str(only_root),),
+        ).fetchall()
+    else:
+        rows = catalog.execute(
+            'SELECT old_root, retired_root, old_db_path, retired_db_path, activated_at, common_dir, common_dir_ino '
+            'FROM pending_retirements'
+        ).fetchall()
+    for old_root, retired_root, old_db_path, retired_db_path, activated_at, common_dir, common_dir_ino in rows:
+        old_exists = Path(old_db_path).exists()
+        retired_exists = Path(retired_db_path).exists()
+        if retired_exists and not old_exists:
+            _rekey_catalog_project(catalog, old_root, retired_root)
+            catalog.execute(
+                'INSERT OR REPLACE INTO projects(root, db_path, activated_at, common_dir, common_dir_ino) '
+                'VALUES(?,?,?,?,?)',
+                (retired_root, retired_db_path, activated_at, common_dir, common_dir_ino),
+            )
+            Path(str(old_db_path) + '-shm').unlink(missing_ok=True)
+        elif retired_exists and old_exists:
+            cur_proj = catalog.execute('SELECT activated_at FROM projects WHERE root=?', (old_root,)).fetchone()
+            if cur_proj is not None and cur_proj[0] == activated_at:
+                _rekey_catalog_project(catalog, old_root, retired_root)
+            catalog.execute(
+                'INSERT OR REPLACE INTO projects(root, db_path, activated_at, common_dir, common_dir_ino) '
+                'VALUES(?,?,?,?,?)',
+                (retired_root, retired_db_path, activated_at, common_dir, common_dir_ino),
+            )
+        catalog.execute('DELETE FROM pending_retirements WHERE old_root=?', (old_root,))
+    return len(rows)
+
+
+def recover_pending_retirements(env=None, root=None, start=None):
+    """Complete or clean up any interrupted store retirement recorded in `pending_retirements`."""
+    cat_path = paths.catalog_db_path(env=env, ensure=False)
+    if not cat_path.exists():
+        return 0
+    uri = f'file:{urllib.parse.quote(str(cat_path), safe="/")}?mode=ro'
+    try:
+        probe = sqlite3.connect(uri, uri=True, timeout=5)
+    except sqlite3.Error:
+        return 0
+    try:
+        cols = {row[1] for row in probe.execute('PRAGMA table_info(pending_retirements)').fetchall()}
+        if not cols:
+            return 0
+        ino_sel = 'common_dir_ino' if 'common_dir_ino' in cols else 'NULL'
+        pending_rows = probe.execute(f'SELECT old_root, {ino_sel} FROM pending_retirements').fetchall()
+    except sqlite3.Error:
+        return 0
+    finally:
+        probe.close()
+    if not pending_rows:
+        return 0
+    if root is not None:
+        root_str = str(root)
+        target_ino = None
+        for candidate in (start, root):
+            if candidate is None or not os.path.exists(str(candidate)):
+                continue
+            raw_common = paths._git_stdout_path(
+                ['git', '-C', str(candidate), 'rev-parse', '--path-format=absolute', '--git-common-dir']
+            )
+            if raw_common is not None:
+                try:
+                    target_ino = os.stat(Path(raw_common).resolve()).st_ino
+                except OSError:
+                    target_ino = None
+                break
+        pending_roots = [
+            old_root
+            for old_root, pending_ino in pending_rows
+            if old_root == root_str or (target_ino is not None and pending_ino == target_ino)
+        ]
+    else:
+        pending_roots = [old_root for old_root, _pending_ino in pending_rows]
+    if not pending_roots:
+        return 0
+    recovered = 0
+    for old_root in pending_roots:
+        with _project_locks([old_root], env=env):
+            catalog = open_catalog_db(env)
+            tx_open = False
+            try:
+                catalog.execute('PRAGMA busy_timeout=5000')
+                catalog.execute('BEGIN IMMEDIATE')
+                tx_open = True
+                recovered += _recover_pending_retirements_locked(catalog, only_root=old_root)
+                catalog.execute('COMMIT')
+                tx_open = False
+            except Exception:
+                if tx_open:
+                    try:
+                        catalog.execute('ROLLBACK')
+                    except sqlite3.Error:
+                        pass
+                raise
+            finally:
+                catalog.close()
+    return recovered
+
+
+def _quarantine_replaced_project_store_locked(root, env=None, catalog=None):
+    """Archive a legacy store at `root` under a `retired:` key while its project lock is held."""
+    old_root = str(root)
+    old_db_path = paths.project_db_path(old_root, env=env, ensure=False)
+    if not old_db_path.exists():
+        return None
+    owns_cat = catalog is None
+    cat_conn = open_catalog_db(env) if owns_cat else catalog
+    tx_open = False
+    try:
+        cat_conn.execute('PRAGMA busy_timeout=5000')
+        cat_conn.execute('BEGIN IMMEDIATE')
+        tx_open = True
+        _recover_pending_retirements_locked(cat_conn, only_root=old_root)
+        replaced, activated_at = paths.is_replaced_project_store(old_root, env=env, catalog_conn=cat_conn)
+        if not replaced or not old_db_path.exists():
+            cat_conn.execute('COMMIT')
+            tx_open = False
+            return None
+        proj_meta = cat_conn.execute(
+            'SELECT common_dir, common_dir_ino FROM projects WHERE root=?', (old_root,)
+        ).fetchone()
+        old_common_dir = proj_meta[0] if proj_meta is not None else None
+        old_common_ino = proj_meta[1] if proj_meta is not None else None
+        stamp = int(activated_at) if activated_at is not None else int(time.time())
+        base_retired = f'retired:{old_root}:{stamp}'
+        retired_root = base_retired
+        suffix_idx = 2
+        while (
+            cat_conn.execute('SELECT 1 FROM projects WHERE root=?', (retired_root,)).fetchone() is not None
+            or paths.project_db_path(retired_root, env=env, ensure=False).exists()
+        ):
+            retired_root = f'{base_retired}-{suffix_idx}'
+            suffix_idx += 1
+        retired_db_path = paths.project_db_path(retired_root, env=env, ensure=True)
+        wal_conn = sqlite3.connect(str(old_db_path), timeout=0.5)
+        try:
+            chk = wal_conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+            if chk is None or chk[0] != 0 or (chk[1] > 0 and chk[2] < chk[1]):
+                raise sqlite3.OperationalError(f'project store is busy and cannot be retired: {old_db_path}')
+            mode_row = wal_conn.execute('PRAGMA journal_mode=DELETE').fetchone()
+            if mode_row is None or str(mode_row[0]).lower() != 'delete':
+                raise sqlite3.OperationalError(f'project store is busy and cannot leave WAL mode: {old_db_path}')
+        finally:
+            wal_conn.close()
+        if Path(str(old_db_path) + '-wal').exists() or Path(str(old_db_path) + '-journal').exists():
+            raise sqlite3.OperationalError(f'project store still has active journal files: {old_db_path}')
+        cat_conn.execute(
+            'INSERT OR REPLACE INTO pending_retirements('
+            'old_root, retired_root, old_db_path, retired_db_path, activated_at, common_dir, common_dir_ino) '
+            'VALUES(?,?,?,?,?,?,?)',
+            (old_root, retired_root, str(old_db_path), str(retired_db_path), activated_at,
+             old_common_dir, old_common_ino),
+        )
+        cat_conn.execute('COMMIT')
+        tx_open = False
+        try:
+            os.replace(old_db_path, retired_db_path)
+        except Exception:
+            try:
+                cat_conn.execute('BEGIN IMMEDIATE')
+                cat_conn.execute('DELETE FROM pending_retirements WHERE old_root=?', (old_root,))
+                cat_conn.execute('COMMIT')
+            except sqlite3.Error:
+                pass
+            raise
+        paths.ensure_private_file_mode(retired_db_path)
+        Path(str(old_db_path) + '-shm').unlink(missing_ok=True)
+        cat_conn.execute('BEGIN IMMEDIATE')
+        tx_open = True
+        _rekey_catalog_project(cat_conn, old_root, retired_root)
+        cat_conn.execute(
+            'INSERT OR REPLACE INTO projects(root, db_path, activated_at, common_dir, common_dir_ino) '
+            'VALUES(?,?,?,?,?)',
+            (retired_root, str(retired_db_path), activated_at, old_common_dir, old_common_ino),
+        )
+        cat_conn.execute('DELETE FROM pending_retirements WHERE old_root=?', (old_root,))
+        cat_conn.execute('COMMIT')
+        tx_open = False
+        return retired_root
+    except Exception:
+        if tx_open:
+            try:
+                cat_conn.execute('ROLLBACK')
+            except sqlite3.Error:
+                pass
+        raise
+    finally:
+        if owns_cat:
+            cat_conn.close()
+
+
+def quarantine_replaced_project_store(root, env=None, start=None):
+    """Archive a legacy store at `root` under a `retired:` key when a new Git repo replaced that path."""
+    recover_pending_retirements(env=env, root=root, start=start)
+    replaced, _ = paths.is_replaced_project_store(root, env=env)
+    if not replaced:
+        return None
+    old_root = str(root)
+    old_db_path = paths.project_db_path(old_root, env=env, ensure=False)
+    if not old_db_path.exists():
+        return None
+    with _project_locks([old_root], env=env):
+        return _quarantine_replaced_project_store_locked(old_root, env=env)
+
+
+def prepare_project_store(root, env=None, rebuild=False):
+    """Serialize retirement recovery, quarantine, alias consolidation, and live store creation."""
+    root_str = str(root)
+    recover_pending_retirements(env=env, root=root_str)
+    alias_roots = paths.project_alias_roots(root_str, env=env)
+    lock_roots = [root_str, *alias_roots]
+    while True:
+        with _project_locks(lock_roots, env=env):
+            catalog = open_catalog_db(env)
+            try:
+                catalog.execute('PRAGMA busy_timeout=5000')
+                catalog.execute('BEGIN IMMEDIATE')
+                _recover_pending_retirements_locked(catalog, only_root=root_str)
+                catalog.execute('COMMIT')
+                _quarantine_replaced_project_store_locked(root_str, env=env, catalog=catalog)
+                fresh_aliases = paths.project_alias_roots(root_str, env=env)
+                missing_locks = [a for a in fresh_aliases if str(a) not in lock_roots]
+                if missing_locks:
+                    lock_roots = [root_str, *fresh_aliases]
+                    catalog.close()
+                    continue
+                if fresh_aliases:
+                    _consolidate_legacy_stores_locked(root_str, fresh_aliases, env=env, catalog=catalog)
+                project_db = open_project_db(root_str, env, rebuild=rebuild)
+                try:
+                    register_project(catalog, root_str, env)
+                    catalog.commit()
+                except Exception:
+                    project_db.close()
+                    raise
+                return catalog, project_db
+            except Exception:
+                catalog.close()
+                raise
+
+
+def session_retired_for_root(catalog_conn, client, session_id, project_root):
+    """Return whether `(client, session_id)` already belongs to a retired store for `project_root`."""
+    if catalog_conn is None or not client or not session_id or not project_root:
+        return False
+    prefix = f'retired:{project_root}:'
+    row = catalog_conn.execute(
+        'SELECT 1 FROM files WHERE client=? AND session_id=? '
+        "AND substr(project_root, 1, ?)=? AND (own_belongs=1 OR status IN ('complete', 'partial')) LIMIT 1",
+        (client, session_id, len(prefix), prefix),
+    ).fetchone()
+    if row is not None:
+        return True
+    row_kw = catalog_conn.execute(
+        'SELECT 1 FROM known_workspaces WHERE session_id=? AND substr(project_root, 1, ?)=? LIMIT 1',
+        (session_id, len(prefix), prefix),
+    ).fetchone()
+    return row_kw is not None

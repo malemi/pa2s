@@ -24,15 +24,15 @@ Usage:
   curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- [OPTIONS]
 
 Options:
-  --clients LIST          Comma-separated clients: claude, codex, opencode, both, all
-                          (default: auto-detect installed clients, or all three if none found)
+  --clients LIST          Comma-separated clients: claude, codex, opencode, agy, both, all
+                          (default: auto-detect installed clients, or all four if none found)
   --features LIST         Comma-separated installer features or 'all' (opt-in includes board,dashboard)
                           (default: doc-harness,memory)
   --activate-memory       Register automatic turn-end/compaction hooks without prompting
-  --no-activate-memory    Keep automatic hooks dormant (skills/commands still work on demand)
+  --no-activate-memory    On a fresh install, keep hooks dormant; on reinstall, preserve active hooks
   --ref REF               Git ref (branch, tag, or commit) to download (default: main)
-  --yes, -y               Non-interactive mode (keeps hooks dormant unless --activate-memory is set)
-  --dry-run               Preview what would be installed without writing files
+  --yes, -y               Non-interactive mode (keeps hooks dormant on fresh install; preserves active hooks)
+  --dry-run               Download archive to a temp dir, preview install, and write nothing to user config
   --help, -h              Show this help text
 
 Environment overrides:
@@ -157,6 +157,7 @@ normalize_clients() {
   has_cc=0
   has_codex=0
   has_oc=0
+  has_agy=0
   old_ifs="$IFS"
   set -f
   IFS=','
@@ -169,8 +170,19 @@ normalize_clients() {
       claude)   has_cc=1 ;;
       codex)    has_codex=1 ;;
       opencode) has_oc=1 ;;
+      agy)
+        if [ "$ARCHIVE_HAS_AGY" -ne 1 ]; then
+          return 2
+        fi
+        has_agy=1
+        ;;
       both)     has_cc=1; has_oc=1 ;;
-      all)      has_cc=1; has_codex=1; has_oc=1 ;;
+      all)
+        has_cc=1; has_codex=1; has_oc=1
+        if [ "$ARCHIVE_HAS_AGY" -eq 1 ]; then
+          has_agy=1
+        fi
+        ;;
       *)        return 1 ;;
     esac
   done
@@ -178,6 +190,7 @@ normalize_clients() {
   [ "$has_cc" -eq 1 ] && out="${out:+${out},}claude"
   [ "$has_codex" -eq 1 ] && out="${out:+${out},}codex"
   [ "$has_oc" -eq 1 ] && out="${out:+${out},}opencode"
+  [ "$has_agy" -eq 1 ] && out="${out:+${out},}agy"
   [ -n "$out" ] || return 1
   printf '%s' "$out"
 }
@@ -193,8 +206,13 @@ detect_clients() {
   if [ -d "$HOME/.config/opencode" ]; then
     detected="${detected:+${detected},}opencode"
   fi
+  if [ "$ARCHIVE_HAS_AGY" -eq 1 ] && { [ -d "$HOME/.gemini/antigravity-cli" ] || [ -d "$HOME/.gemini/config" ]; }; then
+    detected="${detected:+${detected},}agy"
+  fi
   if [ -n "$detected" ]; then
     printf '%s' "$detected"
+  elif [ "$ARCHIVE_HAS_AGY" -eq 1 ]; then
+    printf 'claude,codex,opencode,agy'
   else
     printf 'claude,codex,opencode'
   fi
@@ -241,18 +259,40 @@ else
   [ -n "$SRC_DIR" ] || die "extracted archive did not contain install.sh"
 fi
 
+ARCHIVE_HAS_AGY=0
+if [ -d "$SRC_DIR/agy" ]; then
+  ARCHIVE_HAS_AGY=1
+fi
+if [ "$ARCHIVE_HAS_AGY" -eq 1 ]; then
+  SUPPORTED_CLIENTS="claude,codex,opencode,agy"
+else
+  SUPPORTED_CLIENTS="claude,codex,opencode"
+fi
+
 # Resolve client selection.
 if [ -n "$CLIENTS" ]; then
-  CLIENTS="$(normalize_clients "$CLIENTS")" || die "--clients must be claude, codex, opencode, both, all, or a comma-separated list"
+  rc=0
+  CLIENTS="$(normalize_clients "$CLIENTS")" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    die "selected archive ($PA2S_REF) does not support agy"
+  elif [ "$rc" -ne 0 ]; then
+    die "--clients must be claude, codex, opencode, agy, both, all, or a comma-separated list"
+  fi
 else
   DETECTED_CLIENTS="$(detect_clients)"
   if [ "$INTERACTIVE" -eq 1 ]; then
     printf '\nPA²S · Persistent Agents Across Sessions\n'
     printf 'Detected clients (or default if none found): %s\n' "$DETECTED_CLIENTS"
-    printf 'Install for [%s] (comma list of claude,codex,opencode, or Enter to accept): ' "$DETECTED_CLIENTS"
+    printf 'Install for [%s] (comma list of %s, or Enter to accept): ' "$DETECTED_CLIENTS" "$SUPPORTED_CLIENTS"
     IFS= read -r reply </dev/tty || reply=""
     if [ -n "$reply" ]; then
-      CLIENTS="$(normalize_clients "$reply")" || die "invalid client selection: $reply"
+      rc=0
+      CLIENTS="$(normalize_clients "$reply")" || rc=$?
+      if [ "$rc" -eq 2 ]; then
+        die "selected archive ($PA2S_REF) does not support agy"
+      elif [ "$rc" -ne 0 ]; then
+        die "invalid client selection: $reply"
+      fi
     else
       CLIENTS="$DETECTED_CLIENTS"
     fi
@@ -262,18 +302,20 @@ else
 fi
 
 # Determine which selected clients lack active memory hooks/plugin.
+KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 CLIENTS_SPACE="$(printf '%s' "$CLIENTS" | tr ',' ' ')"
 REGISTER_SRC="$SRC_DIR/shared/memory/register.py"
 INACTIVE_SELECTED=""
 ALREADY_ACTIVE_SELECTED=""
 
 if features_has memory && [ -f "$REGISTER_SRC" ]; then
-  ACTIVE_ALL="$(python3 - "$REGISTER_SRC" <<'PY'
+  ACTIVE_ALL="$(MRCALL_KIT_HOME="$KIT_GLOBAL" python3 - "$REGISTER_SRC" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('register', sys.argv[1])
 reg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reg)
-print(' '.join(reg.active_clients()))
+st = reg.state()
+print(' '.join(c for c, info in st.items() if isinstance(info, dict) and info.get('enabled')))
 PY
 )"
   for c in $CLIENTS_SPACE; do
@@ -293,8 +335,12 @@ if features_has memory; then
   elif [ "$INTERACTIVE" -eq 1 ] && [ -n "$INACTIVE_SELECTED" ]; then
     printf '\nSession memory:\n'
     printf '  - /ai-new, /ai-resume ($ai-new/$ai-resume), and on-demand recall work immediately without hooks.\n'
-    printf '  - Automatic memory adds turn-end recording, after-compaction restore, and Claude checkpoints\n'
-    printf '    in client config (~/.claude/settings.json, ~/.codex/hooks.json, ~/.config/opencode/plugins/).\n'
+    printf '  - Automatic memory records turns and restores context after compaction. Run ai-new to write a handoff.\n  - Hooks are registered\n'
+    if [ "$ARCHIVE_HAS_AGY" -eq 1 ]; then
+      printf '    in client config (~/.claude/settings.json, ~/.codex/hooks.json, ~/.gemini/config/hooks.json, ~/.config/opencode/plugins/).\n'
+    else
+      printf '    in client config (~/.claude/settings.json, ~/.codex/hooks.json, ~/.config/opencode/plugins/).\n'
+    fi
     printf 'Enable automatic session memory now for [%s]? [Y/n] ' "$INACTIVE_SELECTED"
     IFS= read -r mem_reply </dev/tty || mem_reply=""
     case "${mem_reply:-y}" in
@@ -304,12 +350,85 @@ if features_has memory; then
   fi
 fi
 
+if features_has memory && [ "$ARCHIVE_HAS_AGY" -eq 0 ] && [ -f "$HOME/.gemini/config/hooks.json" ]; then
+  AGY_OFF_HINT="$(python3 - "$HOME/.gemini/config/hooks.json" <<'PY'
+import json, os, sys
+from pathlib import Path
+try:
+    data = json.load(open(sys.argv[1], encoding='utf-8'))
+except Exception:
+    data = None
+def safe_resolve(path):
+    try:
+        return path.resolve(strict=False)
+    except OSError:
+        return path
+def resolve_no_follow_leaf(path):
+    if path.name in ('', '.', '..'):
+        return safe_resolve(path)
+    return safe_resolve(path.parent) / path.name
+def matches_entry(reg_recall, entry):
+    reg = reg_recall.expanduser()
+    ent = entry.expanduser()
+    kit_target = safe_resolve(ent.parent)
+    ent_in_kit = kit_target / ent.name
+    cur = resolve_no_follow_leaf(reg)
+    seen = set()
+    for _ in range(32):
+        if cur == ent or cur == ent_in_kit:
+            return True
+        if cur.name == ent.name and safe_resolve(cur.parent) == kit_target:
+            return True
+        if cur in seen:
+            break
+        seen.add(cur)
+        try:
+            if not cur.is_symlink():
+                break
+            raw = os.readlink(cur)
+        except OSError:
+            break
+        target = Path(raw)
+        if not target.is_absolute():
+            target = cur.parent / target
+        cur = resolve_no_follow_leaf(target)
+    return safe_resolve(reg) == ent_in_kit
+home_dir = Path(os.environ.get('HOME', str(Path.home()))).expanduser()
+default_recall = home_dir / '.config' / 'mrcall-ai-kit' / 'recall'
+if isinstance(data, dict):
+    grp = data.get('mrcall-memory')
+    if isinstance(grp, dict) and grp.get('enabled') is not False:
+        for ev in ('PreInvocation', 'Stop'):
+            items = grp.get(ev)
+            if not isinstance(items, list):
+                continue
+            for entry in items:
+                if not isinstance(entry, dict):
+                    continue
+                cmd = entry.get('command')
+                if isinstance(cmd, str) and cmd.startswith('python3 "'):
+                    end = cmd.find('" hook ', 9)
+                    if end > 9:
+                        reg_recall = Path(cmd[9:end]).expanduser()
+                        if matches_entry(reg_recall, default_recall):
+                            if reg_recall == default_recall and os.environ.get('MRCALL_KIT_HOME', '') in ('', str(default_recall.parent)):
+                                print(f'python3 "{default_recall}" off agy')
+                            else:
+                                print(f'MRCALL_KIT_HOME="{default_recall.parent}" python3 "{default_recall}" off agy')
+                            raise SystemExit(0)
+PY
+)"
+  if [ -n "$AGY_OFF_HINT" ]; then
+    die "selected archive ($PA2S_REF) does not support agy, which currently has active memory hooks; run '$AGY_OFF_HINT' first or install a newer ref"
+  fi
+fi
+
 # Run the underlying installer in standalone copy mode with backups.
 printf '\nInstalling PA²S for: %s (features: %s, mode: copy, on-exist: backup)\n' "$CLIENTS" "$FEATURES"
 if [ "$DRY_RUN" -eq 1 ]; then
-  bash "$SRC_DIR/install.sh" --environment "$CLIENTS" --features "$FEATURES" --mode copy --on-exist backup --yes --dry-run
+  bash "$SRC_DIR/install.sh" --environment "$CLIENTS" --features "$FEATURES" --mode copy --on-exist backup --yes --dry-run </dev/null
 else
-  bash "$SRC_DIR/install.sh" --environment "$CLIENTS" --features "$FEATURES" --mode copy --on-exist backup --yes
+  bash "$SRC_DIR/install.sh" --environment "$CLIENTS" --features "$FEATURES" --mode copy --on-exist backup --yes </dev/null
 fi
 
 # Activate memory hooks/plugin if requested.
@@ -319,15 +438,14 @@ if [ -n "$ACTIVATE_TARGETS" ]; then
   else
     # Pass explicit client names so Codex (NAMED_ONLY in register.py) is activated when selected.
     # shellcheck disable=SC2086
-    python3 "$HOME/.config/mrcall-ai-kit/recall" on $ACTIVATE_TARGETS
+    MRCALL_KIT_HOME="$KIT_GLOBAL" python3 "$KIT_GLOBAL/recall" on $ACTIVATE_TARGETS
   fi
 fi
 
 # Verify installed files and report status (works outside any Git repository).
-KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 printf '\n── PA²S Verification ──\n'
 if [ "$DRY_RUN" -eq 1 ]; then
-  printf '  Dry-run completed; no files were written.\n'
+  printf '  Dry-run completed; no files were written to your user configuration.\n'
   exit 0
 fi
 
@@ -373,12 +491,18 @@ for c in $CLIENTS_SPACE; do
       features_has doc-harness && check_path "$HOME/.config/opencode/commands/doc-start.md"
       features_has board && check_path "$HOME/.config/opencode/skills/board/SKILL.md"
       ;;
+    agy)
+      features_has memory && check_path "$HOME/.gemini/config/skills/ai-new/SKILL.md"
+      features_has memory && check_path "$HOME/.gemini/config/skills/ai-resume/SKILL.md"
+      features_has doc-harness && check_path "$HOME/.gemini/config/skills/doc-start/SKILL.md"
+      features_has board && check_path "$HOME/.gemini/config/skills/board/SKILL.md"
+      ;;
   esac
 done
 
 CODEX_NEEDS_TRUST=0
 if features_has memory && [ -f "$KIT_GLOBAL/memory/register.py" ]; then
-  REG_REPORT="$(python3 - "$KIT_GLOBAL/memory/register.py" "$CLIENTS" <<'PY'
+  REG_REPORT="$(MRCALL_KIT_HOME="$KIT_GLOBAL" python3 - "$KIT_GLOBAL/memory/register.py" "$CLIENTS" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('register', sys.argv[1])
 reg = importlib.util.module_from_spec(spec)
@@ -389,12 +513,30 @@ codex_trust_needed = 0
 for client in selected:
     info = st.get(client, {})
     enabled = info.get('enabled', False)
-    status = 'hooks active' if enabled else 'hooks dormant (on-demand skills/commands active)'
+    todo_items = info.get('todo', [])
+    missing_trust = client == 'codex' and enabled and any(
+        item.startswith("trust the kit's hook definitions") for item in todo_items
+    )
+    disabled_trust = client == 'codex' and enabled and any(
+        item.startswith("Codex has the trusted hook") for item in todo_items
+    )
+    unverified_trust = client == 'codex' and enabled and any(
+        item == "trust present, current definition match not verified" for item in todo_items
+    )
+    if not enabled:
+        status = 'hooks dormant (on-demand skills/commands active)'
+    elif missing_trust:
+        status = 'hooks registered (trust in Codex /hooks to run)'
+        codex_trust_needed = 1
+    elif disabled_trust:
+        status = 'hooks registered (re-enable in Codex /hooks to run)'
+        codex_trust_needed = 1
+    elif unverified_trust:
+        status = 'hooks registered (trust entries present; check Codex /hooks if definitions changed)'
+        codex_trust_needed = 1
+    else:
+        status = 'hooks active'
     print(f'  {client}: {status}')
-    if client == 'codex' and enabled:
-        for item in info.get('todo', []):
-            if 'trust' in item.lower() and 'not verified' not in item.lower():
-                codex_trust_needed = 1
 print(f'__CODEX_TRUST__={codex_trust_needed}')
 PY
 )"
@@ -407,15 +549,27 @@ fi
 [ "$VERIFY_FAIL" -eq 0 ] || die "verification failed: expected files are missing"
 
 printf '\n── Next Steps ──\n'
-printf '  1. Restart any open coding client session so it loads the new skills and commands.\n'
+step=1
+printf '  %d. Restart any open coding client session so it loads the new skills and commands.\n' "$step"
+step=$((step + 1))
 if [ "$CODEX_NEEDS_TRUST" -eq 1 ]; then
-  printf '  2. Codex users: open Codex once, run /hooks, and trust the PA²S hooks so turn-end recording runs.\n'
-  printf '  3. Try a handoff in any Git project:\n'
-else
-  printf '  2. Try a handoff in any Git project:\n'
+  printf '  %d. Codex users: open Codex once, run /hooks, and trust or re-enable the PA²S hooks so turn-end recording runs.\n' "$step"
+  step=$((step + 1))
 fi
-printf '     - Claude Code: /ai-new  ->  /clear  ->  /ai-resume\n'
-printf '     - Codex:       $ai-new  ->  /new    ->  $ai-resume\n'
-printf '     - Or ask your agent in plain language about an earlier session decision.\n'
-printf '  To add project docs & review gates to a repo: /doc-create (Claude/OpenCode) or $doc-create (Codex).\n'
-printf '  To uninstall later: curl -fsSL https://raw.githubusercontent.com/%s/%s/uninstall.sh | bash\n' "$PA2S_REPO" "$PA2S_REF"
+if features_has memory; then
+  printf '  %d. Try a handoff in any Git project:\n' "$step"
+  for c in $CLIENTS_SPACE; do
+    case "$c" in
+      claude)   printf '     - Claude Code:     /ai-new  ->  /clear             ->  /ai-resume\n' ;;
+      codex)    printf '     - Codex:           $ai-new  ->  /new               ->  $ai-resume\n' ;;
+      opencode) printf '     - OpenCode:        /ai-new  ->  start new session  ->  /ai-resume\n' ;;
+      agy)      printf '     - Antigravity CLI: /ai-new  ->  start new session  ->  /ai-resume\n' ;;
+    esac
+  done
+  printf '     - Or ask your agent in plain language about an earlier session decision.\n'
+  step=$((step + 1))
+fi
+if features_has doc-harness; then
+  printf '  %d. To add project docs & review gates to a repo: /doc-create (Claude/OpenCode/Antigravity CLI) or $doc-create (Codex).\n' "$step"
+fi
+printf '  To uninstall later: curl -fsSL https://raw.githubusercontent.com/%s/%s/uninstall.sh | bash -s -- --yes\n' "$PA2S_REPO" "$PA2S_REF"

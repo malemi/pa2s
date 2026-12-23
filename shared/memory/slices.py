@@ -9,6 +9,7 @@ itself.
 import datetime
 import sqlite3
 import time
+import urllib.parse
 
 from . import store, paths, register
 from . import checkpoint as checkpoint_module
@@ -226,7 +227,8 @@ def _open_other_project_readonly(project_root, env):
     if not db_path.exists():
         return None
     try:
-        conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+        encoded = urllib.parse.quote(str(db_path), safe='/')
+        conn = sqlite3.connect(f'file:{encoded}?mode=ro', uri=True)
         conn.row_factory = sqlite3.Row
         version = conn.execute('PRAGMA user_version').fetchone()[0]
     except sqlite3.Error:
@@ -394,7 +396,7 @@ def _registration_losses(root, env=None):
     activation = register.state()
     recorded = register.read_activated_clients()
     losses = []
-    for client in ('claude', 'codex', 'opencode'):
+    for client in ('claude', 'codex', 'opencode', 'agy'):
         info = activation.get(client) or {}
         if not info.get('installed'):
             continue
@@ -430,7 +432,7 @@ def startup_health(root, env=None):
         if lost:
             warnings.append(
                 f"memory: {lost} session file record(s) could not be fully read in the last 7 "
-                "days; run `recall status` to see which.")
+                "days; run `recall status --json` to see which.")
     except Exception:
         warnings.append("memory: the session-file check itself failed; run `recall status` to check by hand.")
     try:
@@ -458,8 +460,7 @@ def startup_slice(root, env=None, exclude=None):
     `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID` the running client sets (not established on
     OpenCode either way)."""
     health = startup_health(root, env)
-    db_path = paths.project_db_path(root, env, ensure=False)
-    if not db_path.exists():
+    if not paths.has_live_project_store(root, env=env):
         return {'health': health} if health else None
     try:
         conn = store.open_project_db(root, env)
@@ -522,85 +523,88 @@ def startup_slice(root, env=None, exclude=None):
         conn.close()
 
 
+def _build_after_compaction_text(conn, client, session_id):
+    rows = conn.execute(
+        "SELECT reference, at, text FROM messages WHERE client=? AND session_id=? AND origin='operator' "
+        "ORDER BY at DESC", (client, session_id)).fetchall()
+    # The shared validity rule (checkpoint.is_valid_checkpoint, plan M4): the latest row of
+    # `checkpoints` is not necessarily a real hand-off -- a session that quoted the request's
+    # own format back leaves a stored row with no real content. `latest_valid_checkpoint`
+    # skips any such row and keeps looking further back for one that is.
+    _valid_at, _valid_tokens, checkpoint_text = checkpoint_module.latest_valid_checkpoint(
+        conn, client, session_id)
+    if not rows and not checkpoint_text:
+        return ''
+    lines = [row['text'] for row in rows]  # verbatim, newest-first for the bound
+    marks = [f'{_CUT_MARK} [{row["reference"]}]' for row in rows]
+    overhead = _envelope_overhead('after-compaction')
+    sep_bytes = 2  # the body is joined with the blank line '\n\n' below; `_fit` must count
+                   # the same separator width it is given, or the bound stops being hard
+                   # (task: "after-compaction NOT hard: 10063 B with 2500 short messages").
+    # Task item 7: a hook's own one-second budget can cut the import behind this text short
+    # on a session's first, largest read; this text then says so, in a fixed, short sentence
+    # (never dynamically sized, so it never itself competes for room the way the checkpoint
+    # or an omitted message does) carved out of the bound up front, right beside the other
+    # reservations below.
+    incomplete_note = None
+    incomplete_cost = 0
+    try:
+        if store.import_incomplete(conn, client, session_id):
+            incomplete_note = ('(the import behind this text is incomplete: this session\'s own file '
+                               'was only partially read before the one-second budget ran out; the '
+                               'next read picks up the rest.)')
+            incomplete_cost = len(incomplete_note.encode('utf-8')) + sep_bytes
+    except Exception:
+        incomplete_note, incomplete_cost = None, 0
+    overhead = overhead + incomplete_cost
+    checkpoint_cost = 0
+    checkpoint_line = None
+    if checkpoint_text:
+        full = ('Latest checkpoint:\n' + checkpoint_text).encode('utf-8')
+        # The checkpoint is "cut with a visible mark like any other part" (task item 2), never
+        # included whole regardless of its own size: its own budget is what is left of the
+        # bound after the envelope and its own join separator, exactly as a message's budget
+        # is what is left after the envelope and the other kept messages. When there are
+        # operator messages at all, the omission notice they may need (`_NOTICE_RESERVE`,
+        # reserved again below) is carved out of the total bound first — never out of the
+        # checkpoint's own share alone — so a checkpoint large enough to want the whole
+        # budget cannot itself crowd out the notice that says messages were left out (the
+        # defect this fixes: 12,230 B for a 12 KB checkpoint against an 8,192-byte bound).
+        notice_headroom = _NOTICE_RESERVE if rows else 0
+        available = max(0, AFTER_COMPACTION_BOUND - overhead - sep_bytes - notice_headroom)
+        if len(full) <= available:
+            checkpoint_line = full.decode('utf-8')
+        else:
+            mark_bytes = _CUT_MARK.encode('utf-8')
+            room = available - len(mark_bytes)
+            if room >= _MIN_CUT_BYTES:
+                checkpoint_line = full[:room].decode('utf-8', 'ignore') + _CUT_MARK
+        if checkpoint_line:
+            checkpoint_cost = len(checkpoint_line.encode('utf-8')) + sep_bytes
+    kept, _shown, _omitted_lines, omitted_bytes = _with_omission_notice(
+        lines, AFTER_COMPACTION_BOUND, overhead + checkpoint_cost, 'after-compaction', 'operator message(s)',
+        marks=marks, sep_bytes=sep_bytes)
+    kept = list(reversed(kept))  # back to chronological order
+    body_lines = list(kept)
+    if checkpoint_line:
+        body_lines.append(checkpoint_line)
+    if incomplete_note:
+        body_lines.append(incomplete_note)
+    return _envelope('after-compaction', '\n\n'.join(body_lines))
+
+
 def after_compaction_slice(root, client, session_id, env=None):
     """The session's own operator messages, verbatim, with its latest checkpoint, inside the
     envelope; `''` when the repository has no store yet (creates none) or the session has
     nothing to say."""
-    db_path = paths.project_db_path(root, env, ensure=False)
-    if not db_path.exists():
+    if not paths.has_live_project_store(root, env=env):
         return ''
     try:
         conn = store.open_project_db(root, env)
     except Exception:
         return ''
     try:
-        rows = conn.execute(
-            "SELECT reference, at, text FROM messages WHERE client=? AND session_id=? AND origin='operator' "
-            "ORDER BY at DESC", (client, session_id)).fetchall()
-        # The shared validity rule (checkpoint.is_valid_checkpoint, plan M4): the latest row of
-        # `checkpoints` is not necessarily a real hand-off -- a session that quoted the request's
-        # own format back leaves a stored row with no real content. `latest_valid_checkpoint`
-        # skips any such row and keeps looking further back for one that is.
-        _valid_at, _valid_tokens, checkpoint_text = checkpoint_module.latest_valid_checkpoint(
-            conn, client, session_id)
-        if not rows and not checkpoint_text:
-            return ''
-        lines = [row['text'] for row in rows]  # verbatim, newest-first for the bound
-        marks = [f'{_CUT_MARK} [{row["reference"]}]' for row in rows]
-        overhead = _envelope_overhead('after-compaction')
-        sep_bytes = 2  # the body is joined with the blank line '\n\n' below; `_fit` must count
-                       # the same separator width it is given, or the bound stops being hard
-                       # (task: "after-compaction NOT hard: 10063 B with 2500 short messages").
-        # Task item 7: a hook's own one-second budget can cut the import behind this text short
-        # on a session's first, largest read; this text then says so, in a fixed, short sentence
-        # (never dynamically sized, so it never itself competes for room the way the checkpoint
-        # or an omitted message does) carved out of the bound up front, right beside the other
-        # reservations below.
-        incomplete_note = None
-        incomplete_cost = 0
-        try:
-            if store.import_incomplete(conn, client, session_id):
-                incomplete_note = ('(the import behind this text is incomplete: this session\'s own file '
-                                   'was only partially read before the one-second budget ran out; the '
-                                   'next read picks up the rest.)')
-                incomplete_cost = len(incomplete_note.encode('utf-8')) + sep_bytes
-        except Exception:
-            incomplete_note, incomplete_cost = None, 0
-        overhead = overhead + incomplete_cost
-        checkpoint_cost = 0
-        checkpoint_line = None
-        if checkpoint_text:
-            full = ('Latest checkpoint:\n' + checkpoint_text).encode('utf-8')
-            # The checkpoint is "cut with a visible mark like any other part" (task item 2), never
-            # included whole regardless of its own size: its own budget is what is left of the
-            # bound after the envelope and its own join separator, exactly as a message's budget
-            # is what is left after the envelope and the other kept messages. When there are
-            # operator messages at all, the omission notice they may need (`_NOTICE_RESERVE`,
-            # reserved again below) is carved out of the total bound first — never out of the
-            # checkpoint's own share alone — so a checkpoint large enough to want the whole
-            # budget cannot itself crowd out the notice that says messages were left out (the
-            # defect this fixes: 12,230 B for a 12 KB checkpoint against an 8,192-byte bound).
-            notice_headroom = _NOTICE_RESERVE if rows else 0
-            available = max(0, AFTER_COMPACTION_BOUND - overhead - sep_bytes - notice_headroom)
-            if len(full) <= available:
-                checkpoint_line = full.decode('utf-8')
-            else:
-                mark_bytes = _CUT_MARK.encode('utf-8')
-                room = available - len(mark_bytes)
-                if room >= _MIN_CUT_BYTES:
-                    checkpoint_line = full[:room].decode('utf-8', 'ignore') + _CUT_MARK
-            if checkpoint_line:
-                checkpoint_cost = len(checkpoint_line.encode('utf-8')) + sep_bytes
-        kept, _shown, _omitted_lines, omitted_bytes = _with_omission_notice(
-            lines, AFTER_COMPACTION_BOUND, overhead + checkpoint_cost, 'after-compaction', 'operator message(s)',
-            marks=marks, sep_bytes=sep_bytes)
-        kept = list(reversed(kept))  # back to chronological order
-        body_lines = list(kept)
-        if checkpoint_line:
-            body_lines.append(checkpoint_line)
-        if incomplete_note:
-            body_lines.append(incomplete_note)
-        return _envelope('after-compaction', '\n\n'.join(body_lines))
+        return _build_after_compaction_text(conn, client, session_id)
     finally:
         conn.close()
 
@@ -614,8 +618,7 @@ def has_compaction(root, client, session_id, env=None):
     in-memory record for yet, including an ordinary new session that has never compacted at all
     -- a heavier call here would tax exactly that common case. `False`, never an exception, when
     the repository has no store yet (creates none, like every other slice)."""
-    db_path = paths.project_db_path(root, env, ensure=False)
-    if not db_path.exists():
+    if not paths.has_live_project_store(root, env=env):
         return False
     conn = store.open_project_db(root, env)
     try:
@@ -634,8 +637,7 @@ def record_after_compaction_delivery(root, client, session_id, text, env=None):
     a compaction"). A no-op when there is no text, or no store to record it in."""
     if not text:
         return
-    db_path = paths.project_db_path(root, env, ensure=False)
-    if not db_path.exists():
+    if not paths.has_live_project_store(root, env=env):
         return
     conn = store.open_project_db(root, env)
     try:
@@ -646,5 +648,65 @@ def record_after_compaction_delivery(root, client, session_id, text, env=None):
                                                len(text.encode('utf-8')),
                                                compaction['at'] if compaction else None)
         conn.commit()
+    finally:
+        conn.close()
+
+
+def _pending_compaction_at(conn, client, session_id):
+    compaction = conn.execute(
+        'SELECT at FROM compactions WHERE client=? AND session_id=? ORDER BY at DESC LIMIT 1',
+        (client, session_id)).fetchone()
+    if not compaction:
+        return None
+    comp_at = compaction['at']
+    delivered = conn.execute(
+        'SELECT 1 FROM after_compaction_deliveries WHERE client=? AND session_id=? AND compaction_at=?',
+        (client, session_id, comp_at)).fetchone()
+    return None if delivered else comp_at
+
+
+def pending_after_compaction(root, client, session_id, env=None):
+    """Return the latest compaction timestamp for `(client, session_id)` not yet recorded in
+    `after_compaction_deliveries`, or `None` when none is pending."""
+    if not session_id:
+        return None
+    if not paths.has_live_project_store(root, env=env):
+        return None
+    conn = store.open_project_db(root, env)
+    try:
+        return _pending_compaction_at(conn, client, session_id)
+    finally:
+        conn.close()
+
+
+def claim_after_compaction_delivery(root, client, session_id, env=None):
+    """Atomically claim the latest undelivered compaction for `(client, session_id)` and return its
+    after-compaction envelope, or `''` if nothing is pending or deliverable."""
+    if not session_id:
+        return ''
+    if not paths.has_live_project_store(root, env=env):
+        return ''
+    conn = store.open_project_db(root, env)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            comp_at = _pending_compaction_at(conn, client, session_id)
+            if comp_at is None:
+                conn.execute('ROLLBACK')
+                return ''
+            text = _build_after_compaction_text(conn, client, session_id)
+            if text:
+                store.insert_after_compaction_delivery(
+                    conn, client, session_id, time.time(), len(text.encode('utf-8')), comp_at)
+                conn.execute('COMMIT')
+            else:
+                conn.execute('ROLLBACK')
+            return text
+        except Exception:
+            try:
+                conn.execute('ROLLBACK')
+            except Exception:
+                pass
+            raise
     finally:
         conn.close()

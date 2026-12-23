@@ -8,6 +8,43 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- Antigravity CLI (`agy`) support across documentation harness, bootstrapper, installer, and session memory:
+  - Install `doc-harness` (`doc-create`, `doc-start`, `doc-end`, `doc-critic`, `test-prune`,
+    `ai-update-features`, `pa2s-tutorial`), opt-in `board` (`--features board`), five custom role
+    profiles (`debugger`, `execute`, `plan`, `reviewer`, `verify`) under `~/.gemini/config/agents/`,
+    and the `agy/AGENTS.block.md` global block; update `get.sh`, comma-separated `install.sh --environment`,
+    `resolve-models.py` (excluding `agy` for session-model inheritance), `ai-budget`, `ai-help`, and `ai-tutorial`.
+  - Add `shared/memory/agy_reader.py`, extend `match.py` for per-normalized-text monotonic `agy`
+    prompt alignment, and add `recall`/`ai-new`/`ai-resume` skills for `agy`, registering `"mrcall-memory"`
+    `PreInvocation` and `Stop` flat hooks in `~/.gemini/config/hooks.json`, interactive vs headless
+    origin separation, manual hand-offs, and same-turn `after-compaction` injection.
+  - Mark `agy` as a supported `recall` reader in `shared/dashboard/data.py` (`CLIENT_COVERAGE_NOTE`),
+    add unit and installer tests plus eight isolated native checks on `agy 1.5.32`, including turn-end
+    recording without continuation and manual hand-offs across sessions (`tests/memory_agy_native.py`), and update `README.md`, `docs/platforms.md`, `docs/commands.md`,
+    `docs/board-and-dashboard.md`, `docs/index.html`, `docs/user-guide.md`, `docs/pa2s.md`, and SVG visuals.
+
+- Retire the memory feature's automatic checkpoint request (`shared/memory/checkpoint.py`,
+  `shared/scripts/session_recall.py`, `shared/memory/register.py`,
+  `shared/memory/store.py`, `shared/memory/importer.py`, `opencode/plugins/memory.ts`):
+  a hand-off is now written only through `ai-new`, on every client, never on a session's own
+  initiative. Removes the five environment switches
+  (`MRCALL_KIT_SESSION_MEMORY_THRESHOLD_TOKENS`, `MRCALL_KIT_SESSION_MEMORY_CHECKPOINT`,
+  `MRCALL_KIT_SESSION_MEMORY_CODEX_CHECKPOINT`,
+  `MRCALL_KIT_SESSION_MEMORY_CLAUDE_POSTTOOLUSE_CHECKPOINT`,
+  `MRCALL_KIT_SESSION_MEMORY_CLAUDE_HEADLESS_CHECKPOINT`), Claude's `PostToolUse`
+  registration, the `recall slice checkpoint-request` entry point, and the store's
+  `checkpoint_requests` table (dropped in place on open, no store rebuild or layout-version
+  bump needed); `recall status --audit` is removed with it. Checkpoint extraction and
+  validity, the `checkpoints` table, and the after-compaction delivery are unchanged.
+- Record an `/ai-new` hand-off on Claude Code when the block sits in an earlier assistant
+  message of the turn than its final answer (`shared/session_scan.py`,
+  `shared/memory/claude_reader.py`): `/ai-new` prints the block, runs a command for the session
+  id and then writes its closing line, so the importer used to miss it and `recall resume`
+  reported no checkpoint. The OpenCode reader (`shared/memory/opencode.py`) applies the same
+  fallback defensively. A hand-off from a session indexed earlier is
+  recovered with `recall import --rebuild`.
+- Include records held only in legacy linked worktrees on the first global `recall search --all-projects`.
+
 ## v9.16.1 — 2026-12-22
 
 **One-time supervision recovery for upgrades from v9.16.0 or earlier.**

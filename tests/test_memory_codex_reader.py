@@ -37,7 +37,7 @@ class CodexSegmentStitchingTests(unittest.TestCase):
         self.codex_home = base / 'codex-home'
         self.day_dir = self.codex_home / 'sessions/2026/01/01'
         self.day_dir.mkdir(parents=True)
-        self.env = dict(os.environ, CODEX_HOME=str(self.codex_home),
+        self.env = dict(os.environ, HOME=str(base / 'home'), CODEX_HOME=str(self.codex_home),
                         CLAUDE_CONFIG_DIR=str(base / 'claude-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
 
@@ -406,7 +406,7 @@ class CodexIncrementalReadTests(unittest.TestCase):
         # Importing both calls through the real importer stores each message/turn exactly once.
         subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
         subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
-        env = dict(os.environ, CODEX_HOME=str(self.day_dir.parents[3]),
+        env = dict(os.environ, HOME=str(Path(self.tmp.name) / 'home'), CODEX_HOME=str(self.day_dir.parents[3]),
                   CLAUDE_CONFIG_DIR=str(Path(self.tmp.name) / 'claude-home-unused'),
                   MRCALL_KIT_MEMORY_HOME=str(Path(self.tmp.name) / 'memory-store'))
         importer.import_project(self.repo, env=env, clients=['codex'])

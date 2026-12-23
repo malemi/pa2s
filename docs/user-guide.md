@@ -1,7 +1,7 @@
 # PA²S User Guide
 
 <!-- doc-scope:start -->
-Scope: End-to-end user guide for installing PA²S, running the interactive tutorial, switching clients across sessions, managing dynamic role budgets, using the shared board and local dashboard, and troubleshooting or uninstalling.
+Scope: End-to-end user guide for installing PA²S, running the interactive tutorial, switching clients across sessions, managing offline role budgets, using the shared board, local dashboard, cross-runtime supervision, and OpenCode orchestration, and troubleshooting or uninstalling.
 <!-- doc-scope:end -->
 
 pa2s (Persistent Agents Across Sessions). This guide
@@ -20,10 +20,9 @@ curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
 ```
 
 The installer:
-1. Detects **Claude Code**, **Codex**, and **OpenCode** on your machine (and
-   populates `~/.agents/skills/` for **Antigravity (`agy`)** and **Muse Code**
-   whenever Codex or `~/.agents/skills/` is detected, or when `--clients codex`
-   / `--clients all` is passed).
+1. Detects **Claude Code**, **Codex**, **OpenCode**, and **Antigravity (`agy`)**
+   on your machine (and populates `~/.agents/skills/` when **Codex** is selected,
+   where **Muse Code** also discovers shared skills).
 2. Installs workflows, skills, and role agents in standalone `copy` mode under
    `~/.config/mrcall-ai-kit/` and each client's config directory, backing up
    any replaced files.
@@ -34,12 +33,12 @@ The installer:
 
 Pass flags after `sh -s --`:
 
-- `--clients claude,codex` — install only selected clients (`claude`, `codex`, `opencode`, `both`, or `all`).
-- `--features LIST` — comma-separated features or `all` (default: `doc-harness,memory`; add `board`, `dashboard`, and `supervision` for multi-client coordination, the `127.0.0.1` dashboard, and cross-runtime supervision).
-- `--activate-memory` / `--no-activate-memory` — enable or keep automatic hooks dormant without prompting.
-- `--yes` — non-interactive install (keeps hooks dormant unless `--activate-memory` is also set).
+- `--clients claude,codex,agy` — install only selected clients (`claude`, `codex`, `agy`, `opencode`, `both`, or `all`).
+- `--features LIST` — comma-separated features or `all` (default: `doc-harness,memory`; add `board`, `dashboard`, `workers`, and `supervision` for multi-client coordination, the `127.0.0.1` dashboard, OpenCode `execute` role, and cross-runtime supervision).
+- `--activate-memory` / `--no-activate-memory` — enable or keep automatic hooks dormant without prompting (`--no-activate-memory` leaves already-active hooks enabled on re-install).
+- `--yes` — non-interactive install (keeps hooks dormant on a fresh install unless `--activate-memory` is also set; preserves existing active hooks on re-install).
 - `--dry-run` — preview actions without modifying your home directory.
-- `--ref TAG` — install a specific branch or tag instead of `main`.
+- `--ref TAG` — install a specific branch or tag instead of `main` (if the selected ref predates `agy` support, `get.sh` always refuses explicit `--clients agy` selection, and when `--features` includes `memory` or `all` it also blocks installing over active kit `agy` hooks until you run `recall off agy` or pick a newer ref).
 
 From a local Git clone, run `./install.sh --help` (adds `--mode symlink` for
 developing the kit itself). After installing or updating, **restart any open
@@ -63,7 +62,11 @@ I want to do a pa2s tutorial
 That triggers
 [`pa2s-tutorial`](https://github.com/malemi/pa2s/blob/main/shared/skills/pa2s-tutorial/SKILL.md), adapts every
 command prefix automatically to the client you are using, and walks you through
-7 short, hands-on lessons (`Lesson 0` to `Lesson 6`) one step at a time.
+7 short, hands-on lessons (`Lesson 0` to `Lesson 6`) one step at a time. On
+**Muse Code (`muse`)**, which lacks Muse-specific handoff/`recall` readers and
+hooks (even if Codex skills share `~/.agents/skills/`), the tutorial starts at
+Lesson 0 and adapts to the shared skills in `~/.agents/skills/` (Lesson 4 and
+Lesson 6: `board`, `doc-critic`, `test-prune`, `ai-update-features`).
 
 ---
 
@@ -74,36 +77,39 @@ command prefix automatically to the client you are using, and walks you through
 When a session gets long or you are wrapping up for the day, save a handoff,
 open a fresh context, and resume:
 
-| Step | Claude Code | Codex | OpenCode |
-|---|---|---|---|
-| **Save handoff** | `/ai-new` | `$ai-new` | `/ai-new` |
-| **Fresh context** | `/clear` | `/new` | Start a new session |
-| **Resume from `Next`** | `/ai-resume` | `$ai-resume` | `/ai-resume` |
+| Step | Claude Code | Codex | Antigravity (`agy`) | OpenCode¹ |
+|---|---|---|---|---|
+| **Save handoff** | `/ai-new` | `$ai-new` | `/ai-new` | `/ai-new` |
+| **Fresh context** | `/clear` | `/new` | Start a new session | Start a new session |
+| **Resume from `Next`** | `/ai-resume` | `$ai-resume` | `/ai-resume` | `/ai-resume` |
 
-The OpenCode handoff commands have been tested with a fixture provider only.
+¹ *OpenCode `/ai-new` and `/ai-resume` install with `memory` and pass fixture tests, and are not yet verified with a real model; OpenCode also has no session-ID self-exclusion wired, so it can select its own session if already indexed.*
 
 ### Switch clients
 
-PA²S indexes sessions from every enabled client of a repository into **one
-shared per-project store on your machine** (`~/.local/state/mrcall-ai-kit/memory/`).
+PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) in a repository into **one
+shared per-project store on your machine** (`~/.local/state/mrcall-ai-kit/memory/` by default, overridable via `XDG_STATE_HOME` / `MRCALL_KIT_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported client stores within the import budget even when automatic hooks are off, while `recall show` reads already-indexed records).
 You are never locked into the client you started with:
 
 1. In **Codex**, save your work with `$ai-new` and close Codex.
-2. Open **Claude Code** or **OpenCode** in the same Git repository and type
-   `/ai-resume`.
-3. Your new client reads the Codex handoff (`Goal`, `Constraints`, `Decided`,
-   `Rejected`, `State`, `Next`, `Ask`) plus the closing exchange and picks up
-   straight from `Next`.
+2. Open **Antigravity (`agy`)**, **Claude Code**, or **OpenCode** in the same Git
+   repository and type `/ai-resume`.
+3. Without arguments, your new client picks from the project's other sessions
+   (excluding the asking session on Claude Code, Codex, and `agy`, and
+   deprioritizing still-running Claude Code sessions when another candidate
+   exists), returning its latest valid handoff (`Goal`, `Constraints`,
+   `Decided`, `Rejected`, `State`, `Next`, `Ask`) when recorded, subsequent
+   operator messages, and the closing exchange so you can pick up from `Next`.
 
-The reverse works the same way (`/ai-new` in Claude Code or OpenCode → close →
-`$ai-resume` in Codex). You can also target an older session by pasting its ID
-(or an 8+ character prefix) or session name: `/ai-resume <ID-OR-NAME>` or
-`$ai-resume <ID-OR-NAME>`.
+The reverse works the same way (`/ai-new` in `agy`, Claude Code, or OpenCode →
+close → `$ai-resume` in Codex). You can also target an older session by pasting
+its ID (or an 8+ character prefix) or a renamed Claude Code / `agy` session
+name: `/ai-resume <ID-OR-NAME>` or `$ai-resume <ID-OR-NAME>`.
 
-**Antigravity (`agy`)** and **Muse Code (`muse`)** discover shared skills in
-`~/.agents/skills/` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`,
-`ai-update-features`) and do not ship a `recall` session reader or runtime hooks
-on `main`. See [`platforms.md`](https://github.com/malemi/pa2s/blob/main/docs/platforms.md).
+**Muse Code (`muse`)** discovers shared skills in `~/.agents/skills/`
+(`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`)
+and lacks Muse-specific `recall` readers or runtime hooks. See
+[`platforms.md`](https://github.com/malemi/pa2s/blob/main/docs/platforms.md).
 
 ---
 
@@ -113,26 +119,30 @@ Instead of hunting through old transcripts, ask your agent in plain language:
 
 > *"What did we decide last week about retry idempotency, and what did I reject?"*
 
-The agent invokes `recall` (a skill on Claude Code, `/recall` on OpenCode,
-`$recall` on Codex) to search your past prompts, assistant answers, and
-handoffs for that project.
+The agent invokes `recall` (a skill on Claude Code and `agy`, `/recall` on
+OpenCode, `$recall` on Codex) to search your past prompts, assistant answers,
+and handoffs for that project (and inspect files or commands from matching turns).
 
 ### What stays local vs. what goes in Git
 
 - **Private on your machine:** session transcripts, the `recall` SQLite store,
-  and the local `board` stay outside the repository and are never committed or
-  pushed.
+  and the local `board` stay outside the repository by default (`~/.local/state/mrcall-ai-kit/`;
+  explicit overrides such as `MRCALL_KIT_MEMORY_HOME` or `MRCALL_KIT_BOARD_HOME`
+  change those paths) and are never committed or pushed.
 - **Shared in Git:** briefs, execution plans, and `docs/active-context.md` live
   under `docs/` so teammates receive reviewed project context on `git pull`.
 
-### What automatic hooks add
+### What automatic hooks (`python3 ~/.config/mrcall-ai-kit/recall on`) add
 
-- **Turn-end capture:** keeps the local store updated continuously and marks
+- **Turn-end capture:** keeps the local store updated continuously (in repos
+  with `docs/.doc-profile`, hooks initialize it on first event; in Git repos
+  without `docs/.doc-profile`, initialize it first with an explicit command such
+  as `recall import`, `recall status`, or `/ai-resume`) and marks
   new operator messages `open` so `doc-start` surfaces unresolved requests.
 - **After-compaction restore:** injects your verbatim operator messages and
   latest handoff back after context compaction.
-- **Growth checkpoints:** Claude Code automatically requests a handoff at token
-  thresholds; Codex auto-checkpoint is opt-in (use `$ai-new` to request a handoff manually).
+- **Hand-offs are manual:** nothing asks a session for one on its own; run
+  `/ai-new` (`$ai-new` on Codex) whenever you want one written.
 
 ---
 
@@ -141,7 +151,7 @@ handoffs for that project.
 Coding agents lose reliability when `docs/` goes stale or edits start without alignment. PA²S turns `AGENTS.md`, `docs/active-context.md`, briefs, plans, and `doc-critic` into a live, checked loop so every new session — and every teammate on `git pull` — starts from verified reality rather than outdated prose.
 
 To give a repository durable project memory and review gates, run `/doc-create`
-(Claude Code / OpenCode) or `$doc-create` (Codex) inside the repo. Once set up:
+(Claude Code / `agy` / OpenCode) or `$doc-create` (Codex) inside the repo. Once set up:
 
 - **Start work (`doc-start`):** loads `AGENTS.md`, `docs/README.md`,
   `docs/active-context.md`, checks mechanical integrity (`doc-check.py`), and
@@ -153,15 +163,19 @@ To give a repository durable project memory and review gates, run `/doc-create`
   (`docs/execution-plans/YYYY-MM-DD-<slug>.md`) → fresh reviewer `APPROVED` →
   implement with milestone reviews → close.
 - **Close work (`doc-end`):** updates `docs/active-context.md`, runs `doc-critic`
-  to verify doc claims against actual code, runs independent final review,
-  advances the documentation baseline, and cuts a release when configured and
-  `Unreleased` is non-empty.
+  to check doc claims against actual code, runs independent final review for
+  substantial development (other applicable closures still run completion checks),
+  advances the documentation baseline, and — when `release` is configured and
+  not withheld — cuts a release on the release branch with no unrelated tracked
+  changes if `Unreleased` is non-empty (or retries the newest untagged
+  `## vX.Y.Z` heading even when `Unreleased` is empty; see
+  [`documentation-harness.md`](https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md)).
 
 ---
 
 ## 6. Role agents & `/ai-budget`
 
-Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-harness`. Codex also includes `plan` and inherits the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
+Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-harness`. Codex and Antigravity CLI (`agy`) also include `plan` and inherit the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
 - `execute` — implements already-decided work cleanly (`satisfice` policy).
 - `debugger` — traces failing data function by function to the first divergence without editing product code (`maximise`).
@@ -169,17 +183,25 @@ Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-ha
 - `plan` — builds a milestone plan from an approved brief, read-only (`maximise`).
 - `reviewer` — runs lifecycle gates (`brief`, `plan`, milestones, final review) (`maximise`).
 
-### Offline budget tiers across Claude Code & OpenCode
+### Offline budget tiers & session-model inheritance
 
 One canonical role policy (`shared/roles/requirements.json`) renders static role
 files for three budget tiers (`low`, `medium` default, `high`) under
-`~/.config/mrcall-ai-kit/agents/` during installation:
+`~/.config/mrcall-ai-kit/agents/` from pre-resolved OpenRouter model choices
+(`shared/roles/models.json`) for **Claude Code** and **OpenCode**, while
+**Codex** (`~/.codex/agents/*.toml`) and **Antigravity (`agy`)**
+(`~/.gemini/config/agents/*.md`) roles inherit your active session model:
 
-- Run **`/ai-budget`** on **Claude Code** or **OpenCode** (or `python3
-  ~/.config/mrcall-ai-kit/ai-budget.py`) to inspect the active budget and each
-  role's pinned model.
-- Switch tiers offline anytime with `/ai-budget low|medium|high` (`~/.config/mrcall-ai-kit/budget`).
-- **Codex** roles inherit the session model and are not switched by `/ai-budget`.
+- Run **`/ai-budget`** on **Claude Code** or **OpenCode** (or
+  `python3 ~/.config/mrcall-ai-kit/ai-budget.py`) to inspect the active budget
+  and each installed role's model.
+- Switch Claude Code and OpenCode role tiers offline anytime with
+  `/ai-budget low|medium|high` (`~/.config/mrcall-ai-kit/budget`; works without
+  a checkout in `copy` mode, while `symlink`-mode installs resolve against
+  the source checkout).
+- High-stakes roles (`reviewer`, `verify`, `debugger`; plus `plan` and
+  `orchestrator` on OpenCode when `--features orchestration` is installed) on
+  Claude Code and OpenCode use their pre-resolved models under the active budget. Restart OpenCode after changing tiers.
 
 ---
 
@@ -192,9 +214,9 @@ Working in **Codex** and want an **Anthropic Claude** session to perform an inde
 Install with `--features doc-harness,memory,board,dashboard` to add:
 
 - **Shared local message board (`board` skill & CLI):** an owner-only SQLite
-  blackboard under `~/.local/state/mrcall-ai-kit/board/` (`0700`/`0600`). Any
+  blackboard defaulting to `~/.local/state/mrcall-ai-kit/board/` (`XDG_STATE_HOME` / `MRCALL_KIT_BOARD_HOME`, `0700`/`0600`). Any
   client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed
-  notes, claim work without silent double-claims, link handoffs, and raise or
+  notes, record scope claims, link handoffs, and raise or
   lift `HOLD` / `VETO` coordination markers.
 - **Local operator dashboard (`127.0.0.1`, dormant by default):** a stdlib
   Python web server with an ephemeral RAM auth token (`SameSite=Strict` cookie +
@@ -202,18 +224,21 @@ Install with `--features doc-harness,memory,board,dashboard` to add:
   handoffs and the live `board` feed. The dashboard alone can read existing
   supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions
-  require the separate `supervision` feature.
+  require the separate `supervision` feature. The browser registers tasks without enabling cron. Board writes require `board`.
 
 ### `/orchestrator` vs. cross-runtime `supervisor`
 
 These two features solve different problems on different clients:
 
-- **`/orchestrator` (OpenCode only, features `orchestration,workers`):** an in-session
-  autonomous engineering lead inside OpenCode driving `build`, `plan`,
-  `execute`, `verify`, `debugger`, and `reviewer` through review gates inside
-  one OpenCode workspace.
+- **`/orchestrator` (OpenCode only, feature `orchestration`; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`):**
+  an in-session autonomous engineering lead inside OpenCode writing plans
+  directly and delegating to `execute` (when `workers` is installed), `verify`
+  and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`,
+  `general`, and `scout` through review gates inside one OpenCode workspace.
 - **`supervisor` (experimental, Linux-only, feature `supervision`):**
   A cron job checks progress and board vetoes over already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`. See [`supervision.md`](https://github.com/malemi/pa2s/blob/main/docs/supervision.md).
+
+*(Antigravity CLI `agy` omits `reread`, `shortcuts`, `scope-guard`, `verification-warnings`, and `supervision`; see [`platforms.md`](https://github.com/malemi/pa2s/blob/main/docs/platforms.md).)*
 
 ---
 
@@ -223,7 +248,8 @@ These two features solve different problems on different clients:
   command, skill, role, and opt-in feature (`router`, `shortcuts`, `reread`,
   `scope-guard`, `verification-warnings`, `migrate`).
 - **Update:** re-run `curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh`
-  (existing hooks stay active and refresh in place), then restart open clients.
+  (existing hooks stay active and refresh in place; Codex users should check
+  `/hooks` if hook definitions changed), then restart open clients.
 - **Check memory health:** inside any Git repository, run:
 
 ```bash
@@ -234,8 +260,9 @@ Look under `Activation` (`'enabled': True`), check `todo` (for example Codex
 `/hooks` trust), and inspect `hook_log` for recent errors. Full troubleshooting
 lives in [`memory.md`](https://github.com/malemi/pa2s/blob/main/docs/memory.md).
 
-- **Uninstall:** remove all kit-installed files and hook registrations (foreign
-  configs and your local `recall` / `board` stores are preserved) with:
+- **Uninstall:** remove unchanged kit-installed files and kit hook
+  registrations (locally modified files, foreign configs, and your local `recall`
+  and `board` stores are preserved) with:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/uninstall.sh | bash -s -- --yes
