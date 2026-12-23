@@ -770,7 +770,7 @@ maintainer's own installation at a 232,000-token window
 - **Where the client compacts.** About 32,000 tokens below its window. In sessions that read
   one 16 KB file per request, compactions were recorded at 63,972 to 72,645 tokens with a
   100,000 window and at 199,082 and 201,008 with 232,000. A long working session at the 400,000
-  the client applies by default to the model observed recorded 367,704 to 375,503 in seven
+  the client applies by default to the models observed recorded 367,704 to 375,503 in seven
   compactions, and once 213,467 after 53 idle minutes, consistent with the client's separate
   idle compaction (`idleCompaction`). The size
   the client records is its last request plus an estimate of what was added since, so a larger
