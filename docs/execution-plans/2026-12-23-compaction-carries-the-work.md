@@ -235,7 +235,11 @@ approved both milestones with one note on a sentence of `ai-resume.md`, repaired
    do, its registered events equal to the expected ones. The activation of the four clients
    reads the same as before the installation. No `recall on` ran.
 3. `autoCompactWindow` is 232,000 in the user settings file. A copy of the file as it was is
-   kept beside the evidence.
+   kept beside the evidence. The key reaches a client started after it is written. The session
+   that wrote it kept its window and compacted at 369,094 tokens. In an isolated probe with the
+   key at 100,000 an open session, and then the one `/clear` opened in the same process, passed
+   150,000 tokens without compacting; a client started afterwards compacted four times on the
+   same files.
 4. Scenario 1 with the user settings, the installed hooks and commands, and forty files: all
    six checks pass. B compacted twice, recorded at 199,082 and 201,008 tokens, both times from
    a summary the client had prepared in the background. Both texts B received (1,827 bytes)

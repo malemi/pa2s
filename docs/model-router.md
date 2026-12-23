@@ -135,11 +135,10 @@ window: rotation happens when the operator remembers, and the moment it is most
 needed is the moment nobody is watching for it. A late rotation still beats a
 silent compaction.
 
-On Claude Code with the `memory` feature's hooks on, a compaction is no longer
-silent about these fields: the client's summary is asked for them, and a
-session resumed with `/ai-resume` gets the hand-off it works from back
-([contract](memory.md#automatic-uses)). Rotation remains the way to choose the
-moment and the words.
+On Claude Code with the `memory` feature's hooks on, the client's compaction
+summary is asked for these fields, and a session resumed with `/ai-resume` gets
+the hand-off it works from back ([contract](memory.md#automatic-uses)).
+Rotation remains the way to choose the moment and the words.
 
 ## Worker reports and proportional execution
 

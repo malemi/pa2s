@@ -457,7 +457,8 @@ reproduces this advisory unchanged, the same as every other one.
 
 **After a compaction.** The session is given its own operator messages back, verbatim, with its
 latest checkpoint when one exists, bounded to a hard 8,192 UTF-8 bytes, with the same cut-and-count
-rule. Claude Code and Codex attempt delivery on each `SessionStart`/`compact` callback right
+rule. Claude Code and Codex attempt delivery on each `SessionStart`/`compact` callback of the
+session itself (on Claude Code a worker's callback attempts none, below) right
 after compaction — inside the turn when the compaction happened there, at the next turn after
 a compaction by command — emitting text and recording a delivery whenever the text is not
 empty: when `operator` messages or a valid checkpoint exist, and on Claude Code also in the
@@ -752,8 +753,8 @@ maintainer's own installation at a 232,000-token window
   the lead's `session_id` and `transcript_path`, plus `agent_id` and `agent_type`; the lead's
   own events carry no `agent_id`. What a `SessionStart` hook prints there lands in the
   subagent's own transcript. Under the worker rule a subagent that compacted five times
-  received no kit text and the store recorded no delivery for its lead; without it, the same
-  run handed the subagent its lead's text five times.
+  received no kit text and the store recorded no delivery for its lead; the same scenario run
+  without the rule handed the subagent its lead's text five times.
 - The client appends what `PreCompact` prints to its summary request, under "Additional
   Instructions:", including for the summary it prepares in the background before the limit.
   All seventeen summaries of these runs hold the "Working state" section.
@@ -768,11 +769,15 @@ maintainer's own installation at a 232,000-token window
 - A `claude -p` session received its prompt back after each of its two compactions.
 - **Where the client compacts.** About 32,000 tokens below its window. In sessions that read
   one 16 KB file per request, compactions were recorded at 63,972 to 72,645 tokens with a
-  100,000 window and at 199,082 and 201,008 with 232,000; a long working session at the 400,000
-  the client applies by default to the model observed recorded 367,788 to 368,575. The size
+  100,000 window and at 199,082 and 201,008 with 232,000. A long working session at the 400,000
+  the client applies by default to the model observed recorded 367,704 to 375,503 in seven
+  compactions, and once 213,467 after 53 idle minutes, consistent with the client's separate
+  idle compaction (`idleCompaction`). The size
   the client records is its last request plus an estimate of what was added since, so a larger
   step records a larger size. The `autoCompactWindow` key of a settings file sets the window,
-  like the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable.
+  like the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable, for a client started after the key is
+  written: a session already open keeps the window it has, and so does the session `/clear`
+  opens in the same process.
 
 A capability a client cannot support is recorded as unsupported for that client; it is never
 replaced by an instruction and reported as equivalent.
