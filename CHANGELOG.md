@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.19.0 — 2026-12-23
+
 - On Claude Code a compaction carries the work across (`shared/memory/slices.py`,
   `shared/scripts/session_recall.py`, `shared/memory/store.py`, `shared/memory/checkpoint.py`,
   `claude/commands/ai-resume.md`):
