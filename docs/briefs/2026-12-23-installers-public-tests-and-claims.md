@@ -94,8 +94,9 @@ the full test run inside `release.sh`.
 ## Acceptance
 
 1. On GitHub's macOS runner, with only the system directories on `PATH`, `get.sh` piped into `sh`
-   installs for every client with the hooks on, `recall status` answers, and the uninstaller
-   leaves no kit hook behind. Pull request #1 shows as merged.
+   installs for every client with the hooks on. There `recall status` answers, a hook called the
+   way Claude Code calls it records a session, the documentation gate runs on this repository, and
+   the uninstaller leaves no kit hook behind. Pull request #1 shows as merged.
 2. A person who presses only Enter at the question gets an installation without hooks.
 3. After the release, the README's command on a clean machine installs that release and names it.
 4. The released commit shows a passing Linux run and a passing macOS run on GitHub.
