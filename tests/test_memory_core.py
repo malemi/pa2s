@@ -1202,11 +1202,12 @@ class HookEntryTests(unittest.TestCase):
     def test_a_healthy_precompact_hook_still_delivers_its_constraint_through_the_new_command(self):
         """Review A1, the other half of the same fix: appending `; exit 0` to the registered
         command must never swallow a HEALTHY hook's own output. `PreCompact`'s own fixed,
-        unconditional constraint text (`_do_hook`'s own literal print for `client == "claude"`)
-        is load-bearing the same way the retired automatic checkpoint request's `Stop` block
-        used to be (docs/briefs/2026-12-17-retire-automatic-checkpoint.md retired that one), so
-        this drives the exact registered command string through a real shell and checks both the
-        exit code and the stdout text.
+        unconditional instructions for the summary (`slices.compaction_instructions`, printed by
+        `_do_hook` for `client == "claude"`) are load-bearing the same way the retired automatic
+        checkpoint request's `Stop` block used to be
+        (docs/briefs/2026-12-17-retire-automatic-checkpoint.md retired that one), so this drives
+        the exact registered command string through a real shell and checks both the exit code
+        and the stdout text.
 
         The root `conftest.py` (milestone review 4's canary fix) repoints the real process's own
         `MRCALL_KIT_HOME` at a private, empty temporary directory before any test module loads,
@@ -1237,7 +1238,7 @@ class HookEntryTests(unittest.TestCase):
                                 text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('kind="after-compaction"', result.stdout)
-        self.assertIn('restored after this compaction', result.stdout)
+        self.assertEqual(result.stdout, slices.compaction_instructions() + '\n')
 
     def test_hook_entry_exits_0_on_a_missing_client(self):
         # The exact bug: the command string `recall on` used to register (before D1's fix) left
@@ -3169,6 +3170,400 @@ class AfterCompactionDeliveryRecordTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         status = json.loads(result.stdout)
         self.assertEqual(status['after_compaction_deliveries'].get('claude'), 1)
+
+
+class ClaudeWorkerCompactionTests(unittest.TestCase):
+    """A Claude Code hook call whose input carries `agent_id` fires inside a subagent or an
+    in-process teammate, with the lead's session id: it gets none of the lead's after-compaction
+    text, records no delivery and imports nothing, and its `PreCompact` gets the worker's own
+    instructions for the summary."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.repo = base / 'repo'
+        self.repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
+        (self.repo / 'docs').mkdir()
+        (self.repo / 'docs' / '.doc-profile').write_text('leaf\n')
+        self.claude_home = base / 'claude-home'
+        (self.claude_home / 'projects/-fxwork').mkdir(parents=True)
+        self.store_root = base / 'memory-store'
+        self.kit_home = base / 'kit'
+        self.kit_home.mkdir()
+        self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
+                        CODEX_HOME=str(base / 'codex-home-unused'), MRCALL_KIT_MEMORY_HOME=str(self.store_root),
+                        MRCALL_KIT_HOME=str(self.kit_home))
+        self.session_path = self.claude_home / 'projects/-fxwork/swork.jsonl'
+        records = [
+            {'type': 'user', 'uuid': 'w-1', 'sessionId': 'swork', 'timestamp': '2026-01-01T00:00:00Z',
+             'cwd': str(self.repo), 'entrypoint': 'cli', 'origin': {'kind': 'human'}, 'promptSource': 'typed',
+             'message': {'role': 'user', 'content': 'FXWORK-LEAD the lead was told this'}},
+            {'type': 'system', 'subtype': 'compact_boundary', 'sessionId': 'swork', 'timestamp': '2026-01-01T00:01:00Z',
+             'compactMetadata': {'trigger': 'auto', 'preTokens': 1000, 'postTokens': 200}},
+        ]
+        with open(self.session_path, 'w') as handle:
+            for record in records:
+                handle.write(json.dumps(record) + '\n')
+
+    def run_hook(self, event, client='claude', **extra):
+        payload = {'session_id': 'swork', 'cwd': str(self.repo), 'transcript_path': str(self.session_path)}
+        payload.update(extra)
+        return subprocess.run([sys.executable, str(CLI), 'hook', event, '--client', client], cwd=str(self.repo),
+                              input=json.dumps(payload), text=True, capture_output=True, env=self.env)
+
+    def deliveries(self):
+        conn = store.open_project_db(self.repo, self.env)
+        try:
+            return conn.execute('SELECT COUNT(*) FROM after_compaction_deliveries').fetchone()[0]
+        finally:
+            conn.close()
+
+    def went_past_the_gate(self):
+        # The first thing a hook call does once it is not a worker's: seed the activation record.
+        return (self.kit_home / 'memory-activated-clients.json').exists()
+
+    def test_the_lead_gets_its_text_and_a_delivery_is_recorded(self):
+        result = self.run_hook('SessionStart', source='compact')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('FXWORK-LEAD', result.stdout)
+        self.assertEqual(self.deliveries(), 1)
+
+    def test_a_worker_gets_nothing_imports_nothing_and_no_delivery_is_recorded(self):
+        for event, extra in (('SessionStart', {'source': 'compact'}), ('Stop', {}), ('SessionEnd', {})):
+            result = self.run_hook(event, agent_id='agent-1', agent_type='general-purpose', **extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, '', event)
+        self.assertFalse(self.went_past_the_gate())
+        self.assertFalse(self.store_root.exists(), 'a worker call created the store')
+        # The lead's own turn end imports the lead's session; a worker's compaction after it
+        # still prints nothing and records nothing.
+        self.assertEqual(self.run_hook('Stop').returncode, 0)
+        again = self.run_hook('SessionStart', source='compact', agent_id='agent-1', agent_type='general-purpose')
+        self.assertEqual(again.stdout, '')
+        self.assertEqual(self.deliveries(), 0)
+
+    def test_precompact_gives_each_its_own_instructions(self):
+        worker = self.run_hook('PreCompact', trigger='auto', agent_id='agent-1', agent_type='general-purpose')
+        self.assertEqual(worker.stdout, slices.compaction_instructions(worker=True) + '\n')
+        self.assertFalse(self.went_past_the_gate())
+        lead = self.run_hook('PreCompact', trigger='auto')
+        self.assertEqual(lead.stdout, slices.compaction_instructions() + '\n')
+        self.assertNotEqual(lead.stdout, worker.stdout)
+
+    def test_a_session_started_as_an_agent_is_not_a_worker(self):
+        # `agent_type` is also present on the main thread of a session started with `--agent`;
+        # only `agent_id` marks a call made inside a subagent or teammate. An empty `agent_id`
+        # marks nothing either.
+        result = self.run_hook('SessionStart', source='compact', agent_type='reviewer', agent_id='')
+        self.assertIn('FXWORK-LEAD', result.stdout)
+        precompact = self.run_hook('PreCompact', trigger='auto', agent_type='reviewer')
+        self.assertEqual(precompact.stdout, slices.compaction_instructions() + '\n')
+
+    def test_the_gate_reads_claude_code_only(self):
+        # No other client's hook input is known to carry this field; one that did is not gated.
+        result = self.run_hook('SessionStart', client='codex', source='compact', agent_id='x')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.went_past_the_gate())
+
+    def test_the_instructions_fit_the_hook_output_cap_and_name_every_field(self):
+        lead, worker = slices.compaction_instructions(), slices.compaction_instructions(worker=True)
+        for text in (lead, worker):
+            self.assertLess(len(text), 10000)  # Claude Code's cap on a hook's output
+            self.assertTrue(origin.is_kit_envelope(text))
+            self.assertIn('"Working state"', text)
+            self.assertNotIn('restored', text)
+            # The summary is not a hand-off: nothing in the request shows the delimiters.
+            self.assertNotIn(checkpoint._OPEN_DELIM, text)
+            self.assertNotIn(checkpoint._CLOSE_DELIM, text)
+            self.assertNotIn('CHECKPOINT', text.upper())
+        for field in checkpoint.HANDOFF_FIELDS:
+            self.assertIn(f'\n- {field}: ', lead)
+        for name in ('Task', 'State', 'Next', 'Report'):
+            self.assertIn(f'\n- {name}: ', worker)
+
+
+class AfterCompactionCarriesTheWorkTests(unittest.TestCase):
+    """What the after-compaction text carries on Claude Code beyond a session's own operator
+    messages and hand-off: the hand-off a resumed session works from, and the prompts of a
+    session that has no operator message. Every other client's text stays what it was."""
+
+    BOUND = slices.AFTER_COMPACTION_BOUND
+    ADOPTED = 'Hand-off this session works from (written by claude/sa; `recall resume sa` prints it whole):'
+    PROMPTS = "Prompts this session was given (their origin is not established as the operator's):"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.repo = self.base / 'repo'
+        self.repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
+        self.claude_home = self.base / 'claude-home'
+        (self.claude_home / 'projects/-fxcarry').mkdir(parents=True)
+        self.env = dict(os.environ, HOME=str(self.base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
+                        CODEX_HOME=str(self.base / 'codex-home-unused'),
+                        MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'),
+                        MRCALL_KIT_HOME=str(self.base / 'kit'))
+        (self.base / 'kit').mkdir()
+        (self.base / 'kit' / 'memory.on').write_text('1000')
+        self._previous_kit_home = os.environ.get('MRCALL_KIT_HOME')
+        os.environ['MRCALL_KIT_HOME'] = str(self.base / 'kit')
+        self.addCleanup(self._restore_kit_home)
+
+    def _restore_kit_home(self):
+        if self._previous_kit_home is None:
+            os.environ.pop('MRCALL_KIT_HOME', None)
+        else:
+            os.environ['MRCALL_KIT_HOME'] = self._previous_kit_home
+
+    def _record(self, session_id, index, text, typed=True):
+        record = {'type': 'user', 'uuid': f'{session_id}-{index}', 'sessionId': session_id,
+                  'timestamp': f'2026-01-01T00:{index // 60:02d}:{index % 60:02d}Z', 'cwd': str(self.repo),
+                  'turnOrigin': True, 'turnPosition': {'turnIndex': index},
+                  'message': {'role': 'user', 'content': text}}
+        if typed:
+            record.update({'entrypoint': 'cli', 'origin': {'kind': 'human'}, 'promptSource': 'typed'})
+        else:
+            record.update({'entrypoint': 'sdk-cli', 'promptSource': 'sdk'})  # a headless prompt: no 'origin' key
+        return record
+
+    def write_session(self, session_id, texts, typed=True):
+        path = self.claude_home / 'projects/-fxcarry' / f'{session_id}.jsonl'
+        with open(path, 'w') as handle:
+            for index, text in enumerate(texts):
+                handle.write(json.dumps(self._record(session_id, index, text, typed)) + '\n')
+        importer.import_project(self.repo, env=self.env, clients=['claude'])
+
+    def handoff(self, session_id, at, marker, filler='', client='claude'):
+        body = (f'## Hand-off\n- Goal: g\n- Constraints: {marker}-HEAD {filler}\n- Decided: d\n- Rejected: r\n'
+                f'- State: s\n- Next: n\n- Ask: {marker}-TAIL')
+        self.assertTrue(checkpoint.is_valid_checkpoint(body))
+        conn = store.open_project_db(self.repo, self.env)
+        try:
+            conn.execute('INSERT INTO checkpoints(client, session_id, at, text, state, turn_id) VALUES(?,?,?,?,?,?)',
+                         (client, session_id, at, body, None, f'turn-{at}'))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def adopt(self, session_id, from_session_id, at, project_root=None, from_client='claude'):
+        catalog = store.open_catalog_db(self.env)
+        try:
+            store.record_adoption(catalog, project_root or self.repo, 'claude', session_id,
+                                  from_client, from_session_id, at)
+        finally:
+            catalog.close()
+
+    def text(self, session_id, client='claude'):
+        text = slices.after_compaction_slice(self.repo, client, session_id, self.env)
+        self.assertLessEqual(len(text.encode('utf-8')), self.BOUND)
+        return text
+
+    def insert_message(self, client, session_id, text, origin_name):
+        conn = store.open_project_db(self.repo, self.env)
+        try:
+            conn.execute(
+                'INSERT INTO messages(client, session_id, msg_id, turn_id, at, text, origin, origin_rule) '
+                'VALUES(?,?,?,?,?,?,?,?)', (client, session_id, 'm1', 't1', 1800000000.0, text, origin_name, 'fixture'))
+            conn.commit()
+        finally:
+            conn.close()
+
+    # -- the text that must not change ------------------------------------------------------
+
+    def test_operator_messages_and_an_own_handoff_read_exactly_as_before(self):
+        self.write_session('sown', ['FXOWN first', 'FXOWN second'])
+        self.handoff('sown', 1800000000.0, 'FXOWNCK')
+        self.assertEqual(
+            self.text('sown'),
+            '<mrcall-kit-memory kind="after-compaction">\nFXOWN first\n\nFXOWN second\n\nLatest checkpoint:\n'
+            '## Hand-off\n- Goal: g\n- Constraints: FXOWNCK-HEAD \n- Decided: d\n- Rejected: r\n- State: s\n'
+            '- Next: n\n- Ask: FXOWNCK-TAIL\n</mrcall-kit-memory>')
+
+    def test_an_own_handoff_larger_than_half_the_bound_is_still_fitted_before_the_messages(self):
+        self.write_session('sbig', [f'FXBIG{index} ' + 'm' * 900 for index in range(6)])
+        self.handoff('sbig', 1800000000.0, 'FXBIGCK', filler='h' * 5500)
+        text = self.text('sbig')
+        self.assertIn('FXBIGCK-TAIL', text, 'the own hand-off was cut although it fits')
+        self.assertIn('FXBIG5', text)
+        self.assertNotIn('FXBIG0 ', text)
+
+    def test_another_clients_session_with_only_prompts_of_unknown_origin_still_gets_nothing(self):
+        self.write_session('sseed', ['FXSEED creates the store'])
+        for client in ('codex', 'opencode', 'agy'):
+            self.insert_message(client, f'{client}-only-unknown', 'FXOTHER a prompt from a script', 'unknown')
+            self.assertEqual(self.text(f'{client}-only-unknown', client=client), '', client)
+
+    def test_an_adoption_is_read_for_claude_code_only(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK')
+        self.insert_message('codex', 'sb', 'FXCODEX typed', 'operator')
+        self.adopt('sb', 'sa', 1800000100.0)  # the row names client claude; a Codex session never reads it
+        self.assertNotIn('FXACK', self.text('sb', client='codex'))
+
+    # -- the adopted hand-off ---------------------------------------------------------------
+
+    def test_a_resumed_session_gets_back_the_handoff_it_works_from(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK')
+        self.write_session('sb', ['/ai-resume sa'])
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn(self.ADOPTED + '\n## Hand-off', text)
+        self.assertIn('FXACK-HEAD', text)
+        self.assertIn('FXACK-TAIL', text)
+        self.assertIn('/ai-resume sa', text)
+        self.assertNotIn('Latest checkpoint:', text)
+        self.assertLess(text.index(self.ADOPTED), text.index('/ai-resume sa'))
+
+    def test_the_adopted_handoff_is_the_one_that_existed_when_it_was_adopted(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXTHEN')
+        self.handoff('sa', 1800000200.0, 'FXLATER')
+        self.write_session('sb', ['/ai-resume sa'])
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn('FXTHEN-HEAD', text)
+        self.assertNotIn('FXLATER', text)
+
+    def test_a_later_handoff_of_its_own_takes_the_place_of_the_adopted_one(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK')
+        self.write_session('sb', ['/ai-resume sa'])
+        self.adopt('sb', 'sa', 1800000100.0)
+        self.handoff('sb', 1800000200.0, 'FXBOWN')
+        text = self.text('sb')
+        self.assertIn('Latest checkpoint:\n## Hand-off', text)
+        self.assertIn('FXBOWN-HEAD', text)
+        self.assertNotIn('FXACK', text)
+
+    def test_an_own_handoff_older_than_the_adoption_gives_way_to_the_adopted_one(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000050.0, 'FXACK')
+        self.write_session('sb', ['/ai-resume sa'])
+        self.handoff('sb', 1800000000.0, 'FXBOLD')
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn('FXACK-HEAD', text)
+        self.assertNotIn('FXBOLD', text)
+
+    def test_an_adopted_session_without_a_valid_handoff_is_named_with_the_command(self):
+        self.write_session('sa', ['FXA never wrote a hand-off'])
+        self.write_session('sb', ['/ai-resume sa'])
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn('This session works from claude/sa, which left no valid hand-off; '
+                      '`recall resume sa` prints what it holds.', text)
+        self.assertIn('/ai-resume sa', text)
+
+    def test_an_adopted_session_without_a_handoff_leaves_the_sessions_own_handoff_in_place(self):
+        self.write_session('sa', ['FXA never wrote a hand-off'])
+        self.write_session('sb', ['/ai-resume sa'])
+        self.handoff('sb', 1800000000.0, 'FXBOWN')
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn('This session works from claude/sa, which left no valid hand-off', text)
+        self.assertIn('Latest checkpoint:\n## Hand-off', text)
+        self.assertLess(text.index('/ai-resume sa'), text.index('FXBOWN-HEAD'))
+
+    def test_an_adoption_recorded_for_another_project_is_not_read(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK')
+        self.write_session('sb', ['/ai-resume sa'])
+        self.adopt('sb', 'sa', 1800000100.0, project_root=str(self.base / 'elsewhere'))
+        self.assertNotIn('FXACK', self.text('sb'))
+
+    def test_a_catalog_that_cannot_be_read_leaves_the_text_without_the_adoption_and_says_so(self):
+        from unittest import mock
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK')
+        self.write_session('sb', ['/ai-resume sa'])
+        self.adopt('sb', 'sa', 1800000100.0)
+        plain = '<mrcall-kit-memory kind="after-compaction">\n/ai-resume sa\n</mrcall-kit-memory>'
+        problems = []
+        with mock.patch.object(store, 'adoption_for', side_effect=sqlite3.OperationalError('fixture: locked')):
+            text = slices.after_compaction_slice(self.repo, 'claude', 'sb', self.env, problems=problems)
+        self.assertEqual(text, plain)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('fixture: locked', problems[0])
+
+    def test_messages_keep_at_least_half_of_the_room_beside_a_large_adopted_handoff(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK', filler='h' * 12000)
+        self.write_session('sb', [f'FXMSG{index} ' + 'm' * 1100 for index in range(6)])
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn('FXACK-HEAD', text)
+        self.assertNotIn('FXACK-TAIL', text)
+        self.assertIn(slices._CUT_MARK, text)
+        kept = [index for index in range(6) if f'FXMSG{index} ' + 'm' * 1100 in text]
+        self.assertEqual(kept, [3, 4, 5], 'the three newest messages fit in half of the room')
+        self.assertIn('left out', text)
+
+    def test_a_short_message_leaves_the_rest_of_the_room_to_the_adopted_handoff(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK', filler='h' * 6500)
+        self.write_session('sb', ['/ai-resume sa'])
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn('FXACK-TAIL', text, 'the hand-off was cut although the messages left it the room')
+        self.assertGreater(len(text.encode('utf-8')), self.BOUND // 2)
+
+    def test_the_bound_holds_with_oversized_messages_and_an_oversized_adopted_handoff(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK', filler='漢' * 6000)
+        self.write_session('sb', ['FXHUGE ' + 'é' * 9000, 'FXLAST ' + '€' * 4000])
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn('FXACK-HEAD', text)
+        self.assertIn('FXLAST', text)
+
+    # -- a session with no operator message --------------------------------------------------
+
+    def test_a_session_given_its_task_by_a_script_gets_the_prompt_back_under_the_origin_line(self):
+        self.write_session('shead', ['FXTASK do the thing, reference HERON'], typed=False)
+        self.assertEqual(
+            self.text('shead'),
+            '<mrcall-kit-memory kind="after-compaction">\n' + self.PROMPTS
+            + '\n\nFXTASK do the thing, reference HERON\n</mrcall-kit-memory>')
+
+    def test_several_prompts_keep_the_newest_whole_and_count_what_is_left_out(self):
+        self.write_session('speer', ['FXROUND1 ' + 'a' * 10000, 'FXROUND2 ' + 'b' * 5900, 'FXROUND3 ' + 'c' * 2800],
+                           typed=False)
+        text = self.text('speer')
+        self.assertIn(self.PROMPTS, text)
+        self.assertIn('FXROUND3 ' + 'c' * 2800, text)
+        self.assertIn('FXROUND2', text)
+        self.assertNotIn('FXROUND1', text)
+        self.assertIn('1 earlier prompt(s)', text)
+        self.assertIn(slices._CUT_MARK, text)
+        self.assertNotIn('[op-', text)
+
+    def test_one_operator_message_keeps_the_prompts_of_unknown_origin_out(self):
+        path = self.claude_home / 'projects/-fxcarry' / 'smixed.jsonl'
+        with open(path, 'w') as handle:
+            handle.write(json.dumps(self._record('smixed', 0, 'FXSCRIPTED from a script', typed=False)) + '\n')
+            handle.write(json.dumps(self._record('smixed', 1, 'FXTYPED by the operator')) + '\n')
+        importer.import_project(self.repo, env=self.env, clients=['claude'])
+        self.assertEqual(self.text('smixed'),
+                         '<mrcall-kit-memory kind="after-compaction">\nFXTYPED by the operator\n</mrcall-kit-memory>')
+
+    def test_a_resumed_headless_session_gets_the_handoff_and_its_prompts(self):
+        self.write_session('sa', ['FXA told the rule'])
+        self.handoff('sa', 1800000000.0, 'FXACK')
+        self.write_session('sb', ['/ai-resume sa'], typed=False)
+        self.adopt('sb', 'sa', 1800000100.0)
+        text = self.text('sb')
+        self.assertIn('FXACK-HEAD', text)
+        self.assertIn(self.PROMPTS + '\n\n/ai-resume sa', text)
+
+    def test_a_session_with_nothing_at_all_still_gets_no_text(self):
+        self.write_session('sseed', ['FXSEED creates the store'])
+        self.assertEqual(self.text('no-such-session'), '')
 
 
 class HookBudgetOnALargeFirstReadTests(unittest.TestCase):

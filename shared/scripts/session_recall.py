@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def sha(data):
@@ -427,6 +428,35 @@ def _exclude_self():
     return exclude
 
 
+# `recall resume --adopt CLIENT`: the variable through which CLIENT names the asking session in
+# the environment of a command it runs. The client is named on the command line because a shell
+# can hold more than one client's variable (a client started from another client's shell).
+_ADOPTING_SESSION_VARIABLE = {"claude": "CLAUDE_CODE_SESSION_ID"}
+
+
+def _adopt(mstore, root, adopting_client, target):
+    """Records that the asking `adopting_client` session works from the session `target`
+    (`(client, session_id)`, or None when `recall resume` found none). Returns
+    `(recorded, sentence)`: the sentence says what was recorded, or why nothing was."""
+    variable = _ADOPTING_SESSION_VARIABLE[adopting_client]
+    asking = os.environ.get(variable)
+    if target is None:
+        return False, "No adoption recorded: no session was found."
+    if not asking:
+        return False, f"No adoption recorded: {variable} is not set, so the asking session is not known."
+    if target == (adopting_client, asking):
+        return False, "No adoption recorded: the session found is the asking session itself."
+    try:
+        catalog = mstore.open_catalog_db()
+        try:
+            mstore.record_adoption(catalog, root, adopting_client, asking, target[0], target[1], time.time())
+        finally:
+            catalog.close()
+    except Exception as exc:
+        return False, f"No adoption recorded: {exc}"
+    return True, f"Recorded: this session ({adopting_client}/{asking}) works from {target[0]}/{target[1]}."
+
+
 def cmd_resume(args, importer, mpaths, mstore):
     """M4 ("First deliverable: continuity into a new session"): `recall resume [NAME]` prints,
     for the project's most recent OTHER session (or, when `NAME` is given, the session with
@@ -445,9 +475,16 @@ def cmd_resume(args, importer, mpaths, mstore):
     per the native probes, so an OpenCode caller is never excluded by this and could in
     principle see itself; this command's own `ai-resume` wiring is only ever run right after a
     fresh clear/new, before any checkpoint of the NEW session could exist yet, so this has no
-    real effect today)."""
+    real effect today).
+
+    `--adopt CLIENT` also records that the asking session of CLIENT works from the session
+    found, so that the text it receives after a compaction carries that session's hand-off
+    (`slices.after_compaction_slice`); one closing line, or the `adopted` member with `--json`,
+    says whether it was recorded. Without the flag nothing is recorded and the output is
+    unchanged."""
     import memory.checkpoint as checkpoint
     root = _resolve_project(args, mpaths)
+    adopting_client = getattr(args, "adopt", None)
     refreshed = _refresh(root, importer)
     import_incomplete = bool(refreshed and refreshed.get("timed_out"))
     conn = mstore.open_project_db(root)
@@ -489,12 +526,18 @@ def cmd_resume(args, importer, mpaths, mstore):
         if target is None:
             message = (f"No other session of this project is named {name!r}." if name else
                        "No other session of this project exists yet.")
+            adopted, adoption_note = _adopt(mstore, root, adopting_client, None) if adopting_client else (None, None)
             if args.json:
-                print(json.dumps({"found": False, "message": message, "import_incomplete": import_incomplete}))
+                data = {"found": False, "message": message, "import_incomplete": import_incomplete}
+                if adopting_client:
+                    data.update({"adopted": adopted, "adoption_note": adoption_note})
+                print(json.dumps(data))
             else:
                 print(message)
                 if import_incomplete:
                     print("(the import behind this answer is incomplete; the next run picks up the rest.)")
+                if adopting_client:
+                    print(f"({adoption_note})")
             return
         client, session_id = target
         if client == 'codex':
@@ -520,14 +563,18 @@ def cmd_resume(args, importer, mpaths, mstore):
                 "client": row["client"], "session_id": row["session_id"], "name": row["name"],
                 "last_at": row["last_at"], "next": _bounded_next(next_value) or None,
             })
+        adopted, adoption_note = _adopt(mstore, root, adopting_client, target) if adopting_client else (None, None)
         if args.json:
-            print(json.dumps({
+            data = {
                 "found": True, "client": client, "session_id": session_id, "name": target_name,
                 "checkpoint": {"at": at, "text": text} if text else None,
                 "messages_after": [dict(row) for row in after_rows],
                 "closing": {"operator": dict(closing) if closing else None, "answer": closing_answer},
                 "others": other_summaries, "import_incomplete": import_incomplete,
-            }))
+            }
+            if adopting_client:
+                data.update({"adopted": adopted, "adoption_note": adoption_note})
+            print(json.dumps(data))
             return
         label = f"{client}/{session_id}" + (f" ({target_name})" if target_name else "")
         print(f"Most recent other session: {label}\n")
@@ -558,6 +605,8 @@ def cmd_resume(args, importer, mpaths, mstore):
                 print("  - " + ", ".join(bits))
         if import_incomplete:
             print("\n(the import behind this answer is incomplete; the next run picks up the rest.)")
+        if adopting_client:
+            print(f"\n({adoption_note})")
     finally:
         conn.close()
 
@@ -890,6 +939,15 @@ def _do_hook(client, event, payload, importer, mpaths, slices):
         # stale registration an earlier install left behind returns at once, with no import, so
         # an install that was not refreshed pays nothing per tool call.
         return
+    if client == "claude" and payload.get("agent_id"):
+        # Claude Code fires a subagent's (or an in-process teammate's) hooks with the lead's
+        # `session_id` and `transcript_path`, plus `agent_id`. Such a call is a worker's: the
+        # lead's after-compaction text is not its own to receive, no delivery to the lead
+        # happened, and the lead's own events import the lead's session. `agent_type` alone does
+        # not mark a worker: the main thread of a session started with `--agent` carries it too.
+        if event == "PreCompact":
+            print(slices.compaction_instructions(worker=True))
+        return
     session_id = payload.get("session_id") or payload.get("conversationId")
     root_conversation_id = payload.get("rootConversationId")
     if client == "agy" and root_conversation_id and session_id and session_id != root_conversation_id:
@@ -921,13 +979,15 @@ def _do_hook(client, event, payload, importer, mpaths, slices):
         _hook_log(mpaths, client, event, exc)
         return
     if event == "SessionStart" and payload.get("source") == "compact" and session_id:
-        text = slices.after_compaction_slice(root, client, session_id)
+        problems = []
+        text = slices.after_compaction_slice(root, client, session_id, problems=problems)
+        for problem in problems:
+            _hook_log(mpaths, client, event, problem)
         if text:
             print(text)
             slices.record_after_compaction_delivery(root, client, session_id, text)
     elif event == "PreCompact" and client == "claude":
-        print("<mrcall-kit-memory kind=\"after-compaction\">The session's own operator messages and latest "
-              "checkpoint are restored after this compaction; summarize accordingly.</mrcall-kit-memory>")
+        print(slices.compaction_instructions())
     elif event == "PreInvocation" and client == "agy" and session_id:
         text = slices.claim_after_compaction_delivery(root, client, session_id)
         if text:
@@ -1058,7 +1118,10 @@ def cmd_slice(args, importer, mpaths, mstore):
                 importer.import_session(root, args.client, args.session, budget=AFTER_COMPACTION_IMPORT_BUDGET)
             except Exception as exc:
                 sys.stderr.write(f"recall: import before after-compaction slice did not complete: {exc}\n")
-        text = slices.after_compaction_slice(root, args.client, args.session) or ""
+        problems = []
+        text = slices.after_compaction_slice(root, args.client, args.session, problems=problems) or ""
+        for problem in problems:
+            sys.stderr.write(f"recall: after-compaction slice: {problem}\n")
         if text and args.client and args.session:
             slices.record_after_compaction_delivery(root, args.client, args.session, text)
         print(text)
@@ -1141,6 +1204,8 @@ def recall_main(argv):
     # single space in `cmd_resume`, rather than `nargs="?"`'s single token, which rejected
     # `recall resume my plan` outright as an unrecognised extra argument.
     resume_p.add_argument("name", nargs="*")
+    # The adopting client is named, never guessed from the environment (`_ADOPTING_SESSION_VARIABLE`).
+    resume_p.add_argument("--adopt", choices=sorted(_ADOPTING_SESSION_VARIABLE), default=None)
 
     show_p = sub.add_parser("show", parents=[common_sub])
     show_p.add_argument("ref")

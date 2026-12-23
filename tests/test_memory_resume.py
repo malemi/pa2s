@@ -704,6 +704,185 @@ class CmdResumeCLITests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
 
 
+    # -- `--adopt claude`: the asking session works from the session found ----------------------
+
+    def adoption(self, session_id):
+        catalog = store.open_catalog_db(self.env)
+        try:
+            row = catalog.execute(
+                'SELECT project_root, from_client, from_session_id, at FROM adoptions '
+                "WHERE client='claude' AND session_id=?", (session_id,)).fetchone()
+            return dict(row) if row else None
+        finally:
+            catalog.close()
+
+    def after_compaction_text(self, session_id):
+        out = self.run_cli('slice', 'after-compaction', '--client', 'claude', '--session', session_id,
+                           env=self.asking('fxa-not-asking'))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def asking(self, session_id):
+        env = dict(self.env)
+        for name in ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID',
+                     'ANTIGRAVITY_ROOT_CONVERSATION_ID'):
+            env.pop(name, None)
+        if session_id:
+            env['CLAUDE_CODE_SESSION_ID'] = session_id
+        return env
+
+    def test_adopt_records_that_the_asking_session_works_from_the_one_found(self):
+        self._session_with_checkpoint('fxa-source', '2026-01-01', _block(constraints='FXADOPT-RULE keep it'))
+        out = self.run_cli('resume', '--adopt', 'claude', 'fxa-source', env=self.asking('fxa-asking'))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('FXADOPT-RULE', out.stdout)
+        self.assertEqual(out.stdout.rstrip().splitlines()[-1],
+                         '(Recorded: this session (claude/fxa-asking) works from claude/fxa-source.)')
+        row = self.adoption('fxa-asking')
+        self.assertEqual((row['from_client'], row['from_session_id']), ('claude', 'fxa-source'))
+        self.assertEqual(row['project_root'], str(paths.project_worktree_info(self.repo)[0]))
+        # What the record is for: the asking session's text after a compaction carries that
+        # hand-off, named with the session it comes from.
+        text = self.after_compaction_text('fxa-asking')
+        self.assertIn('Hand-off this session works from (written by claude/fxa-source; '
+                      '`recall resume fxa-source` prints it whole):', text)
+        self.assertIn('FXADOPT-RULE keep it', text)
+
+    def test_adopt_with_json_says_whether_it_was_recorded(self):
+        self._session_with_checkpoint('fxa-source', '2026-01-01', _block())
+        out = self.run_cli('--json', 'resume', '--adopt', 'claude', 'fxa-source', env=self.asking('fxa-asking'))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        payload = json.loads(out.stdout)
+        self.assertIs(payload['adopted'], True)
+        self.assertIn('claude/fxa-source', payload['adoption_note'])
+        self.assertIsNotNone(self.adoption('fxa-asking'))
+
+    def test_adopt_by_recency_records_the_session_found(self):
+        self._session_with_checkpoint('fxa-older', '2026-01-01', _block())
+        self._session_with_checkpoint('fxa-newer', '2026-01-02', _block())
+        out = self.run_cli('resume', '--adopt', 'claude', env=self.asking('fxa-asking'))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.adoption('fxa-asking')['from_session_id'], 'fxa-newer')
+
+    def test_the_latest_adoption_wins(self):
+        self._session_with_checkpoint('fxa-first', '2026-01-01', _block(constraints='FXADOPT-FIRST'))
+        self._session_with_checkpoint('fxa-second', '2026-01-02', _block(constraints='FXADOPT-SECOND'))
+        for source in ('fxa-first', 'fxa-second'):
+            out = self.run_cli('resume', '--adopt', 'claude', source, env=self.asking('fxa-asking'))
+            self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.adoption('fxa-asking')['from_session_id'], 'fxa-second')
+        text = self.after_compaction_text('fxa-asking')
+        self.assertIn('FXADOPT-SECOND', text)
+        self.assertNotIn('FXADOPT-FIRST', text)
+
+    def test_adopt_without_the_session_variable_records_nothing_and_says_why(self):
+        self._session_with_checkpoint('fxa-source', '2026-01-01', _block(constraints='FXADOPT-RULE'))
+        out = self.run_cli('resume', '--adopt', 'claude', 'fxa-source', env=self.asking(None))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('FXADOPT-RULE', out.stdout)  # the resume itself is unaffected
+        self.assertEqual(out.stdout.rstrip().splitlines()[-1],
+                         '(No adoption recorded: CLAUDE_CODE_SESSION_ID is not set, so the asking session '
+                         'is not known.)')
+        catalog = store.open_catalog_db(self.env)
+        try:
+            self.assertEqual(catalog.execute('SELECT COUNT(*) FROM adoptions').fetchone()[0], 0)
+        finally:
+            catalog.close()
+
+    def test_another_clients_session_variable_is_not_taken_for_the_asking_session(self):
+        # A shell can hold another client's variable; `--adopt claude` reads Claude Code's only.
+        self._session_with_checkpoint('fxa-source', '2026-01-01', _block())
+        env = dict(self.asking(None), CODEX_THREAD_ID='fxa-codex-thread')
+        out = self.run_cli('--json', 'resume', '--adopt', 'claude', 'fxa-source', env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIs(json.loads(out.stdout)['adopted'], False)
+        self.assertIsNone(self.adoption('fxa-codex-thread'))
+
+    def test_a_session_cannot_adopt_itself(self):
+        self._session_with_checkpoint('fxa-source', '2026-01-01', _block())
+        out = self.run_cli('resume', '--adopt', 'claude', 'fxa-source', env=self.asking('fxa-source'))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('No other session', out.stdout)
+        self.assertEqual(out.stdout.rstrip().splitlines()[-1], '(No adoption recorded: no session was found.)')
+        self.assertIsNone(self.adoption('fxa-source'))
+        as_json = self.run_cli('--json', 'resume', '--adopt', 'claude', 'fxa-source', env=self.asking('fxa-source'))
+        payload = json.loads(as_json.stdout)
+        self.assertEqual((payload['found'], payload['adopted']), (False, False))
+
+    def test_without_the_flag_nothing_is_recorded_and_the_output_is_unchanged(self):
+        self._session_with_checkpoint('fxa-source', '2026-01-01', _block())
+        plain = self.run_cli('resume', 'fxa-source', env=self.asking('fxa-asking'))
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertNotIn('adoption', plain.stdout.lower())
+        self.assertNotIn('Recorded', plain.stdout)
+        self.assertIsNone(self.adoption('fxa-asking'))
+        payload = json.loads(self.run_cli('--json', 'resume', 'fxa-source', env=self.asking('fxa-asking')).stdout)
+        self.assertNotIn('adopted', payload)
+        self.assertNotIn('adoption_note', payload)
+        # The flag adds one closing line and nothing else.
+        adopted = self.run_cli('resume', '--adopt', 'claude', 'fxa-source', env=self.asking('fxa-asking'))
+        self.assertEqual(adopted.stdout.rstrip().rsplit('\n\n', 1)[0], plain.stdout.rstrip())
+
+    def test_adopt_names_claude_code_only(self):
+        out = self.run_cli('resume', '--adopt', 'codex', env=self.asking('fxa-asking'))
+        self.assertEqual(out.returncode, 2)
+        self.assertIn('--adopt', out.stderr)
+
+    def test_forget_removes_the_adoption(self):
+        self._session_with_checkpoint('fxa-source', '2026-01-01', _block())
+        self.run_cli('resume', '--adopt', 'claude', 'fxa-source', env=self.asking('fxa-asking'))
+        self.assertIsNotNone(self.adoption('fxa-asking'))
+        out = self.run_cli('forget', '--yes', env=self.asking(None))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIsNone(self.adoption('fxa-asking'))
+
+    def test_a_rebuild_keeps_the_adoption(self):
+        self._session_with_checkpoint('fxa-source', '2026-01-01', _block(constraints='FXADOPT-RULE keep it'))
+        self.run_cli('resume', '--adopt', 'claude', 'fxa-source', env=self.asking('fxa-asking'))
+        before = self.adoption('fxa-asking')
+        out = self.run_cli('import', '--rebuild', env=self.asking(None))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.adoption('fxa-asking'), before)
+        self.assertIn('FXADOPT-RULE keep it', self.after_compaction_text('fxa-asking'))
+
+
+class AdoptionCatalogTests(unittest.TestCase):
+    """The catalog's own record of an adoption: one row per adopting session, read per project,
+    and moved with its project when the catalog re-keys one."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
+        self.catalog = store.open_catalog_db(self.env)
+        self.addCleanup(self.catalog.close)
+
+    def test_a_later_adoption_replaces_the_earlier_one(self):
+        store.record_adoption(self.catalog, '/fx/project', 'claude', 'sb', 'claude', 'sa', 10.0)
+        store.record_adoption(self.catalog, '/fx/project', 'claude', 'sb', 'codex', 'sc', 20.0)
+        row = store.adoption_for(self.catalog, '/fx/project', 'claude', 'sb')
+        self.assertEqual((row['from_client'], row['from_session_id'], row['at']), ('codex', 'sc', 20.0))
+        self.assertEqual(self.catalog.execute('SELECT COUNT(*) FROM adoptions').fetchone()[0], 1)
+
+    def test_an_adoption_is_read_for_its_own_project_only(self):
+        store.record_adoption(self.catalog, '/fx/project', 'claude', 'sb', 'claude', 'sa', 10.0)
+        self.assertIsNone(store.adoption_for(self.catalog, '/fx/other', 'claude', 'sb'))
+        self.assertIsNone(store.adoption_for(self.catalog, '/fx/project', 'claude', 'someone-else'))
+
+    def test_a_rekeyed_project_takes_its_adoptions_along(self):
+        store.record_adoption(self.catalog, '/fx/worktree', 'claude', 'sb', 'claude', 'sa', 10.0)
+        store._rekey_catalog_project(self.catalog, '/fx/worktree', '/fx/project')
+        self.assertIsNone(store.adoption_for(self.catalog, '/fx/worktree', 'claude', 'sb'))
+        self.assertEqual(store.adoption_for(self.catalog, '/fx/project', 'claude', 'sb')['from_session_id'], 'sa')
+
+    def test_forgetting_a_project_removes_its_adoptions_and_no_other(self):
+        store.record_adoption(self.catalog, '/fx/project', 'claude', 'sb', 'claude', 'sa', 10.0)
+        store.record_adoption(self.catalog, '/fx/other', 'claude', 'sd', 'claude', 'se', 10.0)
+        store.forget_project(self.catalog, '/fx/project')
+        self.assertIsNone(store.adoption_for(self.catalog, '/fx/project', 'claude', 'sb'))
+        self.assertIsNotNone(store.adoption_for(self.catalog, '/fx/other', 'claude', 'sd'))
+
+
 class CodexHookTrustReadingTests(unittest.TestCase):
     """M4 (task item 4, "Fix while there"): `register.py` now reads Codex's own hook-trust
     state from `~/.codex/config.toml`'s `[hooks.state."<hooks file>:<event>:<group>:<index>"]`,

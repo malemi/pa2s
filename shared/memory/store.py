@@ -292,6 +292,10 @@ CREATE TABLE IF NOT EXISTS pending_retirements(
     old_root TEXT PRIMARY KEY, retired_root TEXT NOT NULL,
     old_db_path TEXT NOT NULL, retired_db_path TEXT NOT NULL, activated_at REAL,
     common_dir TEXT, common_dir_ino INTEGER);
+CREATE TABLE IF NOT EXISTS adoptions(
+    project_root TEXT NOT NULL, client TEXT NOT NULL, session_id TEXT NOT NULL,
+    from_client TEXT NOT NULL, from_session_id TEXT NOT NULL, at REAL NOT NULL,
+    PRIMARY KEY(client, session_id));
 """
 
 
@@ -1725,7 +1729,31 @@ def forget_project(catalog_conn, project_root):
         catalog_conn.execute('DELETE FROM known_worktree_turns WHERE project_root=?', (project_root,))
     if _table_exists(catalog_conn, 'agy_loose_matches_legacy'):
         catalog_conn.execute('DELETE FROM agy_loose_matches_legacy WHERE project_root=?', (project_root,))
+    catalog_conn.execute('DELETE FROM adoptions WHERE project_root=?', (project_root,))
     catalog_conn.execute('DELETE FROM projects WHERE root=?', (project_root,))
+
+
+def record_adoption(catalog_conn, project_root, client, session_id, from_client, from_session_id, at):
+    """Records that `client`/`session_id` works from the hand-off of
+    `from_client`/`from_session_id`, as `recall resume --adopt` found it at time `at`. One row per
+    adopting session: a later adoption replaces the earlier one. No client file can re-derive
+    this fact, so it lives in the catalog, which a rebuild of the project store leaves alone."""
+    catalog_conn.execute(
+        'INSERT INTO adoptions(project_root, client, session_id, from_client, from_session_id, at) '
+        'VALUES(?,?,?,?,?,?) ON CONFLICT(client, session_id) DO UPDATE SET '
+        'project_root=excluded.project_root, from_client=excluded.from_client, '
+        'from_session_id=excluded.from_session_id, at=excluded.at',
+        (str(project_root), client, session_id, from_client, from_session_id, at))
+
+
+def adoption_for(catalog_conn, project_root, client, session_id):
+    """The adoption row (`from_client`, `from_session_id`, `at`) of `client`/`session_id` in
+    this project, or None. The adopted session's records live in the project's own store, so a
+    row recorded under another project root is not this project's to read."""
+    return catalog_conn.execute(
+        'SELECT from_client, from_session_id, at FROM adoptions '
+        'WHERE client=? AND session_id=? AND project_root=?',
+        (client, session_id, str(project_root))).fetchone()
 
 
 def get_codex_checkpoint_replay(conn, root, session_id, path):
@@ -1987,6 +2015,7 @@ def _rekey_catalog_project(catalog_conn, old_root, target_root):
         'known_workspaces',
         'known_worktree_turns',
         'agy_loose_matches_legacy',
+        'adoptions',
     ):
         if not _table_exists(catalog_conn, table):
             continue

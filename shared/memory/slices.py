@@ -523,7 +523,65 @@ def startup_slice(root, env=None, exclude=None):
         conn.close()
 
 
-def _build_after_compaction_text(conn, client, session_id):
+# What Claude Code's own compaction summary is asked to hold. The client appends the `PreCompact`
+# hook's output to its summary request, so this text is an instruction to the model that writes
+# the summary. It asks for the seven facts a hand-off carries, under the hand-off's own field
+# names. The summary stays the client's: it is not stored as a checkpoint, and this text holds
+# no hand-off delimiter that could make a reader take a summary for one.
+_SUMMARY_SECTION = 'Working state'
+_SUMMARY_FIELD_ASKS = {
+    'Goal': "what the user asked for, in the user's own words.",
+    'Constraints': 'every instruction that narrows the work, word for word, each with who gave it.',
+    'Decided': 'the decisions taken, each with who took it.',
+    'Rejected': 'the approaches ruled out, each with its reason.',
+    'State': 'what is done and by which check it was verified, what is half-done, what is untouched.',
+    'Next': 'the next step.',
+    'Ask': 'what only the user can provide or decide.',
+}
+_SUMMARY_WORKER_ASKS = (
+    ('Task', 'the task this worker was given, word for word, with every constraint in it.'),
+    ('State', _SUMMARY_FIELD_ASKS['State']),
+    ('Next', _SUMMARY_FIELD_ASKS['Next']),
+    ('Report', 'what the session that started this worker expects back.'),
+)
+_SUMMARY_ORDER = (f'Add to the summary a section titled "{_SUMMARY_SECTION}", with one line for each item '
+                  'below, in this order. Write "none" where the conversation holds nothing for an item.')
+_SUMMARY_IDENTIFIERS = ('Copy identifiers exactly: file paths, commands, session ids, commit ids, names '
+                        'and numbers.')
+
+
+def compaction_instructions(worker=False):
+    """The text the Claude Code `PreCompact` hook prints for the summary of a compaction: the
+    lead's by default, a worker's (a subagent or in-process teammate, whose conversation holds
+    one task another session gave it) with `worker=True`. A hand-off field without an entry in
+    `_SUMMARY_FIELD_ASKS` raises here, in the tests, rather than being left out of the text."""
+    if worker:
+        lines = ["This conversation is a worker's: another session started it and gave it one task. "
+                 + _SUMMARY_ORDER]
+        lines += [f'- {name}: {ask}' for name, ask in _SUMMARY_WORKER_ASKS]
+    else:
+        lines = [_SUMMARY_ORDER]
+        lines += [f'- {name}: {_SUMMARY_FIELD_ASKS[name]}' for name in checkpoint_module.HANDOFF_FIELDS]
+    lines.append(_SUMMARY_IDENTIFIERS)
+    return _envelope('after-compaction', '\n'.join(lines))
+
+
+_OWN_HANDOFF_TITLE = 'Latest checkpoint:\n'
+# The two lines below stand for a hand-off the session did not write itself: the one of the
+# session it resumed (`recall resume --adopt`). Each names the command that prints the whole of
+# it, since a hand-off often shares the bound with the messages and is then cut.
+_ADOPTED_HANDOFF_TITLE = ('Hand-off this session works from (written by {source}; '
+                          '`recall resume {session_id}` prints it whole):\n')
+_ADOPTED_WITHOUT_HANDOFF = ('This session works from {source}, which left no valid hand-off; '
+                            '`recall resume {session_id}` prints what it holds.')
+_UNKNOWN_PROMPTS_TITLE = "Prompts this session was given (their origin is not established as the operator's):"
+
+
+def _build_after_compaction_text(conn, client, session_id, adoption=None):
+    """The after-compaction text of one session, for all four clients. `adoption` is the row
+    `store.adoption_for` returns, which only `after_compaction_slice` passes and only for Claude
+    Code; the prompts of origin `unknown` are read only for Claude Code too. With neither, the
+    text is the session's own operator messages and its own latest valid hand-off."""
     rows = conn.execute(
         "SELECT reference, at, text FROM messages WHERE client=? AND session_id=? AND origin='operator' "
         "ORDER BY at DESC", (client, session_id)).fetchall()
@@ -531,12 +589,44 @@ def _build_after_compaction_text(conn, client, session_id):
     # `checkpoints` is not necessarily a real hand-off -- a session that quoted the request's
     # own format back leaves a stored row with no real content. `latest_valid_checkpoint`
     # skips any such row and keeps looking further back for one that is.
-    _valid_at, _valid_tokens, checkpoint_text = checkpoint_module.latest_valid_checkpoint(
+    own_at, _valid_tokens, checkpoint_text = checkpoint_module.latest_valid_checkpoint(
         conn, client, session_id)
-    if not rows and not checkpoint_text:
+    # A session that resumed another works from that session's hand-off until it writes its
+    # own: when the adoption is more recent than the session's own latest valid hand-off, the
+    # hand-off shown is the adopted session's, as it stood when it was adopted. An adopted
+    # session that left none is named in one line, beside whatever the session holds itself.
+    handoff_title = _OWN_HANDOFF_TITLE
+    adopted = False
+    pointer_line = None
+    if adoption is not None and (own_at is None or adoption['at'] > own_at):
+        names = {'source': f"{adoption['from_client']}/{adoption['from_session_id']}",
+                 'session_id': adoption['from_session_id']}
+        _at, _tokens, adopted_text = checkpoint_module.latest_valid_checkpoint(
+            conn, adoption['from_client'], adoption['from_session_id'], before=adoption['at'])
+        if adopted_text:
+            adopted = True
+            checkpoint_text = adopted_text
+            handoff_title = _ADOPTED_HANDOFF_TITLE.format(**names)
+        else:
+            pointer_line = _ADOPTED_WITHOUT_HANDOFF.format(**names)
+    # A Claude Code session given its task by a script has no operator message: a headless
+    # prompt carries no mark of who wrote it and is stored with origin `unknown`. Its prompts
+    # then take the messages' place, under a line that says what is not established.
+    label = 'operator message(s)'
+    prompts_title = None
+    if not rows and client == 'claude':
+        rows = conn.execute(
+            "SELECT reference, at, text FROM messages WHERE client=? AND session_id=? AND origin='unknown' "
+            "ORDER BY at DESC", (client, session_id)).fetchall()
+        if rows:
+            label, prompts_title = 'prompt(s)', _UNKNOWN_PROMPTS_TITLE
+    if not rows and not checkpoint_text and not pointer_line:
         return ''
     lines = [row['text'] for row in rows]  # verbatim, newest-first for the bound
-    marks = [f'{_CUT_MARK} [{row["reference"]}]' for row in rows]
+    if prompts_title:
+        marks = None  # only an operator message has a reference to name beside the cut
+    else:
+        marks = [f'{_CUT_MARK} [{row["reference"]}]' for row in rows]
     overhead = _envelope_overhead('after-compaction')
     sep_bytes = 2  # the body is joined with the blank line '\n\n' below; `_fit` must count
                    # the same separator width it is given, or the bound stops being hard
@@ -557,10 +647,14 @@ def _build_after_compaction_text(conn, client, session_id):
     except Exception:
         incomplete_note, incomplete_cost = None, 0
     overhead = overhead + incomplete_cost
+    # The two fixed lines of the Claude Code branches above, each joined like any other part.
+    for fixed_line in (prompts_title, pointer_line):
+        if fixed_line:
+            overhead += len(fixed_line.encode('utf-8')) + sep_bytes
     checkpoint_cost = 0
     checkpoint_line = None
     if checkpoint_text:
-        full = ('Latest checkpoint:\n' + checkpoint_text).encode('utf-8')
+        full = (handoff_title + checkpoint_text).encode('utf-8')
         # The checkpoint is "cut with a visible mark like any other part" (task item 2), never
         # included whole regardless of its own size: its own budget is what is left of the
         # bound after the envelope and its own join separator, exactly as a message's budget
@@ -572,6 +666,12 @@ def _build_after_compaction_text(conn, client, session_id):
         # defect this fixes: 12,230 B for a 12 KB checkpoint against an 8,192-byte bound).
         notice_headroom = _NOTICE_RESERVE if rows else 0
         available = max(0, AFTER_COMPACTION_BOUND - overhead - sep_bytes - notice_headroom)
+        if adopted and lines:
+            # An adopted hand-off is older than every message of the session that adopted it,
+            # so it does not take the room first the way a session's own hand-off does: the
+            # messages keep at least half of this room, and the hand-off takes what they leave.
+            messages_need = sum(len(line.encode('utf-8')) for line in lines) + sep_bytes * (len(lines) - 1)
+            available = min(available, max(available // 2, available - messages_need))
         if len(full) <= available:
             checkpoint_line = full.decode('utf-8')
         else:
@@ -582,21 +682,52 @@ def _build_after_compaction_text(conn, client, session_id):
         if checkpoint_line:
             checkpoint_cost = len(checkpoint_line.encode('utf-8')) + sep_bytes
     kept, _shown, _omitted_lines, omitted_bytes = _with_omission_notice(
-        lines, AFTER_COMPACTION_BOUND, overhead + checkpoint_cost, 'after-compaction', 'operator message(s)',
+        lines, AFTER_COMPACTION_BOUND, overhead + checkpoint_cost, 'after-compaction', label,
         marks=marks, sep_bytes=sep_bytes)
     kept = list(reversed(kept))  # back to chronological order
-    body_lines = list(kept)
-    if checkpoint_line:
+    body_lines = []
+    # An adopted hand-off predates the session's messages and stands before them; a session's
+    # own hand-off stands after them, where it has always stood.
+    if adopted and checkpoint_line:
+        body_lines.append(checkpoint_line)
+    if pointer_line:
+        body_lines.append(pointer_line)
+    if prompts_title:
+        body_lines.append(prompts_title)
+    body_lines.extend(kept)
+    if checkpoint_line and not adopted:
         body_lines.append(checkpoint_line)
     if incomplete_note:
         body_lines.append(incomplete_note)
     return _envelope('after-compaction', '\n\n'.join(body_lines))
 
 
-def after_compaction_slice(root, client, session_id, env=None):
+def _adoption_of(root, client, session_id, env, problems):
+    """The hand-off adoption of a Claude Code session (`recall resume --adopt claude`), or None.
+    Only Claude Code records one, so no other client's text reads the catalog here. A catalog
+    that cannot be read leaves the text without the adopted hand-off; the reason goes to
+    `problems` for the caller to report."""
+    if client != 'claude':
+        return None
+    try:
+        catalog = store.open_catalog_db(env)
+        try:
+            return store.adoption_for(catalog, root, client, session_id)
+        finally:
+            catalog.close()
+    except Exception as exc:
+        if problems is not None:
+            problems.append(f'adopted hand-off not read: {exc}')
+        return None
+
+
+def after_compaction_slice(root, client, session_id, env=None, problems=None):
     """The session's own operator messages, verbatim, with its latest checkpoint, inside the
     envelope; `''` when the repository has no store yet (creates none) or the session has
-    nothing to say."""
+    nothing to say. On Claude Code the text also carries the hand-off the session adopted when
+    it resumed another one, and, for a session with no operator message, the prompts it was
+    given (`_build_after_compaction_text`). `problems`, when given, receives one sentence per
+    part that could not be read."""
     if not paths.has_live_project_store(root, env=env):
         return ''
     try:
@@ -604,7 +735,8 @@ def after_compaction_slice(root, client, session_id, env=None):
     except Exception:
         return ''
     try:
-        return _build_after_compaction_text(conn, client, session_id)
+        adoption = _adoption_of(root, client, session_id, env, problems)
+        return _build_after_compaction_text(conn, client, session_id, adoption=adoption)
     finally:
         conn.close()
 

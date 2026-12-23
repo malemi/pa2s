@@ -171,14 +171,19 @@ def is_valid_checkpoint(body):
     return body is not None and not invalid_fields(body)
 
 
-def latest_valid_checkpoint(conn, client, session_id):
+def latest_valid_checkpoint(conn, client, session_id, before=None):
     """`(at, context_tokens, text)` of the most recent row of `checkpoints` for this session
     whose own `text` passes `is_valid_checkpoint` -- the one shared accessor every reader uses
     instead of re-deriving validity itself. `(None, None, None)` when none exists (including a
-    session with only placeholder/quoted-format rows)."""
+    session with only placeholder/quoted-format rows). With `before`, only rows written at or
+    before that time count: the hand-off a session held when another session adopted it."""
+    clause, params = '', [client, session_id]
+    if before is not None:
+        clause = 'AND at<=? '
+        params.append(before)
     for row in conn.execute(
             'SELECT at, context_tokens, text FROM checkpoints WHERE client=? AND session_id=? '
-            'ORDER BY at DESC', (client, session_id)).fetchall():
+            + clause + 'ORDER BY at DESC', params).fetchall():
         if not is_valid_checkpoint(row['text']):
             continue
         return row['at'], row['context_tokens'], row['text']
