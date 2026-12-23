@@ -17,8 +17,8 @@ can be more than one word. It excludes the session you are running in automatica
 need to name or look up any session id yourself, though `/ai-new` prints one for you to pass
 back. An id matching more than one session is refused with the matches listed; say so and wait.
 `--adopt claude` records that this session works from the session found, so that after a
-compaction this session is given that session's hand-off back; the output's last line says
-whether the record was made.
+compaction this session is given that session's hand-off back; unless the command is refused,
+the output's last line says whether the record was made.
 
 If it reports no other session, say so in one line and wait for the operator's next request;
 invent nothing.
