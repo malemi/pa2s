@@ -650,7 +650,7 @@ confirmed only against a fixture provider (native-probes, 2026-12-09), never wit
 and are UNVERIFIED on that basis — distinct from the OpenCode memory plugin's own import, which
 IS verified with a real model in isolated homes (`docs/active-context.md`).
 
-On Antigravity CLI 1.5.32, isolated native probes (`tests/memory_agy_native.py`) verify
+On Antigravity CLI 1.5.32 and 1.6.2, isolated native probes (`tests/memory_agy_native.py`) verify
 manual hand-offs. With the obsolete threshold set to 500 tokens, an interactive turn
 exceeded it and a headless turn resumed that session with the obsolete opt-in set.
 `Stop` imported both answers intact, with zero continuations and zero checkpoints.

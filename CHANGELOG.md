@@ -19,7 +19,7 @@ Release, after an optional first line naming the commit.
     `PreInvocation` and `Stop` flat hooks in `~/.gemini/config/hooks.json`, interactive vs headless
     origin separation, manual hand-offs, and same-turn `after-compaction` injection.
   - Mark `agy` as a supported `recall` reader in `shared/dashboard/data.py` (`CLIENT_COVERAGE_NOTE`),
-    add unit and installer tests plus eight isolated native checks on `agy 1.5.32`, including turn-end
+    add unit and installer tests plus isolated native checks on `agy 1.5.32` and `1.6.2`, including turn-end
     recording without continuation and manual hand-offs across sessions (`tests/memory_agy_native.py`), and update `README.md`, `docs/platforms.md`, `docs/commands.md`,
     `docs/board-and-dashboard.md`, `docs/index.html`, `docs/user-guide.md`, `docs/pa2s.md`, and SVG visuals.
 
