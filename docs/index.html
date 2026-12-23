@@ -579,6 +579,148 @@
       font-size: 0.98rem;
     }
 
+    .mind-layout {
+      display: grid;
+      grid-template-columns: 4fr 5fr;
+      align-items: center;
+      gap: 48px;
+    }
+    #consciousness h2 {
+      font-size: clamp(2.2rem, 4vw, 3.65rem);
+      text-transform: uppercase;
+    }
+    #consciousness h2 span { color: var(--blue); }
+    #consciousness summary {
+      font-weight: 700;
+      cursor: pointer;
+      color: var(--blue);
+      width: fit-content;
+      margin-top: 10px;
+    }
+    #consciousness a { text-decoration: underline; color: var(--blue); }
+    .mind-notes { font-size: .92rem; }
+    .mind-story { padding-left: 1.5em; }
+    .mind-story li + li { margin-top: .6em; }
+    .mind-player {
+      min-width: 0;
+      border: 3px solid var(--ink);
+      background: var(--ice);
+      box-shadow: var(--shadow);
+      text-align: center;
+    }
+    .mind-player header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--ink);
+      color: var(--yellow);
+      font: 700 .85rem var(--font-mono);
+      padding: 9px 14px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .mind-player button {
+      background: var(--paper);
+      border: 2px solid var(--ink);
+      font: inherit;
+      color: var(--ink);
+      padding: 7px 10px;
+    }
+    .mind-player button:hover { background: var(--yellow); }
+    .mind-player button:focus-visible { outline-color: var(--yellow); outline-offset: 0; }
+    .mind-stage {
+      padding: 14px 8px;
+      background-color: var(--blue);
+      color: var(--white);
+      background-image: radial-gradient(#ffffff40 1px, transparent 1px);
+      background-size: 10px 10px;
+    }
+    [data-shot="alarm"] .mind-stage { background-color: #b51a11; }
+    [data-shot="sleep"] .mind-stage { background-color: #101638; }
+    .mind-cue {
+      display: grid;
+      place-items: center;
+      min-height: 3.75em;
+      font-size: 1.12rem;
+      font-weight: 700;
+      line-height: 1.25;
+      margin: 0 auto 10px;
+      max-width: 26em;
+    }
+    .mind-voice {
+      position: relative;
+      display: inline-block;
+      background: var(--paper);
+      color: var(--ink);
+      border: 3px solid var(--ink);
+      box-shadow: var(--shadow-sm);
+      padding: 8px 18px;
+      border-radius: 20px;
+      font: 400 clamp(1.45rem, 4vw, 2.6rem)/1.1 var(--font-display);
+      text-transform: uppercase;
+      transform: rotate(-2deg);
+    }
+    .mind-voice::after {
+      content: '';
+      position: absolute;
+      bottom: -11px;
+      left: 44%;
+      width: 14px;
+      height: 14px;
+      border: solid var(--ink);
+      border-width: 0 3px 3px 0;
+      background: inherit;
+      transform: rotate(45deg);
+    }
+    .mind-stage svg { margin: 12px auto 0; width: min(100%, 440px); }
+    .mind-wires { stroke-dasharray: 6 8; animation: mind-flow .75s linear infinite; }
+    @keyframes mind-flow { to { stroke-dashoffset: -28; } }
+    .mind-ring { animation: mind-orbit 2.8s linear infinite; }
+    .mind-ring.reverse { animation-duration: 1.9s; animation-direction: reverse; }
+    .mind-ring.slow { animation-duration: 3.6s; }
+    [data-shot="solve"] .mind-wires { stroke: var(--yellow); stroke-width: 6; }
+    [data-shot="sleep"] .mind-wires, [data-shot="sleep"] .mind-ring { animation-play-state: paused; }
+    @keyframes mind-orbit { to { transform: rotate(360deg); } }
+    .mind-pop { animation: mind-pop .36s ease-out; }
+    @keyframes mind-pop {
+      from { transform: scale(.75) rotate(-6deg); }
+      65% { transform: scale(1.08); }
+    }
+    .mind-player:not(.playing) * { animation-play-state: paused; }
+    .mind-face > *, .mind-team { display: none; }
+    [data-shot="alarm"] .startled, [data-shot="sleep"] .sleeping,
+    [data-shot="search"] .thinking, [data-shot="search"] .mind-team,
+    [data-shot="solve"] .mind-team,
+    .mind-player:not(:is([data-shot="alarm"], [data-shot="sleep"], [data-shot="search"])) .happy { display: inline; }
+    .mind-clues {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      max-width: 440px;
+      margin: 0 auto;
+      font: 700 clamp(.76rem, 2vw, .93rem)/1.4 var(--font-mono);
+    }
+    .mind-clues b { justify-self: center; padding: 3px; }
+    .mind-clues .saved { color: var(--ink); background: var(--yellow); transform: rotate(-4deg); }
+    .mind-caption {
+      margin: 0;
+      padding: 12px;
+      font-weight: 700;
+      line-height: 1.35;
+      min-height: calc(2.7em + 26px);
+      border-top: var(--border);
+      display: grid;
+      place-items: center;
+    }
+    @media (max-width: 960px) {
+      .mind-layout { grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 680px; }
+    }
+    @media (max-width: 500px) {
+      #consciousness .container { padding: 0 16px; }
+      .mind-player header { padding: 8px; font-size: .76rem; }
+      .mind-cue { font-size: 1rem; }
+      .mind-caption { font-size: .94rem; min-height: calc(4.05em + 26px); }
+    }
+
     /* Interactive Animated Terminal Demo */
     .demo-shell {
       background: var(--ink);
@@ -1054,6 +1196,8 @@
     }
 
     @media (max-width: 960px) {
+      :root { scroll-padding-top: 16px; }
+      .site-header { position: static; }
       .hero-grid, .sup-layout, .split-2 { grid-template-columns: 1fr; }
       .pillars-grid, .steps-3 { grid-template-columns: 1fr; }
       .cards-4 { grid-template-columns: 1fr; }
@@ -1232,6 +1376,87 @@
           <p>Share a board across five clients. Supervise Claude Code and Codex sessions from a local dashboard.</p>
           <a href="#supervision" class="pillar-link">See the architecture ↓</a>
         </article>
+      </div>
+    </section>
+
+    <section class="section halftone-bg" id="consciousness" aria-labelledby="mind-title">
+      <div class="container mind-layout">
+        <div>
+          <h2 id="mind-title">One voice.<br><span>Many processes.</span></h2>
+          <p>When you solve a riddle, you notice the answer. How many clues did your mind try first? Unconscious processes can work in parallel while you hear just one voice.</p>
+          <p>Consciousness is a design analogy for pa2s. You talk to <strong>one project manager session per project</strong>. It can coordinate specialists already at work and bring you one answer. Background checks need to be configured.</p>
+          <p>Every session has limited context. Your client may compact the conversation into a summary. For a handoff, run <code>ai-new</code> to save key clues, then <code>ai-resume</code> in a fresh session. It’s like waking from sleep with a thread to follow.</p>
+          <details class="mind-notes">
+            <summary>Books and research behind the analogy</summary>
+            <p>Inspired by Daniel Kahneman’s <cite>Thinking, Fast and Slow</cite>, Daniel Goleman’s <cite>Emotional Intelligence</cite>, Stanislas Dehaene’s <cite>Consciousness and the Brain</cite> and the <a href="https://pubmed.ncbi.nlm.nih.gov/9826734/">global workspace model</a> proposed by Dehaene and colleagues.</p>
+            <p>In a <a href="https://doi.org/10.1371/journal.pbio.0020097">word association experiment</a>, researchers saw a burst of EEG activity about 300 milliseconds before people pressed a button to report solutions they classified as insights. The timing of awareness itself remains uncertain.</p>
+            <p>In a <a href="https://pubmed.ncbi.nlm.nih.gov/14737168/">number task</a>, participants who slept after training were more likely to discover a hidden rule than those who stayed awake.</p>
+          </details>
+        </div>
+        <div>
+          <div class="mind-player" hidden>
+            <header>
+              <span class="mind-step"></span>
+              <div>
+                <button type="button" class="mind-toggle">Pause</button>
+                <button type="button" class="mind-next">Next →</button>
+              </div>
+            </header>
+            <div class="mind-stage" aria-hidden="true">
+              <p class="mind-cue"></p>
+              <strong class="mind-voice"></strong>
+              <svg viewBox="0 0 420 184" stroke="var(--ink)" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <path class="mind-wires" d="M70 102 Q70 50 173 50 M210 102V80 M350 102 Q350 50 247 50" stroke="white"/>
+                <circle cx="214" cy="48" r="39" fill="var(--ink)"/>
+                <circle cx="210" cy="44" r="39" fill="var(--yellow)"/>
+                <g class="mind-face">
+                  <path class="happy" d="M197 31v10m26-10v10M191 52q19 24 38 0"/>
+                  <g class="startled" fill="white">
+                    <circle cx="196" cy="34" r="10"/><circle cx="224" cy="34" r="10"/>
+                    <path d="M196 33v2m28-2v2"/><ellipse cx="210" cy="60" rx="8" ry="11" fill="var(--ink)"/>
+                    <path d="M160 35l-25-6 13-6-12-13 30 10M260 35l25-6-13-6 12-13-30 10"/>
+                  </g>
+                  <path class="thinking" d="M200 29v9m26-9v9m-19 22q10-8 20-2M191 24l10-4"/>
+                  <g class="sleeping">
+                    <path d="M188 34q8 11 16 0m12 0q8 11 16 0"/><circle cx="210" cy="58" r="5"/>
+                    <path stroke="white" d="M265 35h13l-13 13h13M288 8h20l-20 20h20"/>
+                  </g>
+                </g>
+                <g transform="translate(70 139)">
+                  <circle r="35" stroke="white" stroke-width="2"/>
+                  <g class="mind-ring"><circle cx="35" r="7" fill="var(--yellow)" stroke-width="3"/></g>
+                </g>
+                <g transform="translate(210 139)">
+                  <circle r="35" stroke="white" stroke-width="2"/>
+                  <g class="mind-ring reverse"><circle cx="35" r="7" fill="var(--yellow)" stroke-width="3"/></g>
+                </g>
+                <g transform="translate(350 139)">
+                  <circle r="35" stroke="white" stroke-width="2"/>
+                  <g class="mind-ring slow"><circle cx="35" r="7" fill="var(--yellow)" stroke-width="3"/></g>
+                </g>
+                <g stroke="white">
+                  <path d="M50 139h6l4-13 7 28 7-35 6 27 5-7h6"/>
+                  <path d="M187 139q23-29 46 0-23 29-46 0Z"/><circle cx="210" cy="139" r="6" fill="white"/>
+                  <circle cx="350" cy="139" r="19"/><path d="M350 126v14l9 5"/>
+                </g>
+                <g class="mind-team" fill="var(--yellow)" stroke-width="3">
+                  <path d="M91 111v16m-8-8h16M231 111v16m-8-8h16M371 111v16m-8-8h16" stroke="var(--yellow)"/>
+                </g>
+              </svg>
+              <div class="mind-clues"><b></b><b></b><b></b></div>
+            </div>
+            <p class="mind-caption"></p>
+          </div>
+          <details class="mind-transcript" open>
+            <summary>Read the story</summary>
+            <ol class="mind-story">
+              <li><strong>6 × 7 = 42.</strong> If you know it by heart, the answer can arrive in an instant. Kahneman calls this kind of fast thinking System 1.</li>
+              <li><strong>A roar!</strong> You startle, then relax when you see the lion is in a film on TV.</li>
+              <li><strong>What speaks without a mouth and gives your words back?</strong> You check the clues deliberately (System 2) as the loops keep turning. Three specialists join in. One hears your voice, one sees a cliff and one measures a delay. The project manager puts the clues together. “An echo!”</li>
+              <li><strong>Sleep and waking.</strong> You save “cliff” in a handoff before sleep. In the morning, a fresh session uses that clue to ask how far the cliff is.</li>
+            </ol>
+          </details>
+        </div>
       </div>
     </section>
 
@@ -1636,6 +1861,82 @@
           });
         });
       });
+
+      const player = document.querySelector('.mind-player');
+      const story = document.querySelector('.mind-transcript');
+      const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const riddle = 'What speaks without a mouth and gives your words back?';
+      const scenes = [
+        ['recall', 3900, '01 / Recall', '6 × 7 = ?', '42!', 'Sound', 'Sight', 'Time', 'System 1 · A familiar answer comes in a flash.'],
+        ['alarm', 1800, '02 / Alarm', 'ROOOAR!', 'Danger!', 'Roar', '?', 'Now', 'You jump before you know what made the sound.'],
+        ['relief', 3600, '02 / Relief', 'A lion in a film on TV.', 'Whew!', 'Roar', 'TV', 'Now', 'Once you see the screen, you relax.'],
+        ['riddle', 4200, '03 / Riddle', riddle, 'Hmm…', 'Sound', 'Sight', 'Time', 'System 2 · You check each clue as the loops keep turning.'],
+        ['search', 3000, '03 / Search', riddle, 'A sound?', 'Voice', '…', '…', 'Three specialists join the search. One hears your voice.'],
+        ['search', 3000, '03 / Search', riddle, 'A reflection?', 'Voice', 'Cliff', 'Delay', 'One sees a cliff. Another measures a delay.'],
+        ['solve', 3600, '03 / Insight', riddle, 'An echo!', 'Voice', 'Cliff', 'Delay', 'Your project manager brings the clues together.'],
+        ['sleep', 3700, '04 / Sleep', 'Save the clue before closing.', 'Zzz…', '·', 'Cliff', '·', 'ai-new · You save “cliff” in the handoff.'],
+        ['wake', 4000, '04 / Wake', 'Morning. A fresh session opens.', 'How far away?', 'Voice', 'Cliff', 'Delay', 'ai-resume · The saved clue leads back to the cliff.']
+      ];
+      let scene = 0;
+      let paused = false;
+      let visible = false;
+      let timer;
+      const control = player.querySelector('.mind-toggle');
+      const voice = player.querySelector('.mind-voice');
+
+      function scheduleScene() {
+        clearTimeout(timer);
+        const running = visible && !paused && !player.hidden;
+        player.classList.toggle('playing', running);
+        control.textContent = paused ? 'Play' : 'Pause';
+        if (running) timer = setTimeout(nextScene, scenes[scene][1]);
+      }
+
+      function showScene() {
+        const [shot, , step, cue, answer, sound, sight, time, caption] = scenes[scene];
+        player.dataset.shot = shot;
+        player.querySelector('.mind-step').textContent = step;
+        player.querySelector('.mind-cue').textContent = cue;
+        voice.textContent = answer;
+        voice.classList.remove('mind-pop');
+        if (!paused) {
+          void voice.offsetWidth;
+          voice.classList.add('mind-pop');
+        }
+        player.querySelectorAll('.mind-clues b').forEach((label, index) => {
+          label.textContent = [sound, sight, time][index];
+          label.classList.toggle('saved', label.textContent === 'Cliff');
+        });
+        player.querySelector('.mind-caption').textContent = caption;
+        scheduleScene();
+      }
+
+      function nextScene() {
+        scene = (scene + 1) % scenes.length;
+        showScene();
+      }
+
+      function setStoryMode() {
+        story.open = player.hidden = motion.matches;
+        showScene();
+      }
+
+      control.addEventListener('click', () => {
+        paused = !paused;
+        scheduleScene();
+      });
+      player.querySelector('.mind-next').addEventListener('click', () => {
+        paused = true;
+        nextScene();
+      });
+      if ('IntersectionObserver' in window) {
+        new IntersectionObserver(([entry]) => {
+          visible = entry.isIntersecting;
+          scheduleScene();
+        }, { threshold: .35 }).observe(player);
+        motion.addEventListener('change', setStoryMode);
+        setStoryMode();
+      }
 
       // Animated 3-stage Terminal Demo ("Watch pa2s beat compact")
       var stages = [
