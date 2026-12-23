@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Make a Claude Code compaction carry the work
 
