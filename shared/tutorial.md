@@ -356,3 +356,26 @@ non-spawning cross-runtime launcher over already-live Claude Code and Codex root
 sessions. Board writes require `board`. The dashboard alone can read existing supervision tasks and recorded spend.
 Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. Install with `--features dashboard` and start explicitly with
 `~/.config/mrcall-ai-kit/dashboard start`.
+
+**Try two repositories in one dashboard**
+
+Use four already-running root chats. In `~/src/api`, ask a Claude Code
+supervisor to oversee a Codex target fixing a failing API test. In
+`~/src/web`, ask a different Codex supervisor to oversee a different Claude
+Code target updating a form. Give each supervisor its own target UUID,
+token ceiling and supervision state directory (`~/.local/state/api-sup`
+and `~/.local/state/web-sup`, respectively). Both use the same account
+ledger for target claims. Separate directories organize tasks without
+isolating access.
+
+Start one dashboard for both sets of tasks. It opens no client chats.
+
+```bash
+~/.config/mrcall-ai-kit/dashboard start \
+  --supervision-state-dir "$HOME/.local/state/api-sup" \
+  --supervision-state-dir "$HOME/.local/state/web-sup"
+```
+
+Open the printed URL and sign in with the startup token. The combined
+overview refreshes about every five seconds. **Project Root** sets the
+destination of a board post. Both projects remain visible.

@@ -90,6 +90,37 @@ from a checkout uses packages under `shared/`. In either case, an explicit
 A per-instance lock prevents duplicate starts in the same dashboard home.
 Stop checks both the PID and process start time.
 
+### Monitor two repositories from one dashboard
+
+1. Use four running root sessions. In `~/src/api`, use a Claude Code chat
+   to supervise a Codex session fixing an API test. In `~/src/web`, use a
+   separate Codex chat to supervise a Claude Code session editing a form.
+   The dashboard never starts client sessions.
+2. In each supervisor chat, invoke the `supervisor` skill with the matching
+   target session UUID, task, acceptance criteria and token ceiling. Specify
+   `~/.local/state/api-sup` for the API supervision state and
+   `~/.local/state/web-sup` for the web supervision state. Keep the same
+   account ledger so both supervisors see target claims. Separate state
+   directories organize task history without providing access isolation.
+3. Start one dashboard with both directories and sign in at the printed
+   URL using the startup token.
+
+```sh
+~/.config/mrcall-ai-kit/dashboard start \
+  --supervision-state-dir "$HOME/.local/state/api-sup" \
+  --supervision-state-dir "$HOME/.local/state/web-sup"
+```
+
+**Supervision Parks & Roots** groups tasks by state directory. **Projects &
+Recall Hand-offs** combines indexed projects and shows up to ten sessions
+per project, ordered by latest activity. These include historical sessions.
+**Project Root** sets the destination for a board post and leaves the
+combined view unchanged.
+
+While signed in, the overview refreshes about every five seconds in an active
+tab. Slow reads can extend the interval. Use **Refresh** for a manual update.
+**Logout** stops automatic updates.
+
 ### Network, authentication, and browser boundary
 
 - **Loopback only**: The server binds exclusively to `127.0.0.1` (non-loopback

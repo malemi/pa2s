@@ -133,7 +133,7 @@ Restart OpenCode after changing tiers.
 
 ## Lesson 6 — Cross-runtime supervision, shared board & local dashboard
 
-**Goal:** Coordinate parallel specialist agents across your preferred harnesses under **one project-manager supervisor**, and monitor everything from one local control room.
+**Goal:** Coordinate parallel specialist agents across your preferred harnesses with a dedicated supervisor for each project, and monitor everything from one local control room.
 
 **The big picture:** Imagine working in **Codex** and bringing in an **Anthropic Claude** session for an independent review under one PM lead, while **OpenCode**, **`agy`**, and **Muse Code** share coordination state via the local board.
 
@@ -152,6 +152,29 @@ curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | \
   sh -s -- --features doc-harness,memory,board,dashboard --yes
 ```
 *(Add `,supervision` to `--features` with `--clients claude,codex` to include the Linux-only cross-runtime `supervisor` over Claude Code and Codex; passing `--features` replaces the default set unless `doc-harness,memory` are included.)*
+
+**Try two repositories in one dashboard**
+
+Use four already-running root chats. In `~/src/api`, ask a Claude Code
+supervisor to oversee a Codex target fixing a failing API test. In
+`~/src/web`, ask a different Codex supervisor to oversee a different Claude
+Code target updating a form. Give each supervisor its own target UUID,
+token ceiling and supervision state directory (`~/.local/state/api-sup`
+and `~/.local/state/web-sup`, respectively). Both use the same account
+ledger for target claims. Separate directories organize tasks without
+isolating access.
+
+Start one dashboard for both sets of tasks. It opens no client chats.
+
+```bash
+~/.config/mrcall-ai-kit/dashboard start \
+  --supervision-state-dir "$HOME/.local/state/api-sup" \
+  --supervision-state-dir "$HOME/.local/state/web-sup"
+```
+
+Open the printed URL and sign in with the startup token. The combined
+overview refreshes about every five seconds. **Project Root** sets the
+destination of a board post. Both projects remain visible.
 
 ---
 

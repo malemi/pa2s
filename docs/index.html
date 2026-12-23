@@ -1368,6 +1368,14 @@
               <span class="status-pill status-road">Existing sessions only</span>
               <span class="status-pill status-exp">EXPERIMENTAL: autonomous PM judgment</span>
             </div>
+            <article class="info-card" id="two-supervisors">
+              <h3>Two repositories, two supervisors, one dashboard</h3>
+              <p>Use four already-open root sessions. In the API repository, let Claude Code supervise a Codex target fixing retries. In the web repository, let a second Codex session supervise a different Claude Code target updating the checkout form.</p>
+              <pre class="cmd-code" style="background:var(--ink);padding:12px;margin:12px 0;">python3 ~/.config/mrcall-ai-kit/dashboard start \
+  --supervision-state-dir "$HOME/.local/state/api-sup" \
+  --supervision-state-dir "$HOME/.local/state/web-sup"</pre>
+              <p>Sign in with the printed token. In the launcher, enter each pair’s session IDs and the absolute path to its state directory. Preview and launch each task separately. Browser launch leaves cron unchanged. Enable cron separately for recurring checks. Both tasks appear together and refresh automatically about every five seconds. <strong>Project Root</strong> sets the destination for a board post. Separate state directories keep task records distinct but provide no access isolation.</p>
+            </article>
           </div>
 
           <div class="layer-list">
