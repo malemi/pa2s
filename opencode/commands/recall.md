@@ -1,11 +1,11 @@
 ---
-description: Search this project's session memory, or manage the store (status/import/open/forget).
+description: Search this project's sessions across OpenCode, Claude Code, Codex and Antigravity CLI (agy), or manage the store (status/import/open/forget).
 ---
 # Recall
 
-Searches what the operator said and what each turn did, across every session of this project in
-Claude Code, Codex and OpenCode. Private: the record lives outside this repository and is never
-copied into a tracked file, a commit message or a reply shown elsewhere.
+Searches what the operator said and what each turn did, across available sessions of this project in
+Claude Code, Codex, OpenCode and Antigravity CLI (agy). The private record lives outside this
+repository. Never copy it into a tracked file, a commit message or a reply shown elsewhere.
 
 Run: `python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" $ARGUMENTS`
 
