@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 created: 2026-12-11
 brief: ../briefs/2026-12-11-agy-client.md
 ---
