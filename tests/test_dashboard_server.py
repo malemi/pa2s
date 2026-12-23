@@ -132,42 +132,165 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         return srv
 
-    def _render_overview(self, ov):
+    def _run_ui(self, script):
         node_bin = shutil.which('node')
         self.assertIsNotNone(node_bin)
-        ids_list = (
-            "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn',"
-            "'project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body',"
-            "'preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid',"
-            "'launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result',"
-            "'launch-authority','recall-list','board-feed','project-errors-list','supervision-list']"
-        )
-        node_driver = (
-            "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
-            "const ov = " + json.dumps(ov) + ";\n"
-            "function makeNode(tag) {\n"
-            "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
-            "    classList: {toggle(){}, add(){}, remove(){}},\n"
-            "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
-            "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
-            "    addEventListener(){}\n"
-            "  };\n"
-            "  return n;\n"
-            "}\n"
-            "const ids = {};\n"
-            + ids_list + ".forEach(id => { ids[id] = makeNode('div'); });\n"
-            "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
-            "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
-            "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
-            "eval(appJs);\n"
-            "setTimeout(() => {\n"
-            "  console.log(JSON.stringify({recall: collectText(ids['recall-list']),\n"
-            "    supervision: collectText(ids['supervision-list']),\n"
-            "    errors: collectText(ids['project-errors-list'])}));\n"
-            "}, 20);\n"
-        )
-        node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
-        return json.loads(node_run.stdout)
+        driver = """
+const assert = require('node:assert/strict');
+const timers = new Map();
+let timerId = 0;
+global.setTimeout = (fn, delay) => {
+  timers.set(++timerId, {fn, delay});
+  return timerId;
+};
+global.clearTimeout = id => timers.delete(id);
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function makeNode(tag) {
+  return {
+    tag, children: [], value: '', textContent: '', listeners: {},
+    classList: {toggle(name, on) { this[name] = on; }, add(){}, remove(){}},
+    get firstChild() { return this.children[0]; },
+    appendChild(c) { this.children.push(c); },
+    contains(c) { return this === c || this.children.some(child => child.contains(c)); },
+    removeChild(c) {
+      if (c.contains(document.activeElement)) document.activeElement = null;
+      this.children.splice(this.children.indexOf(c), 1);
+    },
+    addEventListener(event, fn) { this.listeners[event] = fn; },
+    focus() { document.activeElement = this; },
+    setSelectionRange(start, end, direction) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+      this.selectionDirection = direction;
+    }
+  };
+}
+const ids = {};
+global.document = {
+  getElementById: id => ids[id] || (ids[id] = makeNode('div')),
+  createElement: makeNode
+};
+function collectText(n) { return n.textContent + ' ' + n.children.map(collectText).join(' '); }
+"""
+        driver += 'const appJs = ' + json.dumps(dash_ui.APP_JS) + ';\n'
+        driver += '(async () => {\n' + script + '\n})().catch(err => {console.error(err); process.exitCode = 1;});'
+        result = subprocess.run([node_bin, '-'], input=driver, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def _render_overview(self, ov):
+        return self._run_ui('const ov = ' + json.dumps(ov) + ';\n' + """
+global.fetch = async url => ({ok: true, json: async () => url === '/api/session'
+  ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov}});
+eval(appJs);
+await settle();
+console.log(JSON.stringify({recall: collectText(ids['recall-list']),
+  supervision: collectText(ids['supervision-list']), errors: collectText(ids['project-errors-list'])}));
+""")
+
+    def test_ui_refresh_serializes_requests_and_preserves_open_replies(self):
+        self._run_ui("""
+const reads = [];
+function response(data, status = 200) {
+  return {ok: status === 200, status, json: async () => ({ok: status === 200, ...data})};
+}
+global.fetch = async url => {
+  if (url === '/api/overview') return new Promise(resolve => reads.push(resolve));
+  return response({authenticated: true, csrf_token: 't'});
+};
+function poll() {
+  assert.equal(timers.size, 1);
+  const [[id, timer]] = timers;
+  assert.equal(timer.delay, 5000);
+  timers.delete(id);
+  timer.fn();
+}
+async function finish(note, status = 200) {
+  assert.equal(reads.length, 1);
+  assert.equal(timers.size, 0);
+  reads.shift()(response({result: {
+    client_coverage: {note}, recall: {projects: []},
+    board: {exists: true, open_questions: questions.map(id => ({id, body: id}))},
+    supervision: {roots: roots.map(state_dir => ({state_dir, open_parks: [
+      {id: 'p', state_dir, task_id: 'task', status: 'parked'}
+    ]}))}
+  }}, status));
+  await settle();
+}
+function inputs(n) {
+  return n.tag === 'input' ? [n] : n.children.flatMap(inputs);
+}
+const board = () => inputs(ids['board-feed']);
+const parks = () => inputs(ids['supervision-list']);
+const questions = ['one'];
+const roots = ['/a'];
+eval(appJs);
+await settle();
+await finish('restored');
+assert.equal(ids['coverage-note'].textContent, 'restored');
+poll();
+document.getElementById('board-project').value = '/repo';
+document.getElementById('board-body').value = 'post';
+document.getElementById('launch-mandate').value = 'mandate';
+board()[0].value = 'answer';
+parks()[0].value = 'resume';
+board()[0].focus();
+board()[0].setSelectionRange(1, 4, 'backward');
+questions.unshift('two');
+roots.unshift('/b');
+await finish('updated');
+assert.equal(ids['coverage-note'].textContent, 'updated');
+assert.equal(ids['board-project'].value, '/repo');
+assert.equal(ids['board-body'].value, 'post');
+assert.equal(ids['launch-mandate'].value, 'mandate');
+assert.deepEqual(board().map(n => n.value), ['', 'answer']);
+assert.deepEqual(parks().map(n => n.value), ['', 'resume']);
+assert.equal(document.activeElement, board()[1]);
+assert.equal(board()[1].selectionStart, 1);
+assert.equal(board()[1].selectionEnd, 4);
+parks()[1].focus();
+ids['refresh-btn'].listeners.click();
+await finish('manual');
+assert.equal(document.activeElement, parks()[1]);
+
+poll();
+ids['refresh-btn'].listeners.click();
+ids['board-post-form'].listeners.submit({preventDefault(){}});
+await settle();
+assert.equal(ids['board-body'].value, '');
+await finish('before post');
+await finish('after post');
+assert.equal(ids['coverage-note'].textContent, 'after post');
+poll();
+await finish('failed', 503);
+poll();
+await finish('expired', 401);
+assert.equal(ids['login-panel'].classList.hidden, false);
+assert.equal(timers.size, 0);
+
+async function login() {
+  document.getElementById('token-input').value = 'token';
+  ids['login-form'].listeners.submit({preventDefault(){}});
+  await settle();
+}
+await login();
+await finish('new session');
+assert.deepEqual(board().map(n => n.value), ['', '']);
+poll();
+await ids['logout-btn'].listeners.click();
+assert.equal(ids['login-panel'].classList.hidden, false);
+await login();
+await finish('stale');
+assert.notEqual(ids['coverage-note'].textContent, 'stale');
+await finish('current');
+assert.equal(ids['coverage-note'].textContent, 'current');
+assert.equal(timers.size, 1);
+await ids['logout-btn'].listeners.click();
+assert.equal(timers.size, 0);
+assert.equal(reads.length, 0);
+console.log(true);
+""")
 
     def test_ui_has_strict_dom_apis_and_no_inline_scripts(self):
         lower_js = dash_ui.APP_JS.lower()

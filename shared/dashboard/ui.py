@@ -128,6 +128,7 @@ INDEX_HTML = """<!doctype html>
 
   <main id="app-panel" class="hidden">
     <div id="global-error" class="error"></div>
+    <div id="overview-error" class="error"></div>
     <div class="grid">
       <section class="card">
         <h2>Projects &amp; Recall Hand-offs</h2>
@@ -226,6 +227,11 @@ APP_JS = """(function () {
   'use strict';
 
   var csrfToken = null;
+  var session = 0;
+  var refreshTimer = null;
+  var refreshing = false;
+  var refreshQueued = false;
+  var replies = new Map();
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -243,12 +249,14 @@ APP_JS = """(function () {
   }
 
   async function api(path, options) {
+    var started = session;
     var opts = Object.assign({ credentials: 'same-origin', headers: {} }, options || {});
     if (opts.method === 'POST') {
       opts.headers['Content-Type'] = 'application/json';
       if (csrfToken) opts.headers['X-PA2S-CSRF'] = csrfToken;
     }
     var resp = await fetch(path, opts);
+    if (resp.status === 401 && csrfToken && started === session) endSession();
     var data = await resp.json();
     if (!resp.ok || !data.ok) {
       var err = new Error(data.error || ('HTTP ' + resp.status));
@@ -262,6 +270,20 @@ APP_JS = """(function () {
     document.getElementById('login-panel').classList.toggle('hidden', yes);
     document.getElementById('app-panel').classList.toggle('hidden', !yes);
     document.getElementById('auth-controls').classList.toggle('hidden', !yes);
+  }
+
+  function endSession() {
+    session++;
+    csrfToken = null;
+    clearTimeout(refreshTimer);
+    refreshQueued = false;
+    replies.clear();
+    showAuthenticated(false);
+    showGlobalError('');
+    document.getElementById('overview-error').textContent = '';
+    ['board-feed', 'supervision-list', 'recall-list', 'project-errors-list'].forEach(function (id) {
+      clear(document.getElementById(id));
+    });
   }
 
   function renderRecall(recall) {
@@ -297,7 +319,7 @@ APP_JS = """(function () {
     });
   }
 
-  function renderBoard(board) {
+  function renderBoard(board, replyInput) {
     var container = document.getElementById('board-feed');
     clear(container);
     if (board.error) {
@@ -322,10 +344,13 @@ APP_JS = """(function () {
       btn.type = 'button';
       btn.addEventListener('click', async function () {
         showGlobalError('');
+        var started = session;
         try {
           await api('/api/board/lift', { method: 'POST', body: JSON.stringify({ ref_id: item.id, reason: 'Lifted via PA2S dashboard' }) });
+          if (started !== session) return;
           await refreshOverview();
         } catch (err) {
+          if (started !== session) return;
           showGlobalError(err.message);
         }
       });
@@ -336,17 +361,20 @@ APP_JS = """(function () {
       var row = el('div', 'entry');
       row.appendChild(el('span', 'badge', 'QUESTION ' + q.id));
       row.appendChild(el('span', '', q.body));
-      var input = el('input', '');
+      var input = replyInput(['question', q.id]);
       input.placeholder = 'Board reply...';
       var btn = el('button', 'secondary', 'Reply Question');
       btn.type = 'button';
       btn.addEventListener('click', async function () {
         if (!input.value.trim()) return;
         showGlobalError('');
+        var started = session;
         try {
           await api('/api/board/reply', { method: 'POST', body: JSON.stringify({ ref_id: q.id, body: input.value.trim() }) });
+          if (started !== session) return;
           await refreshOverview();
         } catch (err) {
+          if (started !== session) return;
           showGlobalError(err.message);
         }
       });
@@ -378,7 +406,7 @@ APP_JS = """(function () {
     container.appendChild(box);
   }
 
-  function renderSupervision(sup) {
+  function renderSupervision(sup, replyInput) {
     var container = document.getElementById('supervision-list');
     clear(container);
     if (sup.error) {
@@ -446,20 +474,23 @@ APP_JS = """(function () {
           prow.appendChild(el('pre', '', 'Challenge positions: ' + JSON.stringify(park.positions, null, 2)));
         }
         if (park.status === 'parked') {
-          var pinput = el('input', '');
+          var pinput = replyInput(['park', root.state_dir, park.task_id, park.id]);
           pinput.placeholder = 'Reply to reactivate supervision task...';
           var pbtn = el('button', '', 'Reply & Resume Task');
           pbtn.type = 'button';
           pbtn.addEventListener('click', async function () {
             if (!pinput.value.trim()) return;
             showGlobalError('');
+            var started = session;
             try {
               await api('/api/supervision/park-reply', {
                 method: 'POST',
                 body: JSON.stringify({ state_dir: park.state_dir, task_id: park.task_id, park_id: park.id, body: pinput.value.trim() }),
               });
+              if (started !== session) return;
               await refreshOverview();
             } catch (err) {
+              if (started !== session) return;
               showGlobalError(err.message);
             }
           });
@@ -474,20 +505,56 @@ APP_JS = """(function () {
     });
   }
 
+  function renderOverview(ov) {
+    var active = document.activeElement;
+    var nextReplies = new Map();
+    function replyInput(identity) {
+      var key = JSON.stringify(identity);
+      var input = replies.get(key) || el('input', '');
+      nextReplies.set(key, input);
+      return input;
+    }
+    document.getElementById('coverage-note').textContent = ov.client_coverage.note;
+    document.getElementById('trust-note').textContent = ov.trust_boundary;
+    renderRecall(ov.recall);
+    renderBoard(ov.board, replyInput);
+    renderProjectErrors(ov.project_errors);
+    renderSupervision(ov.supervision, replyInput);
+    replies = nextReplies;
+    replies.forEach(function (input) {
+      if (input === active) {
+        var start = input.selectionStart, end = input.selectionEnd, direction = input.selectionDirection;
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(start, end, direction);
+      }
+    });
+  }
+
   async function refreshOverview() {
-    showGlobalError('');
+    if (!csrfToken) return;
+    if (refreshing) {
+      refreshQueued = true;
+      return;
+    }
+    clearTimeout(refreshTimer);
+    refreshing = true;
+    var started = session;
+    var error = document.getElementById('overview-error');
     try {
       var data = await api('/api/overview');
-      var ov = data.result;
-      document.getElementById('coverage-note').textContent = ov.client_coverage.note;
-      document.getElementById('trust-note').textContent = ov.trust_boundary;
-      renderRecall(ov.recall);
-      renderBoard(ov.board);
-      renderProjectErrors(ov.project_errors);
-      renderSupervision(ov.supervision);
+      if (started !== session) return;
+      renderOverview(data.result);
+      error.textContent = '';
     } catch (err) {
-      showGlobalError(err.message);
-      if (err.status === 401) showAuthenticated(false);
+      if (started === session) error.textContent = err.message;
+    } finally {
+      refreshing = false;
+      if (refreshQueued) {
+        refreshQueued = false;
+        refreshOverview();
+      } else if (csrfToken) {
+        refreshTimer = setTimeout(refreshOverview, 5000);
+      }
     }
   }
 
@@ -527,21 +594,28 @@ APP_JS = """(function () {
     var errEl = document.getElementById('login-error');
     errEl.textContent = '';
     var tok = document.getElementById('token-input').value.trim();
+    var attempt = ++session;
     try {
       var data = await api('/login', { method: 'POST', body: JSON.stringify({ token: tok }) });
+      if (attempt !== session) return;
       csrfToken = data.csrf_token;
       document.getElementById('token-input').value = '';
       showAuthenticated(true);
       await refreshOverview();
     } catch (err) {
-      errEl.textContent = err.message;
+      if (attempt === session) errEl.textContent = err.message;
     }
   });
 
   document.getElementById('logout-btn').addEventListener('click', async function () {
-    try { await api('/logout', { method: 'POST', body: '{}' }); } catch (_) {}
-    csrfToken = null;
-    showAuthenticated(false);
+    var logout = api('/logout', { method: 'POST', body: '{}' });
+    endSession();
+    var ended = session;
+    try {
+      await logout;
+    } catch (err) {
+      if (ended === session) document.getElementById('login-error').textContent = err.message;
+    }
   });
 
   document.getElementById('refresh-btn').addEventListener('click', function () {
@@ -551,6 +625,7 @@ APP_JS = """(function () {
   document.getElementById('board-post-form').addEventListener('submit', async function (ev) {
     ev.preventDefault();
     showGlobalError('');
+    var started = session;
     try {
       await api('/api/board/post', {
         method: 'POST',
@@ -561,9 +636,11 @@ APP_JS = """(function () {
           body: document.getElementById('board-body').value.trim(),
         }),
       });
+      if (started !== session) return;
       document.getElementById('board-body').value = '';
       await refreshOverview();
     } catch (err) {
+      if (started !== session) return;
       showGlobalError(err.message);
     }
   });
@@ -573,12 +650,15 @@ APP_JS = """(function () {
     var authEl = document.getElementById('launch-authority');
     outEl.textContent = '';
     authEl.classList.add('hidden');
+    var started = session;
     try {
       var res = await api('/api/supervision/launch', { method: 'POST', body: JSON.stringify(buildLaunchPayload(true)) });
+      if (started !== session) return;
       outEl.textContent = 'Dry-run authority preview ready.';
       authEl.textContent = res.result.authority || '';
       authEl.classList.remove('hidden');
     } catch (err) {
+      if (started !== session) return;
       outEl.textContent = 'Preview error: ' + err.message;
     }
   });
@@ -588,8 +668,10 @@ APP_JS = """(function () {
     var outEl = document.getElementById('launch-result');
     var authEl = document.getElementById('launch-authority');
     outEl.textContent = '';
+    var started = session;
     try {
       var res = await api('/api/supervision/launch', { method: 'POST', body: JSON.stringify(buildLaunchPayload(false)) });
+      if (started !== session) return;
       outEl.textContent = 'Launched task ' + res.result.task.id + ' (' + res.result.mandate.ref + ').';
       if (res.result.ledger_problems) outEl.textContent += ' ' + res.result.ledger_problems.join(' ');
       if (res.result.authority_error) outEl.textContent += ' Authority unavailable: ' + res.result.authority_error;
@@ -597,11 +679,13 @@ APP_JS = """(function () {
       authEl.classList.remove('hidden');
       await refreshOverview();
     } catch (err) {
+      if (started !== session) return;
       outEl.textContent = 'Error: ' + err.message;
     }
   });
 
   api('/api/session').then(function (data) {
+    if (session !== 0) return;
     if (data.authenticated && data.csrf_token) {
       csrfToken = data.csrf_token;
       showAuthenticated(true);
@@ -609,8 +693,10 @@ APP_JS = """(function () {
     } else {
       showAuthenticated(false);
     }
-  }).catch(function () {
+  }).catch(function (err) {
+    if (session !== 0) return;
     showAuthenticated(false);
+    document.getElementById('login-error').textContent = err.message;
   });
 })();
 """

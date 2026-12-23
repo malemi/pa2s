@@ -118,6 +118,13 @@ Stop checks both the PID and process start time.
 
 ### Read paths, controlled actions, and non-spawning launcher
 
+After login or session restoration, the dashboard checks for changes about
+five seconds after each overview request finishes. Use **Refresh** to check
+sooner. If a request is running, the next check waits for it to finish.
+Updates preserve the project path and form drafts, including text and focus
+in replies to open board questions and parked tasks. Polling stops on logout
+or when the server returns HTTP 401.
+
 - **Read-only SQLite reads**: `GET /api/overview`, `/api/recall`, `/api/board`,
   and `/api/supervision` open local SQLite stores with `?mode=ro` (adding
   `&immutable=1` when no `-wal` file is present so closed WAL stores create zero
