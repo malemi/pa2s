@@ -948,7 +948,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                             'completed': 'Blocked waiting for choice',
                             'item': 'make a payment',
                             'cites': ['op-abc123'],
-                            'questions': [{'matter': 'Proceed with charge?', 'options': ['Yes', 'No'], 'recommendation': 'Yes'}],
+                            'questions': [{'matter': 'Proceed with charge?', 'options': ['Yes', 'Defer', 'No'], 'recommendation': 'Defer'}],
                         },
                         'positions': ['challenge note 1'],
                     }],
@@ -957,7 +957,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         }
         rendered = self._render_overview(fake_overview)
         self.assertIn('Recall unavailable: Recall symlink refused', rendered['recall'])
-        for expected in ('Blocked waiting for choice', 'Ask-first item: make a payment', 'Cites: op-abc123', 'Proceed with charge?', 'Recommendation: Yes', 'challenge note 1'):
+        for expected in ('Blocked waiting for choice', 'Ask-first item: make a payment', 'Cites: op-abc123', 'Proceed with charge?', 'Recommendation: Defer', 'challenge note 1'):
             self.assertIn(expected, rendered['supervision'])
 
     def test_v9161_m4_prevalidation_rollback_json_and_allowance(self):
