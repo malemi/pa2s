@@ -190,6 +190,38 @@ branch, and the release through `shared/scripts/release.sh`. The release is inst
 pre-release installation, `recall status` is read once more, and the pre-release worktree is
 removed. A different reading there is a defect of the release and reopens this plan.
 
+## Results
+
+### M1 and M2
+
+Commits `df8b5ff` and `21fb2ac`. The eight test files of the verification list give 523 passing
+tests, both installation scripts exit 0 and the gate exits 0. The after-compaction text of the
+released code and of this branch was compared for every session in a copy of the maintainer's
+stores: 1,240 sessions, 1,229 identical, 11 different. All 11 are Claude Code sessions with no
+operator message, whose text was empty before; none exceeds the bound. The milestone review
+approved both milestones with one note on a sentence of `ai-resume.md`, repaired in `21fb2ac`.
+
+### M3 — isolated native runs (Claude Code 2.1.357, commit `21fb2ac`, window 100,000)
+
+1. Resumed session: all five checks pass. The command B ran held `--adopt claude` and the
+   catalog holds B's adoption of A under the session id the hook input gives for B. B compacted
+   five times, recorded at 67,816 to 68,178 tokens. Each of the five texts B received (1,993
+   bytes) holds the token inside the adopted hand-off, the store holds five deliveries, the
+   thirteen files follow the rule, and all five summaries hold the section, the first with the
+   token under its constraints. A first run passed the same checks; a manual read of its store
+   afterwards added a delivery row, so it was set aside and the scenario repeated untouched.
+2. Worker: all six checks pass. The subagent compacted five times, recorded at 63,972 to
+   66,437 tokens, and the lead never did. The subagent's transcript holds no kit text, the store
+   holds no delivery for the lead, all five summary requests carry the worker text, and all
+   five summaries hold the section with the task.
+3. Headless task: all five checks pass. Two compactions, recorded at 70,420 and 72,645 tokens.
+   Both texts (539 bytes) hold the prompt under the origin line, the store holds two
+   deliveries, and both summaries hold the section.
+4. Compatibility: on a copy of run 1's store the released `recall` (v9.18.0) ran `import`,
+   `status` and `resume` with exit 0 and no rebuild, and `resume` printed A's hand-off. This
+   branch then still read B's adoption. The released `forget --yes` exited 0 and left the
+   adoption row in the catalog.
+
 ## Rollback
 
 Revert the implementation commits and install the previous release, whose tree stays in place

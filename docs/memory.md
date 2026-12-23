@@ -92,6 +92,7 @@ For every root session of the four clients that belongs to the project:
 | Turn | id, start and end time, final answer, files changed and commands run (on Antigravity CLI, planned `PLANNER_RESPONSE` file-write targets and `run_command` calls recorded without execution status) |
 | Compaction | time, trigger, context size before and after where recorded, model, window |
 | After-compaction delivery | one row each time the after-compaction text is handed to a session |
+| Adoption | which session a Claude Code session resumed with `recall resume --adopt claude`, and when; one per adopting session, kept in the machine's catalog rather than in the project's database |
 | Finding | an unreadable file, an unparsable line, an unfamiliar record type, or any other per-file exception a reader or the import's own write raised |
 
 A message's **origin** is one of `operator`, `kit`, `client`, `inter-agent` or `unknown`; only an
@@ -278,13 +279,13 @@ python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" ...
 |---|---|
 | `recall [--operator] [--session ID] [--context N] TERM...` | Full-text search of the current project, newest first. `--operator` keeps operator messages only. `--context N` adds N surrounding turns with their final answers, files and commands. |
 | `recall session [ID]` | One session's operator messages in order, with no query; the most recent session when ID is omitted. |
-| `recall resume [ID-OR-NAME]` | The project's most recent OTHER session — ranked by time across all clients while skipping any Claude Code session confirmed still running when another candidate exists (Codex, OpenCode and Antigravity CLI carry no PID-liveness signal) — or, given an exact session id or an unambiguous prefix of it (at least 8 characters), that session directly, or, given a name (one or more words), the session the operator gave that name with the client's own rename command. Prints its latest valid checkpoint when it has one (otherwise says it has none), then its operator messages (after the checkpoint when it has one, every one of them when it does not) and its closing exchange with its own answer — the checkpoint never replaces these, only adds to them — and, when selecting by recency with no argument, up to four further recent sessions (client, name, last activity, `Next`). Needs no session identifier: the asking session is excluded through whichever of `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID`/`ANTIGRAVITY_CONVERSATION_ID` (and `ANTIGRAVITY_ROOT_CONVERSATION_ID`) the running client sets in the command's own environment (OpenCode has no self-exclusion variable wired in `session_recall.py`). With no other session at all, no session by that id or name, or an ambiguous prefix (which lists the matches instead), says so and exits nonzero for the ambiguous case. |
+| `recall resume [ID-OR-NAME]` | The project's most recent OTHER session — ranked by time across all clients while skipping any Claude Code session confirmed still running when another candidate exists (Codex, OpenCode and Antigravity CLI carry no PID-liveness signal) — or, given an exact session id or an unambiguous prefix of it (at least 8 characters), that session directly, or, given a name (one or more words), the session the operator gave that name with the client's own rename command. Prints its latest valid checkpoint when it has one (otherwise says it has none), then its operator messages (after the checkpoint when it has one, every one of them when it does not) and its closing exchange with its own answer — the checkpoint never replaces these, only adds to them — and, when selecting by recency with no argument, up to four further recent sessions (client, name, last activity, `Next`). Needs no session identifier: the asking session is excluded through whichever of `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID`/`ANTIGRAVITY_CONVERSATION_ID` (and `ANTIGRAVITY_ROOT_CONVERSATION_ID`) the running client sets in the command's own environment (OpenCode has no self-exclusion variable wired in `session_recall.py`). With no other session at all, no session by that id or name, or an ambiguous prefix (which lists the matches instead), says so and exits nonzero for the ambiguous case. `--adopt claude` also records that the asking Claude Code session works from the session found ("After a compaction" below) and, unless the command is refused, adds one closing line saying whether that was recorded (`adopted` and `adoption_note` with `--json`); without the flag nothing is recorded and the output is unchanged. |
 | `recall show REF` | One operator message with its turn, by its `op-` reference. A hit that is not an operator message has no reference; `--context N` on the search shows its turn. |
 | `recall open` | This project's open operator messages. |
 | `recall reconcile REF... --to PATH` / `--nothing` | Records where a message went, or that it carried nothing durable; needs exactly one of `--to`/`--nothing`. Refuses a reference that is not an operator message of this project, and changes nothing at all when it does. |
 | `recall status` | Store path and size, counts by client/origin/state, the number of compactions recorded (with `--json`, each one's context size and model), after-compaction deliveries by client, each client's registration and retention of session files, time of the last import, findings, the hook log's own failure count with its most recent lines and the count still inside the startup health check's own 24-hour window, and the count of valid checkpoints per client. |
 | `recall import [--rebuild]` | Brings the store up to date; first use creates it. `--rebuild` drops and re-derives from disk while preserving store-only history for missing files plus after-compaction deliveries (except sessions now confirmed unrelated). `--client CLIENT --session ID` imports one session: `agy` resolves `conversation_summaries.db` and the transcript directly, exiting `1` with one line on stderr for an invalid or child subagent ID and exiting `0` (emitting `{"agy": {"files_unreadable": 1}}` under `--json`, empty stderr, and a catalog `unreadable` finding) when either is missing or unreadable; `opencode` returns `{"opencode": {}}` under `--json` when store creation is disallowed and otherwise opens `opencode.db` via `open_handle` (exiting `1` with one line on stderr when an existing path cannot be opened, e.g. a directory, or recording `unreadable` with `files_unreadable: 1` and exit `0` when the file is missing or `read_session` fails); `claude` and `codex` fall back to a tightly budgeted single-client `import_project` scan and exit `0`. |
-| `recall forget` | Removes this project's store, after confirmation (`--yes`). A later `recall import` then starts genuinely from scratch. |
+| `recall forget` | Removes this project's store and its adoptions, after confirmation (`--yes`). A later `recall import` then starts genuinely from scratch. |
 | `recall on [CLIENT...]` / `recall off [CLIENT...]` | Activation, described above. |
 
 `--project PATH` names another project; `--all-projects` widens a search beyond the current one.
@@ -308,7 +309,7 @@ at all: the registered command itself (`recall on`'s own `python3 "<entry>" hook
 RUNTIME; exit 0`) forces the overall exit status to 0 regardless of what runs before the
 semicolon — a missing or unreadable entry point, or one so old it predates the `hook` subcommand
 — while still passing through whatever that command printed on its own exit, so the text a hook
-prints for the client (the `PreCompact` note, the after-compaction text) reaches it unchanged. Every registered hook also carries an explicit
+prints for the client (the `PreCompact` instructions, the after-compaction text) reaches it unchanged. Every registered hook also carries an explicit
 timeout (15 seconds, except `SessionEnd`'s own 1-second cap, dictated by the client rather than by
 this), so a wedged call is killed rather than left to hang past what the shell trick alone could
 ever cover. `session_recall.py`'s own internal exit-0 handling (`run_hook_entry`, and a dedicated
@@ -458,8 +459,9 @@ reproduces this advisory unchanged, the same as every other one.
 latest checkpoint when one exists, bounded to a hard 8,192 UTF-8 bytes, with the same cut-and-count
 rule. Claude Code and Codex attempt delivery on each `SessionStart`/`compact` callback right
 after compaction — inside the turn when the compaction happened there, at the next turn after
-a compaction by command — emitting text and recording a delivery whenever `operator` messages
-or a valid checkpoint exist (`session_recall.py`, `slices.after_compaction_slice`). On
+a compaction by command — emitting text and recording a delivery whenever the text is not
+empty: when `operator` messages or a valid checkpoint exist, and on Claude Code also in the
+cases listed below (`session_recall.py`, `slices.after_compaction_slice`). On
 Antigravity CLI, `PreInvocation`
 checks the latest recorded compaction and, if that specific compaction has not been served yet,
 atomically claims it once (`slices.claim_after_compaction_delivery`, deduplicated by
@@ -467,8 +469,7 @@ atomically claims it once (`slices.claim_after_compaction_delivery`, deduplicate
 timestamp coalesce and never fall back to older unserved compactions) and injects
 `{"injectSteps": [{"systemMessage": {"systemMessage": text}}]}`
 when non-empty, covering both manual `/compact` on the next turn and mid-turn auto-compaction
-before `invocationNum > 0`. On Claude Code the kit's `PreCompact` hook also prints a short
-instruction for the compaction summary. OpenCode has no hook after a compaction; the plugin instead carries
+before `invocationNum > 0`. OpenCode has no hook after a compaction; the plugin instead carries
 the text through its `context` hook, which runs before every request of the session — computing the
 text once per compaction and handing back the same bytes on every later request until the next
 compaction arms a fresh one, so a provider can cache the unchanging part of the request. The cost is the text's size, at most
@@ -477,8 +478,43 @@ host's background service restarts, the plugin asks the store once per session, 
 slice compacted`, whether a compaction already exists there, and arms a recompute from a positive
 answer.
 
+On Claude Code four more rules apply. They were observed natively on that client only
+("Measured support" below); the other three clients keep the text described above.
+
+- **A worker receives nothing of its lead.** Claude Code fires a subagent's hooks with the
+  lead's own session id and transcript path, plus an `agent_id`, which its documentation defines
+  as the identifier of the subagent or in-process teammate the hook fires in. A hook call whose
+  input carries `agent_id` imports nothing, prints no after-compaction text and records no
+  delivery; its `PreCompact` prints the summary instructions written for a worker (last rule).
+  A teammate's compaction was not observed.
+- **A resumed session gets back the hand-off it works from.** `recall resume --adopt claude`,
+  the form `/ai-resume` runs on Claude Code, records an adoption: the asking session, named by
+  `CLAUDE_CODE_SESSION_ID`, works from the session found. The catalog keeps one adoption per
+  adopting session, the latest replacing an earlier one; `recall forget` removes the project's
+  adoptions and `import --rebuild` keeps them. Until the session writes a hand-off of its own
+  after the adoption, its after-compaction text opens with the adopted session's latest valid
+  hand-off as it stood when it was adopted, under a line that names that session and
+  `recall resume <id>`, the command that prints the hand-off whole; the session's operator
+  messages follow. The hand-off and the messages share the room: each gets at least half of it
+  when it needs that much, and what one leaves goes to the other. When the adopted session left
+  no valid hand-off, one line names it and the command instead, and the session's own older
+  hand-off, when it has one, stays where it always stands, after the messages.
+- **A session with no operator message gets back its prompts.** A session a script starts
+  (`claude -p`) holds no operator message: its prompts are stored with origin `unknown`
+  ("Origin" above). Its text carries those prompts in the messages' place, under a line saying
+  their origin is not established as the operator's; a cut carries the plain mark, since only
+  an operator message has a reference to name, and the omission notice counts prompts. A
+  session with at least one operator message never gets its `unknown` prompts this way.
+- **The summary is asked for the working state.** The client appends what a `PreCompact` hook
+  prints to its own summary request. The kit's hook prints a request for a section titled
+  "Working state", with one line for each of the hand-off's seven fields and identifiers copied
+  exactly; for a worker the lines are its task word for word, the state, the next step and what
+  the session that started it expects back. The summary stays the client's own text: it is not
+  stored as a checkpoint, and the request holds no hand-off delimiter.
+
 **Turn end and session end.** The hook imports only its own session's file. It adds no turn and
-prints nothing to the model, except the after-compaction and `PreCompact` text.
+prints nothing to the model, except the after-compaction and `PreCompact` text. On Claude Code a
+worker's hook call imports nothing (above).
 
 ## The checkpoint
 
@@ -731,7 +767,20 @@ installed binary is.
   classify as `kit`/`client`).
 - Claude Code's own headless (`promptSource: "sdk"`) prompt carries no `origin` key and no
   prompt-history entry either, so it is `unknown`, the same as any other unmatched message of a
-  client with a complete history.
+  client with a complete history. After a compaction the session gets it back under a line
+  saying so, never as an operator message.
+- The adopted hand-off, the prompts of a session with no operator message, the worker rule and
+  the summary request exist on Claude Code only. On Codex, OpenCode and Antigravity CLI
+  `recall resume` records nothing and the after-compaction text is the session's own operator
+  messages and checkpoint.
+- An adoption exists only for a session that ran `recall resume --adopt claude` while
+  `CLAUDE_CODE_SESSION_ID` named it. A session that ran `/ai-resume` under a version without
+  the flag has none; running the command again records one.
+- The compaction summary is written by the client's model: the "Working state" section is a
+  request, followed in every compaction observed ("Measured support"), not a guarantee.
+- A version of the kit older than the `adoptions` table leaves it alone: after its
+  `recall forget` the project's adoptions stay in the catalog, and are read again once a store
+  exists at the same root.
 - A prompt that a program types into a client's terminal is classified exactly as a person's typed
   prompt, so it is stored as the operator's wherever a person's would be. The native checks of this
   feature typed theirs through a terminal multiplexer or PTY, and on all four clients the store holds

@@ -684,8 +684,9 @@ reported apart, with no threshold.
 The runner types the script into the interactive terminal client through a
 terminal multiplexer, in an isolated home, one message after the previous
 turn ends. A prompt given to `claude --print` is stored with origin `unknown`,
-and the after-compaction text carries operator messages only, so a headless
-run would test nothing of the record's delivery
+and the after-compaction text carries such a prompt only under a line saying
+its origin is not established, so a headless run would test nothing of the
+delivery of the operator's record
 ([limits](../memory.md#limits)). Every session of every arm runs the same
 model with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000`, on a copy of the same
 repository, which carries the harness profile, with the rest of the kit
@@ -1588,7 +1589,10 @@ internal agent-spawning infrastructure instead. Continuing to probe it
 from a "zero-spend disposable" test risked a real side effect, so the
 attempt was stopped immediately and its evidence deleted. This item
 remains unverified; a safe way to check it would need the operator's own
-real subagent infrastructure, not a disposable fixture.
+real subagent infrastructure, not a disposable fixture. For the hook events
+around a compaction the question is settled: a subagent's calls carry the
+parent's session id plus `agent_id`
+([memory contract](../memory.md#measured-support)).
 
 Checked local main before this repair: it had not moved (still `91b11fd`,
 the same tip the milestone review itself measured against), so no rebase

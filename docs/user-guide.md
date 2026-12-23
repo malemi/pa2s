@@ -140,7 +140,9 @@ and handoffs for that project (and inspect files or commands from matching turns
   as `recall import`, `recall status`, or `/ai-resume`) and marks
   new operator messages `open` so `doc-start` surfaces unresolved requests.
 - **After-compaction restore:** injects your verbatim operator messages and
-  latest handoff back after context compaction.
+  latest handoff back after context compaction. On Claude Code a session
+  started with `/ai-resume` also gets back the handoff it resumed from, and
+  the compaction summary is asked for a "Working state" section.
 - **Hand-offs are manual:** nothing asks a session for one on its own; run
   `/ai-new` (`$ai-new` on Codex) whenever you want one written.
 

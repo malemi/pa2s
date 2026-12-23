@@ -8,6 +8,24 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- On Claude Code a compaction carries the work across (`shared/memory/slices.py`,
+  `shared/scripts/session_recall.py`, `shared/memory/store.py`, `shared/memory/checkpoint.py`,
+  `claude/commands/ai-resume.md`):
+  - A hook call that fires inside a subagent (its input carries `agent_id`) no longer imports
+    the lead's session, prints the lead's after-compaction text into the worker or records a
+    delivery for the lead. A worker's `PreCompact` prints summary instructions of its own.
+  - `/ai-resume` runs `recall resume --adopt claude`, which records in a new catalog table
+    (`adoptions`) that the asking session works from the session found. After a compaction
+    that session is given the adopted hand-off back, ahead of its own operator messages,
+    until it writes a hand-off of its own.
+  - A session with no operator message, such as one a script starts with `claude -p`, is given
+    its prompts back, under a line saying their origin is not established as the operator's.
+  - The `PreCompact` hook asks the client's summary for a "Working state" section in the
+    hand-off's seven fields.
+  - On Codex, OpenCode and Antigravity CLI the after-compaction text is unchanged.
+    `docs/memory.md` ("After a compaction", "Measured support") holds the rules and the native
+    observations, including where the client compacts relative to its window.
+
 ## v9.18.0 — 2026-12-23
 
 - The local dashboard refreshes automatically while signed in. Updates
