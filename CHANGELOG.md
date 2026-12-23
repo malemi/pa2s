@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.17.0 — 2026-12-23
+
 - Antigravity CLI (`agy`) support across documentation harness, bootstrapper, installer, and session memory:
   - Install `doc-harness` (`doc-create`, `doc-start`, `doc-end`, `doc-critic`, `test-prune`,
     `ai-update-features`, `pa2s-tutorial`), opt-in `board` (`--features board`), five custom role
