@@ -222,6 +222,23 @@ approved both milestones with one note on a sentence of `ai-resume.md`, repaired
    branch then still read B's adoption. The released `forget --yes` exited 0 and left the
    adoption row in the catalog.
 
+### M4 — the maintainer's installation (Claude Code 2.1.357)
+
+1. Commit `21fb2ac` is installed from a detached worktree over the existing installation, with
+   the mode, environments and features in use, after a dry run and a backup of the 204 paths
+   it replaces.
+2. `recall status` reports the Claude Code registration installed and enabled with nothing to
+   do, its registered events equal to the expected ones. The activation of the four clients
+   reads the same as before the installation. No `recall on` ran.
+3. `autoCompactWindow` is 232,000 in the user settings file. A copy of the file as it was is
+   kept beside the evidence.
+4. Scenario 1 with the user settings, the installed hooks and commands, and forty files: all
+   six checks pass. B compacted twice, recorded at 199,082 and 201,008 tokens, both times from
+   a summary the client had prepared in the background. Both texts B received (1,827 bytes)
+   hold the token inside the adopted hand-off, the store holds two deliveries, the forty-one
+   files follow the rule, and both summaries hold the section, the first with the token under
+   its constraints.
+
 ## Rollback
 
 Revert the implementation commits and install the previous release, whose tree stays in place

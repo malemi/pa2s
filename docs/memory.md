@@ -743,10 +743,38 @@ Because `after_compaction_slice` (`shared/memory/slices.py`) emits text only whe
 messages or a valid checkpoint exist, a headless probe with neither records no entry in
 `after_compaction_deliveries`.
 
+**Claude Code compaction, observed natively on 2.1.357.** Three runs used disposable
+repositories with an isolated kit home and store and a 100,000-token window; a fourth ran on the
+maintainer's own installation at a 232,000-token window
+([results](execution-plans/2026-12-23-compaction-carries-the-work.md#results)).
+
+- A subagent's compaction fires `PreCompact`, `SessionStart` (`compact`) and `PostCompact` with
+  the lead's `session_id` and `transcript_path`, plus `agent_id` and `agent_type`; the lead's
+  own events carry no `agent_id`. What a `SessionStart` hook prints there lands in the
+  subagent's own transcript. Under the worker rule a subagent that compacted five times
+  received no kit text and the store recorded no delivery for its lead; without it, the same
+  run handed the subagent its lead's text five times.
+- The client appends what `PreCompact` prints to its summary request, under "Additional
+  Instructions:", including for the summary it prepares in the background before the limit.
+  All fourteen summaries of these runs hold the "Working state" section.
+- After `/clear`, `CLAUDE_CODE_SESSION_ID` names the new session in a command that session
+  runs: the adoption `/ai-resume` recorded carries the id the client's hook input gives for it.
+  The resumed session received the adopted hand-off after each of its compactions, five in
+  isolation and two on the maintainer's installation.
+- A `claude -p` session received its prompt back after each of its two compactions.
+- **Where the client compacts.** About 32,000 tokens below its window. In sessions that read
+  one 16 KB file per request, compactions were recorded at 63,972 to 72,645 tokens with a
+  100,000 window and at 199,082 and 201,008 with 232,000; a long working session at the 400,000
+  the client applies by default to the model observed recorded 367,788 to 368,575. The size
+  the client records is its last request plus an estimate of what was added since, so a larger
+  step records a larger size. The `autoCompactWindow` key of a settings file sets the window,
+  like the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable.
+
 A capability a client cannot support is recorded as unsupported for that client; it is never
 replaced by an instruction and reported as equivalent.
 
-Codex is at 0.175.0 and OpenCode at 2.5.0 (Claude Code stayed at 2.1.323). The OpenCode plugin's
+Codex is at 0.175.0 and OpenCode at 2.5.0; the table's Claude Code column was observed on
+2.1.323, and the compaction paragraph above names its own version. The OpenCode plugin's
 own events (`session.execution.succeeded`/`.failed`/`.interrupted`, `session.compaction.ended`)
 are absent from the version published for `@opencode-ai/plugin`'s own typed `Hooks`/`Event`
 interfaces, which instead name `session.idle` and `session.compacted`; the installed 2.5.0
@@ -778,9 +806,10 @@ installed binary is.
   the flag has none; running the command again records one.
 - The compaction summary is written by the client's model: the "Working state" section is a
   request, followed in every compaction observed ("Measured support"), not a guarantee.
-- A version of the kit older than the `adoptions` table leaves it alone: after its
+- A version of the kit older than the `adoptions` table leaves it alone. After its
   `recall forget` the project's adoptions stay in the catalog, and are read again once a store
-  exists at the same root.
+  exists at the same root; after it merges a legacy store into another root, the adoptions stay
+  under the old root, unread.
 - A prompt that a program types into a client's terminal is classified exactly as a person's typed
   prompt, so it is stored as the operator's wherever a person's would be. The native checks of this
   feature typed theirs through a terminal multiplexer or PTY, and on all four clients the store holds
