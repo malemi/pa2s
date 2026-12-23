@@ -232,6 +232,11 @@ APP_JS = """(function () {
   var refreshing = false;
   var refreshQueued = false;
   var replies = new Map();
+  var pendingFocus = null;
+
+  document.addEventListener('focusin', function () {
+    pendingFocus = null;
+  });
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -278,6 +283,7 @@ APP_JS = """(function () {
     clearTimeout(refreshTimer);
     refreshQueued = false;
     replies.clear();
+    pendingFocus = null;
     showAuthenticated(false);
     showGlobalError('');
     document.getElementById('overview-error').textContent = '';
@@ -506,7 +512,8 @@ APP_JS = """(function () {
   }
 
   function renderOverview(ov) {
-    var active = document.activeElement;
+    var active = pendingFocus || document.activeElement;
+    pendingFocus = null;
     var nextReplies = new Map();
     function replyInput(identity) {
       var key = JSON.stringify(identity);
@@ -520,14 +527,27 @@ APP_JS = """(function () {
     renderBoard(ov.board, replyInput);
     renderProjectErrors(ov.project_errors);
     renderSupervision(ov.supervision, replyInput);
-    replies = nextReplies;
-    replies.forEach(function (input) {
+    nextReplies.forEach(function (input) {
       if (input === active) {
         var start = input.selectionStart, end = input.selectionEnd, direction = input.selectionDirection;
         input.focus({ preventScroll: true });
         input.setSelectionRange(start, end, direction);
       }
     });
+    var failedRoots = new Set((ov.supervision.roots || []).filter(function (root) {
+      return root.error;
+    }).map(function (root) { return root.state_dir; }));
+    replies.forEach(function (input, key) {
+      if (nextReplies.has(key)) return;
+      var identity = JSON.parse(key);
+      var unavailable = identity[0] === 'question' ? ov.board.error
+        : ov.supervision.error || failedRoots.has(identity[1]);
+      if (unavailable) {
+        nextReplies.set(key, input);
+        if (input === active) pendingFocus = input;
+      }
+    });
+    replies = nextReplies;
   }
 
   async function refreshOverview() {

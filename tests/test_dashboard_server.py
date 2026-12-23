@@ -158,7 +158,10 @@ function makeNode(tag) {
       this.children.splice(this.children.indexOf(c), 1);
     },
     addEventListener(event, fn) { this.listeners[event] = fn; },
-    focus() { document.activeElement = this; },
+    focus() {
+      document.activeElement = this;
+      if (document.focusin) document.focusin({target: this});
+    },
     setSelectionRange(start, end, direction) {
       this.selectionStart = start;
       this.selectionEnd = end;
@@ -168,6 +171,7 @@ function makeNode(tag) {
 }
 const ids = {};
 global.document = {
+  addEventListener(event, fn) { this[event] = fn; },
   getElementById: id => ids[id] || (ids[id] = makeNode('div')),
   createElement: makeNode
 };
@@ -206,7 +210,7 @@ function poll() {
   timers.delete(id);
   timer.fn();
 }
-async function finish(note, status = 200) {
+async function finish(note, status = 200, sections = {}) {
   assert.equal(reads.length, 1);
   assert.equal(timers.size, 0);
   reads.shift()(response({result: {
@@ -214,7 +218,8 @@ async function finish(note, status = 200) {
     board: {exists: true, open_questions: questions.map(id => ({id, body: id}))},
     supervision: {roots: roots.map(state_dir => ({state_dir, open_parks: [
       {id: 'p', state_dir, task_id: 'task', status: 'parked'}
-    ]}))}
+    ]}))},
+    ...sections
   }}, status));
   await settle();
 }
@@ -249,6 +254,35 @@ assert.deepEqual(parks().map(n => n.value), ['', 'resume']);
 assert.equal(document.activeElement, board()[1]);
 assert.equal(board()[1].selectionStart, 1);
 assert.equal(board()[1].selectionEnd, 4);
+poll();
+await finish('unavailable', 200, {board: {error: 'busy'}, supervision: {error: 'busy'}});
+assert.match(collectText(ids['board-feed']), /Board unavailable/);
+assert.match(collectText(ids['supervision-list']), /Supervision unavailable/);
+poll();
+await finish('recovered');
+assert.equal(board()[1].value, 'answer');
+assert.equal(document.activeElement, board()[1]);
+assert.equal(board()[1].selectionDirection, 'backward');
+assert.equal(parks()[1].value, 'resume');
+parks()[1].focus();
+const partial = {supervision: {roots: [{state_dir: '/a', error: 'busy'}, {state_dir: '/b'}]}};
+parks()[0].value = 'closed';
+poll();
+await finish('one unavailable', 200, partial);
+assert.match(collectText(ids['supervision-list']), /Root unavailable/);
+poll();
+await finish('still unavailable', 200, partial);
+poll();
+await finish('root recovered');
+assert.deepEqual(parks().map(n => n.value), ['', 'resume']);
+assert.equal(document.activeElement, parks()[1]);
+poll();
+await finish('root unavailable again', 200, partial);
+ids['board-body'].focus();
+poll();
+await finish('editing elsewhere');
+assert.equal(document.activeElement, ids['board-body']);
+assert.equal(parks()[1].value, 'resume');
 parks()[1].focus();
 ids['refresh-btn'].listeners.click();
 await finish('manual');
