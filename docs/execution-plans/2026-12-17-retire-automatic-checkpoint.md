@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Retire the automatic checkpoint request
 
