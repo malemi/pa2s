@@ -221,6 +221,10 @@ approved both milestones with one note on a sentence of `ai-resume.md`, repaired
    `status` and `resume` with exit 0 and no rebuild, and `resume` printed A's hand-off. This
    branch then still read B's adoption. The released `forget --yes` exited 0 and left the
    adoption row in the catalog.
+5. Added to the plan's four runs: a chain of three sessions, because `ai-new` tells a session
+   not to base a hand-off on text a hook injected. A states the rule and hands off; B resumes A,
+   compacts three times and hands off; C resumes B. All four checks pass: B's hand-off holds the
+   rule under its constraints, C works from B, and the file C wrote follows the rule. One run.
 
 ### M4 — the maintainer's installation (Claude Code 2.1.357)
 

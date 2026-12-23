@@ -739,12 +739,12 @@ when neither operator messages nor a valid checkpoint exist).
 In the headless `codex exec`/`exec resume` compaction probe,
 prompts carry no typed-prompt history (`operator`), while the reader still classifies kit and
 injected items (`kit`/`client`) rather than marking every record `unknown`.
-Because `after_compaction_slice` (`shared/memory/slices.py`) emits text only when `operator`
-messages or a valid checkpoint exist, a headless probe with neither records no entry in
+On Codex `after_compaction_slice` (`shared/memory/slices.py`) emits text only when `operator`
+messages or a valid checkpoint exist, so a headless probe with neither records no entry in
 `after_compaction_deliveries`.
 
-**Claude Code compaction, observed natively on 2.1.357.** Three runs used disposable
-repositories with an isolated kit home and store and a 100,000-token window; a fourth ran on the
+**Claude Code compaction, observed natively on 2.1.357.** Four runs used disposable
+repositories with an isolated kit home and store and a 100,000-token window; a fifth ran on the
 maintainer's own installation at a 232,000-token window
 ([results](execution-plans/2026-12-23-compaction-carries-the-work.md#results)).
 
@@ -756,11 +756,15 @@ maintainer's own installation at a 232,000-token window
   run handed the subagent its lead's text five times.
 - The client appends what `PreCompact` prints to its summary request, under "Additional
   Instructions:", including for the summary it prepares in the background before the limit.
-  All fourteen summaries of these runs hold the "Working state" section.
+  All seventeen summaries of these runs hold the "Working state" section.
 - After `/clear`, `CLAUDE_CODE_SESSION_ID` names the new session in a command that session
   runs: the adoption `/ai-resume` recorded carries the id the client's hook input gives for it.
-  The resumed session received the adopted hand-off after each of its compactions, five in
-  isolation and two on the maintainer's installation.
+  The resumed session received the adopted hand-off after each of its compactions: five and
+  three in the two isolated runs, two on the maintainer's installation.
+- A hand-off written after a compaction keeps what the session inherited: in one run a session
+  that resumed another and compacted three times wrote its own hand-off, with the rule typed
+  only in the first session under its constraints, and a third session that resumed it followed
+  that rule.
 - A `claude -p` session received its prompt back after each of its two compactions.
 - **Where the client compacts.** About 32,000 tokens below its window. In sessions that read
   one 16 KB file per request, compactions were recorded at 63,972 to 72,645 tokens with a
