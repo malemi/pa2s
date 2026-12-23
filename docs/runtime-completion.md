@@ -19,9 +19,11 @@ Use the ordinary installer for the desired runtimes:
 The installer retains the management helper and legacy compatibility assets under
 `~/.config/mrcall-ai-kit/auto-av/`, but does not install the automatic-av OpenCode
 bundle or run npm for it. Existing inactive bundles and historical audit data are
-preserved. Only exact owned registrations are removed; unrelated hooks and foreign
-plugin paths remain untouched. Preserved foreign/modified helper or shared assets
-prevent executing the helper and produce an explicit diagnostic instead.
+preserved. A command hook is owned when it runs the installed helper with the kit's
+own arguments, whichever Python interpreter registered it. Only owned registrations
+are removed; unrelated hooks and foreign plugin paths remain untouched. Preserved
+foreign/modified helper or shared assets prevent executing the helper and produce an
+explicit diagnostic instead.
 
 Registration status can be checked without inference:
 

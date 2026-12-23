@@ -378,6 +378,19 @@ def hook(payload, runtime):
         return {'decision': 'block', 'reason': instruction}
 
 
+def runs(definition, arguments):
+    """Whether a hook definition runs exactly these arguments, under any interpreter.
+
+    The interpreter is where Python lived when the hook was registered. The
+    `python3` that later removes the hook can be another one.
+    """
+    command = definition.get('command')
+    try:
+        return isinstance(command, str) and shlex.split(command)[1:] == arguments
+    except ValueError:
+        return False
+
+
 def registration(runtime, action, dry_run=False):
     if runtime == 'opencode':
         target = home() / 'opencode-v2'
@@ -411,7 +424,8 @@ def registration(runtime, action, dry_run=False):
                 if runtime == 'codex' else Path.home() / '.claude/settings.json')
     if registry.is_symlink():
         raise ValueError('symlinked hook registry refused')
-    command = shlex.join([sys.executable, str(home() / 'auto_av.py'), 'hook', '--runtime', runtime])
+    arguments = [str(home() / 'auto_av.py'), 'hook', '--runtime', runtime]
+    command = shlex.join([sys.executable, *arguments])
 
     def project(data):
         hooks = dict(data.get('hooks', {}))
@@ -419,14 +433,14 @@ def registration(runtime, action, dry_run=False):
         registered = []
         for event in EVENTS:
             entries = hooks.get(event, [])
-            found = any(h.get('command') == command for entry in entries for h in entry.get('hooks', []))
+            found = any(runs(h, arguments) for entry in entries for h in entry.get('hooks', []))
             if action == 'off' and found:
                 kept = []
                 for entry in entries:
-                    if not any(h.get('command') == command for h in entry.get('hooks', [])):
+                    if not any(runs(h, arguments) for h in entry.get('hooks', [])):
                         kept.append(entry)
                         continue
-                    rest = [h for h in entry.get('hooks', []) if h.get('command') != command]
+                    rest = [h for h in entry.get('hooks', []) if not runs(h, arguments)]
                     if rest:
                         kept.append(dict(entry, hooks=rest))
                 if kept:
@@ -477,14 +491,8 @@ def retire_legacy(dry_run=False):
         for event in EVENTS:
             entries = []
             for entry in data.get('hooks', {}).get(event, []):
-                kept = []
-                for definition in entry.get('hooks', []):
-                    try:
-                        argv = shlex.split(definition.get('command', ''))
-                    except ValueError:
-                        argv = []
-                    if not (len(argv) == 5 and argv[1:] == [old, 'hook', '--owner', 'mrcall-completion-v1']):
-                        kept.append(definition)
+                kept = [definition for definition in entry.get('hooks', [])
+                        if not runs(definition, [old, 'hook', '--owner', 'mrcall-completion-v1'])]
                 if kept:
                     entries.append(dict(entry, hooks=kept))
             if entries:
