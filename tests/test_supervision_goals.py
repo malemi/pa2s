@@ -2,7 +2,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import pwd
 import shutil
 import signal
 import socket
@@ -14,14 +13,14 @@ import time
 import unittest
 import uuid
 
+import websockets
+
 
 SOURCE = Path(__file__).resolve().parents[1] / 'shared/supervision'
 EVIDENCE = Path('/tmp/mrcall-ai-kit/persistent-goal-20261030/goal-acceptance')
 AGENT_UID = 60001
 VERIFIER_UID = 60002
-WEBSOCKETS_SOURCE = Path(os.environ.get('AI_KIT_TEST_WEBSOCKETS_SOURCE', str(
-    Path(pwd.getpwuid(int(os.environ.get('SUDO_UID', os.getuid()))).pw_dir) /
-    f'.local/lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages/websockets')))
+WEBSOCKETS_SOURCE = Path(websockets.__file__).resolve().parent
 
 
 class NativeGoalFixture:

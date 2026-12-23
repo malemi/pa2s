@@ -178,6 +178,7 @@ and the opt-in shared board and local dashboard in [`docs/board-and-dashboard.md
   (both rendered once per budget under `agents/<budget>/`), watchdog, and
   migration tooling.
 - `get.sh` / `install.sh` / `uninstall.sh` — one-line curl bootstrapper, global installer, and uninstaller.
+- `requirements-dev.txt` — what the Python tests need on a clean machine, and the commands that run them.
 - `CHANGELOG.md` — release notes per version. `doc-end` cuts a release through
   `shared/scripts/release.sh` after a passing closure on the release branch (`main`)
   with no unrelated tracked changes and a non-empty `Unreleased` section (or retries

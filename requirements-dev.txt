@@ -1,0 +1,10 @@
+# What the Python tests need. From a fresh clone on Linux:
+#
+#   python3 -m venv .venv
+#   .venv/bin/pip install -r requirements-dev.txt
+#   .venv/bin/python -m pytest tests shared/scripts/tests
+#
+# pip cannot install the rest: Python 3.11 or later at /usr/bin/python3, git 2.32
+# or later, curl, zstd, and Node.js 22.6 or later (for --experimental-strip-types).
+pytest>=7.4
+-r shared/supervision/requirements.txt
