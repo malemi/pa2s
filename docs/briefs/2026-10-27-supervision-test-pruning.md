@@ -24,7 +24,7 @@ supervision files are existing untracked WIP.
 ## Acceptance
 
 - Every original supervision test has an explicit keep, remove or consolidate
-  decision in `scratch-supervision-test-pruning.md`.
+  decision in the [test audit](../test-audits/2026-10-27-supervision-test-pruning.md).
 - Each removal explains its low value and surviving coverage, or explicitly names
   a narrow check intentionally dropped. No vague claim that all unit tests lack value.
 - Useful unique behavioral assertions survive in meaningful scenarios. No numerical

@@ -4,7 +4,7 @@ status: completed
 # Prune low-value supervision tests
 
 Brief: ../briefs/2026-10-27-supervision-test-pruning.md
-Audit and deletion rationale: ../../scratch-supervision-test-pruning.md
+Audit and deletion rationale: [test audit](../test-audits/2026-10-27-supervision-test-pruning.md)
 Evidence root: `/tmp/supervision-test-pruning-20261027/`.
 
 ## Ownership and dependencies
