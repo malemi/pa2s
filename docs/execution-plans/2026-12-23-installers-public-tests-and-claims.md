@@ -14,9 +14,9 @@ N of its list; the reasons are there and are not repeated here.
 
 One lead session owns M0, M2, the closure and the release. Only the lead writes `CHANGELOG.md`,
 `docs/active-context.md`, `docs/known-issues-and-solutions.md`, `tests/test_bash32_scripts.sh`
-and this plan. M1 has four parts for four workers, each in its own worktree on a branch from the
-M0 commit. A worker changes only the files its part lists, and reports to the lead when another
-file needs a change.
+and this plan. M1 has four parts, each in its own worktree on a branch from the M0 commit. Three
+workers take them: one A, one B and C, one D. A worker changes only the files its part lists, and
+reports to the lead when another file needs a change.
 
 ## Dependencies
 
@@ -94,7 +94,8 @@ Files: `.github/workflows/tests.yml` (new), `shared/scripts/release.sh`, `tests/
   - **macOS**: `PATH` holds only `/usr/bin:/bin:/usr/sbin:/sbin`. The job prints the versions of
     `bash` and `python3` and stops unless they are 3.2 and 3.9. It runs
     `tests/test_bash32_scripts.sh`, then acceptance 1 of the brief with the checkout as
-    `PA2S_SOURCE_DIR`.
+    `PA2S_SOURCE_DIR`: the hook call and the gate are what show that the installed kit works on
+    Python 3.9, not only its installer.
 
 **Check:** `tests/test_release.sh` finds the title, the two attached files and the version inside
 the attached `get.sh`. The first run of both jobs, in M2, proves the workflow.
@@ -109,6 +110,8 @@ Files: `shared/scripts/doc-check.py`, `shared/scripts/tests/test_doc_check.py`,
   and Slack at their full length, so that a placeholder passes. It prints the file, the line and
   the kind of key, never the value. Google API keys stay out, because Firebase publishes the same
   format in web pages by design.
+- Make the gate's own tests pass on Python 3.9. One of them fails there today, for a cause not yet
+  known.
 - In `docs/documentation-harness.md`, describe that check, and under "Releasing" the two attached
   files.
 - In the limits of `docs/memory.md`, say that a pasted secret is stored until `recall forget`, and
@@ -121,7 +124,7 @@ Files: `shared/scripts/doc-check.py`, `shared/scripts/tests/test_doc_check.py`,
   OpenCode 2.
 
 **Check:** a test writes a key, assembled at run time, into a tracked document: the gate fails and
-its output does not contain the key.
+its output does not contain the key. The gate's tests run once on Python 3.9, in a container.
 
 ### D. Public documents — items 3, 4 and 7
 
@@ -142,7 +145,8 @@ inside its tabs, badges and diagram. `doc-critic` checks the claims once, at clo
 
 Merge the four branches, push, and open a pull request to `main`, which starts both jobs. The lead
 corrects what the first clean Linux run shows, since most test files have only run on the
-maintainer's machine. A fresh reviewer judges the merged difference with the two job results.
+maintainer's machine. Nothing else is built on M2, so the final review is the one that judges the
+merged difference, with the two job results.
 
 **Check:** both jobs pass on the commit under review.
 
@@ -155,7 +159,9 @@ maintainer's machine. A fresh reviewer judges the merged difference with the two
    then the latest. This happens once: `release.sh` needs `main` pushed before it runs the suite,
    and until it ends the new README points at files that no earlier release has.
 3. Fast-forward `main` to the commit on which both jobs passed, push, and confirm that pull
-   request #1 shows as merged. If `main` has moved, merge it into the branch first.
+   request #1 shows as merged. If `main` has moved, merge it into the branch first. The release's
+   own two commits, the changelog heading and the baseline, start both jobs again on `main`, and
+   acceptance 4 reads that run.
 4. Run `release.sh v9.20.0`, which runs the full suite, the only time this plan asks for it on the
    maintainer's machine.
 
