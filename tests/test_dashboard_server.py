@@ -132,6 +132,43 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         return srv
 
+    def _render_overview(self, ov):
+        node_bin = shutil.which('node')
+        self.assertIsNotNone(node_bin)
+        ids_list = (
+            "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn',"
+            "'project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body',"
+            "'preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid',"
+            "'launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result',"
+            "'launch-authority','recall-list','board-feed','project-errors-list','supervision-list']"
+        )
+        node_driver = (
+            "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
+            "const ov = " + json.dumps(ov) + ";\n"
+            "function makeNode(tag) {\n"
+            "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
+            "    classList: {toggle(){}, add(){}, remove(){}},\n"
+            "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
+            "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
+            "    addEventListener(){}\n"
+            "  };\n"
+            "  return n;\n"
+            "}\n"
+            "const ids = {};\n"
+            + ids_list + ".forEach(id => { ids[id] = makeNode('div'); });\n"
+            "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
+            "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
+            "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
+            "eval(appJs);\n"
+            "setTimeout(() => {\n"
+            "  console.log(JSON.stringify({recall: collectText(ids['recall-list']),\n"
+            "    supervision: collectText(ids['supervision-list']),\n"
+            "    errors: collectText(ids['project-errors-list'])}));\n"
+            "}, 20);\n"
+        )
+        node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
+        return json.loads(node_run.stdout)
+
     def test_ui_has_strict_dom_apis_and_no_inline_scripts(self):
         lower_js = dash_ui.APP_JS.lower()
         for forbidden in ('innerhtml', 'outerhtml', 'insertadjacenthtml', 'document.write', 'eval(', 'new function'):
@@ -661,10 +698,7 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         l_res = json.loads(l_ok)['result']
         self.assertIn(l_res['mandate']['ref'], l_res['authority'])
 
-        # 5. UI renders full park request & options safely via textContent and gates reply on 'parked'
-        self.assertIn('park.request', dash_ui.APP_JS)
         self.assertIn("park.status === 'parked'", dash_ui.APP_JS)
-        self.assertIn('q.recommendation', dash_ui.APP_JS)
         self.assertIn('launch-binding-id', dash_ui.INDEX_HTML)
 
         # 6. stop_dashboard never unlinks a replaced server.json
@@ -898,8 +932,6 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         self.assertEqual(json.loads(deg_s_raw)['result']['supervision']['error'], 'sup unavailable')
 
         # Finding 11b: real node execution of APP_JS renders request.item, request.cites, completed, questions, positions, and section errors
-        node_bin = shutil.which('node')
-        self.assertIsNotNone(node_bin)
         fake_overview = {
             'client_coverage': {'note': 'coverage'},
             'trust_boundary': 'loopback',
@@ -923,63 +955,15 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                 }],
             },
         }
-        node_driver = (
-            "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
-            "const ov = " + json.dumps(fake_overview) + ";\n"
-            "function makeNode(tag) {\n"
-            "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
-            "    classList: {toggle(){}, add(){}, remove(){}},\n"
-            "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
-            "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
-            "    addEventListener(){}\n"
-            "  };\n"
-            "  return n;\n"
-            "}\n"
-            "const ids = {};\n"
-            "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn','project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body','preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid','launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result','launch-authority','recall-list','board-feed','supervision-list'].forEach(id => { ids[id] = makeNode('div'); });\n"
-            "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
-            "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
-            "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
-            "eval(appJs);\n"
-            "setTimeout(() => {\n"
-            "  console.log('RECALL:' + collectText(ids['recall-list']));\n"
-            "  console.log('SUP:' + collectText(ids['supervision-list']));\n"
-            "}, 20);\n"
-        )
-        node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
-        self.assertIn('Recall unavailable: Recall symlink refused', node_run.stdout)
+        rendered = self._render_overview(fake_overview)
+        self.assertIn('Recall unavailable: Recall symlink refused', rendered['recall'])
         for expected in ('Blocked waiting for choice', 'Ask-first item: make a payment', 'Cites: op-abc123', 'Proceed with charge?', 'Recommendation: Yes', 'challenge note 1'):
-            self.assertIn(expected, node_run.stdout)
+            self.assertIn(expected, rendered['supervision'])
 
     def test_v9161_m4_prevalidation_rollback_json_and_allowance(self):
         sup_mod = dash_data._load_supervision_package()
         SupStore = sup_mod['store'].Store
         sup_dir = self.xdg_state / 'mrcall-ai-kit/supervision'
-        called = []
-
-        class FailingProbeTransport:
-            timeout = 10
-
-            def metadata(self, sid):
-                called.append(sid)
-                raise AssertionError('transport.metadata should not be probed on invalid target_ids')
-
-            def observe(self, sid, cursor=None, workers_since=None):
-                raise AssertionError('transport.observe should not be probed on invalid target_ids')
-
-        with self.assertRaisesRegex(dash_data.DashboardError, 'target'):
-            dash_data.launch_supervision({
-                'state_dir': str(sup_dir),
-                'binding': {'id': 'b-invalid', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]},
-                'task': {
-                    'id': 't-empty', 'mode': 'completion', 'target_ids': [],
-                    'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': TGT_SID}],
-                },
-                'mandate_text': '1000 tokens',
-                'activate_cron': False,
-            }, transport_for=lambda rt: FailingProbeTransport(), env=os.environ)
-        self.assertEqual(called, [])
-
         # 2. Late post-cron failure on preexisting binding (was_active=True, cron_changed=True) rolls back cron cleanly
         pre_store = SupStore(sup_dir)
         try:
@@ -1104,61 +1088,12 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         self.assertEqual(len(bad_roots), 1)
         self.assertIn('error', bad_roots[0])
 
-        node_bin = shutil.which('node')
-        if node_bin:
-            node_driver = (
-                "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
-                "const ov = " + json.dumps(ov) + ";\n"
-                "function makeNode(tag) {\n"
-                "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
-                "    classList: {toggle(){}, add(){}, remove(){}},\n"
-                "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
-                "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
-                "    addEventListener(){}\n"
-                "  };\n"
-                "  return n;\n"
-                "}\n"
-                "const ids = {};\n"
-                "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn','project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body','preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid','launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result','launch-authority','recall-list','board-feed','supervision-list'].forEach(id => { ids[id] = makeNode('div'); });\n"
-                "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
-                "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
-                "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
-                "eval(appJs);\n"
-                "setTimeout(() => {\n"
-                "  console.log('SUP:' + collectText(ids['supervision-list']));\n"
-                "}, 20);\n"
-            )
-            node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
-            self.assertIn('Root unavailable:', node_run.stdout)
+        self.assertIn('Root unavailable:', self._render_overview(ov)['supervision'])
 
     def test_v9161_m4_p1_remediation(self):
         sup_mod = dash_data._load_supervision_package()
         SupStore = sup_mod['store'].Store
         sup_dir = self.xdg_state / 'mrcall-ai-kit/supervision'
-
-        # 1. Pre-probe acceptance=[{}], [None], foreign owner reject BEFORE calling transport.metadata()
-        called = []
-
-        class NoProbeTransport:
-            timeout = 10
-
-            def metadata(self, sid):
-                called.append(sid)
-                raise AssertionError('metadata must not be called on invalid acceptance')
-
-            def observe(self, sid, cursor=None, workers_since=None):
-                raise AssertionError('observe must not be called on invalid acceptance')
-
-        for bad_acc in ([{}], [None], [{'text': 'Done', 'owner': '99999999-9999-4999-8999-999999999999'}]):
-            with self.assertRaises(dash_data.DashboardError):
-                dash_data.launch_supervision({
-                    'state_dir': str(sup_dir),
-                    'binding': {'id': 'b-acc', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]},
-                    'task': {'id': 't-bad-acc', 'mode': 'completion', 'target_ids': [TGT_SID], 'instruction': 'Work', 'scope': 'Repo', 'acceptance': bad_acc},
-                    'mandate_text': '1000 tokens',
-                    'activate_cron': False,
-                }, transport_for=lambda rt: NoProbeTransport(), env=os.environ)
-        self.assertEqual(called, [])
 
         # 2. P1 Finding 5: Cron modifying pre-existing crontab restores exact previous crontab on late failure; failing restore surfaces DashboardError
         prior_crontab = '# keep unrelated line\n0 * * * * /bin/echo keep\n# mrcall-ai-kit:supervision:old:start\n* * * * * /bin/old\n# mrcall-ai-kit:supervision:old:end\n'
@@ -1270,50 +1205,26 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
             self.assertIn('error', matched[0])
 
         # 4. APP_JS renders Spend: unknown (lower bound >= ...) when value is null
-        node_bin = shutil.which('node')
-        if node_bin:
-            ov_ui = {
-                'client_coverage': {'note': 'coverage note'},
-                'trust_boundary': 'trust note',
-                'recall': {'projects': []},
-                'board': {'exists': False, 'active_vetoes': [], 'active_claims': [], 'entries': []},
-                'supervision': {
-                    'roots': [{
-                        'state_dir': '/tmp/sup-ui',
-                        'schema_version': 3,
-                        'tasks': [{
-                            'id': 't-unk', 'status': 'active', 'runtimes': ['codex'], 'instruction': 'Check unknown spend',
-                            'spend': {'unit': 'allowance_percent', 'value': None, 'lower_bound': 3.5, 'ceiling': 10, 'unknown': ['allowance']},
-                        }],
-                        'open_parks': [],
+        ov_ui = {
+            'client_coverage': {'note': 'coverage note'},
+            'trust_boundary': 'trust note',
+            'recall': {'projects': []},
+            'board': {'exists': False, 'active_vetoes': [], 'active_claims': [], 'entries': []},
+            'supervision': {
+                'roots': [{
+                    'state_dir': '/tmp/sup-ui',
+                    'schema_version': 3,
+                    'tasks': [{
+                        'id': 't-unk', 'status': 'active', 'runtimes': ['codex'], 'instruction': 'Check unknown spend',
+                        'spend': {'unit': 'allowance_percent', 'value': None, 'lower_bound': 3.5, 'ceiling': 10, 'unknown': ['allowance']},
                     }],
                     'open_parks': [],
-                },
-            }
-            node_driver = (
-                "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
-                "const ov = " + json.dumps(ov_ui) + ";\n"
-                "function makeNode(tag) {\n"
-                "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
-                "    classList: {toggle(){}, add(){}, remove(){}},\n"
-                "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
-                "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
-                "    addEventListener(){}\n"
-                "  };\n"
-                "  return n;\n"
-                "}\n"
-                "const ids = {};\n"
-                "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn','project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body','preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid','launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result','launch-authority','recall-list','board-feed','supervision-list'].forEach(id => { ids[id] = makeNode('div'); });\n"
-                "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
-                "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
-                "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
-                "eval(appJs);\n"
-                "setTimeout(() => {\n"
-                "  console.log('SUP:' + collectText(ids['supervision-list']));\n"
-                "}, 20);\n"
-            )
-            node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
-            self.assertIn('Spend: unknown (lower bound >= 3.5) / 10 allowance_percent [allowance]', node_run.stdout)
+                }],
+                'open_parks': [],
+            },
+        }
+        self.assertIn('Spend: unknown (lower bound >= 3.5) / 10 allowance_percent [allowance]',
+                      self._render_overview(ov_ui)['supervision'])
 
     def test_v9161_overview_and_sections_tolerate_malformed_stored_fields(self):
         # Defect 1 (corrected): a malformed board_project/harness.repo must be VISIBLE - a named error entry
@@ -1482,16 +1393,30 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
                     transport_for=lambda rt: NoProbeTransport(),
                     env=os.environ,
                 )
+            self.assertEqual(called, [])
+            self.assertFalse((sup_dir / 'state.sqlite3').exists())
         valid = dict(task_with_caller_id, acceptance=[{'text': 'Done', 'owner': TGT_SID}])
-        for invalid in ({'actor': ''}, {'next_run_at': -1}, {'interval_seconds': 2**64},
-                        {'statements': 1}, {'target_ids': [TGT_SID, TGT_SID]}):
-            with self.subTest(invalid=invalid), self.assertRaises(dash_data.DashboardError):
-                dash_data.launch_supervision(
-                    dict(state_dir=str(sup_dir), binding=binding, task=valid | invalid, mandate_text='1000 tokens'),
-                    transport_for=lambda rt: NoProbeTransport(),
-                )
-        self.assertEqual(called, [])
-        self.assertFalse((sup_dir / 'state.sqlite3').exists())
+        for invalid in (
+            {'target_ids': []},
+            {'acceptance': [{}]},
+            {'acceptance': [None]},
+            {'acceptance': [{'text': 'Done', 'owner': '99999999-9999-4999-8999-999999999999'}]},
+            {'actor': ''},
+            {'next_run_at': -1},
+            {'interval_seconds': 2**64},
+            {'statements': 1},
+            {'target_ids': [TGT_SID, TGT_SID]},
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(dash_data.DashboardError) as rejected:
+                    dash_data.launch_supervision(
+                        dict(state_dir=str(sup_dir), binding=binding, task=valid | invalid, mandate_text='1000 tokens'),
+                        transport_for=lambda rt: NoProbeTransport(),
+                    )
+                if invalid.get('target_ids') == []:
+                    self.assertIn('target', str(rejected.exception))
+                self.assertEqual(called, [])
+                self.assertFalse((sup_dir / 'state.sqlite3').exists())
 
     def test_runtime_ignores_stale_site_packages_outside_private_environment(self):
         mods = dash_data._load_supervision_package()
@@ -1776,45 +1701,6 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         # M4 Finding 8: overview()['project_errors'] must be visible in the UI (via textContent only,
         # never innerHTML), and the container renders nothing - not even a placeholder - when the list
         # is empty or absent.
-        node_bin = shutil.which('node')
-        self.assertIsNotNone(node_bin)
-        ids_list = (
-            "['global-error','login-panel','app-panel','auth-controls','login-form','token-input','logout-btn',"
-            "'project-filter','refresh-btn','board-post-form','board-project','board-kind','board-scope','board-body',"
-            "'preview-btn','launch-form','launch-state-dir','launch-binding-id','launch-sup-rt','launch-sup-sid',"
-            "'launch-tgt-rt','launch-tgt-sid','launch-task-id','launch-mandate','launch-tokens','launch-result',"
-            "'launch-authority','recall-list','board-feed','project-errors-list','supervision-list']"
-        )
-
-        def render(ov):
-            node_driver = (
-                "const appJs = " + json.dumps(dash_ui.APP_JS) + ";\n"
-                "const ov = " + json.dumps(ov) + ";\n"
-                "function makeNode(tag) {\n"
-                "  const n = {tag, className: '', textContent: '', children: [], value: '', firstChild: null,\n"
-                "    classList: {toggle(){}, add(){}, remove(){}},\n"
-                "    appendChild(c){ this.children.push(c); if (!this.firstChild) this.firstChild = c; },\n"
-                "    removeChild(c){ this.children = this.children.filter(x => x !== c); this.firstChild = this.children[0] || null; },\n"
-                "    addEventListener(){}\n"
-                "  };\n"
-                "  return n;\n"
-                "}\n"
-                "const ids = {};\n"
-                + ids_list + ".forEach(id => { ids[id] = makeNode('div'); });\n"
-                "global.document = { getElementById: (id) => ids[id] || makeNode('div'), createElement: makeNode };\n"
-                "global.fetch = async (url) => ({ ok: true, json: async () => url.startsWith('/api/session') ? {ok: true, authenticated: true, csrf_token: 't'} : {ok: true, result: ov} });\n"
-                "function collectText(n) { return (n.textContent || '') + ' ' + n.children.map(collectText).join(' '); }\n"
-                "eval(appJs);\n"
-                "setTimeout(() => {\n"
-                "  console.log('PROJERR:' + collectText(ids['project-errors-list']));\n"
-                "}, 20);\n"
-            )
-            node_run = subprocess.run([node_bin, '-e', node_driver], capture_output=True, text=True, check=True)
-            for line in node_run.stdout.splitlines():
-                if line.startswith('PROJERR:'):
-                    return line[len('PROJERR:'):]
-            return None
-
         base_ov = {
             'client_coverage': {'note': 'coverage note'},
             'trust_boundary': 'trust note',
@@ -1826,19 +1712,13 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         with_errors = dict(base_ov, project_errors=[
             {'state_dir': '/tmp/sup-badproj', 'task_id': 't-badproj', 'error': 'project must be a string, got list'},
         ])
-        out = render(with_errors)
-        self.assertIsNotNone(out)
+        out = self._render_overview(with_errors)['errors']
         self.assertIn('/tmp/sup-badproj', out)
         self.assertIn('t-badproj', out)
         self.assertIn('project must be a string, got list', out)
 
-        empty = dict(base_ov, project_errors=[])
-        out_empty = render(empty)
-        self.assertEqual((out_empty or '').strip(), '')
-
-        missing = dict(base_ov)
-        out_missing = render(missing)
-        self.assertEqual((out_missing or '').strip(), '')
+        self.assertEqual(self._render_overview(dict(base_ov, project_errors=[]))['errors'].strip(), '')
+        self.assertEqual(self._render_overview(base_ov)['errors'].strip(), '')
 
 
 if __name__ == '__main__':

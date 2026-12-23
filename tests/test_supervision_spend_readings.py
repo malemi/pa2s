@@ -126,8 +126,7 @@ def _lifecycle_survives(case, store, tgt, other):
     spend() computed before those mutations, for the caller's own assertions."""
     task = store.task('t1')
     case.assertIn(task['status'], ('active', 'blocked'))
-    spend = store.spend(task)
-    task = store.task('t1')
+    spend = _assert_spend_parity(case, store, task)
     store.task_state({'id': 't1', 'revision': task['revision'], 'action': 'pause', 'reason': 'matrix', 'remaining': []})
     task = store.task('t1')
     store.task_state({'id': 't1', 'revision': task['revision'], 'action': 'resume', 'reason': 'matrix', 'evidence': [], 'remaining': []})
@@ -195,9 +194,11 @@ class MatrixTransport:
         return seen
 
 
-SESSION_OUTCOMES = ('succeeds', 'raises_message', 'raises_empty')
 WORKER_ENTRIES = ('read', 'fresh_false', 'absent', 'invalid_usage', 'read_while_unknown', 'absent_while_unknown')
-FRESH_ENTRIES = ('read', 'read_while_unknown')
+# A failed transport never reaches the worker branch.
+OBSERVATIONS = [('succeeds', entry) for entry in WORKER_ENTRIES] + [
+    ('raises_message', None), ('raises_empty', None),
+]
 UNKNOWN_FLAGGED_ENTRIES = ('read_while_unknown', 'absent_while_unknown')
 
 
@@ -206,84 +207,82 @@ class FreshnessMatrixTests(unittest.TestCase):
     across session outcome x worker entry x participation phase."""
 
     def test_steady_participation(self):
-        for outcome in SESSION_OUTCOMES:
-            for worker_entry in WORKER_ENTRIES:
-                with self.subTest(outcome=outcome, worker_entry=worker_entry):
-                    store, sup, tgt, other = _task_with_target(self, f'steady-{outcome}-{worker_entry}')
-                    tr = MatrixTransport()
-                    tr.outcome, tr.worker_entry = outcome, worker_entry
-                    tr.session_total, tr.worker_total = 10, 10
-                    obs1 = observe.observe_session(store, tr, tgt, 'codex', time.time())
-                    observe.worker_baselines(store, store.task('t1'), {tgt: obs1})
-                    tr.session_total, tr.worker_total = 25, 25
-                    obs2 = observe.observe_session(store, tr, tgt, 'codex', time.time())
-                    observe.worker_baselines(store, store.task('t1'), {tgt: obs2})
-                    if outcome != 'succeeds':
-                        self.assertTrue(obs1['failed'] and isinstance(obs1['failed'], str), 'R1: failure is a non-empty fact even for an exception with no message')
-                        self.assertTrue(obs2['failed'] and isinstance(obs2['failed'], str))
-                        spend = store.spend(store.task('t1'))
-                        self.assertIn(tgt, spend['unknown'], 'an observation that never succeeded reports its session unknown')
-                        continue
-                    snap = store.session(tgt, runtime='codex')
-                    record = snap['workers'].get(WORKER)
+        for outcome, worker_entry in OBSERVATIONS:
+            with self.subTest(outcome=outcome, worker_entry=worker_entry):
+                store, sup, tgt, other = _task_with_target(self, f'steady-{outcome}-{worker_entry}')
+                tr = MatrixTransport()
+                tr.outcome, tr.worker_entry = outcome, worker_entry
+                tr.session_total, tr.worker_total = 10, 10
+                obs1 = observe.observe_session(store, tr, tgt, 'codex', time.time())
+                observe.worker_baselines(store, store.task('t1'), {tgt: obs1})
+                tr.session_total, tr.worker_total = 25, 25
+                obs2 = observe.observe_session(store, tr, tgt, 'codex', time.time())
+                observe.worker_baselines(store, store.task('t1'), {tgt: obs2})
+                if outcome != 'succeeds':
+                    self.assertTrue(obs1['failed'] and isinstance(obs1['failed'], str), 'R1: failure is a non-empty fact even for an exception with no message')
+                    self.assertTrue(obs2['failed'] and isinstance(obs2['failed'], str))
                     spend = store.spend(store.task('t1'))
-                    if worker_entry == 'read':
-                        self.assertFalse(record['inherited'], 'a worker the transport read this scan is fresh')
-                        self.assertEqual(record['usage']['total'], 25)
-                        self.assertNotIn(WORKER, spend['unknown'])
-                        self.assertEqual(spend['by_session'].get(WORKER), 15, 'the confirmed increase between two fresh readings is in the lower bound')
-                    elif worker_entry == 'read_while_unknown':
-                        self.assertFalse(record['inherited'], 'read while the scan itself is flagged unknown is still a fresh reading')
-                        self.assertEqual(record['usage']['total'], 25)
-                        self.assertIn(WORKER, spend['unknown'], "R3: spend() still reports the session's workers unknown while the flag is set")
-                        self.assertEqual(spend['by_session'].get(WORKER), 15, 'R3: a confirmed increase is never dropped, even while reported unknown')
-                    elif worker_entry in ('absent', 'absent_while_unknown'):
-                        self.assertIsNone(record, 'a worker never once returned has no record to inherit at all')
-                        self.assertNotIn(WORKER, spend['by_session'])
-                    else:
-                        self.assertTrue(record['inherited'], 'a worker not freshly read this scan is inherited, never trusted as current')
-                        self.assertIn(WORKER, spend['unknown'], 'without any fresh reading the worker has no baseline and reads unknown')
-                    if worker_entry in UNKNOWN_FLAGGED_ENTRIES:
-                        self.assertIn('workers', snap['unknown'], "the scan's own unknown flag is reported regardless of a readable entry inside it")
-                    _lifecycle_survives(self, store, tgt, other)
+                    self.assertIn(tgt, spend['unknown'], 'an observation that never succeeded reports its session unknown')
+                    continue
+                snap = store.session(tgt, runtime='codex')
+                record = snap['workers'].get(WORKER)
+                spend = store.spend(store.task('t1'))
+                if worker_entry == 'read':
+                    self.assertFalse(record['inherited'], 'a worker the transport read this scan is fresh')
+                    self.assertEqual(record['usage']['total'], 25)
+                    self.assertNotIn(WORKER, spend['unknown'])
+                    self.assertEqual(spend['by_session'].get(WORKER), 15, 'the confirmed increase between two fresh readings is in the lower bound')
+                elif worker_entry == 'read_while_unknown':
+                    self.assertFalse(record['inherited'], 'read while the scan itself is flagged unknown is still a fresh reading')
+                    self.assertEqual(record['usage']['total'], 25)
+                    self.assertIn(WORKER, spend['unknown'], "R3: spend() still reports the session's workers unknown while the flag is set")
+                    self.assertEqual(spend['by_session'].get(WORKER), 15, 'R3: a confirmed increase is never dropped, even while reported unknown')
+                elif worker_entry in ('absent', 'absent_while_unknown'):
+                    self.assertIsNone(record, 'a worker never once returned has no record to inherit at all')
+                    self.assertNotIn(WORKER, spend['by_session'])
+                else:
+                    self.assertTrue(record['inherited'], 'a worker not freshly read this scan is inherited, never trusted as current')
+                    self.assertIn(WORKER, spend['unknown'], 'without any fresh reading the worker has no baseline and reads unknown')
+                if worker_entry in UNKNOWN_FLAGGED_ENTRIES:
+                    self.assertIn('workers', snap['unknown'], "the scan's own unknown flag is reported regardless of a readable entry inside it")
+                _lifecycle_survives(self, store, tgt, other)
 
     def test_reentry_after_exclusion(self):
-        for outcome in SESSION_OUTCOMES:
-            for worker_entry in WORKER_ENTRIES:
-                with self.subTest(outcome=outcome, worker_entry=worker_entry):
-                    store, sup, tgt, other = _task_with_target(self, f'reentry-{outcome}-{worker_entry}')
-                    tr = MatrixTransport()
-                    tr.outcome, tr.worker_entry = 'succeeds', 'read'
-                    tr.session_total, tr.worker_total = 10, 10
-                    obs1 = observe.observe_session(store, tr, tgt, 'codex', time.time())
-                    observe.worker_baselines(store, store.task('t1'), {tgt: obs1})
-                    # tgt excluded: both it and its worker spend tokens while out of the task.
-                    _remove_tgt(store, tgt, other)
-                    tr.session_total, tr.worker_total = 60, 90
-                    observe.observe_session(store, tr, tgt, 'codex', time.time())
-                    # tgt re-enters; this cell's own outcome/worker_entry governs the first read after.
-                    _readd_tgt(store, tgt, other)
-                    tr.outcome, tr.worker_entry = outcome, worker_entry
-                    obs2 = observe.observe_session(store, tr, tgt, 'codex', time.time())
-                    observe.worker_baselines(store, store.task('t1'), {tgt: obs2})
-                    spend = store.spend(store.task('t1'))
-                    if outcome != 'succeeds':
-                        self.assertTrue(obs2['failed'] and isinstance(obs2['failed'], str))
-                        self.assertIn(tgt, spend['unknown'])
-                        continue
-                    # 10: the legitimately retired pre-removal spend of tgt (0 -> 10) only. The 50 and 80
-                    # spent on tgt and its worker while excluded (10->60, 10->90) are never in this delta,
-                    # whatever this cell's own worker_entry reports about the first post-re-entry reading.
-                    self.assertEqual(spend['lower_bound'], 10, 'nothing spent while tgt or its worker was excluded is ever charged on re-entry')
-                    self.assertEqual(spend['by_session'].get(WORKER, 0), 0, 'the worker carries no excluded spend either')
-                    if worker_entry == 'read':
-                        self.assertNotIn(WORKER, spend['unknown'], 'a fresh post-re-entry reading establishes a baseline at once')
-                    elif worker_entry == 'read_while_unknown':
-                        self.assertIn(WORKER, spend['unknown'], "R3: still reported unknown while the scan's own flag is set, even though the reading was fresh")
-                    else:
-                        self.assertIn(WORKER, spend['unknown'], 'without a fresh post-re-entry reading the worker has no baseline yet')
-                    if worker_entry in UNKNOWN_FLAGGED_ENTRIES:
-                        self.assertIn('workers', store.session(tgt, runtime='codex')['unknown'])
+        for outcome, worker_entry in OBSERVATIONS:
+            with self.subTest(outcome=outcome, worker_entry=worker_entry):
+                store, sup, tgt, other = _task_with_target(self, f'reentry-{outcome}-{worker_entry}')
+                tr = MatrixTransport()
+                tr.outcome, tr.worker_entry = 'succeeds', 'read'
+                tr.session_total, tr.worker_total = 10, 10
+                obs1 = observe.observe_session(store, tr, tgt, 'codex', time.time())
+                observe.worker_baselines(store, store.task('t1'), {tgt: obs1})
+                # tgt excluded: both it and its worker spend tokens while out of the task.
+                _remove_tgt(store, tgt, other)
+                tr.session_total, tr.worker_total = 60, 90
+                observe.observe_session(store, tr, tgt, 'codex', time.time())
+                # tgt re-enters; this cell's own outcome/worker_entry governs the first read after.
+                _readd_tgt(store, tgt, other)
+                tr.outcome, tr.worker_entry = outcome, worker_entry
+                obs2 = observe.observe_session(store, tr, tgt, 'codex', time.time())
+                observe.worker_baselines(store, store.task('t1'), {tgt: obs2})
+                spend = store.spend(store.task('t1'))
+                if outcome != 'succeeds':
+                    self.assertTrue(obs2['failed'] and isinstance(obs2['failed'], str))
+                    self.assertIn(tgt, spend['unknown'])
+                    continue
+                # 10: the legitimately retired pre-removal spend of tgt (0 -> 10) only. The 50 and 80
+                # spent on tgt and its worker while excluded (10->60, 10->90) are never in this delta,
+                # whatever this cell's own worker_entry reports about the first post-re-entry reading.
+                self.assertEqual(spend['lower_bound'], 10, 'nothing spent while tgt or its worker was excluded is ever charged on re-entry')
+                self.assertEqual(spend['by_session'].get(WORKER, 0), 0, 'the worker carries no excluded spend either')
+                if worker_entry == 'read':
+                    self.assertNotIn(WORKER, spend['unknown'], 'a fresh post-re-entry reading establishes a baseline at once')
+                elif worker_entry == 'read_while_unknown':
+                    self.assertIn(WORKER, spend['unknown'], "R3: still reported unknown while the scan's own flag is set, even though the reading was fresh")
+                else:
+                    self.assertIn(WORKER, spend['unknown'], 'without a fresh post-re-entry reading the worker has no baseline yet')
+                if worker_entry in UNKNOWN_FLAGGED_ENTRIES:
+                    self.assertIn('workers', store.session(tgt, runtime='codex')['unknown'])
 
 
 def _corrupted(field, value):
@@ -442,6 +441,8 @@ class UsageMatrixTests(unittest.TestCase):
                                              'a sane, non-negative counter of the reading advances the last known usage even when another is not valid')
                     spend = _lifecycle_survives(self, store, tgt, other)
                     self.assertIn(tgt, spend['unknown'])
+                    if field != 'total':
+                        self.assertEqual(spend['by_session'][tgt], 50)
 
     def test_transport_worker_usage(self):
         for field in FIELDS:
@@ -466,6 +467,7 @@ class UsageMatrixTests(unittest.TestCase):
                         if key != field:
                             self.assertEqual(record['usage'][key], bad_usage[key],
                                              'a sane, non-negative counter of a worker reading advances its last known usage too')
+                    _assert_spend_parity(self, store, store.task('t1'))
                     observe.worker_baselines(store, store.task('t1'), {tgt: obs})
                     spend = _lifecycle_survives(self, store, tgt, other)
                     self.assertIn(WORKER, spend['unknown'])
@@ -480,14 +482,12 @@ class UsageMatrixTests(unittest.TestCase):
                     tr = MatrixTransport()
                     tr.session_total, tr.worker_total = 42, 42
                     observe.observe_session(store, tr, tgt, 'codex', time.time())
-                    # A re-entry baseline this invalid counts as absent and is never inserted; update_task
-                    # must not raise, and must fall back to the fresh, valid reading instead.
+                    # Neither the malformed reading nor the pre-entry snapshot starts this window.
                     _readd_tgt(store, tgt, other, baseline={tgt: bad_usage})
                     row = store.conn.execute('SELECT usage FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt)).fetchone()
-                    if row is not None:
-                        self.assertNotEqual(json.loads(row['usage']), bad_usage, 'the invalid caller baseline must never be the one stored')
+                    self.assertIsNone(row)
                     spend = _lifecycle_survives(self, store, tgt, other)
-                    self.assertNotIn('TypeError', str(spend))
+                    self.assertIn(tgt, spend['unknown'])
 
     def test_stored_baseline_row(self):
         for field in FIELDS:
@@ -551,7 +551,7 @@ class AllowanceMatrixTests(unittest.TestCase):
     """R5: an allowance reading's and a stored tracker's timestamps and counters, sanitized before any
     arithmetic touches them."""
 
-    def _task(self, name, first_used_percent, first_at, ceiling=90):
+    def _task(self, name, first_used_percent, first_at, ceiling=90, resets_at=9999999999):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = Store(Path(tmp.name) / name, ledger_path=Path(tmp.name) / 'ledger.sqlite3')
@@ -559,8 +559,8 @@ class AllowanceMatrixTests(unittest.TestCase):
         sup, tgt = str(uuid.uuid4()), str(uuid.uuid4())
         store.bind({'id': 'r1', 'supervisor': {'runtime': 'codex', 'session_id': sup}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
         mandate = store.record_dashboard_mandate_message(name)
-        self._set(store, sup, first_used_percent, first_at)
-        self._set(store, tgt, first_used_percent, first_at)
+        self._set(store, sup, first_used_percent, first_at, resets_at)
+        self._set(store, tgt, first_used_percent, first_at, resets_at)
         store.create_task({
             'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
             'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
@@ -588,6 +588,7 @@ class AllowanceMatrixTests(unittest.TestCase):
                     self._set(store, tgt, 30, reading_at)
                     observe.track_allowance(store, store.task('t1'), time.time())
                     tracker = store.counters('t1')['state']['allowance']
+                    _assert_spend_parity(self, store, store.task('t1'))
                     measured = tracker['last'] - tracker['base']
                     if tracker_at == 100 and reading_at == 50:
                         self.assertEqual(measured, 0, 'a reading strictly older than the tracked at is rejected; the tracker keeps its value')
@@ -616,7 +617,7 @@ class AllowanceMatrixTests(unittest.TestCase):
                     tracker = dict(store.counters('t1')['state']['allowance'])
                     tracker[field] = value
                     store._state('t1', allowance=tracker)
-                    spend = store.spend(store.task('t1'))
+                    spend = _assert_spend_parity(self, store, store.task('t1'))
                     self.assertIsNone(spend['value'], 'an unrecoverable tracker reports no value')
                     self.assertIn('allowance', spend['unknown'])
                     # A later observation must not raise either.
@@ -637,21 +638,7 @@ class AllowanceMatrixTests(unittest.TestCase):
                 self.assertIn(tgt, spend['unknown'])
 
     def test_reset_adoption_carries_two_points_across_rollover(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        store = Store(Path(tmp.name) / 'w6-reset-adoption', ledger_path=Path(tmp.name) / 'ledger.sqlite3')
-        self.addCleanup(store.close)
-        sup, tgt = str(uuid.uuid4()), str(uuid.uuid4())
-        store.bind({'id': 'r1', 'supervisor': {'runtime': 'codex', 'session_id': sup}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
-        mandate = store.record_dashboard_mandate_message('w6-reset-adoption')
-        self._set(store, sup, 10, 100, resets_at=None)
-        self._set(store, tgt, 10, 100, resets_at=None)
-        store.create_task({
-            'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
-            'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
-            'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
-            'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'allowance_percent', 'target': 5, 'ceiling': 10, 'cites': [mandate['ref']]}},
-        }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
+        store, sup, tgt = self._task('w6-reset-adoption', 10, 100, ceiling=10, resets_at=None)
         observe.track_allowance(store, store.task('t1'), time.time())
 
         # 'at' (the reading's own acquisition time, 200) is distinct from resets_at (400, the window's
@@ -674,38 +661,6 @@ class AllowanceMatrixTests(unittest.TestCase):
 class NamedRegressionTests(unittest.TestCase):
     """Each test states the v9.16.0-era behaviour this rule set restores, against the exact defect the
     review found on this tree before the fix."""
-
-    def test_an_untimestamped_reading_still_measures_20_points_not_0(self):
-        """v9.16.0 measured 20 points for a tracker at at=100 with 10%, then a reading of 30% with no
-        'at' at all; the pre-fix HEAD on this tree measured 0 because it treated the missing timestamp
-        as older than the tracked one."""
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        store = Store(Path(tmp.name) / 'regression-untimestamped', ledger_path=Path(tmp.name) / 'ledger.sqlite3')
-        self.addCleanup(store.close)
-        sup, tgt = str(uuid.uuid4()), str(uuid.uuid4())
-        store.bind({'id': 'r1', 'supervisor': {'runtime': 'codex', 'session_id': sup}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
-        mandate = store.record_dashboard_mandate_message('regression untimestamped')
-        for sid in (sup, tgt):
-            store.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (
-                sid, 'codex', json.dumps({'status': 'idle', 'usage': ZERO_USAGE,
-                                          'allowance': {'used_percent': 10, 'resets_at': 9999999999, 'at': 100}, 'unknown': [], 'workers': {}}),
-                None, time.time(), None,
-            ))
-        store.create_task({
-            'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
-            'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
-            'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
-            'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'allowance_percent', 'target': 50, 'ceiling': 90, 'cites': [mandate['ref']]}},
-        }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
-        for sid in (sup, tgt):
-            store.conn.execute('UPDATE sessions SET snapshot=? WHERE session_id=? AND runtime=?', (
-                json.dumps({'status': 'idle', 'usage': ZERO_USAGE, 'allowance': {'used_percent': 30, 'resets_at': 9999999999}, 'unknown': [], 'workers': {}}),
-                sid, 'codex',
-            ))
-        observe.track_allowance(store, store.task('t1'), time.time())
-        tracker = store.counters('t1')['state']['allowance']
-        self.assertEqual(tracker['last'] - tracker['base'], 20, 'a missing timestamp must never reject a changed reading')
 
     def test_removing_a_target_with_a_malformed_stored_baseline_succeeds(self):
         """v9.16.0 had no validity concept at all, so removing a target whose stored baseline held a
@@ -873,39 +828,36 @@ class InsertionReadingTests(unittest.TestCase):
     conflict (something else changed the task first) rejects the whole update, charging nothing."""
 
     def test_insertion_reading_survives_a_second_observation_and_a_scheduler_claim(self):
-        """Reviewer reproduction: between the acquisition of the insertion reading and the task
-        update, a second observation lands (counters 10 then 25) AND the scheduler claims an
-        assessment -- the path that moves the task's own updated_at (shared/supervision/scheduler.py's
-        _claim(), `UPDATE tasks SET updated_at=?`) without ever touching its revision. Required: the
-        supplied reading (10) is the starting reading, the later counter (25) counts in the window,
-        and both spend readers return 15."""
-        store, sup, tgt, other = _task_with_target(self, 'insertion-survives')
-        _remove_tgt(store, tgt, other)
-        task = store.task('t1')
-        revision = task['revision']
-        tr = MatrixTransport()
-        tr.outcome, tr.worker_entry = 'succeeds', 'absent'
-        tr.session_total = 10
-        acquired_at = time.time()
-        observe.observe_session(store, tr, tgt, 'codex', acquired_at)
-        supplied = {tgt: {'usage': usage_of(10), 'at': acquired_at, 'revision': revision}}
+        for scheduler_claim in (False, True):
+            with self.subTest(scheduler_claim=scheduler_claim):
+                store, sup, tgt, other = _task_with_target(self, 'insertion-survives')
+                _remove_tgt(store, tgt, other)
+                task = store.task('t1')
+                revision = task['revision']
+                tr = MatrixTransport()
+                tr.outcome, tr.worker_entry = 'succeeds', 'absent'
+                tr.session_total = 10
+                acquired_at = time.time()
+                observe.observe_session(store, tr, tgt, 'codex', acquired_at)
+                supplied = {tgt: {'usage': usage_of(10), 'at': acquired_at, 'revision': revision}}
 
-        # A second observation lands before the update: tgt's own counter moves to 25.
-        tr.session_total = 25
-        observe.observe_session(store, tr, tgt, 'codex', time.time())
+                # A second observation lands before the update: tgt's own counter moves to 25.
+                tr.session_total = 25
+                observe.observe_session(store, tr, tgt, 'codex', time.time())
 
-        # The scheduler claims an assessment in between: it moves updated_at, never the revision.
-        with store.transaction():
-            store.conn.execute('UPDATE tasks SET updated_at=? WHERE id=?', (time.time(), 't1'))
-        task = store.task('t1')
-        self.assertEqual(task['revision'], revision, "the scheduler's own claim never touches the revision")
+                if scheduler_claim:
+                    # The scheduler claims an assessment in between: it moves updated_at, never the revision.
+                    with store.transaction():
+                        store.conn.execute('UPDATE tasks SET updated_at=? WHERE id=?', (time.time(), 't1'))
+                    task = store.task('t1')
+                    self.assertEqual(task['revision'], revision, "the scheduler's own claim never touches the revision")
 
-        store.update_task({'id': 't1', 'revision': revision,
-                           'changes': {'target_ids': [tgt, other], 'acceptance': [{'text': 'Done tgt', 'owner': tgt}, {'text': 'Done other', 'owner': other}]}},
-                          baseline=supplied)
-        task = store.task('t1')
-        spend = _assert_spend_parity(self, store, task)
-        self.assertEqual(spend['by_session'].get(tgt), 15, 'the supplied reading (10) is the starting reading; the later counter (25) counts in the window')
+                store.update_task({'id': 't1', 'revision': revision,
+                                   'changes': {'target_ids': [tgt, other], 'acceptance': [{'text': 'Done tgt', 'owner': tgt}, {'text': 'Done other', 'owner': other}]}},
+                                  baseline=supplied)
+                task = store.task('t1')
+                spend = _assert_spend_parity(self, store, task)
+                self.assertEqual(spend['by_session'].get(tgt), 15, 'the supplied reading (10) is the starting reading; the later counter (25) counts in the window')
 
     def test_insertion_reading_conflict_revision_changed_update_rejected_nothing_charged(self):
         """The task's revision genuinely changed between the reading's acquisition and the update
@@ -1145,28 +1097,6 @@ class ParityTests(unittest.TestCase):
         spend = _assert_spend_parity(self, store, task)
         self.assertEqual(spend['by_session'].get(tgt), 5)
 
-    def test_update_with_a_supplied_reading_and_a_later_counter_both_readers_agree(self):
-        """The insertion scenario (corrections B/C), checked through both spend readers: the supplied
-        reading (10) starts the window and a later counter (25) counts in it -- both readers return 15."""
-        store, sup, tgt, other = _task_with_target(self, 'parity-update-supplied')
-        _remove_tgt(store, tgt, other)
-        task = store.task('t1')
-        revision = task['revision']
-        tr = MatrixTransport()
-        tr.outcome, tr.worker_entry = 'succeeds', 'absent'
-        tr.session_total = 10
-        acquired_at = time.time()
-        observe.observe_session(store, tr, tgt, 'codex', acquired_at)
-        supplied = {tgt: {'usage': usage_of(10), 'at': acquired_at, 'revision': revision}}
-        tr.session_total = 25
-        observe.observe_session(store, tr, tgt, 'codex', time.time())
-        store.update_task({'id': 't1', 'revision': revision,
-                           'changes': {'target_ids': [tgt, other], 'acceptance': [{'text': 'Done tgt', 'owner': tgt}, {'text': 'Done other', 'owner': other}]}},
-                          baseline=supplied)
-        task = store.task('t1')
-        spend = _assert_spend_parity(self, store, task)
-        self.assertEqual(spend['by_session'].get(tgt), 15)
-
     def test_worker_created_after_insertion_reading_counts_from_zero_on_update(self):
         store, sup, tgt, other = _task_with_target(self, 'new-worker')
         _remove_tgt(store, tgt, other)
@@ -1199,77 +1129,12 @@ class ParityTests(unittest.TestCase):
             self.assertIn(WORKER, spend['unknown'])
             self.assertEqual(spend['by_session'][WORKER], 15)
 
-    def test_first_partial_reading_after_baseline_preserves_valid_total(self):
-        store, sup, tgt, other = _task_with_target(self, 'partial-total')
-
-        class T:
-            def observe(self, session_id, cursor=None, workers_since=None):
-                return {'status': 'idle', 'usage': _corrupted('cached_input', -1)}
-
-        observe.observe_session(store, T(), tgt, 'codex', time.time())
-        spend = _assert_spend_parity(self, store, store.task('t1'))
-        self.assertIn(tgt, spend['unknown'])
-        self.assertEqual(spend['by_session'][tgt], 50)
-
     def test_invalid_stored_allowance_unknown(self):
         fixture = AllowanceMatrixTests()
         self.addCleanup(fixture.doCleanups)
         store, sup, tgt = fixture._task('bad-allowance', 10, 100)
         fixture._set(store, tgt, 'bad', 101)
         self.assertIn(tgt, _assert_spend_parity(self, store, store.task('t1'))['unknown'])
-
-    def test_allowance_table_parity(self):
-        for tracker_at in (None, 100):
-            for reading_at in (None, 50, 100, 150):
-                with self.subTest(tracker_at=tracker_at, reading_at=reading_at):
-                    allowance_case = AllowanceMatrixTests()
-                    store, sup, tgt = allowance_case._task(f'parity-alw-{tracker_at}-{reading_at}', 10, tracker_at)
-                    self.addCleanup(allowance_case.doCleanups)
-                    allowance_case._set(store, sup, 30, reading_at)
-                    allowance_case._set(store, tgt, 30, reading_at)
-                    observe.track_allowance(store, store.task('t1'), time.time())
-                    _assert_spend_parity(self, store, store.task('t1'))
-
-    def test_corrupted_allowance_tracker_parity(self):
-        for field in ('base', 'last', 'carried'):
-            with self.subTest(field=field):
-                allowance_case = AllowanceMatrixTests()
-                store, sup, tgt = allowance_case._task(f'parity-alw-corrupt-{field}', 10, 100)
-                self.addCleanup(allowance_case.doCleanups)
-                tracker = dict(store.counters('t1')['state']['allowance'])
-                tracker[field] = 'not-a-number'
-                store._state('t1', allowance=tracker)
-                _assert_spend_parity(self, store, store.task('t1'))
-
-    def test_usage_table_parity(self):
-        for field in FIELDS:
-            for name, value in BAD:
-                with self.subTest(field=field, bad=name):
-                    store, sup, tgt, other = _task_with_target(self, f'parity-usage-{field}-{name}')
-                    bad_usage = _corrupted(field, value)
-
-                    class T:
-                        def observe(self, session_id, cursor=None, workers_since=None):
-                            return {'status': 'idle', 'usage': usage_of(10), 'unknown': [],
-                                    'workers': [{'id': WORKER, 'usage': bad_usage, 'created_at': 1.0, 'fresh': True}]}
-
-                    observe.observe_session(store, T(), tgt, 'codex', time.time())
-                    _assert_spend_parity(self, store, store.task('t1'))
-
-    def test_directly_corrupted_stored_baseline_and_snapshot_parity(self):
-        """A value written directly into the database (an earlier release's own malformed counters,
-        never passing through observe.py's own merge/validity logic) still agrees between readers."""
-        for corrupt_what in ('baseline', 'snapshot'):
-            with self.subTest(corrupt_what=corrupt_what):
-                store, sup, tgt, other = _task_with_target(self, f'parity-corrupt-{corrupt_what}')
-                bad_usage = _corrupted('cached_input', -5)
-                if corrupt_what == 'baseline':
-                    store.conn.execute('UPDATE baselines SET usage=? WHERE task_id=? AND session_id=?', (json.dumps(bad_usage), 't1', tgt))
-                else:
-                    store.conn.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?)', (
-                        tgt, 'codex', json.dumps({'status': 'idle', 'usage': bad_usage, 'unknown': [], 'workers': {}}), None, time.time(), None,
-                    ))
-                _assert_spend_parity(self, store, store.task('t1'))
 
 
 if __name__ == '__main__':

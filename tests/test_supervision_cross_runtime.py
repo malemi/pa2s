@@ -902,6 +902,8 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 veto_entry = bstore.veto(str(repo_dir.resolve()), 'codex', TGT_SID, 'Hold review delivery')
             with store.transaction():
                 store._state(task['id'], review_message={'review_id': 'r1', 'target': TGT_SID, 'text': 'Cut extra work.'})
+            observe_module.observe_session(store, t_cx, TGT_SID, 'codex', now)
+            t_cx.calls.clear()
             with mock.patch.dict(os.environ, {'MRCALL_KIT_BOARD_HOME': str(board_dir)}):
                 self.assertIsNone(review.deliver(store, lambda rt: transports[rt], store.task(task['id']), now=now))
                 self.assertEqual(t_cx.calls, [])
@@ -909,7 +911,6 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 # Lift veto -> next deliver succeeds
                 with SharedBoardStore(board_dir) as bstore:
                     bstore.lift('operator', 'op-1', veto_entry['id'], 'Resolved')
-                observe_module.observe_session(store, t_cx, TGT_SID, 'codex', now)
                 res_deliv = review.deliver(store, lambda rt: transports[rt], store.task(task['id']), now=now)
                 self.assertEqual(res_deliv, 'queued')
                 self.assertTrue(any(c[:3] == ('send', 'codex', TGT_SID) for c in t_cx.calls))
@@ -2835,75 +2836,6 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             root.close()
 
-    def test_m3_review5_keyboardinterrupt_preserved_before_and_after_state_commit(self):
-        """A KeyboardInterrupt (or SystemExit) -- not an Exception -- injected on the ledger connection is
-        never turned into StateCommittedError, whether it lands before the state ever commits (an
-        ordinary interruption: nothing committed, the open transaction rolled back) or after (the state
-        change is real, but the exception that cut the ledger's own bookkeeping short must still
-        propagate exactly as raised). Both write locks are free afterwards either way."""
-        def build(suffix):
-            sup = str(uuid.uuid4())
-            tgt = str(uuid.uuid4())
-            store = Store(Path(self.tmp.name) / ('s3-review5-kbi-' + suffix))
-            store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
-                       'targets': [{'runtime': 'codex', 'session_id': tgt}]})
-            mandate = store.record_dashboard_mandate_message('kbi ' + suffix)
-            return store, sup, tgt, mandate
-
-        def attempt(store, sup, tgt, mandate, task_id):
-            store.create_task({
-                'id': task_id, 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
-                'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
-                'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
-                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
-            }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
-
-        # Discover the first ledger statement index whose failure lands after commit_state() already ran,
-        # the same way the statement sweep does, but with an ordinary RuntimeError first.
-        first_post_commit_n = None
-        n = 1
-        while first_post_commit_n is None:
-            store, sup, tgt, mandate = build(f'discover-{n}')
-            try:
-                live = store.ledger().conn
-                store._ledger.conn = FailOnCall(live, lambda sql: True, RuntimeError(f'discover boom N={n}'), n)
-                try:
-                    attempt(store, sup, tgt, mandate, 'td')
-                except StateCommittedError:
-                    first_post_commit_n = n
-                except Exception:
-                    pass
-                finally:
-                    store._ledger.conn = live
-            finally:
-                store.close()
-            n += 1
-            self.assertLess(n, 80, 'discovery did not find a post-commit ledger statement')
-
-        for label, stmt_n, pre_commit in (('pre-commit', 1, True), ('post-commit', first_post_commit_n + 1, False)):
-            store, sup, tgt, mandate = build(label)
-            try:
-                live = store.ledger().conn
-                boom = KeyboardInterrupt(f'{label} interrupt at N={stmt_n}')
-                store._ledger.conn = FailOnCall(live, lambda sql: True, boom, stmt_n)
-                try:
-                    with self.assertRaises(KeyboardInterrupt) as caught:
-                        attempt(store, sup, tgt, mandate, 'tk')
-                    self.assertIs(caught.exception, boom, f'{label}: the KeyboardInterrupt was not preserved as-is')
-                finally:
-                    store._ledger.conn = live
-                if pre_commit:
-                    self.assertIsNone(store.conn.execute("SELECT 1 FROM tasks WHERE id='tk'").fetchone(), f'{label}: nothing should be committed')
-                else:
-                    self.assertIsNotNone(store.conn.execute("SELECT 1 FROM tasks WHERE id='tk'").fetchone(), f'{label}: the state change did commit')
-                _assert_claims_invariant(self, store)
-                with store.transaction():
-                    pass
-                with store.ledger()._transaction():
-                    pass
-            finally:
-                store.close()
-
     def test_m3_review5_cli_create_task_canonicalizes_operator_before_observation(self):
         """cli.create_task() canonicalizes the operator session, not only target_ids, before any
         observation: observe.baseline() reads operator_channel/operator_session_id straight out of data,
@@ -3855,6 +3787,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             store.conn.execute('DELETE FROM baselines WHERE task_id=? AND session_id=?', ('t1', tgt))
             task = store.task('t1')
             failed_seen = {tgt: {'failed': 'boom, read refused', 'snapshot': {
+                'observed_at': time.time() + 1,
                 'usage': {'total': 80, 'input': 80, 'cached_input': 0, 'output': 0}, 'unknown': [],
                 'workers': {'w1': {'usage': {'total': 40, 'input': 40, 'cached_input': 0, 'output': 0}, 'created_at': 1.0, 'inherited': False}},
             }}}
@@ -4030,29 +3963,33 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         """KeyboardInterrupt or SystemExit injected at any statement of Store.transaction(), on either
         connection, propagates exactly as raised -- never wrapped, never swallowed -- and leaves neither
         write lock held: a trivial transaction on each connection, right after, with nothing closed by
-        the test in between, still commits."""
+        the test in between, still commits. Only faults after the state commit leave a live task,
+        with its matching ledger claim."""
         def build(suffix):
             sup = str(uuid.uuid4())
             tgt = str(uuid.uuid4())
             store = Store(Path(self.tmp.name) / ('s3-review6-p1c-' + suffix))
             store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
                        'targets': [{'runtime': 'codex', 'session_id': tgt}]})
-            mandate = store.record_dashboard_mandate_message('p1c ' + suffix)
-            return store, sup, tgt, mandate
+            store._sweep_ref = store.record_dashboard_mandate_message('p1c ' + suffix)['ref']
+            store._sweep_sup, store._sweep_tgt = sup, tgt
+            return store
 
-        def attempt(store, sup, tgt, mandate, task_id):
+        def attempt(store):
+            sup, tgt = store._sweep_sup, store._sweep_tgt
             store.create_task({
-                'id': task_id, 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
+                'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
                 'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
                 'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
-                'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
+                'statements': [store._sweep_ref], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [store._sweep_ref]}},
             }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
 
+        boundary = self._ledger_commit_boundary(build, attempt)
         for exc_type in (KeyboardInterrupt, SystemExit):
             for conn_name in ('state', 'ledger'):
                 n = 1
                 while True:
-                    store, sup, tgt, mandate = build(f'{exc_type.__name__}-{conn_name}-{n}')
+                    store = build(f'{exc_type.__name__}-{conn_name}-{n}')
                     try:
                         live = store.conn if conn_name == 'state' else store.ledger().conn
                         boom = exc_type(f'{exc_type.__name__} at {conn_name} N={n}')
@@ -4062,7 +3999,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                         else:
                             store._ledger.conn = wrapper
                         try:
-                            attempt(store, sup, tgt, mandate, f't-{n}')
+                            attempt(store)
                             completed = True
                         except exc_type as caught:
                             completed = False
@@ -4079,6 +4016,10 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                                              f'{exc_type.__name__}/{conn_name}: counted {wrapper._count} statements at completion, expected {n - 1}')
                         else:
                             self.assertTrue(wrapper.fired, f'{exc_type.__name__}/{conn_name} N={n}: attempt() raised without the injected fault ever firing')
+                        committed = completed or (conn_name == 'ledger' and n > boundary)
+                        row = store.conn.execute("SELECT 1 FROM tasks WHERE id='t1'").fetchone()
+                        self.assertEqual(row is not None, committed, f'{exc_type.__name__}/{conn_name} N={n}: unexpected task state')
+                        _assert_claims_invariant(self, store)
                         with store.transaction():
                             pass
                         with store.ledger()._transaction():
@@ -4086,6 +4027,8 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                     finally:
                         store.close()
                     if completed:
+                        if conn_name == 'ledger':
+                            self.assertGreater(n, boundary + 2, 'the second post-commit statement was never interrupted')
                         break
                     n += 1
                     self.assertLess(n, 80, f'{exc_type.__name__}/{conn_name} sweep did not terminate within 80 statements')

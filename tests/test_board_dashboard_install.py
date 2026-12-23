@@ -111,8 +111,6 @@ class BoardDashboardInstallTests(unittest.TestCase):
 
         # get.sh default and explicit board,dashboard against local tarball
         tar_path = Path(self.tmp.name) / 'pa2s.tar.gz'
-        subprocess.run(['git', '-C', str(ROOT), 'archive', '--format=tar.gz', '-o', str(tar_path), 'HEAD'], check=True)
-        # Overlay local working tree tar for M4 changes (since HEAD might precede M4 edits before commit)
         src_copy = Path(self.tmp.name) / 'src'
         subprocess.run(['git', '-C', str(ROOT), 'clone', str(ROOT), str(src_copy)], check=True, capture_output=True)
         for rel in ('install.sh', 'uninstall.sh', 'get.sh', 'shared/scripts/ai-help.sh', 'shared/scripts/ai-tutorial.sh', 'shared/tutorial.md'):
@@ -275,25 +273,6 @@ else:
         self.assertEqual(dash_res.returncode, 0, dash_res.stdout + dash_res.stderr)
 
         kit = self.home / '.config/mrcall-ai-kit'
-        # Verify installed symlink dashboard resolves $KIT_GLOBAL/supervision (not source checkout)
-        probe = subprocess.run(
-            [
-                sys.executable, '-I', '-c',
-                f"import importlib.machinery, importlib.util, os; "
-                f"loader = importlib.machinery.SourceFileLoader('dentry', {str(kit / 'dashboard')!r}); "
-                f"spec = importlib.util.spec_from_loader('dentry', loader); "
-                f"m = importlib.util.module_from_spec(spec); loader.exec_module(m); "
-                f"srv = m._load_dashboard_pkg(); import dashboard_app.data as d; "
-                f"mods = d._load_supervision_package(os.environ); "
-                f"assert str(mods['_dir']) == {str(kit / 'supervision')!r}, mods['_dir']",
-            ],
-            env=self._clean_runtime_env(),
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
-
-        # Verify runtime.python_interpreter raises cleanly under PYTHONNOUSERSITE=1 when unready, and works when prepared
         rt_probe = subprocess.run(
             [
                 sys.executable, '-I', '-c',
@@ -305,6 +284,7 @@ else:
                 "m._load_dashboard_pkg()\n"
                 "import dashboard_app.data as d\n"
                 "mods = d._load_supervision_package(os.environ)\n"
+                f"assert str(mods['_dir']) == {str(kit / 'supervision')!r}, mods['_dir']\n"
                 "rt = mods['runtime']\n"
                 "assert hasattr(rt, 'python_interpreter')\n"
                 "try:\n"

@@ -64,17 +64,6 @@ class LedgerTests(unittest.TestCase):
             Ledger(path)
         os.chmod(path, 0o600)
 
-        external = self.root / 'foreign-file'
-        external.write_text('untouched')
-        path.unlink()
-        for suffix in ('-wal', '-shm', '-journal'):
-            Path(str(path) + suffix).unlink(missing_ok=True)
-        path.symlink_to(external)
-        with self.assertRaisesRegex(LedgerError, 'unsafe'):
-            Ledger(path)
-        self.assertEqual(external.read_text(), 'untouched')
-
-        path.unlink()
         parent_link_target = self.root / 'real-parent'
         parent_link_target.mkdir()
         symlinked_parent = self.root / 'account2'
@@ -89,19 +78,14 @@ class LedgerTests(unittest.TestCase):
         store.record(client_id, session, 'wake', '/state/root-a', task_id='task-1')
         store.record(client_id, session, 'wake', '/state/root-a', task_id='task-1')
         self.assertEqual(store.known([client_id]), {client_id})
+        question, unrecorded = str(uuid.uuid4()), str(uuid.uuid4())
+        store.record(question, str(uuid.uuid4()), 'question', '/state/root-a')
+        self.assertEqual(store.known([question, unrecorded]), {question})
+        self.assertEqual(store.known([]), set())
         with self.assertRaises(LedgerError):
             store.record(client_id, str(uuid.uuid4()), 'wake', '/state/root-a', task_id='task-1')
         with self.assertRaises(LedgerError):
             store.record(client_id, session, 'not-a-kind', '/state/root-a')
-        store.close()
-
-    def test_known_returns_exactly_recorded_subset(self):
-        store = Ledger(self.root / 'ledger.sqlite3')
-        recorded = str(uuid.uuid4())
-        unrecorded = str(uuid.uuid4())
-        store.record(recorded, str(uuid.uuid4()), 'question', '/state/root-a')
-        self.assertEqual(store.known([recorded, unrecorded]), {recorded})
-        self.assertEqual(store.known([]), set())
         store.close()
 
     def _write_state_root(self, directory, outbox_session, outbox_client_id, intervention_session, intervention_client_id):

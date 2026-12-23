@@ -18,6 +18,10 @@ Do not duplicate that inventory here.
 - [`briefs/`](briefs/) — dated what/why records of workstreams, each paired
   with an execution plan (`YYYY-MM-DD-<slug>.md`).
 
+## Test audits
+
+- [Board, dashboard and supervision](https://github.com/malemi/pa2s/blob/main/docs/test-audits/2026-12-23-v9161-test-prune.md) — v9.16.1 regression coverage and consolidation decisions.
+
 ## Durable
 
 - [PA²S](pa2s.md) — visual tour of session handoffs, local recall, and team continuity across sessions.

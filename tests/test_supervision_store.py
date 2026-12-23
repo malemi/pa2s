@@ -128,14 +128,14 @@ class SupervisionStoreCLI(unittest.TestCase):
     def test_block_detach_and_stale_execution_results(self):
         self.bind()
         self.create()
-        park = {'reason': 'operator-input', 'questions': [{'matter': 'External wait', 'options': ['Wait', 'Stop'], 'recommendation': 'Wait'}],
-                'completed': 'Nothing else can proceed', 'cites': []}
         paused = self.cli('task-state', {'id': 'work', 'revision': 1, 'action': 'pause', 'reason': 'External wait'})
         self.assertEqual(paused['status'], 'paused')
-        self.cli('task-state', {'id': 'work', 'revision': 2, 'action': 'resume', 'reason': 'Result arrived'})
+        resumed = self.cli('task-state', {'id': 'work', 'revision': 2, 'action': 'resume', 'reason': 'Result arrived'})
+        self.assertEqual(resumed['status'], 'active')
         self.cli('tick')
         with sqlite3.connect(self.state / 'state.sqlite3') as conn:
             running = conn.execute("SELECT id,generation FROM executions WHERE task_id='work'").fetchone()
+        self.assertIsNotNone(running)
         detached = self.cli('detach', {'id': 'lead', 'reason': 'Operator detached'})
         self.assertEqual(detached['status'], 'detached')
         self.assertEqual(self.cli('status', extra=('--id', 'work'))['status'], 'paused')
