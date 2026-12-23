@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.18.0 — 2026-12-23
+
 - The local dashboard refreshes automatically while signed in. Updates
   preserve form drafts and keep the cursor in replies to open board
   questions and parked tasks.
