@@ -1057,7 +1057,7 @@ def case_mid_turn_auto_compact_strict(out_dir: Path, auth_home: Path) -> dict:
     h = case_dir / 'home'
     ws = case_dir / 'repo'
     agy_state = _prepare_probe_home(h, [ws], auth_home)
-    override_val = '18000'
+    override_val = '24000'
     env = _isolated_env(h, {'AGY_CLI_AUTO_COMPACT_OVERRIDE': override_val})
     _init_git_repo(ws, env)
     big1_lines = [f'ROW1_{i:05d}: deterministic varied text line #{(i * 17) % 991}\n' for i in range(500)]
