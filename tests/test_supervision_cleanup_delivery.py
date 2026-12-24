@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import stat
 import sys
@@ -373,6 +374,11 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
     refusal inside commit_claim_sets(), and a ROLLBACK statement that itself fails.
     """
 
+    def setUp(self):
+        super().setUp()
+        self.base = Path(self.tmp.name) / 'sweep'
+        self.base.mkdir(mode=0o700)
+
     def _probe(self, db_path):
         """A fresh, independent connection -- not the Store/Ledger object the sweep just interrupted --
         proves the file's own write lock is free, whatever became of that object."""
@@ -407,23 +413,39 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
             finally:
                 fresh.close()
 
-    def _sweep(self, build, attempt, probe_paths, claim_roots, close_ctx, natural_exceptions=()):
-        """build(n) -> ctx; attempt(ctx) runs the scenario's operation with no exception handling of its
+    def _without_flushes(self, conn):
+        """Every interrupt here is raised inside this process, so what a power cut would find on the disk
+        is not in question: SQLite takes the same locks and writes the same journal, and only skips fsync."""
+        conn.execute('PRAGMA synchronous=OFF')
+
+    def _sweep(self, build, reopen, attempt, probe_paths, claim_roots, close_ctx, natural_exceptions=()):
+        """build() -> ctx creates the scenario once, under self.base. Every run starts from a copy of those
+        files, in new inodes at the same path, which reopen(ctx) opens: no run sees what another one left.
+
+        attempt(ctx) runs the scenario's operation with no exception handling of its
         own, so every call, interrupted or not, propagates whatever it actually raises -- classified
         below, never swallowed inside attempt() itself (swallowing there could just as well hide an
         injected interrupt that a later failure happens to wrap, as scenario 4 showed empirically).
 
         Run zero measures the uninterrupted path. Each subsequent run must reach its injection
         point and propagate the interrupt by identity even when rollback fails."""
+        built = build()
+        close_ctx(built)
+        saved = Path(self.tmp.name) / 'saved'
+        shutil.copytree(self.base, saved)
         n = max_n = 0
         while n <= max_n:
-            ctx = build(n)
+            shutil.rmtree(self.base)
+            shutil.copytree(saved, self.base)
+            ctx = reopen(built)
             try:
                 count = [0]
                 injected = []
 
                 def tracer(frame, event, arg, n=n, count=count, injected=injected):
-                    if event == 'line' and frame.f_code.co_filename in TARGET_FILES:
+                    if frame.f_code.co_filename not in TARGET_FILES:
+                        return None
+                    if event == 'line':
                         count[0] += 1
                         if count[0] == n:
                             error = KeyboardInterrupt(f'line interrupt at n={n}')
@@ -459,14 +481,13 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
 
     # -- single-root scenarios --
 
-    def _build_single(self, n):
-        suffix = f'single-{n}'
+    def _build_single(self):
         sup, tgt, tgt2 = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
-        ledger_path = Path(self.tmp.name) / f'ledger-{suffix}.sqlite3'
-        store = Store(Path(self.tmp.name) / f'state-{suffix}', ledger_path=ledger_path)
+        ledger_path = self.base / 'ledger.sqlite3'
+        store = Store(self.base / 'state', ledger_path=ledger_path)
         store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
                     'targets': [{'runtime': 'codex', 'session_id': tgt}, {'runtime': 'codex', 'session_id': tgt2}]})
-        mandate = store.record_dashboard_mandate_message('sweep ' + suffix)
+        mandate = store.record_dashboard_mandate_message('sweep')
         store.create_task({
             'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
             'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
@@ -474,6 +495,12 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
             'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
         }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
         return {'store': store, 'tgt': tgt, 'tgt2': tgt2, 'ledger_path': ledger_path}
+
+    def _reopen_single(self, built):
+        store = Store(built['store'].root, ledger_path=built['ledger_path'])
+        for conn in (store.conn, store.ledger().conn):
+            self._without_flushes(conn)
+        return dict(built, store=store)
 
     def _single_probe_paths(self, ctx):
         return [ctx['store'].path, ctx['ledger_path']]
@@ -494,7 +521,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
                 'changes': {'target_ids': [ctx['tgt2']], 'acceptance': [{'text': 'Also', 'owner': ctx['tgt2']}]},
             }, baseline={ctx['tgt2']: ZERO_USAGE})
 
-        self._sweep(self._build_single, attempt, self._single_probe_paths, self._single_claim_roots, self._close_single)
+        self._sweep(self._build_single, self._reopen_single, attempt, self._single_probe_paths, self._single_claim_roots, self._close_single)
 
     def test_m3_hardening_sweep_ordinary_exception_in_body(self):
         """Scenario 2: a revision conflict raises a plain StoreError from inside the body, well before
@@ -506,18 +533,17 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
                 'changes': {'target_ids': [ctx['tgt2']], 'acceptance': [{'text': 'Also', 'owner': ctx['tgt2']}]},
             }, baseline={ctx['tgt2']: ZERO_USAGE})
 
-        self._sweep(self._build_single, attempt, self._single_probe_paths, self._single_claim_roots, self._close_single,
+        self._sweep(self._build_single, self._reopen_single, attempt, self._single_probe_paths, self._single_claim_roots, self._close_single,
                     natural_exceptions=(StoreError,))
 
     # -- cross-root conflict scenarios --
 
-    def _build_conflict(self, n, force_rollback_failure):
-        suffix = f'conflict-{n}'
-        ledger_path = Path(self.tmp.name) / f'conflict-ledger-{suffix}.sqlite3'
+    def _build_conflict(self):
+        ledger_path = self.base / 'ledger.sqlite3'
         sup_a, tgt = str(uuid.uuid4()), str(uuid.uuid4())
-        root_a = Store(Path(self.tmp.name) / f'conflict-a-{suffix}', ledger_path=ledger_path)
+        root_a = Store(self.base / 'a', ledger_path=ledger_path)
         root_a.bind({'id': 'ra', 'supervisor': {'runtime': 'claude', 'session_id': sup_a}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
-        mandate_a = root_a.record_dashboard_mandate_message('conflict a ' + suffix)
+        mandate_a = root_a.record_dashboard_mandate_message('conflict a')
         root_a.create_task({
             'id': 'ta', 'supervisor_id': 'ra', 'mode': 'completion', 'target_ids': [tgt],
             'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
@@ -526,14 +552,18 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
         }, baseline={sup_a: ZERO_USAGE, tgt: ZERO_USAGE})
 
         sup_b = str(uuid.uuid4())
-        root_b = Store(Path(self.tmp.name) / f'conflict-b-{suffix}', ledger_path=ledger_path)
+        root_b = Store(self.base / 'b', ledger_path=ledger_path)
         root_b.bind({'id': 'rb', 'supervisor': {'runtime': 'claude', 'session_id': sup_b}, 'targets': [{'runtime': 'codex', 'session_id': tgt}]})
-        mandate_b = root_b.record_dashboard_mandate_message('conflict b ' + suffix)
+        mandate_b = root_b.record_dashboard_mandate_message('conflict b')
+        return {'root_a': root_a, 'root_b': root_b, 'tgt': tgt, 'mandate_b': mandate_b, 'sup_b': sup_b, 'ledger_path': ledger_path}
+
+    def _reopen_conflict(self, built, force_rollback_failure=False):
+        root_a, root_b = (Store(built[name].root, ledger_path=built['ledger_path']) for name in ('root_a', 'root_b'))
+        self._without_flushes(root_b.conn)
         if force_rollback_failure:
             root_b.conn = _FailRollback(root_b.conn)
-            root_b._ledger = root_b.ledger()
-            root_b._ledger.conn = _FailRollback(root_b._ledger.conn)
-        return {'root_a': root_a, 'root_b': root_b, 'tgt': tgt, 'mandate_b': mandate_b, 'sup_b': sup_b, 'ledger_path': ledger_path}
+            root_b.ledger().conn = _FailRollback(root_b.ledger().conn)
+        return dict(built, root_a=root_a, root_b=root_b)
 
     def _conflict_attempt(self, ctx):
         ctx['root_b'].create_task({
@@ -557,10 +587,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
         """Scenario 3: the conflict-recovery path -- root_b's claim on tgt is refused inside
         commit_claim_sets() because root_a's own active task still holds it, raising a LedgerError that
         ledger.py's own _transaction() rolls back before store.py's does the same for its own side."""
-        def build(n):
-            return self._build_conflict(n, force_rollback_failure=False)
-
-        self._sweep(build, self._conflict_attempt, self._conflict_probe_paths, self._conflict_claim_roots, self._close_conflict,
+        self._sweep(self._build_conflict, self._reopen_conflict, self._conflict_attempt, self._conflict_probe_paths, self._conflict_claim_roots, self._close_conflict,
                     natural_exceptions=(StoreError,))
 
     def test_m3_hardening_sweep_rollback_statement_itself_fails(self):
@@ -574,10 +601,10 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
         natural, uninterrupted run still ends in RollbackFailed -- the always-failing ROLLBACK turns the
         conflict's own ordinary LedgerError into one even with no injection at all.
         """
-        def build(n):
-            return self._build_conflict(n, force_rollback_failure=True)
+        def reopen(built):
+            return self._reopen_conflict(built, force_rollback_failure=True)
 
-        self._sweep(build, self._conflict_attempt, self._conflict_probe_paths, self._conflict_claim_roots, self._close_conflict,
+        self._sweep(self._build_conflict, reopen, self._conflict_attempt, self._conflict_probe_paths, self._conflict_claim_roots, self._close_conflict,
                     natural_exceptions=(ledger_module.RollbackFailed,))
 
     def test_interrupt_after_state_commit_with_failing_ledger_rollback_propagates_itself(self):
@@ -587,7 +614,7 @@ class TransactionCleanupSweepTests(_IsolatedEnv):
         that ledger connection's own ROLLBACK then failing too, must still propagate as the exact
         interrupt object: never StateCommittedError (which would misreport a plain ledger bookkeeping
         failure as one tied to this interrupt) and never RollbackFailed (which would discard it)."""
-        ctx = self._build_single(1)
+        ctx = self._build_single()
         store = ctx['store']
         ledger_obj = store.ledger()
         injected = KeyboardInterrupt('post-commit interrupt')
