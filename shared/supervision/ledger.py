@@ -51,6 +51,14 @@ def close_if_in_transaction(conn):
         conn.close()
 
 
+def _note(error, text):
+    """Attach text to error. An exception can hold notes since Python 3.11; before that, print it."""
+    if hasattr(error, 'add_note'):
+        error.add_note(text)
+    else:
+        print(f'supervision ledger: {text}', file=sys.stderr)
+
+
 def rollback_or_close(conn, error):
     """Roll back conn's open transaction after error. Call only when conn.in_transaction is true -- a
     transaction that is already gone must not be rolled back again.
@@ -65,7 +73,7 @@ def rollback_or_close(conn, error):
     When error is asynchronous (a BaseException that is not an Exception -- KeyboardInterrupt, SystemExit,
     GeneratorExit), cleanup still runs the same way -- roll back, close conn too when the rollback fails --
     but nothing replaces error: it is the one that propagates, with each failure met along the way named
-    on it via add_note() rather than folded into a different raised object.
+    on it as a note rather than folded into a different raised object.
 
     Returns normally, doing nothing further, when the rollback succeeds."""
     try:
@@ -80,14 +88,14 @@ def rollback_or_close(conn, error):
         except Exception as close_error:
             if not isinstance(error, Exception):
                 # error is asynchronous: nothing replaces it, whatever else failed on the way out.
-                error.add_note(f'rollback also failed: {rollback_error}')
-                error.add_note(f'closing the connection failed too: {close_error}')
+                _note(error, f'rollback also failed: {rollback_error}')
+                _note(error, f'closing the connection failed too: {close_error}')
                 raise error
             message = f'{error}; rollback also failed: {rollback_error}; closing the connection failed too: {close_error}'
             raise RollbackFailed(message) from error
         if not isinstance(error, Exception):
             # Same rule, rollback-only failure: error still propagates as itself, not as RollbackFailed.
-            error.add_note(f'rollback also failed: {rollback_error}')
+            _note(error, f'rollback also failed: {rollback_error}')
             raise error
         if isinstance(rollback_error, Exception):
             raise RollbackFailed(f'{error}; rollback also failed: {rollback_error}') from error

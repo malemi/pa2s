@@ -1,5 +1,7 @@
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -3830,6 +3832,28 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             ledger_module.rollback_or_close(conn2, RuntimeError('original mid-transaction failure'))
         self.assertTrue(conn2.closed)
         self.assertIn('ordinary rollback failure', str(caught2.exception))
+
+    def test_rollback_or_close_propagates_an_interrupt_that_cannot_hold_notes(self):
+        """Python 3.9 and 3.10 exceptions have no add_note(): the interrupt still propagates as itself,
+        and the failed rollback is printed instead of being attached to it."""
+        class InterruptWithoutNotes(BaseException):
+            @property
+            def add_note(self):
+                raise AttributeError('add_note')
+
+        class FakeConn:
+            def execute(self, sql, *a, **kw):
+                raise RuntimeError('ordinary rollback failure')
+
+            def close(self):
+                pass
+
+        error = InterruptWithoutNotes()
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed), self.assertRaises(InterruptWithoutNotes) as caught:
+            ledger_module.rollback_or_close(FakeConn(), error)
+        self.assertIs(caught.exception, error)
+        self.assertIn('rollback also failed: ordinary rollback failure', printed.getvalue())
 
     def test_m3_review8_p1_store_root_normalized_before_symlink_check(self):
         """A state root spelled with an unresolved ".." through a symlinked intermediate directory (as
