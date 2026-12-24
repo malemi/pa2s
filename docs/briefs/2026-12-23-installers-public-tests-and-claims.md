@@ -1,4 +1,4 @@
-# Installers that run on a stock Mac, tests anyone can see, documents that match the code
+# Installers that run on Apple's own bash and Python, tests anyone can see, documents that match the code
 
 Scope: What to correct in the installers, the public checks and the public documents after
 v9.19.0, and why; the execution plan of the same date carries the steps.
@@ -6,7 +6,7 @@ v9.19.0, and why; the execution plan of the same date carries the steps.
 ## Intent
 
 A person who meets the kit sees a page of claims and one command to paste. At `3d25d0b`
-(v9.19.0) that command fails on the tools macOS ships, installs whatever `main` holds at that
+(v9.19.0) that command fails on the tools Apple ships, installs whatever `main` holds at that
 moment, and turns session hooks on when the person only presses Enter. Nobody outside the
 maintainer's machine can see a test run, and some public sentences say more than the code does.
 
@@ -17,7 +17,10 @@ the promoted command installs, and what Enter answers to the hook question.
 
 ### Change
 
-1. **The installers run on bash 3.2 and Python 3.9, the versions macOS ships.**
+1. **The installers run on bash 3.2 and Python 3.9.** These are the versions Apple ships: bash with
+   macOS, Python with the Command Line Tools, without which `/usr/bin/python3` only offers to
+   install them. The README and the user guide state both minimum versions and, for macOS, the
+   Command Line Tools.
    - On bash 3.2, `install.sh` stops on an empty array (line 985) before it writes anything, and
      `uninstall.sh` does not parse.
    - Pull request #1, open since 2026-10-19, corrects both scripts as they were at v9.3.1. Its
@@ -60,7 +63,8 @@ the promoted command installs, and what Enter answers to the hook question.
 
 The branch `outside-review-fixes` is merged first and ships in the same release. It corrects a
 crash in OpenCode's watchdog, automatic av hooks left registered when another Python interpreter
-had registered them, and the tests' undeclared needs on a fresh clone.
+had registered them, and the tests' undeclared needs on a fresh clone. It also moves a test-audit
+record from the repository root to `docs/test-audits/`.
 
 ### Keep unchanged
 
@@ -82,6 +86,8 @@ the full test run inside `release.sh`.
   defines them so. The supervisor is optional, dormant until enabled and labelled experimental.
   The dashboard's origin checks, the board's file permissions and the cost of a hook per turn are
   already implemented and documented. The major version follows the harness version by design.
+  The landing page's slogan about forgetting stands: the README says that a hand-off is written
+  only when asked for, and since v9.19.0 a Claude Code compaction carries the work across.
 
 ## Constraints
 
@@ -95,17 +101,19 @@ the full test run inside `release.sh`.
 
 1. On GitHub's macOS runner, with only the system directories on `PATH`, `get.sh` piped into `sh`
    installs for every client with the hooks on. There `recall status` answers, a hook called the
-   way Claude Code calls it records a session, the documentation gate runs on this repository, and
-   the uninstaller leaves no kit hook behind. Pull request #1 shows as merged.
+   way Claude Code calls it records a session, the documentation gate passes on this repository,
+   and the uninstaller leaves no kit hook behind. Pull request #1 shows as merged.
 2. A person who presses only Enter at the question gets an installation without hooks.
 3. After the release, the README's command on a clean machine installs that release and names it.
 4. The released commit shows a passing Linux run and a passing macOS run on GitHub.
 5. A tracked document with a key in a recognised format makes the gate fail without printing the
    key, and this repository passes.
-6. `doc-critic` finds nothing in the changed documents that the code contradicts.
+6. `doc-critic` finds nothing in the changed documents that the code contradicts, and the README
+   and the user guide state the requirements of item 1.
+7. A shell assertion that looks for something left behind fails when it is there.
 
 ## Assumptions
 
 - GitHub's macOS runner has bash 3.2.57, as its published image list says, and Apple's Python 3.9
-  at `/usr/bin/python3`, which is not confirmed. The job prints both versions and fails on a
-  newer bash, so a wrong assumption shows.
+  at `/usr/bin/python3`, which is not confirmed. The job prints both versions and fails unless
+  they are 3.2 and 3.9, so a wrong assumption shows.
