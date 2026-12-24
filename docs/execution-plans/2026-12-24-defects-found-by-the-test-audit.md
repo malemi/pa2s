@@ -109,6 +109,41 @@ machine can go back.
 | 6. Two checks | Each check removed once, its test failing |
 | 7. Late verdict | The test of `collect()` |
 
+## Results
+
+The experiment ran on the corrected product with 87 scenarios of a path that another repository
+takes, and 86 controls. "Right" means that each turn is with its own repository after every import
+and rebuild of the scenario.
+
+| Memory written by | Scenarios | Right with 9.20.0 | Right now |
+|---|---|---|---|
+| The corrected version | 87 | 15 | 64, every one in which an import saw the turn |
+| 9.20.0 until the path changed hands | 64 | 15 | 63 |
+| 9.20.0, its first import after the change included | 87 | 15 | 26 |
+
+- No scenario is worse than with 9.20.0, and those without a record are unchanged. In the last row,
+  55 of the 64 scenarios in which an import saw the turn are right once both projects are rebuilt.
+  The other nine are one session that ran in the path under both repositories: on Codex and OpenCode
+  the catalog of 9.20.0 no longer names the earlier one, and on Antigravity CLI it gives the whole
+  session to the first.
+- Six controls changed, all from wrong to right. Each is itself a path that another repository takes,
+  with the earlier owner on record. The other 80 are as before.
+- A hook import of one more turn into a session of 3,000 takes as much processor time as with 9.20.0
+  or less: medians of 100 and 110 ms in the main checkout, 110 and 120 ms in a linked worktree.
+- The command line of 9.20.0 imports, rebuilds and searches a memory written by the corrected version.
+
+Departures from Part M:
+
+- Decision 2 retired Antigravity's rule that gives a whole session to its first owner. It stays in
+  one case: memory of 9.20.0 or earlier, with no turn of the session on record and none in the first
+  owner's store.
+- Decision 3: a record also gives way when its repository was folded into the one around it.
+- Decision 4: when nobody holds the path and two stores both hold a turn, only `known_workspaces`
+  tells whose it was. Without it both keep the turn, as in 9.20.0.
+- A rebuild is not always a repair in both projects. In the earlier owner's project it drops a turn
+  that has no record. So the release notes send the reader first to the project with the wrong copy,
+  and to the turn's own project only if the turn is missing there.
+
 ## Rollback
 
 `git revert` of the merge commits and a patch release. The new records are rows of an existing table

@@ -240,6 +240,11 @@ and does not track is not read.
 - **Repair:** put a placeholder in the document and revoke the key. Once it has
   been committed, removing the text leaves it in the Git history.
 
+A document that is not UTF-8 is a violation of its own, reported once and without
+any of its content: `<path>: cannot be decoded as UTF-8`. The gate goes on with
+every other document, and `--startup` reports the same line. Save the file as
+UTF-8 to repair it.
+
 Required scope declarations remain in AGENTS, docs/README, and active-context:
 
 ```markdown

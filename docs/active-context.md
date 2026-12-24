@@ -13,7 +13,7 @@ Scope: Volatile snapshot of current verified state, unresolved work, and immedia
 
 Session recording and `recall` ([contract](memory.md)) are active on the maintainer's machine for Claude Code, Codex, and OpenCode (`recall status`), with Codex running hooks once trusted. The [memory plan](execution-plans/2026-12-06-session-recall.md) has completed M1–M3 (`tests.test_session_recall_native_v2`), not M4–M7, and its automatic checkpoint request is retired: hand-offs are written only through `ai-new` ([retirement plan](execution-plans/2026-12-17-retire-automatic-checkpoint.md)); hooks use best-effort exit-0 wrappers, and `doc-check.py --startup` surfaces `advisories.memory`. Explicit `ai-new`/`ai-resume` handoffs have native evidence on Claude Code, Codex and Antigravity CLI (OpenCode real-model round trip unverified); `get.sh` / `install.sh` keep `memory` dormant by default ([platform register](platforms.md)), and automatic continuity at every start stays open.
 
-On Claude Code a compaction carries the work ([contract](memory.md#automatic-uses)): a worker receives nothing of its lead, a session resumed with `/ai-resume` gets back the hand-off it works from, a `claude -p` session gets back its prompts, and the summary is asked for a "Working state" section. Native evidence on 2.1.357 covers isolated runs and the maintainer's installation, where a client started after `autoCompactWindow` was set to 232,000 compacts at about 200,000 tokens ([results](execution-plans/2026-12-23-compaction-carries-the-work.md#results)).
+On Claude Code a compaction carries the work ([contract](memory.md#automatic-uses)): a worker receives nothing of its lead, a session resumed with `/ai-resume` gets back the hand-off it works from, a `claude -p` session gets back its prompts, and the summary is asked for a "Working state" section. Native evidence on 2.1.357 covers isolated runs and the maintainer's installation ([results](execution-plans/2026-12-23-compaction-carries-the-work.md#results)). `autoCompactWindow` is 400,000 there, and a client started with it reports a window of that size. The point where such a client compacts has not been measured: the results are from an earlier setting of 232,000.
 
 Antigravity CLI (`agy`) installs the documentation harness, five session-model roles, optional board and session memory. Its `Stop` hook imports turns and explicit hand-offs. `PreInvocation` restores context once per compaction. Native evidence comes from isolated installations ([runtime support](harness-runtime-support.md)). The live installation on this machine serves the other three memory clients.
 
@@ -46,10 +46,11 @@ command downloads the latest one.
 GitHub runs the tests on every pull request and every push to `main`
 (`.github/workflows/tests.yml`): the whole suite on Linux and, on macOS, an
 installation for every client, a hook, the documentation gate and the
-uninstallation. Every Python test file but 22 has been audited for redundancy;
-the [latest audit](test-audits/2026-12-24-memory-gate-and-slow-tests.md) lists
-those. The documentation gate refuses a document that holds a private key or a
-full-length service key ([contract](documentation-harness.md)).
+uninstallation. The Python test files have been audited for redundancy, except
+the 22 that the [latest audit](test-audits/2026-12-24-memory-gate-and-slow-tests.md)
+lists and `tests/test_memory_turn_owner.py`, written after it. The documentation
+gate refuses a document that holds a private key or a full-length service key,
+and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Unresolved
 
@@ -59,7 +60,7 @@ full-length service key ([contract](documentation-harness.md)).
 - Live mixed-runtime peer turns, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
 - On Codex, memory hooks are terminal-observed only; split resumed sessions remain unobserved, and `/hooks` re-trusts changed definitions without content verification in `recall status`.
 - On Claude Code an in-process teammate's compaction is unobserved, and the summary's "Working state" section is a request the model followed in every observed compaction, not a guarantee.
-- Memory record open items: non-atomic prompt-history import, 10s busy lock wait, symlinked `settings.json` / `CLAUDE_CONFIG_DIR` / `MRCALL_KIT_HOME` gaps, partial `recall on` failures, unobserved OpenCode native round trip (isolated homes only), and ungraded benchmark answers.
+- Memory record open items: turns that no import saw before their path went to another repository ([limits](memory.md#limits)), non-atomic prompt-history import, 10s busy lock wait, symlinked `settings.json` / `CLAUDE_CONFIG_DIR` / `MRCALL_KIT_HOME` gaps, partial `recall on` failures, unobserved OpenCode native round trip (isolated homes only), and ungraded benchmark answers.
 - Under a parked task, Python enforces no spend ceiling, cannot stop a runaway lead, and does not re-check acceptance against later operator messages; the local goal service is stopped and disabled (predating the account ledger).
 - Deterministic runtime interception does not cover whole-lifecycle bypasses, `doc-critic` read boundaries, routed session-memory skips, or `nr` misuse; OpenCode plugin notifications (`2.5.0`) and OpenCode 1 remain unverified, and Claude `execute` at low/medium sits below its coding floor.
 
