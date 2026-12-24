@@ -37,12 +37,12 @@ Persistent Codex goals run in the existing user account by default (optional Lin
 
 The installers run on bash 3.2, the `/bin/bash` a Mac ships, as well as on
 bash 5, with the same output, files and manifest; `tests/test_bash32_scripts.sh`
-is their gate under the oldest bash on the machine
+checks them on bash 3.2 and is skipped on a newer bash
 ([plan](execution-plans/2026-10-19-bash-3-2-installers.md)).
 
 ## Unresolved
 
-- Muse supports shared skills and opt-in `board` without a session reader or runtime hooks.
+- Muse Code loads the kit's shared skills, `board` included; none has been tried there, and it has no session reader or runtime hooks ([platform register](platforms.md)).
 - The server-default compaction point and long-session behavior on agy remain unverified.
 - Live mixed-runtime peer turns, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
 - On Codex, memory hooks are terminal-observed only; split resumed sessions remain unobserved, and `/hooks` re-trusts changed definitions without content verification in `recall status`.

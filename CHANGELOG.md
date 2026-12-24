@@ -8,21 +8,54 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **Changed default:** the documents promote one install command, and it installs the latest release
+  instead of the tip of `main`:
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`. Each release
+  attaches `uninstall.sh` and a `get.sh` that installs that release, so
+  `releases/download/vX.Y.Z/get.sh` always installs that exact version. `release.sh` refuses before
+  tagging when it cannot prepare them, and titles tags and releases `PA²S vX.Y.Z`.
+- **Changed default:** Enter at `get.sh`'s question about the memory hooks leaves them off. Whenever
+  hooks stay off, `get.sh` prints the command that turns them on.
+- `install.sh` and `uninstall.sh` run on bash 3.2, the bash a Mac ships
+  ([#1](https://github.com/malemi/pa2s/pull/1)): the installer no longer stops on an empty array
+  under `set -u`, and the uninstaller, which did not parse there, holds its manifest in indexed
+  arrays. Same output, files and manifest as before on bash 5; `tests/test_bash32_scripts.sh` runs
+  both installers and the installed help scripts on bash 3.2, and is skipped on a newer bash.
+- The kit installs, runs and uninstalls on Python 3.9, the version macOS ships. `auto_av.py`
+  imported `tomllib` (Python 3.11) when it loaded, which stopped both installers on older versions.
+  There, `recall status` and `get.sh` say that Codex's trust record cannot be read, instead of
+  failing; `/ai-help` lists the Codex agents instead of printing a traceback for each; and an
+  interrupt during a failed rollback of the supervision ledger is reported as itself.
+- `get.sh` refuses a Python older than 3.9 and names the version it found. Its help names the version
+  the copy installs and says that `--dry-run` executes the downloaded code.
+- The tests run on GitHub for every pull request and every push to `main`: the whole suite on Linux,
+  and on macOS an installation, a hook, the documentation gate and the uninstallation with Apple's
+  own bash 3.2 and Python 3.9 (`.github/workflows/tests.yml`).
+- The documentation gate fails when a document holds a private key, or a full-length key of
+  Anthropic, OpenAI, GitHub, AWS or Slack. It names the file, the line and the kind of key, never the
+  value. Placeholders pass. A repository whose documents hold such a key fails after updating.
+- `docs/memory.md` says how to be rid of a secret pasted into a session: `recall forget` alone does
+  not remove it.
+- The README opens with what the kit is, whom it is for and the one command. The README and the user
+  guide state the requirements (bash 3.2, Python 3.9), what a dry run executes, and that Enter leaves
+  the memory hooks off.
+- The public documents, the landing page and its diagrams say which check does what: `doc-check.py`,
+  a script, checks links, metadata and structure; `doc-critic`, a model, compares the documents
+  affected by the work with the code.
+- `docs/platforms.md` lists the kit skills that Muse Code loads, says that none has been tried there,
+  and names what is tested on macOS. The dashboard is documented as Linux-only.
 - `watchdog-cli status <task>` no longer ends in a NameError when a worker session matches the
   task (`opencode/skills/orchestrator/scripts/watchdog_client.py`).
 - Retiring automatic av removes its Claude Code and Codex hooks whichever Python interpreter
   registered them (`shared/scripts/auto_av.py`). Hooks registered under another `python3` used to
   stay in the settings file while `status` and `off` reported no registered events.
 - `requirements-dev.txt` declares what the Python tests need on a fresh clone. The tests no longer
-  take their git identity from `~/.gitconfig` or `websockets` from `~/.local`, and the automatic av
-  installer tests pass from a virtualenv.
+  take their git identity from `~/.gitconfig` or `websockets` from `~/.local`, the automatic av
+  installer tests pass from a virtualenv, and three memory tests pass on an overloaded machine.
+- Eighteen assertions in the install tests could never fail, because `set -e` ignores `! grep`. They
+  now fail on a match; none revealed anything left behind.
 - The October 2026 audit of the supervision tests moved from the repository root to
   `docs/test-audits/2026-10-27-supervision-test-pruning.md`.
-- `install.sh` and `uninstall.sh` run on bash 3.2, the bash a Mac ships: the
-  installer no longer stops on an empty array under `set -u`, and the
-  uninstaller, which did not parse there, holds its manifest in indexed arrays.
-  Same output, files and manifest as before on bash 5; `tests/test_bash32_scripts.sh`
-  runs both installers and the installed help scripts under `/bin/bash`.
 
 ## v9.19.0 — 2026-12-23
 
