@@ -102,6 +102,7 @@ The dashboard alone can read existing supervision tasks and recorded spend. Bind
 | **`/router`** | `/router on\|off\|status\|sweep` | — | — | — | Opt-in Claude Code prompt router with shared `docs/sessions/` memory tracking. | `router` *(opt-in)* |
 | **`scope-guard`** | `/scope-guard` | `$scope-guard` | — | `/scope-guard` | Opt-in edit guard enforcing inline `doc-scope` boundaries on protected Markdown docs. | `scope-guard` *(opt-in)* |
 | **`verification-warnings`** | `/verification-warnings` | `$verification-warnings` | — | `/verification-warnings` | Dormant advisory hook surfacing missing or stale task verification receipts. | `verification-warnings` *(opt-in)* |
+| **`lead-reminder`** | `/lead-reminder` | — | — | — | Advisory reminder, off until switched on, that sends the operator's session to the documents and to workers when it does long work itself. | `verification-warnings` *(opt-in)* |
 | **`migrate-check`** / **`migrate-from-cc`** | — | — | — | `/migrate-check` + skill | Inspects and migrates a Claude Code repo configuration to OpenCode. | `migrate` *(opt-in)* |
 
 ---

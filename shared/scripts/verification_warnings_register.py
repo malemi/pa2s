@@ -3,18 +3,26 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
+
+
+WARNINGS = 'verification-warnings'
+REMINDER = 'lead-reminder'  # Claude Code only
 
 
 def base():
     return Path.home() / '.config/mrcall-ai-kit/verification-warnings'
 
 
-def adapter(runtime):
-    return base() / runtime / ('verification-warnings.ts' if runtime == 'opencode' else 'verification-warnings.py')
+def adapter(runtime, notice=WARNINGS):
+    return base() / runtime / (notice + ('.ts' if runtime == 'opencode' else '.py'))
 
 
-def command(runtime):
+def command(runtime, notice=WARNINGS):
+    if notice == REMINDER:
+        # Python exits with status 2 when the script is missing, and status 2 ends the turn.
+        return 'python3 -I -S "' + str(adapter(runtime, notice)) + '" 2>/dev/null; exit 0'
     return 'python3 "' + str(adapter(runtime)) + '"'
 
 
@@ -40,13 +48,19 @@ def read(runtime):
     return value
 
 
-def enabled(runtime):
+def events(runtime, notice):
+    if notice == REMINDER:
+        return ['PostToolBatch', 'UserPromptSubmit']
+    return ['PreToolUse', 'SessionEnd'] if runtime == 'claude' else ['PreToolUse']
+
+
+def enabled(runtime, notice=WARNINGS):
     if runtime == 'opencode':
         return plugin().is_symlink() and os.readlink(plugin()) == str(adapter(runtime))
-    return any(hook.get('type') == 'command' and hook.get('command') == command(runtime) for group in read(runtime).get('hooks', {}).get('PreToolUse', []) for hook in group['hooks'])
+    return any(hook.get('type') == 'command' and hook.get('command') == command(runtime, notice) for group in read(runtime).get('hooks', {}).get(events(runtime, notice)[0], []) for hook in group['hooks'])
 
 
-def mutate(runtime, enable, dry):
+def mutate(runtime, enable, dry, notice=WARNINGS):
     if runtime == 'opencode':
         target = plugin()
         if target.exists() or target.is_symlink():
@@ -66,7 +80,7 @@ def mutate(runtime, enable, dry):
     for event in list(hooks):
         groups = []
         for group in hooks[event]:
-            remaining = [hook for hook in group['hooks'] if not (hook.get('type') == 'command' and hook.get('command') == command(runtime))]
+            remaining = [hook for hook in group['hooks'] if not (hook.get('type') == 'command' and hook.get('command') == command(runtime, notice))]
             if remaining:
                 groups.append({**group, 'hooks': remaining})
             elif remaining == group['hooks']:
@@ -76,9 +90,8 @@ def mutate(runtime, enable, dry):
         else:
             del hooks[event]
     if enable:
-        hooks.setdefault('PreToolUse', []).append({'hooks': [{'type': 'command', 'command': command(runtime), 'timeout': 10}]})
-        if runtime == 'claude':
-            hooks.setdefault('SessionEnd', []).append({'hooks': [{'type': 'command', 'command': command(runtime), 'timeout': 10}]})
+        for event in events(runtime, notice):
+            hooks.setdefault(event, []).append({'hooks': [{'type': 'command', 'command': command(runtime, notice), 'timeout': 1 if notice == REMINDER else 10}]})
     if hooks:
         value['hooks'] = hooks
     else:
@@ -98,7 +111,12 @@ def mutate(runtime, enable, dry):
             Path(temporary).unlink(missing_ok=True)
 
 
-def clear(runtime):
+def clear(runtime, notice=WARNINGS):
+    if notice == REMINDER:
+        counts = base() / 'state' / REMINDER
+        if counts.is_dir():
+            shutil.rmtree(counts)
+        return
     backend = base() / 'verification_warnings.py'
     spec = importlib.util.spec_from_file_location('verification_warnings', backend)
     module = importlib.util.module_from_spec(spec)
@@ -113,22 +131,29 @@ def main():
     parser.add_argument('runtime', choices=['claude', 'codex', 'opencode'])
     parser.add_argument('action', choices=['on', 'off', 'status', 'unregister'])
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--notice', choices=[WARNINGS, REMINDER], default=WARNINGS,
+                        help='which notice on, off and status act on; unregister removes both')
     args = parser.parse_args()
+    if args.notice == REMINDER and args.runtime != 'claude':
+        parser.error('the lead reminder exists only for claude')
+    label = args.notice.replace('-', ' ')
     try:
-        installed = adapter(args.runtime).is_file()
+        installed = adapter(args.runtime, args.notice).is_file()
         if args.action == 'status':
-            state = 'registered' if enabled(args.runtime) else 'installed, dormant' if installed else 'not installed'
+            state = 'registered' if enabled(args.runtime, args.notice) else 'installed, dormant' if installed else 'not installed'
             if args.runtime == 'codex' and state == 'registered':
                 state += '; trust unverified (confirm in /hooks)'
             note = 'reports what the kit registered, not what the client loaded'
-            print('verification warnings for ' + args.runtime + ': ' + state + ' [' + note + ']')
+            print(label + ' for ' + args.runtime + ': ' + state + ' [' + note + ']')
             return 0
         if args.action == 'on' and not installed:
             raise ValueError('adapter not installed')
-        mutate(args.runtime, args.action == 'on', args.dry_run)
-        if args.action != 'on' and not args.dry_run:
-            clear(args.runtime)
-        print('verification warnings for ' + args.runtime + ': ' + ('would ' if args.dry_run else '') + ('registered' if args.action == 'on' else 'disabled'))
+        both = args.action == 'unregister' and args.runtime == 'claude'
+        for notice in [WARNINGS, REMINDER] if both else [args.notice]:
+            mutate(args.runtime, args.action == 'on', args.dry_run, notice)
+            if args.action != 'on' and not args.dry_run:
+                clear(args.runtime, notice)
+        print(label + ' for ' + args.runtime + ': ' + ('would ' if args.dry_run else '') + ('registered' if args.action == 'on' else 'disabled'))
         return 0
     except Exception as exc:
         print(str(exc), file=os.sys.stderr)

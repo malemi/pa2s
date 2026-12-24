@@ -178,6 +178,8 @@ EOF
   echo
   echo "  verification-warnings [Claude Code + Codex + OpenCode; skipped on agy; optional advisory]"
   echo "     installs:   receipt checks and optional notifications; dormant until explicit on. Native UI unverified."
+  echo "                 On Claude Code also /lead-reminder, off until \`/lead-reminder on\`: it sends the"
+  echo "                 operator's session to the documents and to workers when it does long work itself."
   echo
   echo "  memory         [cross-tool -> every selected runtime; dormant until \`recall on\`]"
   echo "     installs:   the recall entry point, the memory store/readers, a recall skill for"
@@ -638,6 +640,8 @@ if $DO_WARNINGS; then
   if $WANT_CC; then
     add_one "$SCRIPT_DIR/claude/scripts/verification-warnings-hook.py" "$KIT_GLOBAL/verification-warnings/claude/verification-warnings.py"
     add_one "$SCRIPT_DIR/claude/commands/verification-warnings.md" "$CC_DIR/commands/verification-warnings.md"
+    add_one "$SCRIPT_DIR/claude/scripts/lead-reminder-hook.py" "$KIT_GLOBAL/verification-warnings/claude/lead-reminder.py"
+    add_one "$SCRIPT_DIR/claude/commands/lead-reminder.md" "$CC_DIR/commands/lead-reminder.md"
   fi
   if $WANT_CODEX; then
     add_one "$SCRIPT_DIR/codex/scripts/verification-warnings-hook.py" "$KIT_GLOBAL/verification-warnings/codex/verification-warnings.py"

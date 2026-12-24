@@ -85,3 +85,44 @@ native binding look verified. It does not replace the explicit completion gate.
 Native notification visibility and trust behavior require client-specific
 evidence. Adapter fixtures and CLI acceptance establish their deterministic
 behavior only; native model launches and a broad matrix remain deferred.
+
+## The lead reminder
+
+Claude Code only. This is a second notice of the same feature, with a switch of
+its own: `/lead-reminder on`, `off` or `status`. Installing the feature leaves it
+off, and the verification-warnings switch does not touch it.
+
+It is for the session the operator talks to, which loses the context it needs
+for him when it does long work itself. Once that session has made 20 tool calls
+since the operator's last message, or taken in 60,000 characters of their output,
+it is told to open the document that the index names for the subject, and to give
+what that does not settle to a worker that starts from `docs/`. It is told once;
+the next operator message starts a new count.
+
+Starting a worker, or sending one a message, silences the reminder until then. A
+worker's report does not start a new count, and calls that only coordinate, such
+as waiting for a worker, are not counted (`COORDINATES` in
+`claude/scripts/lead-reminder-hook.py`). Workers and headless runs (`claude -p`)
+never receive it, and their calls are not counted.
+
+It only advises: it blocks nothing and asks for nothing. The hook takes about 35
+milliseconds for each batch of calls. If its script is missing or fails, the turn
+goes on without the reminder. If it hangs, the client stops it after one second,
+at every batch.
+
+The hook recognizes a worker by `agent_id` in the event, and an interactive
+session by `CLAUDE_CODE_SESSION_ATTENDED=1` in its environment. The client sets
+that variable without documenting it. If a later version drops it, the reminder
+goes silent. `tests/lead_reminder_native.py` shows whether it still works: it runs
+the real client against a scripted local model, at no cost. It passes on 2.1.357
+and 2.1.323.
+
+Replayed over one month of recorded sessions with 440 operator messages, the rule
+gives 63 reminders, at most 7 in one session. After 76% of them the session took
+in at least another 60,000 characters, or compacted, before the next operator
+message. After 6% it made fewer than five more calls and took in less than 15,000
+more characters. Whether sessions follow the reminder has not been measured.
+
+The counts are one small file per session, holding two numbers and no text, in
+`~/.config/mrcall-ai-kit/verification-warnings/state/lead-reminder/`. Files older
+than a week are removed; `off` and uninstalling remove them all.

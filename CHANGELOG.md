@@ -8,6 +8,12 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **New, off until you switch it on (Claude Code):** `/lead-reminder on` helps the session you talk to keep
+  its context. When it has made 20 tool calls, or taken in 60,000 characters of their output, without
+  starting a worker, it is reminded to open the document that the index names and to give the rest to a
+  worker. That happens at most once per message of yours. It only advises, and workers and headless runs
+  never receive it. It comes with the `verification-warnings` feature.
+
 ## v9.20.0 — 2026-12-24
 
 - **Changed default:** the documents promote one install command, and it installs the latest release

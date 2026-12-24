@@ -164,7 +164,7 @@ See [`docs/board-and-dashboard.md`](https://github.com/malemi/pa2s/blob/main/doc
 | **Roles & budgets** | `execute`, `debugger`, `verify`, `plan`, `reviewer`, `/ai-budget` | Specialized agents. `/ai-budget low\|medium\|high` picks their models on Claude Code and OpenCode. On Codex and `agy` they use the session's model. |
 | **Coordination** *(optional)* | `board`, dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Share claims between sessions, watch them in a browser, supervise them, lead a team of agents inside one OpenCode session. |
 | **Extras** | `ai-update-features`, `test-prune` | Build a feature catalog from Git, prune redundant tests. |
-| **More extras** *(optional)* | `nr`, `av`, `sc`, `/router`, `scope-guard`, `verification-warnings`, `/migrate-check` | Quick answers, re-read passes, model routing, edit guards, migration to OpenCode. |
+| **More extras** *(optional)* | `nr`, `av`, `sc`, `/router`, `scope-guard`, `verification-warnings`, `/lead-reminder`, `/migrate-check` | Quick answers, re-read passes, model routing, edit guards, a reminder to use documents and workers, migration to OpenCode. |
 
 The [**complete reference**](https://github.com/malemi/pa2s/blob/main/docs/commands.md) has the exact syntax and feature flag of each one per client.
 

@@ -231,6 +231,19 @@ the move.
 
 Reach for it before assuming a repo works in both, not after.
 
+<!-- capability: lead-reminder | proof: commands/lead-reminder.md | covers: lead-reminder -->
+## `/lead-reminder` — keeping the session you talk to free
+
+Reach for it when the session you talk to loses track of what you agreed, because
+long work of its own has filled its context.
+
+`/lead-reminder on` makes Claude Code tell that session, at most once per message
+of yours, to look in the documents first and to hand the rest to a worker. That
+happens after 20 tool calls, or 60,000 characters of their output, without a
+worker. It only advises, and workers and headless runs never receive it. `off`
+stops it and `status` says whether it is on. It comes with the
+`verification-warnings` feature, switched off.
+
 <!-- capability: verification-warnings | proof: commands/verification-warnings.md | covers: verification-warnings -->
 ## Verification warnings
 

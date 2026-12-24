@@ -124,6 +124,8 @@ if [ -f "$HOME/.config/mrcall-ai-kit/verification-warnings/register.py" ]; then
     name=${entry%%|*}; runtime=${entry#*|}
     show "$name" || continue
     python3 "$HOME/.config/mrcall-ai-kit/verification-warnings/register.py" "$runtime" status
+    [ "$runtime" = claude ] && [ -f "$HOME/.config/mrcall-ai-kit/verification-warnings/claude/lead-reminder.py" ] \
+      && python3 "$HOME/.config/mrcall-ai-kit/verification-warnings/register.py" claude status --notice lead-reminder
   done
 fi
 

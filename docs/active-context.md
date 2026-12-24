@@ -15,6 +15,8 @@ Session recording and `recall` ([contract](memory.md)) are active on the maintai
 
 On Claude Code a compaction carries the work ([contract](memory.md#automatic-uses)): a worker receives nothing of its lead, a session resumed with `/ai-resume` gets back the hand-off it works from, a `claude -p` session gets back its prompts, and the summary is asked for a "Working state" section. Native evidence on 2.1.357 covers isolated runs and the maintainer's installation, where a client started after `autoCompactWindow` was set to 232,000 compacts at about 200,000 tokens ([results](execution-plans/2026-12-23-compaction-carries-the-work.md#results)).
 
+The lead reminder ([contract](verification-warnings.md#the-lead-reminder)), an advisory hook for Claude Code, sends the session the operator talks to to the documents and to workers. It installs switched off. Native evidence comes from isolated homes on 2.1.357 and 2.1.323 ([results](execution-plans/2026-12-24-lead-reminder.md#results)); the maintainer's installation does not have it yet.
+
 Antigravity CLI (`agy`) installs the documentation harness, five session-model roles, optional board and session memory. Its `Stop` hook imports turns and explicit hand-offs. `PreInvocation` restores context once per compaction. Native evidence comes from isolated installations ([runtime support](harness-runtime-support.md)). The live installation on this machine serves the other three memory clients.
 
 The opt-in [board and dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)
@@ -60,6 +62,8 @@ full-length service key ([contract](documentation-harness.md)).
 - Memory record open items: non-atomic prompt-history import, 10s busy lock wait, symlinked `settings.json` / `CLAUDE_CONFIG_DIR` / `MRCALL_KIT_HOME` gaps, partial `recall on` failures, unobserved OpenCode native round trip (isolated homes only), and ungraded benchmark answers.
 - Under a parked task, Python enforces no spend ceiling, cannot stop a runaway lead, and does not re-check acceptance against later operator messages; the local goal service is stopped and disabled (predating the account ledger).
 - Deterministic runtime interception does not cover whole-lifecycle bypasses, `doc-critic` read boundaries, routed session-memory skips, or `nr` misuse; OpenCode plugin notifications (`2.5.0`) and OpenCode 1 remain unverified, and Claude `execute` at low/medium sits below its coding floor.
+
+- Whether sessions follow the lead reminder is unmeasured; only use in real sessions can show it.
 
 ## Next
 
