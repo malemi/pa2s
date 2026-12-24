@@ -25,7 +25,7 @@ step "1. every flag the parser accepts has its own explanation line"
 BAD=0
 while read -r flag; do
   # An explanation line starts with the flag and a colon.
-  echo "$HELP" | grep -qE "^ +${flag}:" \
+  grep -qE "^ +${flag}:" <<<"$HELP" \
     || { echo "FAIL: $flag is parsed but never explained (usage line does not count)"; BAD=1; FAIL=1; }
 done < <(grep -oE '^\s+--[a-z-]+\|?-?[a-z]?\)' install.sh | tr -d ' )' | sed 's/|.*//' | sort -u)
 [ "$BAD" -eq 0 ] && echo "OK"
@@ -41,7 +41,7 @@ for pair in "on-exist:skip overwrite backup" "mode:symlink copy"; do
   # `skip` look documented.
   body="$(echo "$HELP" | sed -n "/^ *--${flag}:/,/^ *--[a-z]/p" | head -n -1)"
   for v in $values; do
-    echo "$body" | grep -q "$v" \
+    grep -q "$v" <<<"$body" \
       || { echo "FAIL: --$flag accepts '$v' and never says what it does"; BAD=1; FAIL=1; }
   done
 done
@@ -66,7 +66,7 @@ for name in sorted(set(part.strip() for part in value.partition('(')[0].split(',
 FEATURES
 )"
 for f in $FEATURES; do
-  echo "$HELP" | grep -qE "^  ${f} +\[" \
+  grep -qE "^  ${f} +\[" <<<"$HELP" \
     || { echo "FAIL: feature '$f' is offered but has no block describing it"; BAD=1; FAIL=1; }
 done
 [ "$BAD" -eq 0 ] && echo "OK: $(echo "$FEATURES" | wc -w) features, each described"
@@ -80,7 +80,7 @@ for f in $FEATURES; do
     || { echo "FAIL: help offers '$f' but the installer never reads it"; BAD=1; FAIL=1; }
 done
 while read -r impl; do
-  echo "$FEATURES" | grep -qx "$impl" \
+  grep -qx "$impl" <<<"$FEATURES" \
     || { echo "FAIL: installer implements '$impl' but --help never offers it"; BAD=1; FAIL=1; }
 done < <(grep -oE 'want_feature [a-z-]+' install.sh | awk '{print $2}' | sort -u)
 [ "$BAD" -eq 0 ] && echo "OK"

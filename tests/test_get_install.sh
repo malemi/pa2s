@@ -70,7 +70,7 @@ echo "install.sh comma-separated --environment (claude,agy): PASS"
 h_agy="$TEST_ROOT/agy-get"
 mkdir -p "$h_agy/.gemini/antigravity-cli"
 out_agy="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_agy" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --activate-memory --yes)"
-echo "$out_agy" | grep -q "agy: hooks active"
+grep -q "agy: hooks active" <<<"$out_agy"
 test -f "$h_agy/.gemini/config/skills/ai-new/SKILL.md"
 test -f "$h_agy/.gemini/config/skills/ai-resume/SKILL.md"
 test -f "$h_agy/.gemini/config/skills/doc-start/SKILL.md"
@@ -106,14 +106,14 @@ open(hpath, "w").write(json.dumps({"session_id": sid, "ts": 1797328801, "text": 
 PY
 
 out_dormant="$(cd "$h_dormant" && cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_dormant" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --yes)"
-echo "$out_dormant" | grep -q "codex: hooks dormant"
+grep -q "codex: hooks dormant" <<<"$out_dormant"
 test -f "$h_dormant/.agents/skills/ai-new/SKILL.md"
 test -f "$h_dormant/.agents/skills/ai-resume/SKILL.md"
 test -f "$h_dormant/.agents/skills/recall/SKILL.md"
 test ! -e "$h_dormant/.config/mrcall-ai-kit/memory.on"
 test ! -e "$h_dormant/.codex/hooks.json"
 resume_out="$(cd "$proj_dormant" && env -u MRCALL_KIT_HOME -u CODEX_HOME -u CODEX_THREAD_ID HOME="$h_dormant" python3 "$h_dormant/.config/mrcall-ai-kit/recall" resume)"
-echo "$resume_out" | grep -q "Test commas in names"
+grep -q "Test commas in names" <<<"$resume_out"
 echo "piped get.sh dormant default + non-git summary + on-demand resume: PASS"
 
 # 4. Piped get.sh with --clients claude,codex --activate-memory --yes.
@@ -124,13 +124,13 @@ test -f "$h_active/.config/mrcall-ai-kit/memory.on"
 grep -q 'recall\\" hook Stop' "$h_active/.claude/settings.json"
 grep -q 'recall\\" hook Stop' "$h_active/.codex/hooks.json"
 test ! -e "$h_active/.config/opencode"
-echo "$out_active" | grep -q "claude: hooks active"
-echo "$out_active" | grep -q "codex: hooks registered (trust in Codex /hooks to run)"
-if echo "$out_active" | grep -q "codex: hooks active"; then
+grep -q "claude: hooks active" <<<"$out_active"
+grep -q "codex: hooks registered (trust in Codex /hooks to run)" <<<"$out_active"
+if grep -q "codex: hooks active" <<<"$out_active"; then
   echo "expected untrusted Codex install not to claim 'codex: hooks active'" >&2
   exit 1
 fi
-echo "$out_active" | grep -q "/hooks"
+grep -q "/hooks" <<<"$out_active"
 echo "piped get.sh --clients claude,codex --activate-memory --yes: PASS"
 
 # Codex config.toml with disabled Stop entry should surface re-enable + /hooks reminder
@@ -150,12 +150,12 @@ enabled = false
 EOF
 out_disabled="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_active" PA2S_SOURCE_DIR="$KIT_DIR" \
   sh -s -- --clients codex --no-activate-memory --yes)"
-echo "$out_disabled" | grep -q "codex: hooks registered (re-enable in Codex /hooks to run)"
-if echo "$out_disabled" | grep -q "codex: hooks active"; then
+grep -q "codex: hooks registered (re-enable in Codex /hooks to run)" <<<"$out_disabled"
+if grep -q "codex: hooks active" <<<"$out_disabled"; then
   echo "expected disabled Codex hook entry not to claim 'codex: hooks active'" >&2
   exit 1
 fi
-echo "$out_disabled" | grep -q "/hooks"
+grep -q "/hooks" <<<"$out_disabled"
 echo "get.sh Codex disabled hook trust report: PASS"
 
 # Codex config.toml with enabled trust entries (without exact definition verification) should warn to check /hooks
@@ -174,12 +174,12 @@ enabled = true
 EOF
 out_unverified="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_active" PA2S_SOURCE_DIR="$KIT_DIR" \
   sh -s -- --clients codex --no-activate-memory --yes)"
-echo "$out_unverified" | grep -q "codex: hooks registered (trust entries present; check Codex /hooks if definitions changed)"
-if echo "$out_unverified" | grep -q "codex: hooks active"; then
+grep -q "codex: hooks registered (trust entries present; check Codex /hooks if definitions changed)" <<<"$out_unverified"
+if grep -q "codex: hooks active" <<<"$out_unverified"; then
   echo "expected unverified Codex hook trust not to claim 'codex: hooks active'" >&2
   exit 1
 fi
-echo "$out_unverified" | grep -q "/hooks"
+grep -q "/hooks" <<<"$out_unverified"
 echo "get.sh Codex unverified hook trust report: PASS"
 
 # 4b. --no-activate-memory keeps hooks dormant even if explicit.
@@ -409,20 +409,20 @@ fi
 h_old_clean="$TEST_ROOT/old-clean"
 mkdir -p "$h_old_clean"
 out_old_clean="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_clean" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --ref v9.15.0 --yes --dry-run)"
-echo "$out_old_clean" | grep -q "Installing PA²S for: claude,codex,opencode ("
+grep -q "Installing PA²S for: claude,codex,opencode (" <<<"$out_old_clean"
 must_not_match "Installing PA²S for: .*agy" <<<"$out_old_clean"
 
 h_old_det="$TEST_ROOT/old-detected"
 mkdir -p "$h_old_det/.gemini/antigravity-cli" "$h_old_det/.codex"
 out_old_det="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_det" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --ref v9.15.0 --yes --dry-run)"
-echo "$out_old_det" | grep -q "Installing PA²S for: codex ("
+grep -q "Installing PA²S for: codex (" <<<"$out_old_det"
 must_not_match "Installing PA²S for: .*agy" <<<"$out_old_det"
 
 if err_old_agy="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_clean" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients agy --ref v9.15.0 --yes --dry-run 2>&1)"; then
   echo "expected explicit --clients agy against pre-agy archive to fail" >&2
   exit 1
 fi
-echo "$err_old_agy" | grep -q "does not support agy"
+grep -q "does not support agy" <<<"$err_old_agy"
 
 h_old_active="$TEST_ROOT/old-active-agy"
 proj_old_active="$TEST_ROOT/proj-old-active"
@@ -433,11 +433,11 @@ if err_downgrade="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME
   echo "expected pre-agy reinstall with active agy hooks to fail cleanly" >&2
   exit 1
 fi
-echo "$err_downgrade" | grep -q "does not support agy, which currently has active memory hooks"
-echo "$err_downgrade" | grep -qF "python3 \"$h_old_active/.config/mrcall-ai-kit/recall\" off agy"
+grep -q "does not support agy, which currently has active memory hooks" <<<"$err_downgrade"
+grep -qF "python3 \"$h_old_active/.config/mrcall-ai-kit/recall\" off agy" <<<"$err_downgrade"
 test -f "$h_old_active/.config/mrcall-ai-kit/memory/agy_reader.py"
 out_keep_agy="$(env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_active" MRCALL_KIT_MEMORY_HOME="$TEST_ROOT/mem-old-active" python3 "$h_old_active/.config/mrcall-ai-kit/recall" --project "$proj_old_active" --json import --client agy --session missing-id)"
-echo "$out_keep_agy" | grep -q '"files_unreadable": 1'
+grep -q '"files_unreadable": 1' <<<"$out_keep_agy"
 
 python3 - "$h_old_active/.gemini/config/hooks.json" <<'PY'
 import json, sys
@@ -549,13 +549,13 @@ if err_alt="$(cat "$KIT_DIR/get.sh" | env -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOM
   echo "expected pre-agy reinstall with active alternate-MRCALL_KIT_HOME agy hooks to fail cleanly" >&2
   exit 1
 fi
-echo "$err_alt" | grep -q "does not support agy, which currently has active memory hooks"
+grep -q "does not support agy, which currently has active memory hooks" <<<"$err_alt"
 if err_alt_unset="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_alt" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients codex --ref v9.15.0 --no-activate-memory --yes 2>&1)"; then
   echo "expected pre-agy reinstall without MRCALL_KIT_HOME to detect symlinked-kit agy hooks" >&2
   exit 1
 fi
-echo "$err_alt_unset" | grep -q "does not support agy, which currently has active memory hooks"
-echo "$err_alt_unset" | grep -q "MRCALL_KIT_HOME=\"$h_old_alt/.config/mrcall-ai-kit\" python3 \"$h_old_alt/.config/mrcall-ai-kit/recall\" off agy"
+grep -q "does not support agy, which currently has active memory hooks" <<<"$err_alt_unset"
+grep -q "MRCALL_KIT_HOME=\"$h_old_alt/.config/mrcall-ai-kit\" python3 \"$h_old_alt/.config/mrcall-ai-kit/recall\" off agy" <<<"$err_alt_unset"
 test -f "$h_old_alt/.config/mrcall-ai-kit/memory/agy_reader.py"
 env -u MRCALL_KIT_HOME HOME="$h_old_alt" python3 "$h_old_alt/.config/mrcall-ai-kit/recall" off agy >/dev/null
 if [ -f "$h_old_alt/.gemini/config/hooks.json" ] && grep -q 'mrcall-memory' "$h_old_alt/.gemini/config/hooks.json"; then
@@ -592,8 +592,8 @@ if err_sym="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CL
   exit 1
 fi
 expected_off="MRCALL_KIT_HOME=\"$h_old_sym/.config/mrcall-ai-kit\" python3 \"$h_old_sym/.config/mrcall-ai-kit/recall\" off agy"
-echo "$err_sym" | grep -q "does not support agy, which currently has active memory hooks"
-echo "$err_sym" | grep -qF "$expected_off"
+grep -q "does not support agy, which currently has active memory hooks" <<<"$err_sym"
+grep -qF "$expected_off" <<<"$err_sym"
 test -f "$h_old_sym/.config/mrcall-ai-kit/memory/agy_reader.py"
 HOME="$h_old_sym" sh -c "$expected_off" >/dev/null
 if grep -q 'mrcall-memory' "$h_old_sym/.gemini/config/hooks.json"; then
@@ -607,8 +607,8 @@ echo "piped get.sh pinned pre-agy release compatibility: PASS"
 h_next_doc="$TEST_ROOT/next-doc-only"
 mkdir -p "$h_next_doc/.gemini/antigravity-cli"
 out_next_doc="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_next_doc" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients agy --features doc-harness --yes)"
-echo "$out_next_doc" | grep -q '/doc-create'
-if echo "$out_next_doc" | grep -qE '/ai-new|/ai-resume'; then
+grep -q '/doc-create' <<<"$out_next_doc"
+if grep -qE '/ai-new|/ai-resume' <<<"$out_next_doc"; then
   echo "expected --features doc-harness Next Steps to omit /ai-new and /ai-resume" >&2
   exit 1
 fi
@@ -616,8 +616,8 @@ fi
 h_next_mem="$TEST_ROOT/next-mem-only"
 mkdir -p "$h_next_mem/.gemini/antigravity-cli"
 out_next_mem="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_next_mem" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients agy --features memory --no-activate-memory --yes)"
-echo "$out_next_mem" | grep -q '/ai-new'
-if echo "$out_next_mem" | grep -q '/doc-create'; then
+grep -q '/ai-new' <<<"$out_next_mem"
+if grep -q '/doc-create' <<<"$out_next_mem"; then
   echo "expected --features memory Next Steps to omit /doc-create" >&2
   exit 1
 fi
