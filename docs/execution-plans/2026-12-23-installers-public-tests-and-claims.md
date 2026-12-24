@@ -1,7 +1,7 @@
 ---
 status: planned
 ---
-# Installers that run on a stock Mac, tests anyone can see, documents that match the code
+# Installers that run on Apple's own bash and Python, tests anyone can see, documents that match the code
 
 Brief: [2026-12-23-installers-public-tests-and-claims.md](../briefs/2026-12-23-installers-public-tests-and-claims.md)
 
@@ -22,7 +22,8 @@ reports to the lead when another file needs a change.
 
 - Every part of M1 starts from M0, because M0 changes the scripts and the test requirements.
 - The parts of M1 do not depend on each other. What they share is fixed here:
-  - Requirements: bash 3.2, Python 3.9, `tar`, and `curl` or `wget`.
+  - Requirements: bash 3.2 or newer, Python 3.9 or newer (on macOS the Command Line Tools provide
+    it), `tar`, and `curl` or `wget`.
   - Promoted command:
     `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
   - One exact version: the same with `releases/download/vX.Y.Z/get.sh`. Development version:
@@ -74,7 +75,8 @@ Files: `get.sh`, `install.sh`, `uninstall.sh`, `shared/scripts/auto_av.py`,
 - Correct the help of `get.sh`: what a dry run executes, and that a release's own copy installs
   that release while the copy in the repository installs `main`.
 - Delete `ALREADY_ACTIVE_SELECTED` from `get.sh`; nothing reads it.
-- Rewrite the eighteen `! grep` assertions so that a match fails the test.
+- Rewrite the eighteen `! grep` assertions through one small function that fails the test on a
+  match. Show once that it does, on a file that holds the text.
 
 **Check:** a new case in `tests/test_get_install.sh` presses only Enter at the question in a
 pseudo-terminal and fails if a hook is registered. The four shell tests listed above run once,
