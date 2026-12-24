@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Documentation integrity gate for harness v9: project routing and the canonical
-managed delivery block share AGENTS.md. Existing link, scope, inventory, size,
-status, baseline, and living-context checks remain mechanical checks only.
+managed delivery block share AGENTS.md. Link, scope, secret, inventory, size,
+status, baseline, and living-context checks are mechanical checks only.
 --startup adds compact Git and lifecycle facts; --json emits all diagnostics.
 """
 from __future__ import annotations
@@ -43,6 +43,25 @@ ORIENTATION_MARKER = "<!-- orientation ends -->"
 TRACE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-.+\.md$")
 DOC_SCOPE_START = "<!-- doc-scope:start -->"
 DOC_SCOPE_END = "<!-- doc-scope:end -->"
+# Keys with a fixed prefix, matched at their full length. Group 1 is what a real key
+# draws at random, the part `is_placeholder` judges. Google API keys are absent on
+# purpose: Firebase publishes the same format in web pages.
+SECRET_FORMATS = tuple((kind, re.compile(pattern)) for kind, pattern in (
+    # The header alone is not a secret; it must be followed by one full line of data.
+    # Between the two: line breaks (escaped ones in a JSON or .env value), quoting,
+    # indentation, and header fields such as `Proc-Type: 4,ENCRYPTED`.
+    ("private key", r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+                    r"(?:\\+[nr]|[\s>]|[A-Za-z-]+: [^\r\n\\]*(?:[\r\n]|\\+[nr]))*"
+                    r"(?=[A-Za-z0-9+/]{64})(.{16})"),
+    ("Anthropic key", r"sk-ant-[a-z]+\d\d-([A-Za-z0-9_-]{95})"),
+    # Every OpenAI key carries this marker, "OpenAI" in base64, between its two halves.
+    ("OpenAI key", r"sk-(?:[A-Za-z]+-)?([A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})"),
+    ("GitHub token", r"gh[pousr]_([A-Za-z0-9]{36})"),
+    ("GitHub token", r"github_pat_([A-Za-z0-9]{22}_[A-Za-z0-9]{59})"),
+    ("AWS access key", r"(?<![A-Za-z0-9])(?:AKIA|ASIA)([A-Z2-7]{16})(?![A-Za-z0-9])"),
+    ("Slack token", r"xox[bpe](?:-\d{8,14}){1,3}-([A-Za-z0-9]{24,})"),
+    ("Slack token", r"xapp-\d-[A-Z0-9]+-\d+-([a-f0-9]{64})"),
+))
 
 
 def repo_root(explicit: str | None) -> Path:
@@ -425,6 +444,46 @@ def check_doc_scopes(root: Path, index_file: str, harness_file: str) -> list[str
     for rel in sorted(required):
         if not (root / rel).is_file():
             errors.append(f"{rel}: required doc-scope routing document does not exist")
+    return errors
+
+
+def is_placeholder(value: str) -> bool:
+    """Whether a person typed this full-length value to stand for a key.
+
+    It says EXAMPLE, as the key in AWS's own documentation does, or it holds five
+    characters in a row that repeat or count up: `xxxxx`, `abcde`, `12345`. A key drawn
+    at random holds such a run less than once in a thousand, and is then missed.
+    """
+    value = value.lower()
+    steps = [ord(after) - ord(before) for before, after in zip(value, value[1:])]
+    return "example" in value or any(
+        steps[i:i + 4] in ([0] * 4, [1] * 4) for i in range(len(steps))
+    )
+
+
+def check_secrets(root: Path, index_file: str, harness_file: str) -> list[str]:
+    """A key in a document that Git tracks, or will once it is added.
+
+    A new document counts before its first commit, because afterwards the key is in the
+    history. One that Git ignores never leaves this machine and is not read; when Git
+    cannot answer, every document is. Code blocks are read like the rest of the text.
+    The value is never reported: this output ends up in logs and session records.
+    """
+    docs = {doc.relative_to(root).as_posix(): doc
+            for doc in index_docs(root, index_file, harness_file)}
+    ignored = ignored_and_untracked(root, list(docs)) or set()
+    errors: list[str] = []
+    for rel, doc in docs.items():
+        if rel in ignored:
+            continue
+        text = doc.read_text(encoding="utf-8")
+        for kind, pattern in SECRET_FORMATS:
+            for match in pattern.finditer(text):
+                if not is_placeholder(match.group(1)):
+                    line = text.count("\n", 0, match.start()) + 1
+                    errors.append(
+                        f"{rel}:{line}: {kind}; put a placeholder in its place and revoke the key"
+                    )
     return errors
 
 
@@ -1128,6 +1187,7 @@ def main() -> int:
         ("PROFILE", profile_errors),
         ("DEAD LINKS", check_dead_links(root, index_file, harness_file)),
         ("DOC SCOPE", check_doc_scopes(root, index_file, harness_file)),
+        ("SECRETS", check_secrets(root, index_file, harness_file)),
         ("HARNESS TEMPLATE", check_harness_template(root, harness_file)),
         ("THIN INDEX", check_index_thin(root, index_file, index_max_lines)),
         ("PLAN STATUS", check_plan_statuses(root)),
