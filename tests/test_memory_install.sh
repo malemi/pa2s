@@ -410,9 +410,9 @@ HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" 
 
 dry_output="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features memory \
   --mode copy --on-exist skip --yes --dry-run)"
-echo "$dry_output" | grep -q 'hook command/timeout refreshed this run' \
+grep -q 'hook command/timeout refreshed this run' <<<"$dry_output" \
   && { echo "a --dry-run summary must not claim the hook was refreshed this run" >&2; exit 1; }
-echo "$dry_output" | grep -q 'would be refreshed' \
+grep -q 'would be refreshed' <<<"$dry_output" \
   || { echo "a --dry-run summary must say the refresh would happen, not stay silent" >&2; exit 1; }
 
 # Force the refresh itself to fail (never `active_clients`, which reads the same file and would
@@ -438,9 +438,9 @@ fail_output="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --fe
   --mode copy --on-exist skip --yes 2>&1)"
 set -e
 chmod 755 "$test_home/.claude"
-echo "$fail_output" | grep -q 'hook command/timeout refreshed this run' \
+grep -q 'hook command/timeout refreshed this run' <<<"$fail_output" \
   && { echo "a summary must not claim the hook was refreshed this run when the refresh itself failed" >&2; exit 1; }
-echo "$fail_output" | grep -q 'NOT refreshed this run' \
+grep -q 'NOT refreshed this run' <<<"$fail_output" \
   || { echo "a failed refresh must say so in the summary" >&2; exit 1; }
 
 # Repair the fixture and confirm a genuine, successful refresh still says so.
@@ -448,7 +448,7 @@ printf '%s\n' '{"foreign":"keep","hooks":{"Stop":[{"hooks":[{"type":"command","c
 HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
 ok_output="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features memory \
   --mode copy --on-exist skip --yes)"
-echo "$ok_output" | grep -q 'hook command/timeout refreshed this run' \
+grep -q 'hook command/timeout refreshed this run' <<<"$ok_output" \
   || { echo "a genuine, successful refresh must still say so in the summary" >&2; exit 1; }
 echo "a dry-run, a failed refresh and a successful refresh each describe themselves truthfully: PASS"
 
