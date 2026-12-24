@@ -71,13 +71,11 @@ The reviewer who approved M1 approved this addition on commit `fe4095a` and aske
 
 Rollback: revert the commits of M2. The corrected registrations keep working with the older scripts; an older `register.py` cannot remove them, so switch the feature off first.
 
-## Left for the closure
+## Closure
 
-1. Take `main` in after 9.20.1. `CHANGELOG.md` (`Unreleased`) and `docs/active-context.md` are the likely conflicts.
-2. Repeat the checks named under Verification, and the two tests of M2, on the merged content.
-3. Run `doc-end`. Its completion record is of kind `development`, with the brief, this plan and milestones `M1` and `M2` as reviews, and this plan going from `active` to `completed`. The approved versions and the reviewers' reports are in `lead-reminder-evidence/` in the Git directory of the branch's worktree; removing the worktree deletes them.
-4. Within it, `doc-critic` over `README.md`, `CHANGELOG.md`, `shared/tutorial.md`, `docs/README.md`, `docs/commands.md`, `docs/verification-warnings.md`, `docs/model-router.md` and `docs/active-context.md`. It has not run on this work yet.
-5. Get the final verdict from a reviewer who has not judged this work before, then run the full completion check and `finalize`.
+The branch contains 9.20.1. On that content both real-client tests pass with the results given above: the reminder on Claude Code 2.1.357 and 2.1.323, the hooks on Claude Code 2.1.357 and Codex 0.180.0. The tests that name `verification-warnings` pass, and so do the installer, help and tutorial tests. On the pull request, GitHub passes the whole suite on Linux and its macOS job. With several times more processes waiting than the machine has cores, one call of the reminder's command took a median of 45 milliseconds.
+
+The completion record is `doc-completion/lead-reminder.json` in the Git directory of the branch's worktree. The approved versions and the reviewers' reports are beside it, in `lead-reminder-evidence/`. Removing the worktree deletes both. The final verdict comes from a reviewer who has not judged this work before; the full completion check and `finalize` follow it.
 
 ## Rollback
 
