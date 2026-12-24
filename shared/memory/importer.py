@@ -111,7 +111,7 @@ def _resolve_project_with_catalog(raw_proj, catalog, session_id=None, cache=None
 
 
 def _touches(turn, root, working_dir=None, touch_cache=None, catalog=None, session_id=None,
-             preserve_removed_worktrees=False, client=None, env=None):
+             preserve_removed_worktrees=False, client=None, env=None, owners=None):
     """Whether any file `turn` changed belongs live or via `known_workspaces` to `root`."""
     return store.turn_files_touch_project(
         turn.files or (),
@@ -125,6 +125,7 @@ def _touches(turn, root, working_dir=None, touch_cache=None, catalog=None, sessi
         client=client,
         turn_id=getattr(turn, 'id', None),
         env=env,
+        owners=owners,
     )
 
 
@@ -555,7 +556,13 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
     session_id = session_id or entry.session_id
     if session_id and session_id != entry.session_id and store.session_retired_for_root(catalog, client, session_id, root):
         return None
-    live_own_belongs = _belongs(working_dir, root)
+    owners = store.TurnOwners(catalog, client, session_id, root, project_db, entry.path, touch_cache, env)
+
+    def _directory_is_here():
+        live_root = owners.live(working_dir)[0] if working_dir else None
+        return None if live_root is None else live_root == str(root)
+
+    live_own_belongs = _directory_is_here()
     if (
         client == 'agy'
         and cursor is not None
@@ -581,7 +588,8 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
         model = model or entry.model
         session_id = (result.cursor or {}).get('session_id') if isinstance(result.cursor, dict) else None
         session_id = session_id or entry.session_id
-        live_own_belongs = _belongs(working_dir, root)
+        owners = store.TurnOwners(catalog, client, session_id, root, project_db, entry.path, touch_cache, env)
+        live_own_belongs = _directory_is_here()
     # `live_own_belongs` is kept distinct from `effective_own_belongs` below and is the ONLY
     # value ever persisted to the catalog's own `own_belongs` column (`store.put_file_state`):
     # review finding 1 found the previous fallback borrowing `status` instead -- 'complete' is
@@ -591,9 +599,8 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
     # short -- neither is evidence that the directory itself ever belonged here. Persisting the
     # raw, undecorated result of THIS call's own resolution, never the fallback's own borrowed
     # answer, is what keeps that column honest for every future call to consult.
-    live_own_belongs = _belongs(working_dir, root)
     if client == 'agy' and working_dir and catalog is not None and session_id and os.path.exists(working_dir):
-        live_root, live_is_wt = paths.project_root_info(working_dir)
+        live_root, live_is_wt, _toplevel = owners.live(working_dir)
         if live_root is not None:
             exact = store.known_workspace_entry(catalog, session_id, working_dir)
             if _should_preserve_known_workspace(working_dir, exact, live_root, live_is_wt):
@@ -619,12 +626,22 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
         # here is data loss, never a legitimate correction (docs/memory.md, "Limits": "a
         # `--rebuild`" clause). A live resolution that actually succeeds and confidently names a
         # DIFFERENT, still-existing project (`_belongs` returning `False`) still overrides
-        # history: that is a real move, not a vanished path.
+        # history: that is a real move, not a vanished path. Each turn is then decided on its own
+        # (`store.TurnOwners`): this value is for what has no turn, or no answer there.
         effective_own_belongs = True
+    if (
+        live_own_belongs is False
+        and historical
+        and historical.get('own_belongs') == 1
+        and historical.get('working_dir') == str(working_dir)
+    ):
+        # The row that names this project as the session's owner is about to say otherwise.
+        owners.settle_held_turns(working_dir)
     loose_for_matching = ([] if (client == 'opencode' and front_end != 'tui') else history_loose)
     agy_matches = None
     stored_turn_ids = set()
     turn_explicit_projects = {}
+    turn_workspaces = {}
     if client == 'agy':
         sess_hist_by_ref = {
             _reference(client, session_id, _history_key(c, o, client=client)): (c, o, norm)
@@ -745,6 +762,11 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             else None
         )
         sess_proj = _resolve_proj(working_dir)
+        initial_prev_workspaces = set()
+        if initial_prev_explicit and initial_prev_ref in sess_hist_index:
+            carried_path = getattr(sess_hist[sess_hist_index[initial_prev_ref]][0], 'project', None)
+            if _resolve_proj(carried_path) in initial_prev_explicit:
+                initial_prev_workspaces = {carried_path}
 
         def _latest_prior_sess_hist(at_limit, contending_refs, after_marker=None):
             if at_limit is None:
@@ -778,6 +800,7 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                         contending.add(ref)
 
             t_explicit = {}
+            turn_workspaces.clear()
             t_marker = {}
             t_ref = {}
             if cur_bound_matches:
@@ -791,6 +814,7 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                     resolved_proj = _resolve_proj(getattr(cand, 'project', None))
                     if resolved_proj:
                         t_explicit.setdefault(msg.turn_id, set()).add(resolved_proj)
+                        turn_workspaces.setdefault(msg.turn_id, set()).add(cand.project)
                         ref = _reference(client, session_id, _history_key(cand, occ, client=client))
                         if cand.at is not None:
                             marker = (cand.at, sess_hist_index.get(ref, -1))
@@ -802,7 +826,7 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             p_explicit = set(initial_prev_explicit) if initial_prev_explicit else None
             p_marker = initial_prev_marker
             p_ref = initial_prev_ref
-            c_turn_projects = {}
+            p_workspaces = initial_prev_workspaces
             t_active_projects = {}
             for turn in result.turns:
                 if turn.id in t_explicit:
@@ -811,8 +835,12 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                         p_marker = t_marker[turn.id]
                         p_ref = t_ref.get(turn.id)
                     t_active_projects[turn.id] = p_explicit
+                    p_workspaces = turn_workspaces[turn.id]
                     continue
                 newer = _latest_prior_sess_hist(turn.started_at, contending, after_marker=p_marker)
+                if newer is not None:
+                    p_workspaces = {sess_hist[newer[3]][0].project}
+                turn_workspaces[turn.id] = p_workspaces
                 if turn.id in stored_turn_ids:
                     if newer is not None:
                         rp, nat, nref, nidx = newer
@@ -823,7 +851,6 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                     else:
                         stored_proj = set(p_explicit) if p_explicit else None
                     if stored_proj:
-                        c_turn_projects[turn.id] = stored_proj
                         t_active_projects[turn.id] = stored_proj
                     elif sess_proj:
                         t_active_projects[turn.id] = {sess_proj}
@@ -841,7 +868,7 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                     t_active_projects[turn.id] = resolved_cont
                 elif sess_proj:
                     t_active_projects[turn.id] = {sess_proj}
-            return contending, t_explicit, c_turn_projects, t_active_projects, p_explicit, p_marker, p_ref
+            return contending, t_explicit, t_active_projects, p_explicit, p_marker, p_ref
 
         def _bound_state_key(bound_dict):
             return frozenset(
@@ -858,7 +885,6 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             (
                 batch_contending_refs,
                 turn_explicit_projects,
-                comp_turn_projects,
                 turn_active_projects,
                 prev_explicit,
                 prev_marker,
@@ -902,7 +928,6 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                 (
                     batch_contending_refs,
                     turn_explicit_projects,
-                    comp_turn_projects,
                     turn_active_projects,
                     prev_explicit,
                     prev_marker,
@@ -938,37 +963,21 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             result.cursor['last_explicit_ref'] = prev_explicit_ref
 
     turns_by_id = {turn.id: turn for turn in result.turns}
-    preserved_turn_ids = set(stored_turn_ids)
-    if store._table_exists(project_db, '_layout_migration_preserved_extra'):
-        for (row_json,) in project_db.execute(
-            "SELECT row_json FROM _layout_migration_preserved_extra WHERE table_name='turns'"
-        ).fetchall():
-            prow = json.loads(row_json)
-            if (
-                prow.get('client') == client
-                and prow.get('session_id') == session_id
-                and prow.get('turn_id')
-            ):
-                preserved_turn_ids.add(prow['turn_id'])
+    preserved_turn_ids = stored_turn_ids | store.saved_turn_ids(project_db, root, client, session_id, owners.cache)
 
-    def _turn_belongs(turn):
-        if _touches(
-            turn,
-            root,
-            working_dir,
-            touch_cache=touch_cache,
-            catalog=catalog,
-            session_id=session_id,
-            preserve_removed_worktrees=(turn.id in preserved_turn_ids),
-            client=client,
-            env=env,
-        ):
+    def _runs_here(turn_id):
+        """Whether the turn ran in `root`: in the workspace that its Antigravity prompt names, or else
+        in the session's own directory."""
+        projects = turn_explicit_projects.get(turn_id)
+        if projects:
+            named = {path: _resolve_proj(path) for path in turn_workspaces.get(turn_id) or ()}
+            return str(root) in (
+                {owners.owner(turn_id, path) or project for path, project in named.items()}
+                | (set(projects) - set(named.values())))
+        if turn_id in stored_turn_ids:
             return True
-        if client == 'agy' and turn.id in turn_explicit_projects:
-            return str(root) in turn_explicit_projects[turn.id]
-        if client == 'agy' and turn.id in stored_turn_ids:
-            return True
-        return bool(effective_own_belongs)
+        owner = owners.owner(turn_id, working_dir) if working_dir else None
+        return bool(effective_own_belongs) if owner is None else owner == str(root)
 
     def _compaction_belongs(comp_idx, comp):
         if client != 'agy':
@@ -986,15 +995,13 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                     session_id=session_id,
                     preserve_removed_worktrees=(owning_turn_id in preserved_turn_ids),
                     client=client,
+                    owners=owners,
                     env=env,
                 ):
                     return True
                 if owning_turn_id in stored_turn_ids:
                     return True
-                resolved = turn_explicit_projects.get(owning_turn_id) or comp_turn_projects.get(owning_turn_id)
-                if resolved:
-                    return str(root) in resolved
-                return bool(effective_own_belongs)
+                return _runs_here(owning_turn_id)
             newer = _latest_prior_sess_hist(comp.at, batch_contending_refs, after_marker=initial_prev_marker)
             if newer is not None:
                 return str(root) == newer[0]
@@ -1020,15 +1027,13 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                     session_id=session_id,
                     preserve_removed_worktrees=(owning_turn.id in preserved_turn_ids),
                     client=client,
+                    owners=owners,
                     env=env,
                 )
                 or owning_turn.id in stored_turn_ids
             ):
                 return True
-            resolved = turn_explicit_projects.get(owning_turn.id) or comp_turn_projects.get(owning_turn.id)
-            if resolved:
-                return str(root) in resolved
-            return bool(effective_own_belongs)
+            return _runs_here(owning_turn.id)
         newer = _latest_prior_sess_hist(comp.at, batch_contending_refs, after_marker=initial_prev_marker)
         if newer is not None:
             return str(root) == newer[0]
@@ -1040,7 +1045,13 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
     # this project's own files (gap I: "a session started in a parent directory" — a turn run
     # from a meta-repository that edited a file inside this child repository) or when its matched
     # `agy` history entry names a workspace inside `root`.
-    turns = [turn for turn in result.turns if _turn_belongs(turn)]
+    ran_here = {turn.id for turn in result.turns if _runs_here(turn.id)}
+    turns = [
+        turn for turn in result.turns
+        if _touches(turn, root, working_dir, touch_cache=touch_cache, catalog=catalog, session_id=session_id,
+                    preserve_removed_worktrees=(turn.id in preserved_turn_ids), client=client, env=env, owners=owners)
+        or turn.id in ran_here
+    ]
     if client == 'agy' and turns and catalog is not None and store._table_exists(project_db, '_layout_migration_preserved'):
         saved_loose_ids = set(store.agy_loose_match_ats(catalog, root, session_id=session_id).keys())
         saved_legacy_refs = store.agy_loose_legacy_match_ats(catalog, root, session_id=session_id)
@@ -1112,6 +1123,7 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             if mid not in _belonging_msg_ids:
                 ext_ref = _reference(client, session_id, _history_key(cand, occ, client=client))
                 external_ref_holders[ext_ref] = (client, session_id, mid)
+    owners.flush()  # before the project's own rows: a stored turn always has its record
     for finding in result.findings:
         detail = finding.get('detail') if isinstance(finding, dict) else finding.detail
         kind = finding.get('kind') if isinstance(finding, dict) else finding.kind
@@ -1244,9 +1256,9 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
         for compaction in compactions:
             if store.insert_compaction(project_db, client, session_id, compaction):
                 stats['compactions_added'] += 1
-        if effective_own_belongs or (client == 'agy' and turns):
-            stats['checkpoints_added'] += _store_checkpoints(
-                project_db, client, session_id, turns, last_context_tokens)
+        stats['checkpoints_added'] += _store_checkpoints(
+            project_db, client, session_id,
+            turns if client == 'agy' else [turn for turn in turns if turn.id in ran_here], last_context_tokens)
         # Scoped to `belongs` (own session or one it only touched), matching every other record
         # this block writes for this session: the after-compaction text asks this same store for
         # the same session id regardless of which made it belong here (task item 7).
@@ -1921,12 +1933,16 @@ def refresh_codex_checkpoints(root, session_id, env=None, budget=2.0):
             except ReaderError as error:
                 store.record_finding(catalog, 'codex', path, 'unreadable', str(error), time.time())
                 continue
-            if _belongs(result.cursor.get('cwd') or record['working_dir'], root) is not False:
+            directory = result.cursor.get('cwd') or record['working_dir'] or ''
+            if _belongs(directory, root) is not False:
                 if project_db is None:
                     project_db = store.open_project_db(root, env)
+                owners = store.TurnOwners(catalog, 'codex', session_id, root, project_db, path, env=env)
                 with project_db:
                     project_db.execute('BEGIN')
-                    _store_checkpoints(project_db, 'codex', session_id, result.turns, None)
+                    _store_checkpoints(project_db, 'codex', session_id, [
+                        turn for turn in result.turns
+                        if owners.owner(turn.id, directory) in (None, str(root))], None)
                 store.put_codex_checkpoint_replay(catalog, root, session_id, path, inode, size,
                                                    version, result.cursor, not result.incomplete)
             incomplete |= result.incomplete
