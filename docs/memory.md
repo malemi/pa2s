@@ -796,10 +796,12 @@ installed binary is.
 
 - The record is private and per-machine; it is never synchronised and never committed. A public
   repository's tracked files cite a reference and a generic paraphrase, never record text.
-- A key or password pasted into a session is stored with the session's messages until
-  `recall forget` removes the project's store, and a search returns it like any other text. The
-  client's own session files still hold it after that, and the next import reads them again:
-  revoke a key that was pasted.
+- A key or password pasted into a session is stored with the session's messages, and a search
+  returns it like any other text. `recall forget` alone does not get rid of it: the next import
+  reads the client's own session file again, and the key comes back. Delete it from that file
+  first, or delete the session in the client, and then run `recall forget` in the project. A turn
+  that changed files of another project is stored there too, so run it there as well. Revoke the
+  key in any case.
 - A search covers only sessions the importer has already read; a slow or partial import, or a
   disabled feature, can make an empty result look like silence that was never there.
 - Codex's prompt history is written by its TUI only; `codex exec` and a raw app-server client
