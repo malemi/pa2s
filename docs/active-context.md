@@ -22,7 +22,7 @@ support local coordination across five clients. Dashboard supervision actions
 require the separate supervision feature. The installed browser flow through
 login, preview, launch, logout and uninstall has Chromium coverage against a
 simulated Codex server. Kit cron changes and dashboard launches share a
-per-user lock on Linux. An overlapping mutation returns a busy error.
+per-user lock. An overlapping mutation returns a busy error.
 
 [Supervision](https://github.com/malemi/pa2s/blob/main/docs/supervision.md)
 supports Claude Code and Codex. Mixed-runtime tasks measure tokens only.
@@ -35,13 +35,23 @@ covers the upgrade and regression checks.
 
 Persistent Codex goals run in the existing user account by default (optional Linux-user isolation in `supervision.md#persistent-goals`); automatic stasis intervention is verified by fixture checks and one native lead run ([stasis plan](execution-plans/2026-11-01-goal-stasis-intervention.md)). Harness v9 uses root `AGENTS.md` and task-bound completion evidence (`documentation-harness.md`), leaving downstream profiles explicit and migration staging link-safe. Codex and agy roles inherit the session model while Claude/OpenCode follow `/ai-budget` (`reread-guard.md`). Scope guard is accepted; verification notifications remain dormant; automatic `av` stays off (`runtime-completion.md`).
 
-The installers run on bash 3.2, the `/bin/bash` a Mac ships, as well as on
-bash 5, with the same output, files and manifest; `tests/test_bash32_scripts.sh`
-checks them on bash 3.2 and is skipped on a newer bash
-([plan](execution-plans/2026-10-19-bash-3-2-installers.md)).
+The installers run on bash 3.2 and Python 3.9, the versions Apple ships, as well
+as on newer ones, with the same output, files and manifest;
+`tests/test_bash32_scripts.sh` checks them on bash 3.2 and is skipped on a newer
+bash ([plan](execution-plans/2026-10-19-bash-3-2-installers.md)). Enter at
+`get.sh`'s question leaves the memory hooks off. `release.sh` attaches to each
+release `uninstall.sh` and a `get.sh` that installs that release; the README's
+command downloads the latest one.
+
+GitHub runs the tests on every pull request and every push to `main`
+(`.github/workflows/tests.yml`): the whole suite on Linux and, on macOS, an
+installation for every client, a hook, the documentation gate and the
+uninstallation. That gate refuses a document that holds a private key or a
+full-length service key ([contract](documentation-harness.md)).
 
 ## Unresolved
 
+- `watchdog-cli` and `watchdog.py` find no worker on OpenCode 2, and `dashboard stop` leaves the server running where `/proc` is missing, as on macOS ([backlog](harness-backlog.md)).
 - Muse Code loads the kit's shared skills, `board` included; none has been tried there, and it has no session reader or runtime hooks ([platform register](platforms.md)).
 - The server-default compaction point and long-session behavior on agy remain unverified.
 - Live mixed-runtime peer turns, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).

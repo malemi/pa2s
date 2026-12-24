@@ -173,6 +173,25 @@ merged difference, with the two job results.
 
 **Check:** the README's command, run in a clean container, prints and installs v9.20.0.
 
+## Results
+
+- **M0** is merged; the contributor's test passes on bash 3.2.57 and fails on the uninstaller that
+  a plain merge produces.
+- **M1** is merged. Besides the files listed above, three more needed a change for Python 3.9 or
+  for a Mac: `shared/scripts/ai-help.sh` and `shared/supervision/ledger.py` used parts of Python
+  3.11, and `shared/supervision/cron.py` is described below. The install button's image is
+  deleted, because no document shows it any more.
+- **M2**, first run of both jobs, on `d9467e9`:
+  - On macOS the uninstaller stopped before removing anything. Supervision's lock was an abstract
+    socket name, which only Linux has, so no Mac with that feature could uninstall. The lock has a
+    second form for other systems, and
+    [the whole job passes](https://github.com/malemi/pa2s/actions/runs/51503317405).
+  - On Linux one test of 1,423 expected a `claude` on the machine. It brings its own now, and
+    [the suite passes with no client installed](https://github.com/malemi/pa2s/actions/runs/51500344394).
+- **Tests that failed by chance.** `echo "$X" | grep -q` under `pipefail` failed 6 runs of 60 in
+  `tests/test_help_is_complete.sh`, and none of 120 as a here-string. Three memory tests depended
+  on an import that has one second of clock time. Both repairs are also in v9.19.0.
+
 ## Rollback
 
 Each part is a separate merge, so reverting that merge removes it. If an attached `get.sh` is

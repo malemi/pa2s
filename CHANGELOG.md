@@ -26,6 +26,10 @@ Release, after an optional first line naming the commit.
   There, `recall status` and `get.sh` say that Codex's trust record cannot be read, instead of
   failing; `/ai-help` lists the Codex agents instead of printing a traceback for each; and an
   interrupt during a failed rollback of the supervision ledger is reported as itself.
+- On a Mac, `uninstall.sh` stopped before removing anything when the supervision feature was
+  installed (since v9.16.1). The lock that supervision takes before it changes the crontab was a
+  socket name that only Linux has; elsewhere it is now a lock on the account's home directory
+  (`shared/supervision/cron.py`).
 - `get.sh` refuses a Python older than 3.9 and names the version it found. Its help names the version
   the copy installs and says that `--dry-run` executes the downloaded code.
 - The tests run on GitHub for every pull request and every push to `main`: the whole suite on Linux,
@@ -52,6 +56,7 @@ Release, after an optional first line naming the commit.
 - `requirements-dev.txt` declares what the Python tests need on a fresh clone. The tests no longer
   take their git identity from `~/.gitconfig` or `websockets` from `~/.local`, and the automatic av
   installer tests pass from a virtualenv.
+- The dashboard's cron test uses a `claude` of its own instead of the one installed on the machine.
 - Eighteen assertions in the install tests could never fail, because `set -e` ignores `! grep`. They
   now fail on a match; none revealed anything left behind.
 - The October 2026 audit of the supervision tests moved from the repository root to
