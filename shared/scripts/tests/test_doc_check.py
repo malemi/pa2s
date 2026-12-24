@@ -514,20 +514,25 @@ class DocCheckTests(Repository):
         self.assertIn("[DEAD LINKS]", result.stdout)
         self.assertIn("docs/note.md", result.stdout)
         for group in ("[DOC SCOPE]", "[BASELINE]", "[LIVING CONTEXT]"):
-            self.assertIn(group, result.stdout)
-        self.assertIn("docs/active-context.md: cannot be decoded as UTF-8", result.stdout)
+            self.assertNotIn(group, result.stdout)
+        self.assertEqual(result.stdout.count("docs/active-context.md: cannot be decoded as UTF-8"), 1, result.stdout)
         self.assertNotIn("missing required doc-scope block", result.stdout)
         self.assertNotIn("missing frontmatter `doc_baseline_commit`", result.stdout)
 
-    def test_an_undecodable_document_does_not_crash_startup_or_json(self) -> None:
+    def test_an_undecodable_document_is_named_exactly_once_in_every_form(self) -> None:
+        """docs/active-context.md is read by DEAD LINKS, DOC SCOPE, SECRETS, BASELINE and LIVING
+        CONTEXT alike; a decode failure there names the file once in the whole report, not once per
+        check that reads it, and still reports every real, unrelated violation."""
         context = self.root / "docs" / "active-context.md"
         context.write_bytes("# Context\n\nCaf\xe9 au lait\n".encode("latin-1"))
+        self.write("docs/note.md", "[missing](nope.md)\n")
         for flags in ((), ("--startup",), ("--json",), ("--startup", "--json")):
             with self.subTest(flags=flags):
                 result = self.check(*flags)
                 self.assertNotIn("Traceback", result.stderr)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("docs/active-context.md: cannot be decoded as UTF-8", result.stdout)
+                self.assertEqual(result.stdout.count("docs/active-context.md: cannot be decoded as UTF-8"), 1, result.stdout)
+                self.assertIn("docs/note.md", result.stdout)
 
     def test_the_archive_may_grow_and_hold_dated_sections(self) -> None:
         """Cold storage grows forever by design; only active-context.md is shaped and sized."""

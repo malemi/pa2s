@@ -411,7 +411,7 @@ def check_doc_scopes(root: Path, index_file: str, harness_file: str) -> list[str
     The managed harness entry point, project-owned index, docs router, and living
     snapshot require exactly one block. Other indexed Markdown may omit it, but
     a partial, duplicate, or malformed declaration is never treated as absent.
-    Harness v8 has no external index-scope form.
+    Harness v9 has no external index-scope form.
     """
     required = {
         Path(index_file).as_posix(),
@@ -1299,6 +1299,16 @@ def main() -> int:
         facts["memory"] = memory_member
     if facts.get("git_errors"):
         groups.append(("STARTUP GIT", facts["git_errors"]))
+    seen_undecodable: set[str] = set()
+    for _, errors in groups:
+        kept = []
+        for error in errors:
+            if error.endswith(": cannot be decoded as UTF-8"):
+                if error in seen_undecodable:
+                    continue
+                seen_undecodable.add(error)
+            kept.append(error)
+        errors[:] = kept
     failed = [(name, errs) for name, errs in groups if errs]
     if args.json or args.startup:
         result = {
