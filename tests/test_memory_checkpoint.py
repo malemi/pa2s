@@ -280,17 +280,18 @@ class StalePostToolUseHookCallTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', self.root], check=True)
         (Path(self.root) / 'docs').mkdir()
         (Path(self.root) / 'docs' / '.doc-profile').write_text('version = 9\n')
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
+        self.env = {'HOME': self.tmp.name, 'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
         sys.path.insert(0, str(ROOT / 'shared/scripts'))
         global session_recall
         import session_recall  # noqa: E402
 
     def test_posttooluse_returns_before_any_import(self):
         import unittest.mock as mock
-        with mock.patch.dict(os.environ, self.env), mock.patch.object(importer, 'import_session',
-                               side_effect=AssertionError('PostToolUse must not import')):
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(importer, 'import_session') as imported:
             session_recall._do_hook('claude', 'PostToolUse', {'cwd': self.root, 'session_id': 'sess-stale'},
                                     importer, paths, None)
+        # A hook logs what goes wrong and never raises, so the call itself is what to look at.
+        imported.assert_not_called()
         # No store was ever created by this call.
         self.assertFalse(paths.project_db_path(self.root, self.env, ensure=False).exists())
 
