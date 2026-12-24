@@ -11,7 +11,7 @@ import uuid
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from shared.supervision.cron import Cron, activate, deactivate, deactivate_owned
+from shared.supervision.cron import Cron, activate, deactivate, deactivate_owned, mutation_lock
 from shared.supervision.store import StateCommittedError, Store, StoreError
 
 
@@ -282,6 +282,20 @@ class CronTests(unittest.TestCase):
                 self.assertEqual(fixture.writes, 1)
             finally:
                 store.close()
+
+    def test_the_lock_of_a_system_that_has_no_abstract_sockets(self):
+        """The one macOS takes. On a Mac, tests/test_bash32_scripts.sh takes it through the uninstaller."""
+        with tempfile.TemporaryDirectory() as home, patch('sys.platform', 'darwin'), \
+                patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=home)):
+            with mutation_lock() as lock:
+                with mutation_lock(lock) as nested:
+                    self.assertEqual(nested, lock)
+                with self.assertRaisesRegex(StoreError, 'in progress'), mutation_lock():
+                    pass
+                with open(os.devnull) as other, self.assertRaisesRegex(StoreError, 'invalid'), mutation_lock(other.fileno()):
+                    pass
+            with mutation_lock():
+                self.assertEqual(os.listdir(home), [])
 
     def test_failed_activation_preserves_another_activation_or_live_task(self):
         for other in ('generation', 'task'):

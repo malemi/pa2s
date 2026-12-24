@@ -30,6 +30,15 @@ fi
 
 fail() { echo "FAIL: $*"; exit 1; }
 
+# One command of a run, from the kit's directory, in the run's HOME and with nothing
+# to read. A command that fails shows all it printed: the uninstaller stops on some
+# errors that a helper reports on standard output only.
+step() {
+  local what="$1" log="$TEST_ROOT/step.log" status=0; shift
+  (cd "$KIT_DIR" && HOME="$home" "$@") < /dev/null > "$log" 2>&1 || status=$?
+  (( status == 0 )) || { sed 's/^/    /' "$log"; fail "$what (exit $status)"; }
+}
+
 for script in install.sh uninstall.sh shared/scripts/ai-help.sh shared/scripts/ai-tutorial.sh; do
   "$OLD_BASH" -n "$KIT_DIR/$script" || fail "$script does not parse"
 done
@@ -41,10 +50,8 @@ run() {
   local home="$TEST_ROOT/$name"
   mkdir -p "$home"
   local flags=(--environment all --features all --mode symlink --on-exist overwrite "$@")
-  (cd "$KIT_DIR" && HOME="$home" "$OLD_BASH" ./install.sh "${flags[@]}" --dry-run < /dev/null > /dev/null) \
-    || fail "$name: install --dry-run"
-  (cd "$KIT_DIR" && HOME="$home" "$OLD_BASH" ./install.sh "${flags[@]}" --yes < /dev/null > /dev/null) \
-    || fail "$name: install"
+  step "$name: install --dry-run" "$OLD_BASH" ./install.sh "${flags[@]}" --dry-run
+  step "$name: install" "$OLD_BASH" ./install.sh "${flags[@]}" --yes
   local manifest="$home/.config/mrcall-ai-kit/installed.tsv"
   [[ -s "$manifest" ]] || fail "$name: no manifest after install"
   local recorded; recorded="$(cut -f3 "$manifest" | sort -u)"
@@ -52,15 +59,13 @@ run() {
   local helper arg
   for helper in ai-help.sh ai-tutorial.sh; do
     for arg in "" all; do
-      HOME="$home" "$OLD_BASH" "$home/.config/mrcall-ai-kit/$helper" $arg > /dev/null \
-        || fail "$name: installed $helper ${arg:-(no argument)} exits non-zero"
+      step "$name: installed $helper ${arg:-(no argument)}" "$OLD_BASH" "$home/.config/mrcall-ai-kit/$helper" $arg
     done
   done
   # A reinstall over the first, keeping backups: every destination twice in the
   # manifest (last line wins), each with a backup; one kit file then modified, so
   # the uninstall keeps it and the manifest rewrite keeps its line.
-  (cd "$KIT_DIR" && HOME="$home" "$OLD_BASH" ./install.sh "${flags[@]/overwrite/backup}" --yes < /dev/null > /dev/null) \
-    || fail "$name: reinstall with backups"
+  step "$name: reinstall with backups" "$OLD_BASH" ./install.sh "${flags[@]/overwrite/backup}" --yes
   local modified="$home/.codex/agents/verify.toml"
   [[ -f "$modified" && ! -L "$modified" ]] || fail "$name: expected a copied file at $modified"
   echo "# modified" >> "$modified"
@@ -68,12 +73,9 @@ run() {
   # uninstall: the five blocks uninstall.sh gained after the contributor's
   # version (dashboard, supervision, session memory, automatic av,
   # Antigravity) must not skip past a hook that is actually registered.
-  HOME="$home" python3 "$home/.config/mrcall-ai-kit/recall" on claude codex agy opencode > /dev/null \
-    || fail "$name: recall on"
-  (cd "$KIT_DIR" && HOME="$home" "$OLD_BASH" ./uninstall.sh --dry-run < /dev/null > /dev/null) \
-    || fail "$name: uninstall --dry-run"
-  (cd "$KIT_DIR" && HOME="$home" "$OLD_BASH" ./uninstall.sh --yes --restore-backups < /dev/null > /dev/null) \
-    || fail "$name: uninstall"
+  step "$name: recall on" python3 "$home/.config/mrcall-ai-kit/recall" on claude codex agy opencode
+  step "$name: uninstall --dry-run" "$OLD_BASH" ./uninstall.sh --dry-run
+  step "$name: uninstall" "$OLD_BASH" ./uninstall.sh --yes --restore-backups
   # Only the modified file stays, and the rewritten manifest keeps its one line.
   [[ "$(cut -f3 "$manifest")" == "$modified" ]] || fail "$name: the manifest does not keep exactly the modified file"
   grep -q '^# modified$' "$modified" || fail "$name: the modified file was not kept"

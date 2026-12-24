@@ -931,6 +931,14 @@ console.log(true);
             TGT_SID: {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0},
             TGT2: {'total': 0, 'input': 0, 'cached_input': 0, 'output': 0},
         })
+        # The launches below install the cron of a Claude Code supervisor, which needs a `claude` on the
+        # server's PATH: the test's own, because the machine may have none.
+        bin_dir = Path(self.tmp.name) / 'bin'
+        bin_dir.mkdir()
+        claude_bin = bin_dir / 'claude'
+        claude_bin.write_text('#!/bin/sh\necho "the test must not run its claude" >&2\nexit 1\n')
+        claude_bin.chmod(0o755)
+        os.environ['PATH'] = str(bin_dir) + os.pathsep + os.environ['PATH']
         srv = self._start_threaded_server(
             supervision_state_dirs=[str(sup_dir)],
             board_home=custom_board,
@@ -1017,6 +1025,7 @@ console.log(true);
         self.assertEqual(st_ok, 200, l_retry)
         crontab_text = json.loads(l_retry)['result']['cron']['crontab']
         self.assertIn(f'MRCALL_KIT_BOARD_HOME={custom_board}', crontab_text)
+        self.assertIn(f'--claude-path {claude_bin}', crontab_text)
 
         # Finding 3: read-only _ro_task_spend includes retired_spend after replacing target TGT_SID -> idle target
         st_upd = sup_store_mod.Store(sup_dir)
