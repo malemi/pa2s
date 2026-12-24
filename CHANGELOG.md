@@ -17,7 +17,8 @@ Release, after an optional first line naming the commit.
   (below). With its script gone, the `verification-warnings` hook refused every tool call and the model router
   refused every prompt. The update corrects the hooks that you have switched on, and changes nothing else in
   your settings. If `verification-warnings` is on in Codex, Codex then asks you once, in `/hooks`, to trust the
-  changed hook. The router and re-read hooks now also have a limit of 10 seconds.
+  changed hook. With `--on-exist skip` the installer leaves an older `verification-warnings` hook as it is and
+  warns you. The router and re-read hooks now also have a limit of 10 seconds.
 - **The scope guard refuses every edit when its script is missing**, on Claude Code and Codex: a guard that
   disappears without a word is worse than one that stops you. `/scope-guard off` (`$scope-guard off` on Codex)
   switches it off without the script, and this restores the script:

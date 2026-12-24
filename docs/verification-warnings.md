@@ -18,7 +18,8 @@ Warnings do not grant permission, block a session or establish successful tests.
 A missing, failing or hanging hook does not stop a call either: the registered command
 ends in `exit 0`, and the client gives it at most 10 seconds. An update puts an older
 registration in this form, also when it leaves this optional feature out; Codex then
-asks once, in `/hooks`, to trust the changed hook.
+asks once, in `/hooks`, to trust the changed hook. With `--on-exist skip` the installer
+keeps the older register script, so it leaves the registration as it is and prints a warning.
 
 ## Optional runtime notifications
 
