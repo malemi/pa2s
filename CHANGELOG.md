@@ -8,6 +8,22 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- `watchdog-cli status <task>` no longer ends in a NameError when a worker session matches the
+  task (`opencode/skills/orchestrator/scripts/watchdog_client.py`).
+- Retiring automatic av removes its Claude Code and Codex hooks whichever Python interpreter
+  registered them (`shared/scripts/auto_av.py`). Hooks registered under another `python3` used to
+  stay in the settings file while `status` and `off` reported no registered events.
+- `requirements-dev.txt` declares what the Python tests need on a fresh clone. The tests no longer
+  take their git identity from `~/.gitconfig` or `websockets` from `~/.local`, and the automatic av
+  installer tests pass from a virtualenv.
+- The October 2026 audit of the supervision tests moved from the repository root to
+  `docs/test-audits/2026-10-27-supervision-test-pruning.md`.
+- `install.sh` and `uninstall.sh` run on bash 3.2, the bash a Mac ships: the
+  installer no longer stops on an empty array under `set -u`, and the
+  uninstaller, which did not parse there, holds its manifest in indexed arrays.
+  Same output, files and manifest as before on bash 5; `tests/test_bash32_scripts.sh`
+  runs both installers and the installed help scripts under `/bin/bash`.
+
 ## v9.19.0 — 2026-12-23
 
 - On Claude Code a compaction carries the work across (`shared/memory/slices.py`,

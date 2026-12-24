@@ -35,6 +35,11 @@ covers the upgrade and regression checks.
 
 Persistent Codex goals run in the existing user account by default (optional Linux-user isolation in `supervision.md#persistent-goals`); automatic stasis intervention is verified by fixture checks and one native lead run ([stasis plan](execution-plans/2026-11-01-goal-stasis-intervention.md)). Harness v9 uses root `AGENTS.md` and task-bound completion evidence (`documentation-harness.md`), leaving downstream profiles explicit and migration staging link-safe. Codex and agy roles inherit the session model while Claude/OpenCode follow `/ai-budget` (`reread-guard.md`). Scope guard is accepted; verification notifications remain dormant; automatic `av` stays off (`runtime-completion.md`).
 
+The installers run on bash 3.2, the `/bin/bash` a Mac ships, as well as on
+bash 5, with the same output, files and manifest; `tests/test_bash32_scripts.sh`
+is their gate under the oldest bash on the machine
+([plan](execution-plans/2026-10-19-bash-3-2-installers.md)).
+
 ## Unresolved
 
 - Muse supports shared skills and opt-in `board` without a session reader or runtime hooks.
