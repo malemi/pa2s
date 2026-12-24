@@ -4,10 +4,11 @@
 Scope: Durable register of supported coding clients, installer targets, shared skill discovery, and verified capability boundaries.
 <!-- doc-scope:end -->
 
-pa2s (Persistent Agents Across Sessions) runs across **Claude Code**, **Codex**,
-**Antigravity (`agy`)**, **OpenCode**, and **Muse Code (`muse`)**. Different
-coding clients expose different hooks, role formats, and session storage, so
-capabilities are tracked per platform rather than assumed uniform.
+pa2s (Persistent Agents Across Sessions) installs for **Claude Code**, **Codex**,
+**Antigravity (`agy`)** and **OpenCode**. **Muse Code (`muse`)** loads the skills
+installed for Codex and Claude Code. Different coding clients expose different
+hooks, role formats, and session storage, so capabilities are tracked per platform
+rather than assumed uniform.
 
 ## Client matrix
 
@@ -17,7 +18,7 @@ capabilities are tracked per platform rather than assumed uniform.
 | **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$ai-new`, `$ai-resume`, `$recall`; hooks (`Stop`, `SessionStart`, `SessionEnd`) via per-definition `/hooks` trust (renewed when a definition changes). Real-model handoff verified. | `$doc-create`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `supervisor` (same or cross-runtime with Claude Code). |
 | **Antigravity (`agy`)** | `get.sh --clients agy` (`~/.gemini/config/{skills,agents,AGENTS.md}`; also discovers `~/.agents/skills`) | Skills `/ai-new`, `/ai-resume`, `/recall`; flat hooks (`PreInvocation`, `Stop`) in `~/.gemini/config/hooks.json`, same-turn `after-compaction` restore, turn-end import. [Manual hand-offs and ID-free resume](https://github.com/malemi/pa2s/blob/main/docs/memory.md#the-checkpoint) verified on `1.5.32` and `1.6.2`. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `test-prune`, `ai-update-features`, `pa2s-tutorial`, `board` skill. | Session-model Markdown roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`); no native `supervisor` transport (participates via `recall` and `board`). |
 | **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume` (fixture-only; **unverified with a real model**), `/recall`, and `mrcall-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/orchestrator` (`doc-harness`/`workers` for roles) and `/migrate-check`. | Pre-rendered `/ai-budget` `.md` roles (`verify`, `debugger`; plus `orchestration`/`workers`); uses `/orchestrator` rather than `supervisor`. |
-| **Muse Code (`muse`)** | Discovers `~/.agents/skills` (shared skills via `get.sh --clients codex` or single-skill link) | No `recall` session reader or runtime hooks. | Shared skills in `~/.agents/skills` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`). | No role-agent definitions (`muse` uses shared skills and opt-in `board`). |
+| **Muse Code (`muse`)** | No target of its own. Loads `~/.agents/skills` (`get.sh --clients codex`) and `~/.claude/skills` (`get.sh --clients claude`). | No session reader or hooks: a handoff written in Muse is not saved, and `recall` does not find Muse sessions. | Loads every kit skill it finds; none has been tried ([list](#muse-code)). | No role agents. |
 
 On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
@@ -57,11 +58,28 @@ On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `
   `MRCALL_KIT_BOARD_HOME`). A teammate who
   pulls your Git repository gets committed briefs, plans, and decisions under
   `docs/` and `AGENTS.md`, never your local session store.
-- **Single-skill install for Muse**: if you only want
-  `ai-update-features` without configuring another client, symlink
-  `shared/skills/ai-update-features` into `~/.agents/skills/ai-update-features`
-  from a local checkout and start a fresh session (outside the installer's
-  ownership manifest).
+- **macOS**: [GitHub runs](https://github.com/malemi/pa2s/actions/workflows/tests.yml)
+  the installer, `recall status`, one Claude Code hook call, the documentation
+  gate and the uninstaller there, with Apple's own bash 3.2 and Python 3.9.
+  Nothing else in the kit is tested on macOS. The dashboard and supervision need
+  Linux: the dashboard recognises its own process through `/proc`, so on macOS
+  `dashboard stop` cannot stop it.
+
+## Muse Code
+
+`muse skills list` on Muse Code 1.5.5 shows every kit skill in `~/.agents/skills`
+as active. That proves that Muse loads them, not that they work there: none has
+been tried in a Muse session. Several are written for Codex and use its `$` syntax.
+
+- **Default features:** `ai-new`, `ai-resume`, `recall`, `doc-create`, `doc-start`,
+  `doc-end`, `doc-critic`, `pa2s-tutorial`, `test-prune`, `ai-update-features`.
+- **Optional features:** `board`, `supervisor`, `nr`, `av`, `sc`, `scope-guard`,
+  `verification-warnings`.
+
+To give Muse one skill without configuring another client, symlink it from a local
+checkout, for example `shared/skills/ai-update-features` into
+`~/.agents/skills/ai-update-features`, and start a fresh session. The uninstaller
+does not know about that link.
 
 ## Further details
 

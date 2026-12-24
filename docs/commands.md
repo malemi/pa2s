@@ -7,7 +7,8 @@ Scope: Complete user-facing reference of every PA²S command, skill, role, and o
 Use this page as a quick lookup for everything installed by PA²S across **Claude
 Code**, **Codex**, **OpenCode**, **Antigravity (`agy`)**, and **Muse Code (`muse`)**.
 Commands use `/` on Claude Code, `agy`, and OpenCode, and `$` skills on Codex.
-Muse Code (`muse`) discovers shared skills from `~/.agents/skills/`.
+Muse Code has no column of its own: it loads every skill of the Codex column from
+`~/.agents/skills/`. None has been tried there.
 
 > Prefer learning by doing? Open your coding agent and type **`"I want to do a pa2s tutorial"`**.
 > It launches [`pa2s-tutorial`](https://github.com/malemi/pa2s/blob/main/shared/skills/pa2s-tutorial/SKILL.md)
@@ -27,28 +28,28 @@ The OpenCode handoff commands have been tested with a fixture provider only.
 
 Enable automatic recording and context restoration after compaction with `recall on` for Claude Code, OpenCode and agy, or `recall on codex` plus `/hooks` trust for Codex.
 Hooks initialize the store in repositories with `docs/.doc-profile`. Elsewhere, initialize it with `recall import`, `recall status` or `/ai-resume`.
-Only `ai-new` requests a handoff. Muse has no `recall` reader or runtime hooks.
+Only `ai-new` requests a handoff. The kit does not read Muse sessions, so a handoff written there is not saved.
 
 ---
 
 ## 2. Interactive tutorial & discovery
 
-| Command / Skill | Claude Code | Codex | Antigravity (`agy`) | OpenCode | Muse Code | What it does | Feature |
-|---|---|---|---|---|---|---|---|
-| **`pa2s-tutorial`** | Ask *"I want to do a pa2s tutorial"* | Ask *"I want to do a pa2s tutorial"* or `$pa2s-tutorial` | Ask *"I want to do a pa2s tutorial"* or `/pa2s-tutorial` | Ask *"I want to do a pa2s tutorial"* | Ask *"I want to do a pa2s tutorial"* | Interactive, one-lesson-at-a-time walkthrough adapting to installed client capabilities. | `doc-harness` *(default)* |
-| **`ai-help`** | `/ai-help [all]` | `~/.config/mrcall-ai-kit/ai-help.sh [all]` | `~/.config/mrcall-ai-kit/ai-help.sh [all]` | `/ai-help [all]` | — *(inspect `~/.agents/skills/` directly)* | Reads disk to list what commands, skills, and role agents are actually installed right now. | `doc-harness` *(default)* |
-| **`ai-tutorial`** | `/ai-tutorial [CAPABILITY\|all]` | `~/.config/mrcall-ai-kit/ai-tutorial.sh [CAPABILITY\|all]` | `~/.config/mrcall-ai-kit/ai-tutorial.sh [CAPABILITY\|all]` | `/ai-tutorial [CAPABILITY\|all]` | — | Prints concise reference notes for the capabilities installed on your machine. | `doc-harness` *(default)* |
+| Command / Skill | Claude Code | Codex | Antigravity (`agy`) | OpenCode | What it does | Feature |
+|---|---|---|---|---|---|---|
+| **`pa2s-tutorial`** | Ask *"I want to do a pa2s tutorial"* | Ask *"I want to do a pa2s tutorial"* or `$pa2s-tutorial` | Ask *"I want to do a pa2s tutorial"* or `/pa2s-tutorial` | Ask *"I want to do a pa2s tutorial"* | Interactive, one-lesson-at-a-time walkthrough adapting to installed client capabilities. | `doc-harness` *(default)* |
+| **`ai-help`** | `/ai-help [all]` | `~/.config/mrcall-ai-kit/ai-help.sh [all]` | `~/.config/mrcall-ai-kit/ai-help.sh [all]` | `/ai-help [all]` | Reads disk to list what commands, skills, and role agents are actually installed right now. | `doc-harness` *(default)* |
+| **`ai-tutorial`** | `/ai-tutorial [CAPABILITY\|all]` | `~/.config/mrcall-ai-kit/ai-tutorial.sh [CAPABILITY\|all]` | `~/.config/mrcall-ai-kit/ai-tutorial.sh [CAPABILITY\|all]` | `/ai-tutorial [CAPABILITY\|all]` | Prints concise reference notes for the capabilities installed on your machine. | `doc-harness` *(default)* |
 
 ---
 
 ## 3. Repository workflow (`doc-harness`)
 
-| Command / Skill | Claude Code | Codex | Antigravity (`agy`) | OpenCode | Muse Code | What it does | Feature |
-|---|---|---|---|---|---|---|---|
-| **`doc-create`** | `/doc-create` | `$doc-create` | `/doc-create` | `/doc-create` | — | Bootstraps `AGENTS.md`, `docs/README.md`, `docs/active-context.md`, `docs/briefs/`, and `docs/execution-plans/` in a Git repo. | `doc-harness` *(default)* |
-| **`doc-start`** | `/doc-start` | `$doc-start` | `/doc-start` | `/doc-start` | — | Loads repo reality at session start, checks mechanical doc drift, and surfaces open plans and open session requests. | `doc-harness` *(default)* |
-| **`doc-end`** | `/doc-end` | `$doc-end` | `/doc-end` | `/doc-end` | — | Reconciles living docs with code, triggers `doc-critic`, runs final checks, advances the doc baseline, and cuts a release when configured. | `doc-harness` *(default)* |
-| **`doc-critic`** | `doc-critic` skill | `$doc-critic` | `doc-critic` skill | `doc-critic` skill | Shared skill | Independently audits affected docs against actual code and verifies `docs/active-context.md` shape. | `doc-harness` *(default)* |
+| Command / Skill | Claude Code | Codex | Antigravity (`agy`) | OpenCode | What it does | Feature |
+|---|---|---|---|---|---|---|
+| **`doc-create`** | `/doc-create` | `$doc-create` | `/doc-create` | `/doc-create` | Bootstraps `AGENTS.md`, `docs/README.md`, `docs/active-context.md`, `docs/briefs/`, and `docs/execution-plans/` in a Git repo. | `doc-harness` *(default)* |
+| **`doc-start`** | `/doc-start` | `$doc-start` | `/doc-start` | `/doc-start` | Loads the project's documents at session start, runs `doc-check.py`, a script that checks links, metadata and structure, and surfaces open plans and open session requests. | `doc-harness` *(default)* |
+| **`doc-end`** | `/doc-end` | `$doc-end` | `/doc-end` | `/doc-end` | Updates the living docs, runs `doc-check.py` and `doc-critic`, runs final checks, advances the doc baseline, and cuts a release when configured. | `doc-harness` *(default)* |
+| **`doc-critic`** | `doc-critic` skill | `$doc-critic` | `doc-critic` skill | `doc-critic` skill | A model compares the documents affected by the work with the code and reports what does not match. It also checks the shape of `docs/active-context.md`. | `doc-harness` *(default)* |
 
 ---
 
@@ -83,7 +84,7 @@ The dashboard alone can read existing supervision tasks and recorded spend. Bind
 | Capability | Invoke as | Supported clients | What it does | Feature |
 |---|---|---|---|---|
 | **`board`** | `board` skill (or local `board` CLI) | Claude Code, Codex, `agy`, OpenCode, Muse Code | Owner-only local message board (`~/.local/state/mrcall-ai-kit/board/` by default; overridable via `XDG_STATE_HOME` / `MRCALL_KIT_BOARD_HOME`, `0700`/`0600`) for attributed notes, task claims, handoff links, and `HOLD`/`VETO` markers across all 5 clients. | `board` *(opt-in)* |
-| **Local Dashboard** | Local `127.0.0.1` web UI (`~/.config/mrcall-ai-kit/dashboard`) | Watches all `recall`, `board`, and `supervision` state | Opt-in, ephemeral-token browser UI reading existing per-project `recall` handoffs, live `board` feed (board writes require `--features board`), and `supervision` state; supervision previews, non-spawning launcher commits (without activating cron automatically), and park replies require `--features supervision` ([details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)). | `dashboard` *(opt-in, dormant)* |
+| **Local Dashboard** | Local `127.0.0.1` web UI (`~/.config/mrcall-ai-kit/dashboard`) | Any browser, on Linux; shows `recall`, `board`, and `supervision` state | Opt-in, ephemeral-token browser UI reading existing per-project `recall` handoffs, live `board` feed (board writes require `--features board`), and `supervision` state; supervision previews, non-spawning launcher commits (without activating cron automatically), and park replies require `--features supervision` ([details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)). | `dashboard` *(opt-in, dormant)* |
 | **`supervisor`** | `supervisor` skill (Codex `$supervisor` / Claude Code) | Claude Code & Codex on Linux (same-runtime or cross-runtime Claude ↔ Codex) | Experimental external cron watcher over already-running sessions. Tracks spend, checks acceptance progress, and sends bounded wake-ups (`supervision.md`). | `supervision` *(opt-in, experimental)* |
 | **`/orchestrator`** | `/orchestrator` | OpenCode only | In-session OpenCode engineering lead writing plans directly and delegating to `execute` (when `workers` is installed), `verify` and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`, `general`, and `scout` through review gates inside one workspace. | `orchestration` *(opt-in; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`)* |
 
@@ -91,32 +92,36 @@ The dashboard alone can read existing supervision tasks and recorded spend. Bind
 
 ## 6. Catalogs, tests & on-demand overrides
 
-| Command / Skill | Claude Code | Codex | Antigravity (`agy`) | OpenCode | Muse Code | What it does | Feature |
-|---|---|---|---|---|---|---|---|
-| **`ai-update-features`** | Skill | `$ai-update-features` | Skill (`~/.gemini/config/skills/` & shared) | Skill | Shared skill | Creates or refreshes a customer-facing feature catalog from local Git history. | `doc-harness` *(default)* |
-| **`test-prune`** | Skill | `$test-prune` | Skill (`~/.gemini/config/skills/` & shared) | Skill | Shared skill | Audits and consolidates redundant tests while keeping functional risk coverage recorded. | `doc-harness` *(default)* |
-| **`nr`** | `/nr <question>` | `$nr <question>` | — | `/nr <question>` | — | Answers one question immediately with no tools, subagents, trace, or review gates. | `shortcuts` *(opt-in)* |
-| **`av`** | `/av <task>` | `$av <task>` | — | `/av <task>` | — | Restates the engineering-lead stance and resumes open work without unnecessary stops. | `shortcuts` *(opt-in)* |
-| **`sc`** | `/sc <q>` / `on` / `off` | `$sc <q>` | — | `/sc <q>` | — | Runs a re-read check against `~/.config/mrcall-ai-kit/reread-checklist.md` (Stop hook on Claude Code; in-turn pass on Codex/OpenCode). | `reread` *(opt-in)* |
-| **`/router`** | `/router on\|off\|status\|sweep` | — | — | — | — | Opt-in Claude Code prompt router with shared `docs/sessions/` memory tracking. | `router` *(opt-in)* |
-| **`scope-guard`** | `/scope-guard` | `$scope-guard` | — | `/scope-guard` | — | Opt-in edit guard enforcing inline `doc-scope` boundaries on protected Markdown docs. | `scope-guard` *(opt-in)* |
-| **`verification-warnings`** | `/verification-warnings` | `$verification-warnings` | — | `/verification-warnings` | — | Dormant advisory hook surfacing missing or stale task verification receipts. | `verification-warnings` *(opt-in)* |
-| **`migrate-check`** / **`migrate-from-cc`** | — | — | — | `/migrate-check` + skill | — | Inspects and migrates a Claude Code repo configuration to OpenCode. | `migrate` *(opt-in)* |
+| Command / Skill | Claude Code | Codex | Antigravity (`agy`) | OpenCode | What it does | Feature |
+|---|---|---|---|---|---|---|
+| **`ai-update-features`** | Skill | `$ai-update-features` | Skill (`~/.gemini/config/skills/` & shared) | Skill | Creates or refreshes a customer-facing feature catalog from local Git history. | `doc-harness` *(default)* |
+| **`test-prune`** | Skill | `$test-prune` | Skill (`~/.gemini/config/skills/` & shared) | Skill | Audits and consolidates redundant tests while keeping functional risk coverage recorded. | `doc-harness` *(default)* |
+| **`nr`** | `/nr <question>` | `$nr <question>` | — | `/nr <question>` | Answers one question immediately with no tools, subagents, trace, or review gates. | `shortcuts` *(opt-in)* |
+| **`av`** | `/av <task>` | `$av <task>` | — | `/av <task>` | Restates the engineering-lead stance and resumes open work without unnecessary stops. | `shortcuts` *(opt-in)* |
+| **`sc`** | `/sc <q>` / `on` / `off` | `$sc <q>` | — | `/sc <q>` | Runs a re-read check against `~/.config/mrcall-ai-kit/reread-checklist.md` (Stop hook on Claude Code; in-turn pass on Codex/OpenCode). | `reread` *(opt-in)* |
+| **`/router`** | `/router on\|off\|status\|sweep` | — | — | — | Opt-in Claude Code prompt router with shared `docs/sessions/` memory tracking. | `router` *(opt-in)* |
+| **`scope-guard`** | `/scope-guard` | `$scope-guard` | — | `/scope-guard` | Opt-in edit guard enforcing inline `doc-scope` boundaries on protected Markdown docs. | `scope-guard` *(opt-in)* |
+| **`verification-warnings`** | `/verification-warnings` | `$verification-warnings` | — | `/verification-warnings` | Dormant advisory hook surfacing missing or stale task verification receipts. | `verification-warnings` *(opt-in)* |
+| **`migrate-check`** / **`migrate-from-cc`** | — | — | — | `/migrate-check` + skill | Inspects and migrates a Claude Code repo configuration to OpenCode. | `migrate` *(opt-in)* |
 
 ---
 
 ## 7. Terminal install & maintenance
 
 Most day-to-day work happens inside your agent with `/...` or `$...`. Keep these
-handy for setup and troubleshooting in a Linux terminal:
+handy for setup and troubleshooting in a terminal:
 
 - **Install or update defaults (`doc-harness,memory`):**
-  `curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh`
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
 - **Add shared board & local `127.0.0.1` dashboard:**
-  `curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes`
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes`
+- **Dry run:**
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --dry-run`
+  downloads the kit to a temporary directory and runs its installer in report-only
+  mode: it executes the downloaded code and writes nothing to your configuration.
 - **Check memory & hook health inside any Git repo:**
   `python3 ~/.config/mrcall-ai-kit/recall status`
 - **Enable or disable automatic memory hooks:**
   `python3 ~/.config/mrcall-ai-kit/recall on` (Claude Code, OpenCode, `agy`; leaves Codex in its pre-existing state — use `recall on codex` plus `/hooks` trust for Codex) / `python3 ~/.config/mrcall-ai-kit/recall off`
 - **Uninstall cleanly (keeps foreign configs and your local store intact):**
-  `curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/uninstall.sh | bash -s -- --yes`
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/uninstall.sh | bash -s -- --yes`

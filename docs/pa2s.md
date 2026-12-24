@@ -85,7 +85,7 @@ client contributes what its runtime supports.
 ## 04 · TEAMWORK — *What does a teammate get after `git pull`?*
 
 Your local session transcripts, `recall` database, and local `board` stay
-private on your machine — they never leak into Git when you push.
+on your machine, outside the repository, so a push does not carry them.
 
 What your teammate gets on `git pull` is the signal you chose to commit:
 
@@ -93,8 +93,8 @@ What your teammate gets on `git pull` is the signal you chose to commit:
 - The architectural decision to enforce idempotency on the notification queue
 - The current state in `docs/active-context.md`
 
-When their agent starts in the repo, `doc-start` loads that shared reality in
-one step so nobody re-debates settled choices.
+When their agent starts in the repo, `doc-start` loads those documents in one
+step so nobody re-debates settled choices.
 
 ---
 
@@ -106,8 +106,10 @@ Before writing a line of code for a substantial change, an independent
 
 Claude Code and OpenCode use pre-rendered role models selected by `/ai-budget`. Codex and Antigravity (`agy`) roles inherit the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. Meanwhile, the harness-style docs loop — a thin `AGENTS.md`
 index plus a living `docs/active-context.md` snapshot — keeps every fresh session
-grounded, and when work wraps up, `doc-end` checks affected claims against
-actual code (`doc-critic`) and insists on real-user proof rather than unit mocks.
+grounded. When work wraps up, `doc-end` runs a script that checks links, metadata
+and structure, and `doc-critic`, a model that compares the documents affected by
+the work with the code. The workflow asks for a check through the path your user
+takes, not only unit tests.
 
 [Follow the full lifecycle](https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md)
 
@@ -130,7 +132,7 @@ to connect heterogeneous sessions through three local layers:
   `HOLD` / `VETO` gates.
 - **Cross-runtime `supervisor` (experimental, Linux-only):** one PM lead watching
   already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
-- **Local `127.0.0.1` operator dashboard (dormant by default):** an ephemeral-token
+- **Local `127.0.0.1` operator dashboard (Linux, dormant by default):** an ephemeral-token
   browser control room showing `recall` handoffs and the live `board` feed.
   The dashboard alone can read existing supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. *(Inside a single OpenCode workspace, **`/orchestrator`**
@@ -143,11 +145,11 @@ to connect heterogeneous sessions through three local layers:
 **Ready to play?**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
 ```
 
 Then open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`** — or run
 `/ai-new` → `/ai-resume` (Claude Code or Antigravity CLI; `$ai-new` → `$ai-resume`
 in Codex) right away.
 
-To uninstall: `curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/uninstall.sh | bash -s -- --yes` (pass `--dry-run` first to preview).
+To uninstall: `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/uninstall.sh | bash -s -- --yes` (`--dry-run` in place of `--yes` only lists what it would remove).

@@ -27,9 +27,9 @@ one real workflow inside the user's active coding agent.
 **What to remember:**
 - Codex invokes skills with `$name` (`$ai-new`, `$ai-resume`, `$doc-start`).
 - Claude Code, `agy`, and OpenCode use `/name` (`/ai-new`, `/ai-resume`, `/doc-start`; note `ai-help.sh`/`ai-tutorial.sh` are global scripts on Codex and `agy`).
-- Muse Code discovers shared skills from `~/.agents/skills/` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`).
+- Muse Code loads every kit skill in `~/.agents/skills/`. None has been tried there.
 
-*Reply `next` (or `1`) for Lesson 1 if `--features memory` is installed — otherwise reply `4` for Lesson 4 (`doc-harness`, or Muse Code's shared-skills path) or `6` for Lesson 6 (`board`), or pick any lesson number.*
+*Reply `next` (or `1`) for Lesson 1 if `--features memory` is installed — otherwise reply `4` for Lesson 4 (`doc-harness`) or `6` for Lesson 6 (`board`), or pick any lesson number.*
 
 ---
 
@@ -93,13 +93,13 @@ Your agent uses `recall` to search your local history across supported clients (
 
 ## Lesson 4 — Harness-style docs & team memory (`doc-*`)
 
-**Goal:** Keep every agent grounded in verified code reality instead of stale Markdown.
+**Goal:** Give every agent documents to read before the work, and check them after it.
 
-**Why it matters:** Stale docs make coding agents hallucinate dead flags, miss constraints, and repeat solved mistakes. Harness-style docs turn `AGENTS.md`, `docs/active-context.md`, briefs, and execution plans into a checked operating loop.
+**Why it matters:** Stale docs make coding agents hallucinate dead flags, miss constraints, and repeat solved mistakes. At the end of the work, `doc-check.py`, a script, checks links, metadata and structure, and `doc-critic`, a model, compares the documents affected by the work with the code.
 
 **Try it now (optional, in a test or working repo):**
-- **Claude Code / `agy` / OpenCode / Codex:** run `/doc-create` and `/doc-start` (`$doc-create` and `$doc-start` in Codex) to bootstrap `AGENTS.md`, `docs/README.md`, `docs/active-context.md`, `docs/briefs/`, and `docs/execution-plans/` and load verified repo reality at startup.
-- **Muse Code (`muse`):** Muse has no dedicated `doc-create`/`doc-start`/`doc-end` installer target; use the shared skills in `~/.agents/skills/` (`doc-critic` to audit docs against code, `test-prune` for redundant tests, `ai-update-features` for feature catalogs), then reply `6` for Lesson 6 (`board`).
+- **Claude Code / `agy` / OpenCode / Codex:** run `/doc-create` and `/doc-start` (`$doc-create` and `$doc-start` in Codex) to bootstrap `AGENTS.md`, `docs/README.md`, `docs/active-context.md`, `docs/briefs/`, and `docs/execution-plans/`, then load them.
+- **Muse Code (`muse`):** ask for the same skills by name (`doc-create`, `doc-start`), then reply `6` for Lesson 6 (`board`).
 - **Two speeds of work:**
   - **Fast path** (local, obvious, reversible fix): implement, run one real check, state doc impact.
   - **Substantial change**: `brief` → fresh `reviewer` (`APPROVED`) → `execution plan` → fresh `reviewer` (`APPROVED`) → milestone checks → `/doc-end` (`$doc-end`) + `doc-critic`.
@@ -140,7 +140,7 @@ Restart OpenCode after changing tiers.
 **Three building blocks:**
 1. **Shared local `board`** (opt-in feature `board`):
    Every client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed notes, record scope claims, link handoffs, and raise or lift `HOLD` / `VETO` gates in an owner-only local SQLite store.
-2. **Local operator dashboard (`127.0.0.1`)** (opt-in feature `dashboard`, dormant by default):
+2. **Local operator dashboard (`127.0.0.1`)** (opt-in feature `dashboard`, Linux, dormant by default):
    Run `~/.config/mrcall-ai-kit/dashboard start` from your terminal for an ephemeral-token browser control room showing `recall` handoffs and the live `board` feed. The dashboard alone can read existing supervision tasks and recorded spend. Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature.
 3. **PM supervisor vs. in-session orchestrator:**
    - **`supervisor`** (experimental, Linux-only, feature `supervision`): checks progress and board vetoes over running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
@@ -148,7 +148,7 @@ Restart OpenCode after changing tiers.
 
 **If `board` or `dashboard` is not installed yet:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | \
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --features doc-harness,memory,board,dashboard --yes
 ```
 *(Add `,supervision` to `--features` with `--clients claude,codex` to include the Linux-only cross-runtime `supervisor` over Claude Code and Codex; passing `--features` replaces the default set unless `doc-harness,memory` are included.)*
