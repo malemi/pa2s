@@ -299,7 +299,7 @@ class HistoryOnlySessionTests(MemoryCase):
         project itself: other repositories' stores used to receive these rows."""
         self.write(self.user('m1', 'FIXTURE-WITHCMD-ONE please remember'))
         self.write_history({'display': 'FIXTURE-WITHCMD-ONE please remember'}, {'display': '/model FIXTURE-opus'},
-                           {'display': '/compact'}, {'display': '!ls -la'})
+                           {'display': '/compact'}, {'display': '!ls -la'}, {'display': 'FIXTURE-DRAFT never sent'})
         self.assertEqual(self.imp()['messages_added'], 2)
         self.imp()  # nothing new: no duplicate rows
         rows = {row['text']: row for row in self.query('SELECT * FROM messages')}
