@@ -107,17 +107,17 @@
     <text x="18" y="28" font-family="'DejaVu Sans', Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.4" fill="#ffe142">04 · VERIFY &amp; SHIP</text>
     <text x="18" y="68" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="34" fill="#fffdf7">DOC-END</text>
     <rect x="18" y="86" width="178" height="28" fill="#131313" />
-    <text x="28" y="105" font-family="'DejaVu Sans Mono', monospace" font-size="12" font-weight="700" fill="#fffdf7">doc-critic + check</text>
-    <text x="18" y="138" font-family="'DejaVu Sans', Arial, sans-serif" font-size="13" fill="#fffdf7">Audit claims vs real code,</text>
+    <text x="28" y="105" font-family="'DejaVu Sans Mono', monospace" font-size="12" font-weight="700" fill="#fffdf7">doc-check + doc-critic</text>
+    <text x="18" y="138" font-family="'DejaVu Sans', Arial, sans-serif" font-size="13" fill="#fffdf7">Script: links · Model: code</text>
     <text x="18" y="157" font-family="'DejaVu Sans', Arial, sans-serif" font-size="13" fill="#ffe142">advance baseline &amp; ship.</text>
   </g>
 
-  <!-- Emerald VERIFIED stamp on card 04 -->
+  <!-- Emerald stamp on card 04 -->
   <g transform="translate(1078 14) rotate(-5)">
     <g class="har-verified">
       <rect x="3" y="3" width="96" height="24" fill="#131313" />
       <rect x="0" y="0" width="96" height="24" fill="#1e9b6c" stroke="#131313" stroke-width="2" />
-      <text x="48" y="16" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="11" font-weight="700" fill="#fffdf7">VERIFIED ✓</text>
+      <text x="48" y="16" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="11" font-weight="700" fill="#fffdf7">TWO CHECKS ✓</text>
     </g>
   </g>
 
