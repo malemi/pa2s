@@ -50,8 +50,8 @@ Release, after an optional first line naming the commit.
   registered them (`shared/scripts/auto_av.py`). Hooks registered under another `python3` used to
   stay in the settings file while `status` and `off` reported no registered events.
 - `requirements-dev.txt` declares what the Python tests need on a fresh clone. The tests no longer
-  take their git identity from `~/.gitconfig` or `websockets` from `~/.local`, the automatic av
-  installer tests pass from a virtualenv, and three memory tests pass on an overloaded machine.
+  take their git identity from `~/.gitconfig` or `websockets` from `~/.local`, and the automatic av
+  installer tests pass from a virtualenv.
 - Eighteen assertions in the install tests could never fail, because `set -e` ignores `! grep`. They
   now fail on a match; none revealed anything left behind.
 - The October 2026 audit of the supervision tests moved from the repository root to
@@ -76,6 +76,9 @@ Release, after an optional first line naming the commit.
   - On Codex, OpenCode and Antigravity CLI the after-compaction text is unchanged.
     `docs/memory.md` ("After a compaction", "Measured support") holds the rules and the native
     observations, including where the client compacts relative to its window.
+- Two shell tests failed by chance, six runs in sixty: under `pipefail`, `grep -q` could stop reading
+  before `echo` had written everything. Three memory tests failed on an overloaded machine. None of
+  them depends on timing any more.
 
 ## v9.18.0 — 2026-12-23
 
