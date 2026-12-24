@@ -204,16 +204,24 @@ def codex_hooks_path() -> Path:
     return codex_home() / "hooks.json"
 
 
-def _codex_trust_table() -> dict[str, object]:
+def _codex_trust_table() -> "dict[str, object] | None":
     """The raw `[hooks.state]` table of Codex's own `~/.codex/config.toml`, read read-only and
     never written by this module (docs/memory.md, "Install and activate": "The kit never writes
     Codex's own hook-trust state"). `{}` when the file is absent, unreadable, or carries no such
     table at all -- advisory only, so a missing or foreign file is silently nothing to report,
-    never a raised error."""
-    import tomllib
+    never a raised error. `None` when the file is there and this Python cannot parse it: `tomllib`
+    came with Python 3.11, and the kit runs from 3.9."""
     try:
-        data = tomllib.loads((codex_home() / "config.toml").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        text = (codex_home() / "config.toml").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    try:
+        import tomllib
+    except ImportError:
+        return None
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
         return {}
     hooks = data.get("hooks")
     if not isinstance(hooks, dict):
@@ -261,8 +269,10 @@ def codex_trust(events_to_check: "tuple[str, ...] | None" = None) -> dict[str, o
     definition is not established (docs/memory.md: "current definition match not verified").
 
     Returns `{"entries": {event: {"trusted_hash": str|None, "enabled": bool}}, "missing": [...],
-    "disabled": [...]}`: `missing` names an event in `events_to_check` (default `CODEX_EVENTS`)
-    with no owned group registered at all, or none at the key its own located position names;
+    "disabled": [...], "unreadable": bool}`: `unreadable` is true when this Python cannot parse the
+    record at all, and then the other three are empty and say nothing about trust; `missing` names
+    an event in `events_to_check` (default `CODEX_EVENTS`) with no owned group registered at all,
+    or none at the key its own located position names;
     `disabled` names one whose own entry sets `enabled = false` (Codex's own `config.toml` makes
     this field optional per entry, defaulting to trusted and on when absent -- a real `config.
     toml` on this machine has shown an entry with no `enabled` key sitting beside one that
@@ -274,6 +284,8 @@ def codex_trust(events_to_check: "tuple[str, ...] | None" = None) -> dict[str, o
     entries: dict[str, object] = {}
     missing: list[str] = []
     disabled: list[str] = []
+    if table is None:
+        return {"entries": entries, "missing": missing, "disabled": disabled, "unreadable": True}
     for event in events_to_check:
         snake = _CODEX_EVENT_SNAKE_CASE.get(event)
         location = _owned_hook_location("codex", event) if snake else None
@@ -290,7 +302,7 @@ def codex_trust(events_to_check: "tuple[str, ...] | None" = None) -> dict[str, o
         entries[event] = {"trusted_hash": row.get("trusted_hash"), "enabled": enabled}
         if not enabled:
             disabled.append(event)
-    return {"entries": entries, "missing": missing, "disabled": disabled}
+    return {"entries": entries, "missing": missing, "disabled": disabled, "unreadable": False}
 
 
 def _safe_resolve(path: Path) -> Path:
@@ -885,7 +897,13 @@ def state() -> dict[str, object]:
             # reported as a confirmed MATCH, since how Codex derives `trusted_hash` from a hook's
             # own definition is not established here.
             trust = codex_trust(tuple(sorted(present)))
-            if trust["missing"]:
+            if trust["unreadable"]:
+                todo.append(
+                    "Codex's trust record cannot be read on this Python "
+                    f"({sys.version_info.major}.{sys.version_info.minor}; reading it needs 3.11 or "
+                    "later), so check in Codex, with /hooks, that the kit's hooks are trusted and enabled"
+                )
+            elif trust["missing"]:
                 todo.append(
                     "trust the kit's hook definitions once in Codex for "
                     + ", ".join(trust["missing"])

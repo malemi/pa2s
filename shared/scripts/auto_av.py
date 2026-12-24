@@ -24,7 +24,6 @@ import sys
 import tempfile
 import threading
 import time
-import tomllib
 
 LIMIT_SECONDS = 30
 LIMIT_OUTPUT = 2048
@@ -213,6 +212,13 @@ def selection(runtime, answer, *, request='', started=None, model=None):
                     '--output-last-message', str(result), '-']
             config = Path(env.get('CODEX_HOME', str(Path.home() / '.codex'))) / 'config.toml'
             if config.is_file():
+                # Imported only here: Python before 3.11 has no tomllib, and installing
+                # and uninstalling the kit run this file without needing it.
+                try:
+                    import tomllib
+                except ImportError:
+                    raise ValueError(f'cannot read the MCP servers to disable from {config}: '
+                                     'that needs Python 3.11 or later') from None
                 settings = tomllib.loads(config.read_text())
                 for name in settings.get('mcp_servers', {}):
                     argv[2:2] = ['-c', 'mcp_servers.' + json.dumps(name) + '.enabled=false']

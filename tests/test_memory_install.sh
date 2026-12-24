@@ -9,6 +9,14 @@ done
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
+# Fails the test when grep finds the text, or cannot read the file. A plain `! grep` never fails
+# one, because `set -e` ignores a negated command.
+must_not_match() {
+  local rc=0
+  grep "$@" >&2 || rc=$?
+  [[ $rc -eq 1 ]] || { echo "FAIL: found, or could not be read: grep $*" >&2; exit 1; }
+}
+
 install_memory() {
   HOME="$1" "$KIT_DIR/install.sh" --environment "$2" --features memory \
     --mode "$3" --on-exist skip --yes "${@:4}"
@@ -132,8 +140,8 @@ HOME="$test_home" python3 "$register" on >/dev/null
 HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 grep -q 'foreign-stop"' "$test_home/.claude/settings.json"
 grep -q 'foreign-stop-codex' "$test_home/.codex/hooks.json"
-! grep -q 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.claude/settings.json"
-! grep -q 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.codex/hooks.json"
+must_not_match 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.claude/settings.json"
+must_not_match 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.codex/hooks.json"
 test -f "$test_home/.config/opencode/plugins/foreign.ts"
 test ! -e "$test_home/.config/opencode/plugins/mrcall-memory.ts"
 test ! -e "$test_home/.config/mrcall-ai-kit/memory"
@@ -148,7 +156,7 @@ test ! -e "$test_home/.config/opencode/commands/ai-resume.md"
 test ! -e "$test_home/.gemini/config/skills/recall"
 test ! -e "$test_home/.gemini/config/skills/ai-new"
 test ! -e "$test_home/.gemini/config/skills/ai-resume"
-! grep -q 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.gemini/config/hooks.json"
+must_not_match 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.gemini/config/hooks.json"
 grep -q 'foreign-stop-agy' "$test_home/.gemini/config/hooks.json"
 echo "uninstall removes what the kit installed, unregisters first, and leaves the store: PASS"
 
@@ -171,7 +179,7 @@ git -C "$test_home/project" -c user.email=a@b -c user.name=x commit -q --allow-e
   >/dev/null 2>&1 || true
 test -d "$test_home/.config/mrcall-ai-kit/memory/__pycache__"
 HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-! grep -q 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.claude/settings.json"
+must_not_match 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.claude/settings.json"
 test ! -e "$test_home/.config/mrcall-ai-kit/memory"
 test ! -e "$test_home/.config/mrcall-ai-kit/recall"
 echo "uninstall unregisters and removes a memory install a recall call has left __pycache__ in: PASS"
@@ -268,7 +276,7 @@ echo n | HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features
   --mode copy --on-exist overwrite >/dev/null
 after_stop="$(cat "$test_home/.claude/settings.json")"
 [[ "$before_stop" == "$after_stop" ]] || { echo "a declined install must not touch the registration" >&2; exit 1; }
-! grep -q '; exit 0' "$test_home/.claude/settings.json"
+must_not_match '; exit 0' "$test_home/.claude/settings.json"
 echo "declining the install prompt leaves an existing registration untouched: PASS"
 
 # Review round 2, finding 1(b): an update from a copy-mode install whose own installed
@@ -534,7 +542,7 @@ printf '{"hooks":{"Stop":[{"name":"foreign-keep","type":"command","command":"kee
 HOME="$pre_agy_home" python3 "$pre_agy_home/.config/mrcall-ai-kit/recall" on agy >/dev/null
 grep -q 'recall\\" hook Stop --client agy' "$pre_agy_home/.gemini/config/hooks.json"
 HOME="$pre_agy_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-! grep -q 'mrcall-ai-kit/recall' "$pre_agy_home/.gemini/config/hooks.json"
+must_not_match 'mrcall-ai-kit/recall' "$pre_agy_home/.gemini/config/hooks.json"
 grep -q 'foreign-keep' "$pre_agy_home/.gemini/config/hooks.json"
 echo "pre-agy --on-exist skip refusal and --on-exist overwrite upgrade -> recall on agy -> uninstall: PASS"
 
