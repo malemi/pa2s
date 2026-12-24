@@ -11,11 +11,10 @@ import contextlib
 import datetime
 import json
 import shutil
-import sqlite3
 
 import test_memory_core as core
 import test_memory_agy_reader as agy
-from memory import importer, paths, store
+from memory import importer, store
 
 START = 1767261600  # 2026-01-01T10:00:00Z
 TEXT = ('first prompt, run for B', 'second prompt, run for C')
@@ -246,6 +245,34 @@ class MemoryWrittenBy9_20_0(PathCase):
         self.before_the_correction('agy', 'hist')
         self.imports(self.c, self.b)
         self.settled()
+
+    def test_antigravity_named_the_owner_of_a_turn_that_only_a_had_imported(self):
+        # B's store has nothing of the session: what names B is the first owner of the workspace.
+        self.begin('agy', 'hist')
+        self.turn(0)
+        self.imports(self.a)
+        self.as_9_20_0_left_it()
+        self.hand_over()
+        self.turn(1, session=1)
+        self.imports(self.c, self.b)
+        self.assert_each_has_its_own('after the first imports')
+        self.imports(self.c, self.b, rebuild=True)
+        self.assert_each_has_its_own('after rebuilds')
+
+    def test_both_owners_are_named_and_the_path_is_gone(self):
+        # Nobody holds the path any more: what tells is which of the two stores has the turn.
+        self.begin('claude', 'cwd')
+        self.turn(0)
+        self.imports(self.b)
+        self.hand_over()
+        self.turn(1)
+        self.imports(self.b, self.c)
+        self.as_9_20_0_left_it()
+        self.assertEqual(self.catalog('SELECT project_root FROM known_workspaces WHERE workspace_path=?',
+                                      str(self.path)), [{'project_root': str(self.b)}])
+        self.remove_worktree(self.c)
+        self.imports(self.b, self.c, rebuild=True)
+        self.assert_each_has_its_own('after rebuilds')
 
 
 class WhatARecordDoesNotDecide(PathCase):
