@@ -77,7 +77,7 @@ The branch contains 9.20.1. On that content both real-client tests pass with the
 
 In an isolated home set up with 9.20.0, the default update left the `verification-warnings` hook in its older form and printed the warning, and an update with `--features verification-warnings` corrected it, on Claude Code and Codex. The requester therefore narrowed the brief's acceptance condition 2 of M2 after the reviews had approved it. `docs/scope-guard.md` says what the guard does without its script and how to go on.
 
-The completion record is `doc-completion/lead-reminder.json` in the Git directory of the branch's worktree. The approved versions and the reviewers' reports are beside it, in `lead-reminder-evidence/`. Removing the worktree deletes both. The final verdict comes from a reviewer who has not judged this work before; the full completion check and `finalize` follow it.
+The completion record is `doc-completion/lead-reminder-2.json` in the Git directory of the branch's worktree. The approved versions and the reviewers' reports are beside it, in `lead-reminder-evidence/`. Removing the worktree deletes both. The final verdict comes from a reviewer who has not judged this work before; the full completion check and `finalize` follow it.
 
 ## Rollback
 
