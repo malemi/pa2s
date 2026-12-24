@@ -78,8 +78,11 @@ run() {
   [[ "$(cut -f3 "$manifest")" == "$modified" ]] || fail "$name: the manifest does not keep exactly the modified file"
   grep -q '^# modified$' "$modified" || fail "$name: the modified file was not kept"
   # Every other backup went back into place; the modified file's stays beside it,
-  # because its path holds a file the kit did not put there.
-  local left; left="$(cd "$home" && find . -name '*.bak' -print)"
+  # because its path holds a file the kit did not put there. `*.memory.bak`
+  # files are register.py's own unrecorded safety copy of a file it just
+  # edited while turning hooks on or off, never a manifest artifact, so they
+  # are excluded here.
+  local left; left="$(cd "$home" && find . -name '*.bak' -not -name '*.memory.bak' -print)"
   [[ "$left" == "./.codex/agents/verify.toml.bak" ]] || fail "$name: backups left after restore: ${left:-none}"
   local dest
   while IFS= read -r dest; do
