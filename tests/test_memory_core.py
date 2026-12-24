@@ -580,6 +580,7 @@ class HookEntryTests(MemoryCase):
                   for client in ('claude', 'codex', 'opencode')]
         for args, stdin in calls:
             with self.subTest(args=args):
+                shutil.rmtree(self.store_root, ignore_errors=True)
                 out = self.cli_out(*args, input=stdin).strip()
                 self.assertIn(out, ('', "{'opencode': {}}"))
                 self.assertFalse(self.store_root.exists())
@@ -1801,14 +1802,23 @@ class ConcurrentMigrationTests(MemoryCase):
     one do not reproduce SQLite's file locking."""
 
     WORKER = ('import json, sys\nsys.path.insert(0, sys.argv[1])\nfrom memory import store\n'
-              'conn = store.open_project_db(sys.argv[2])\n'
+              'print("ready", flush=True)\nconn = store.open_project_db(sys.argv[2])\n'
               'print(json.dumps([conn.execute(sql).fetchone()[0] for sql in ("PRAGMA user_version", '
               '"SELECT count(*) FROM messages", "SELECT turn_id FROM checkpoints")]))\n')
 
     def test_several_real_processes_opening_one_v2_store_at_once_all_succeed(self):
         _build_v2_store(self.repo, self.env)
+        # The write lock is held, and the store changed, while they all open it: a worker that had
+        # begun by reading would then hold a stale view and fail, whatever order they run in.
+        writer = store._busy_connect(paths.project_db_path(self.repo, self.env))
+        self.addCleanup(writer.close)
+        writer.execute('BEGIN IMMEDIATE')
+        writer.execute('UPDATE sessions SET last_at=last_at')
         workers = [subprocess.Popen([sys.executable, '-c', self.WORKER, str(ROOT / 'shared'), str(self.repo)],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env) for _ in range(5)]
+        self.assertEqual([worker.stdout.readline() for worker in workers], ['ready\n'] * 5)
+        time.sleep(0.5)
+        writer.commit()
         results = [worker.communicate() for worker in workers]
         self.assertEqual([worker.returncode for worker in workers], [0] * 5, results)
         seen = {tuple(json.loads(out)) for out, _ in results}
