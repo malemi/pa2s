@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 330" width="1200" height="330" role="img" aria-labelledby="pa2s-sup-title pa2s-sup-desc">
   <title id="pa2s-sup-title">Cross-Runtime Supervision Architecture</title>
-  <desc id="pa2s-sup-desc">The supervisor manages Claude Code and Codex. The local dashboard at 127.0.0.1 displays the shared SQLite board for both clients plus Antigravity (agy), OpenCode, and Muse Code. Antigravity supports recall, OpenCode provides /orchestrator, and Muse Code uses shared skills.</desc>
+  <desc id="pa2s-sup-desc">The supervisor manages Claude Code and Codex. The local dashboard at 127.0.0.1 displays the shared board for both clients plus Antigravity (agy), OpenCode, and Muse Code. Antigravity supports recall, OpenCode provides /orchestrator, and Muse Code uses shared skills.</desc>
   <defs>
     <pattern id="sup-dots-dark" width="8" height="8" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1.2" fill="#131313" fill-opacity="0.14" />
@@ -72,7 +72,7 @@
       <circle cx="0" cy="0" r="6" fill="#ffe142" stroke="#131313" stroke-width="1.8" />
     </g>
     <text x="450" y="37" text-anchor="middle" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="26" letter-spacing="1.2" fill="#fffdf7">ONE PM SUPERVISOR  +  127.0.0.1 CONTROL ROOM</text>
-    <text x="450" y="64" text-anchor="middle" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#ffe142">Spend ceilings  ·  acceptance checks  ·  binding previews  ·  browser park replies</text>
+    <text x="450" y="64" text-anchor="middle" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#ffe142">Progress  ·  spending limits  ·  acceptance checks  ·  replies from the browser</text>
   </g>
 
   <!-- Tilted animated TWO CLIENTS stamp -->
@@ -96,8 +96,8 @@
     <rect x="7" y="7" width="900" height="74" fill="#131313" />
     <rect x="0" y="0" width="900" height="74" fill="#ffe142" stroke="#131313" stroke-width="3" />
     <rect x="720" y="0" width="180" height="74" fill="url(#sup-dots-dark)" />
-    <text x="450" y="34" text-anchor="middle" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="26" letter-spacing="1" fill="#131313">SHARED LOCAL BOARD  (SQLite · owner-only 0700 / 0600)</text>
-    <text x="450" y="57" text-anchor="middle" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#131313">Attributed updates  ·  scope claims  ·  handoff links  ·  HOLD / VETO gates</text>
+    <text x="450" y="34" text-anchor="middle" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="26" letter-spacing="1" fill="#131313">SHARED LOCAL BOARD</text>
+    <text x="450" y="57" text-anchor="middle" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" font-weight="700" fill="#131313">Updates  ·  claims  ·  handoff links  ·  HOLD / VETO</text>
   </g>
 
   <!-- Animated connector bus from Board to 5 clients -->
