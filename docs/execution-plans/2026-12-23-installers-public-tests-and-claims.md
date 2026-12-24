@@ -134,8 +134,9 @@ its output does not contain the key.
 
 ### D. Public documents — items 3, 4 and 7
 
-Files: `README.md`, `docs/index.html`, `docs/assets/pa2s-pillars.svg`, `docs/platforms.md`,
-`docs/user-guide.md`, `docs/commands.md`, `docs/pa2s.md`, `shared/skills/pa2s-tutorial/`.
+Files: `README.md`, `docs/index.html`, `docs/assets/pa2s-pillars.svg`,
+`docs/assets/pa2s-harness.svg`, `docs/platforms.md`, `docs/user-guide.md`, `docs/commands.md`,
+`docs/pa2s.md`, `shared/skills/pa2s-tutorial/`.
 
 - Replace the commands that name `main`, and state the requirements, the dry run and the new
   answer to the hook question.
