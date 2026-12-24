@@ -77,7 +77,9 @@ jobs:
 
   macos:
     name: macOS, Apple's bash and Python
-    runs-on: macos-15
+    # The arm64 runners (macos-15) are often all taken, and GitHub then cancels the job after 15
+    # minutes. The Intel ones start at once, with the same bash and Python.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       # Only what every Mac has: nothing from Homebrew or from the runner's own tools.
