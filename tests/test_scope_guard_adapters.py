@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -166,6 +167,11 @@ class AdapterFixtures(unittest.TestCase):
         path = self.root / "routing.md"
         path.write_text(scoped(), encoding="utf-8")
         patch = "*** Begin Patch\n*** Update File: routing.md\n@@\n-old\n+new\n*** End Patch"
+        # The same turn opens after 0.2 s, less than a slow machine needs to start the hook
+        # again. The hook runs on a stopped clock, so that only the later turn can open it.
+        core = self.root / "stopped_core.py"
+        core.write_text(CORE.read_text(encoding="utf-8") + f"\ntime.time = lambda: {time.time()!r}\n", encoding="utf-8")
+        self.env["MRCALL_SCOPE_GUARD_CORE"] = str(core)
         first = self.codex(patch)
         self.assertEqual("deny", first["hookSpecificOutput"]["permissionDecision"])
         self.assertIn("degraded mode", first["systemMessage"])
