@@ -40,8 +40,8 @@ class AutoAvTests(unittest.TestCase):
         return {'hook_event_name': event, 'session_id': session, 'turn_id': turn,
                 'last_assistant_message': answer, 'prompt': REQUEST}
 
-    def cli(self, *args, payload=None):
-        result = subprocess.run([sys.executable, str(SCRIPT), *args],
+    def cli(self, *args, payload=None, interpreter=sys.executable):
+        result = subprocess.run([str(interpreter), str(SCRIPT), *args],
                                 input=json.dumps(payload), capture_output=True, text=True,
                                 env=os.environ.copy(), timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -367,6 +367,30 @@ class AutoAvTests(unittest.TestCase):
             status = self.cli('status', '--runtime', runtime)
             self.assertEqual(status['registered_events'], list(av.EVENTS))
             self.assertFalse(status['completion_certification'])
+            self.cli('off', '--runtime', runtime)
+            self.assertEqual(json.loads(registry.read_text()), foreign)
+
+    def test_registration_belongs_to_the_kit_under_any_interpreter(self):
+        other = self.bin / 'other-python'
+        other.symlink_to(sys.executable)
+        owned = str(av.home() / 'auto_av.py')
+        for runtime, registry in (('codex', self.base / '.codex/hooks.json'),
+                                  ('claude', self.base / '.claude/settings.json')):
+            registry.parent.mkdir(parents=True, exist_ok=True)
+            foreign = {'hooks': {'Stop': [{'hooks': [
+                {'type': 'command', 'command': f'python3 /elsewhere/auto_av.py hook --runtime {runtime}'},
+                {'type': 'command', 'command': f'python3 {owned} hook --runtime another'},
+                {'type': 'command', 'command': f'wrapper python3 {owned} hook --runtime {runtime}'},
+                {'type': 'command', 'command': 'echo "unbalanced'},
+                {'type': 'prompt', 'prompt': 'no command'}]}]}}
+            registry.write_text(json.dumps(foreign))
+            self.assertEqual(self.cli('status', '--runtime', runtime)['registered_events'], [])
+            self.cli('on', '--runtime', runtime, interpreter=other)
+            registered = registry.read_bytes()
+            self.assertIn(str(other).encode(), registered)
+            self.assertEqual(self.cli('status', '--runtime', runtime)['registered_events'], list(av.EVENTS))
+            self.cli('on', '--runtime', runtime)
+            self.assertEqual(registry.read_bytes(), registered)
             self.cli('off', '--runtime', runtime)
             self.assertEqual(json.loads(registry.read_text()), foreign)
 

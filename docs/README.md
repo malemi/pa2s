@@ -21,6 +21,7 @@ Do not duplicate that inventory here.
 ## Test audits
 
 - [Board, dashboard and supervision](https://github.com/malemi/pa2s/blob/main/docs/test-audits/2026-12-23-v9161-test-prune.md) — v9.16.1 regression coverage and consolidation decisions.
+- [Supervision](test-audits/2026-10-27-supervision-test-pruning.md) — the 62 supervision tests of October 2026: each kept, consolidated or removed, and why.
 
 ## Durable
 

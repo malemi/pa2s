@@ -22,10 +22,13 @@ now resolves inside this private directory instead of the real one, so "a test r
 kit home" stops being a possible outcome, rather than something to detect after the fact. A test
 that builds its OWN, separate temporary kit home (the established pattern throughout this suite)
 is unaffected, since its own explicit value simply takes precedence over this default. `HOME`
-itself is left alone: several tests commit to a real git repository without configuring an
-author, relying on the real `~/.gitconfig` for identity, and `register.kit_dir()`/`paths.
-kit_home()` both already check `MRCALL_KIT_HOME` before ever falling back to `HOME`, so setting
-`MRCALL_KIT_HOME` alone already closes this specific gap without that unrelated risk.
+itself is left alone: `register.kit_dir()`/`paths.kit_home()` both already check
+`MRCALL_KIT_HOME` before ever falling back to `HOME`, so setting `MRCALL_KIT_HOME` alone already
+closes this specific gap.
+
+Git's global configuration is private in the same way. Many tests commit to a real git repository
+without configuring an author, so `GIT_CONFIG_GLOBAL` names a file holding one. The run needs no
+`~/.gitconfig` and follows none of its other settings.
 
 The guard this file keeps is now a check on that PRIVATE default, immune to any real,
 concurrent session on the same machine: nothing outside this one pytest process has any way to
@@ -67,6 +70,9 @@ _FAKE_KIT_HOME_ROOT = Path(tempfile.mkdtemp(prefix="mrcall-ai-kit-pytest-kithome
 os.environ["MRCALL_KIT_HOME"] = str(_FAKE_KIT_HOME_ROOT / "kit")
 os.environ["MRCALL_KIT_MEMORY_HOME"] = str(_FAKE_KIT_HOME_ROOT / "memory")
 os.environ["XDG_STATE_HOME"] = str(_FAKE_KIT_HOME_ROOT / "xdg-state")
+_GIT_CONFIG = _FAKE_KIT_HOME_ROOT / "gitconfig"
+_GIT_CONFIG.write_text("[user]\n\tname = Test\n\temail = test@example.invalid\n")
+os.environ["GIT_CONFIG_GLOBAL"] = str(_GIT_CONFIG)
 
 import memory.register as register  # noqa: E402
 import memory.paths as memory_paths  # noqa: E402

@@ -1,4 +1,4 @@
-# Scratch: supervision test pruning
+# Supervision test pruning
 
 Status: audit implemented; verification and review receipts are retained in the evidence root.
 
