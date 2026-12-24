@@ -39,15 +39,38 @@ Each worker, for its part:
    the repository. One patch may serve every test that guards the same thing.
 4. Runs its own files once at the end, and hands back a branch and its section of the audit.
 
-A test that depends on speed gets its limit from the test, not from the machine: the product
-functions already take the limit as an argument or read a module constant that a test can set. One
-test per limit sets it to run out and checks what the user then sees.
+A test that depends on speed gets its limit from the test, not from the machine. One test per limit
+sets it to run out and checks what the user then sees. How a test sets each limit without a change
+to product code:
+
+- Importing one session, 1.0 s by default (`import_session` in `shared/memory/importer.py`): a
+  direct call passes `budget=`. The hook passes none, but `_do_hook` receives the importer as an
+  argument, so a test hands it a wrapper that sets the budget.
+- Startup and after-compaction refresh, 1.5 s and 1.0 s: module constants of `session_recall.py`,
+  set as `UNHURRIED_CLI` in `test_memory_core.py` already does.
+- The scope guard's 0.2 s window for a retry in the same turn: the Codex test starts the hook as a
+  process, where the constant is out of reach. It runs the hook in the test's own process, or
+  states times that do not depend on when the process starts. The window itself is already covered
+  with a set clock by `test_codex_same_turn_retry_opens_after_visible_reason_window`.
+
+These causes come from reading the code. Each worker confirms its own by making the limit run out
+before changing the test.
 
 Part E asks what each slow test repeats: installing the whole kit again for each case, sweeping
 every statement of an operation when the statements fall into few kinds, waiting in real time for
-something a test can set. A sweep may lose points only when the audit shows which kind each lost
-point belongs to and which point of that kind stays. The deliberate choices of the earlier audits
-are read first.
+something a test can set. The deliberate choices of the earlier audits are read first. The sweeps
+interrupt an operation at every line or statement it executes, counted while it runs, so a line
+added later is swept too. Their first saving is in the cost of each point: setup, waiting, a new
+process or store. A sweep may visit fewer points only when all three hold, and otherwise it keeps
+them all:
+
+- The points are chosen while the test runs, by a rule tied to the transaction steps of the product
+  code, never from a fixed list.
+- Every point that an earlier audit names stays.
+- The shortened sweep fails on a defect injected at a point it no longer visits.
+
+Part E runs its installer tests one at a time, because they take the user's real cron lock. A
+refusal of that lock is reported as such and run again, not counted as a failure of the test.
 
 ### The slow machine
 
@@ -67,8 +90,9 @@ cause is shown in the code and by making the limit run out, as the brief's accep
 2. Run the eight tests, or what replaced them, at `CPUQuota=20%`.
 3. Measure as the brief did, with the same four groups in parallel, on the commit before and on the
    result one after the other, because the machine's load changes from hour to hour.
-4. A fresh reviewer checks the integration, repeats defects of their own choice, and looks for a
-   protection that no test holds any more.
+4. A fresh reviewer checks the integration and repeats a sample of defects of their own choice. The
+   sample includes plain removals, for which the reviewer injects a defect of their own. They also
+   look for a protection that no test holds any more.
 
 ## Closure (lead)
 
