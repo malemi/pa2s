@@ -1,7 +1,7 @@
 # Session memory, documentation gate and the slowest tests
 
 <!-- doc-scope:start -->
-Scope: The decision taken for each of 927 tests on 2026-12-24 — kept, merged or removed, and which
+Scope: The decision taken for each of 926 tests on 2026-12-24 — kept, merged or removed, and which
 test still exposes the failure — and what changed in the twelve slowest others.
 <!-- doc-scope:end -->
 
@@ -40,6 +40,17 @@ together took 1,261 s before and 797 s after.
 | Memory core | 67 → 21 | 33 → 20 |
 | The seven other memory files | 21 → 13 | 12 → 8 |
 | All other Python tests, with the documentation gate and the twelve | 1,261 → 797 | 711 → 562 |
+
+Part of this gain is the machine's: the files that did not change took 533 s on `a1f4619` and 456 s on
+the result. On the public Linux runner the gain is smaller. The table gives the seconds of its Python
+tests, by file estimated from the times in the log. The files that did not change show how fast the
+runner was, so the second run after the change is the one to compare.
+
+| Public run | All | Changed files | Files that did not change |
+|---|---|---|---|
+| The last three before the change | 598, 619, 603 | 299, 316, 303 | 299, 303, 300 |
+| The first after it | 690 | 310 | 380 |
+| The same commit again | 500 | 201 | 299 |
 
 **The eight tests that failed on a slow machine.** They ran with a fifth of one processor
 (`systemd-run --user --scope -p CPUQuota=20%`). On `a1f4619` four of them failed:
@@ -236,19 +247,24 @@ Names are given without `test_`.
 
 ### Gaps from before: defects that no test shows
 
-Four defects turned nothing red, neither in the final file nor in the original tests of the same
+Six defects turned nothing red, neither in the final file nor in the original tests of the same
 scenarios. The original did not protect these lines, so no protection was lost.
 
 | Defect | Could a user notice? |
 |---|---|
 | Forgetting which removed worktree a turn wrote to (`known_worktree_turn_match` answers nothing) | Yes. When two repositories used the same worktree path one after the other and both worktrees are gone, a rebuild drops the second repository's turn from its memory. Reproduced: the prompt is found before the rebuild and not after it. |
-| Ignoring that a session moved away when a store is rebuilt | Not seen in the scenarios tried: a second check removes a preserved turn that another store holds. Patch 06 breaks that check and is caught. |
+| Not noticing, when a rebuild reads a session's own file again, that the session now belongs to another project | Not seen in the scenarios tried: a second check leaves out what the old store held of a session whose files were all read. Patch 57 of part B breaks both checks and is caught. |
 | Trimming the spaces and line breaks around a path that git prints | Not seen in the scenarios tried: a write into such a worktree still reaches its repository. Only a repository or worktree whose name begins or ends with such a character is concerned. |
 | Letting a turn's prompt ignore the workspace it was typed in | Not seen in the scenarios tried: the project of the turn is decided again before it is stored. Patch 05 breaks that decision and is caught. |
+| Not looking at the turns kept from an older store when deciding that a session moved away | Perhaps, for a session whose transcript is gone. A rebuild restores nothing of a session that moved away, so what it did in this project would be lost. Read in the code, not reproduced. |
+| Taking a session that only touched files here for one that moved away | Perhaps, in the same way. Not reproduced. |
 
 The original tests run for the first defect were the 50 whose names concern worktrees, nested or
 separate git directories, touched files or removed paths. Five of them cover the native probe and
-could not run in the copy; they do not reach this code.
+could not run in the copy; they do not reach this code. The second was tried on the 63 original tests
+of this file and the core file whose names concern moves, touches, rebuilds or subdirectories, and on
+the 37 that remain of them. The integration review tried the last two, on the 36 original tests whose
+names concern moves, touches, upgrades, preserved rows or partial files, and on the 28 that remain.
 
 ### Product fault found on the way
 
@@ -998,6 +1014,14 @@ Each patch in `C-defects/` was applied alone, the command run, and the patch und
 | D105 retired table created again on open | `tests/test_memory_checkpoint.py -k "Retired"` | `test_table_is_dropped_on_open_and_other_rows_are_unchanged`, `test_v2_store_migrates_and_still_drops_the_table` |
 | D106 commentary hand off lost | `tests/test_memory_resume.py -k "commentary"` | `test_codex_commentary_checkpoint_can_close_on_the_next_user_message`, `test_codex_commentary_survives_incremental_import_and_final_has_precedence` |
 | D107 plain id lookup finds the asking session | `tests/test_memory_resume.py -k "adopt_itself"` | `test_a_session_cannot_adopt_itself` |
+
+### Gap from before: a defect that no test shows
+
+`recall resume <id>` first looks for the session with exactly that id, and only then for ids that begin
+with it. Without the first step nothing turned red in the integration review, neither in the 17 original
+tests of finding or adopting a session by its id nor in the 8 that remain. A user would notice only with
+an id shorter than eight characters, or one that is the beginning of another; the clients give ids of a
+fixed length.
 
 ## Part D: the documentation gate, evidence, compatibility, migration and scope guard
 

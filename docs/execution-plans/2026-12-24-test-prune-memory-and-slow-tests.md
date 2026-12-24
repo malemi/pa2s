@@ -110,6 +110,33 @@ does changes. Remove the worktrees and branches.
 | 4. Full suite | M2 step 3 with the shell tests on the maintainer's machine; the public run on `main` |
 | 5. Before and after | M2 step 3 |
 
+## Results
+
+### M1
+
+The five parts are merged, each with its section of the audit. The injected defects kept as patches
+are 43 for part A, 116 for B, 107 for C, 77 for D and 19 for E. Each has its row in the audit.
+
+### M2
+
+1. The audit accounts for every test collected on `a1f4619`.
+2. The eight tests pass at `CPUQuota=20%`.
+3. The whole Python suite passed on `6d8af7f`, with 993 tests and 28 skipped, and then on `a1f4619`,
+   with 1,424 and 28 skipped. The audit has the figures. One core test changed after that run. On
+   `9dad34a`, which holds the change, the files of parts A to D passed again and so did the 23 shell
+   tests.
+4. The integration review of `9dad34a` asked for one repair. Of ten defects of the reviewer's own,
+   the remaining tests caught nine. Only a removed test had caught the tenth, `recall resume <id>`
+   finding the session that asks.
+5. Comparing the product lines that the old and the new tests execute showed one more lost
+   protection: a session that moves to another repository as a whole.
+6. `ea3997f` restores both in tests that stay. Each fails with its defect, C 107 and A 43.
+7. The same reviewer approved `ea3997f`. Four more defects of its own showed no protection that the
+   pruning removed. Three of them fail no test, old or new, and the audit lists them as gaps from
+   before, two in part A and one in part C.
+8. Both public jobs passed on `fb135fb`, the result merged with `main`, and the Linux job passed again
+   when repeated. At equal speed of the runner its Python tests take 500 s instead of about 600.
+
 ## Rollback
 
 Test files, an audit and links: `git revert` of the merge commits. A removed test that turns out to
