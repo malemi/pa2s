@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -4068,25 +4069,38 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         import ledger as ledger_module_for_trace
         target_files = {store_module_for_trace.__file__, ledger_module_for_trace.__file__}
 
-        def build(suffix):
+        # Built once; every run opens a copy of those files, in new inodes at the same path, so no run sees
+        # what another one left and the operation's own line count stays the same.
+        base, saved = Path(self.tmp.name) / 's3-review7', Path(self.tmp.name) / 's3-review7-saved'
+        base.mkdir(mode=0o700)
+
+        def build():
             sup = str(uuid.uuid4())
             tgt = str(uuid.uuid4())
             tgt2 = str(uuid.uuid4())
-            # Its own ledger, not the shared default: iterations sharing one ledger accumulate an
-            # orphaned claim per iteration (this sweep never detaches what it builds), which would make
-            # _check_all_claim_keys()'s full-table scan -- and so the operation's own line count -- grow
-            # with n, so no fixed max_n could ever be known to exceed the real total.
-            store = Store(Path(self.tmp.name) / ('s3-review7-lines-' + suffix), ledger_path=Path(self.tmp.name) / ('s3-review7-ledger-' + suffix))
+            store = Store(base / 'state', ledger_path=base / 'ledger.sqlite3')
             store.bind({'id': 'r1', 'supervisor': {'runtime': 'claude', 'session_id': sup},
                        'targets': [{'runtime': 'codex', 'session_id': tgt}, {'runtime': 'codex', 'session_id': tgt2}]})
-            mandate = store.record_dashboard_mandate_message('lines ' + suffix)
+            mandate = store.record_dashboard_mandate_message('lines')
             store.create_task({
                 'id': 't1', 'supervisor_id': 'r1', 'mode': 'completion', 'target_ids': [tgt],
                 'operator_channel': {'kind': 'dashboard'}, 'operator_session_id': 'dashboard',
                 'instruction': 'Work', 'scope': 'Repo', 'acceptance': [{'text': 'Done', 'owner': tgt}],
                 'statements': [mandate['ref']], 'limits': {'spend': {'unit': 'tokens', 'target': 500, 'ceiling': 1000, 'cites': [mandate['ref']]}},
             }, baseline={sup: ZERO_USAGE, tgt: ZERO_USAGE})
-            return store, tgt2
+            store.close()
+            shutil.copytree(base, saved)
+            return tgt2
+
+        def reopen():
+            shutil.rmtree(base)
+            shutil.copytree(saved, base)
+            store = Store(base / 'state')
+            # The interrupts are raised inside this process: what a power cut would find on the disk is not
+            # in question, so SQLite may skip fsync. The locks and the journal are the same.
+            for conn in (store.conn, store.ledger().conn):
+                conn.execute('PRAGMA synchronous=OFF')
+            return store
 
         def attempt(store, tgt2):
             task = store.task('t1')
@@ -4095,15 +4109,18 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 'changes': {'target_ids': [tgt2], 'acceptance': [{'text': 'Also', 'owner': tgt2}]},
             }, baseline={tgt2: ZERO_USAGE})
 
+        tgt2 = build()
         n = max_n = 0
         while n <= max_n:
-            store, tgt2 = build(f'n{n}')
+            store = reopen()
             try:
                 count = [0]
                 injected = []
 
                 def tracer(frame, event, arg, n=n, count=count, injected=injected):
-                    if event == 'line' and frame.f_code.co_filename in target_files:
+                    if frame.f_code.co_filename not in target_files:
+                        return None
+                    if event == 'line':
                         count[0] += 1
                         if count[0] == n:
                             error = KeyboardInterrupt(f'line interrupt at n={n}')

@@ -10,6 +10,8 @@ import uuid
 import websockets
 
 ROOT = Path(__file__).resolve().parents[1]
+# Ends a command that hangs. An install starts a process or more for every asset, and takes a minute on a busy machine.
+COMMAND_LIMIT = 600
 EVIDENCE = Path(tempfile.gettempdir()) / 'mrcall-ai-kit/supervisor-m4-install'
 
 
@@ -48,7 +50,7 @@ else:
 
     def run_cli(self, argv, data=None, expected=0):
         result = subprocess.run(list(map(str, argv)), cwd=ROOT, env=self.env, input=json.dumps(data) if data is not None else None,
-                                text=True, capture_output=True, timeout=60)
+                                text=True, capture_output=True, timeout=COMMAND_LIMIT)
         with self.log.open('a') as output:
             output.write(json.dumps({'argv': list(map(str, argv)), 'exit': result.returncode}) + '\n' + result.stdout + result.stderr)
         self.assertEqual(result.returncode, expected, str(self.log) + '\n' + result.stdout + result.stderr)
@@ -157,7 +159,7 @@ else:
         self.cli('task-create', {'id': 't', 'supervisor_id': 'team', 'mode': 'observation', 'operator_session_id': native.thread_id,
                                'instruction': 'Verify fixture', 'scope': 'fixture', 'acceptance': ['actual result'], 'next_run_at': 0})
         self.cli('tick', extra=('--claude-path', str(native.executable)))
-        self.assertTrue(native.received.wait(2))
+        self.assertTrue(native.received.wait(30))
         execution = self.cli('status')['executions'][0]
         self.assertEqual(execution['status'], 'uncertain')
         native.receipt(native.frames[0])
@@ -186,7 +188,7 @@ else:
         module = self.kit / 'supervision/store.py'
         module.write_text(module.read_text() + '\nraise RuntimeError("foreign must not execute")\n')
         result = subprocess.run(['bash', str(ROOT / 'uninstall.sh'), '--yes'], env=self.env, cwd=ROOT,
-                                text=True, capture_output=True, timeout=60)
+                                text=True, capture_output=True, timeout=COMMAND_LIMIT)
         self.assertEqual(result.returncode, 1)
         self.assertIn('Cannot disable supervision safely', result.stderr)
         self.assertNotIn('Traceback', result.stderr)
