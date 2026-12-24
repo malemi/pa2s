@@ -26,7 +26,7 @@ the other four and item 1 follows in the next patch.
 
    This is rare. The maintainer's own catalog has 76 paths on record, 18 of them linked worktrees,
    and none under two repositories. It does not record the session directories of Codex and OpenCode.
-   Of those inside a repository, Codex's uncompressed session files name 9 and OpenCode's own store
+   Of those inside a repository, Codex's uncompressed session files name 12 and OpenCode's own store
    60, and none is a worktree that changed hands. The correction therefore stays small: it extends to
    every client and kind of path the record that the import already keeps for written files, and looks
    for no evidence outside the session memory.
