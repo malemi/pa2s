@@ -14,6 +14,24 @@ one_line() { # first sentence of the frontmatter description, capped
 
 model_of() { awk -F'model: ' '/^model:/{print $2; exit}' "$1"; }
 
+codex_agent_row() { # name, model and description of one Codex agent, as a table row
+  python3 - "$1" <<'PY'
+import json, pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+try:
+    import tomllib
+    agent = tomllib.loads(text)
+except ImportError:
+    # Python before 3.11 has no TOML parser. The fields shown are one-line strings above any
+    # table, and TOML writes a double-quoted one as JSON does.
+    agent = {}
+    top = re.split(r"^\[", text, maxsplit=1, flags=re.M)[0]
+    for key, value in re.findall(r"""^(name|model|description) *= *("(?:[^"\\\n]|\\.)*"|'[^'\n]*')""", top, flags=re.M):
+        agent.setdefault(key, json.loads(value) if value[0] == '"' else value[1:-1])
+print("| {} | {} | {} |".format(agent.get("name", "(unnamed)"), agent.get("model", "inherits session model"), agent.get("description", "")))
+PY
+}
+
 here="Codex"
 [ -n "${CLAUDECODE:-}" ] && here="Claude Code"
 [ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode"
@@ -59,7 +77,7 @@ fi
 if show Codex && compgen -G "$HOME/.codex/agents/*.toml" >/dev/null; then
   printf '\n**Codex — agents**\n\n| name | model | what it is |\n|---|---|---|\n'
   for f in "$HOME"/.codex/agents/*.toml; do
-    python3 -c 'import pathlib, sys, tomllib; d=tomllib.loads(pathlib.Path(sys.argv[1]).read_text()); print("| {} | {} | {} |".format(d.get("name", "(unnamed)"), d.get("model", "inherits session model"), d.get("description", "")))' "$f"
+    codex_agent_row "$f"
   done
 fi
 if show "Antigravity CLI" && { compgen -G "$HOME/.gemini/config/skills/*/SKILL.md" >/dev/null || compgen -G "$HOME/.agents/skills/*/SKILL.md" >/dev/null; }; then

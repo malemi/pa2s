@@ -523,6 +523,9 @@ for client in selected:
     unverified_trust = client == 'codex' and enabled and any(
         item == "trust present, current definition match not verified" for item in todo_items
     )
+    unreadable_trust = client == 'codex' and enabled and any(
+        item.startswith("Codex's trust record cannot be read") for item in todo_items
+    )
     if not enabled:
         status = 'hooks dormant (on-demand skills/commands active)'
     elif missing_trust:
@@ -533,6 +536,9 @@ for client in selected:
         codex_trust_needed = 1
     elif unverified_trust:
         status = 'hooks registered (trust entries present; check Codex /hooks if definitions changed)'
+        codex_trust_needed = 1
+    elif unreadable_trust:
+        status = 'hooks registered (this Python cannot read their trust; check it in Codex /hooks)'
         codex_trust_needed = 1
     else:
         status = 'hooks active'
