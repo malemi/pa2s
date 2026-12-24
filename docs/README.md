@@ -20,6 +20,7 @@ Do not duplicate that inventory here.
 
 ## Test audits
 
+- [Session memory, documentation gate and the slowest tests](test-audits/2026-12-24-memory-gate-and-slow-tests.md) — the decision on each of 927 tests, what changed in the twelve slowest others, and the files that no audit has covered.
 - [Board, dashboard and supervision](https://github.com/malemi/pa2s/blob/main/docs/test-audits/2026-12-23-v9161-test-prune.md) — v9.16.1 regression coverage and consolidation decisions.
 - [Supervision](test-audits/2026-10-27-supervision-test-pruning.md) — the 62 supervision tests of October 2026: each kept, consolidated or removed, and why.
 

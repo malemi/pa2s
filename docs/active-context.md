@@ -46,7 +46,9 @@ command downloads the latest one.
 GitHub runs the tests on every pull request and every push to `main`
 (`.github/workflows/tests.yml`): the whole suite on Linux and, on macOS, an
 installation for every client, a hook, the documentation gate and the
-uninstallation. That gate refuses a document that holds a private key or a
+uninstallation. Every Python test file but 22 has been audited for redundancy;
+the [latest audit](test-audits/2026-12-24-memory-gate-and-slow-tests.md) lists
+those. The documentation gate refuses a document that holds a private key or a
 full-length service key ([contract](documentation-harness.md)).
 
 ## Unresolved
