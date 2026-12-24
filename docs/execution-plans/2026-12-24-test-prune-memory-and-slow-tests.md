@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Fewer, faster tests that fail only for a defect
 
