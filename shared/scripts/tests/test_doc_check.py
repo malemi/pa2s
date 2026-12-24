@@ -5,6 +5,8 @@ import datetime
 import importlib.util
 import json
 import os
+import random
+import string
 import subprocess
 import sys
 import tempfile
@@ -273,6 +275,61 @@ class DocCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("dead link: (nowhere.md)", result.stdout)
         self.assertNotIn("packetSize", result.stdout)
+
+    def test_a_key_in_a_document_fails_the_gate_and_is_not_printed(self) -> None:
+        """Assembled here, so that no tracked file holds a string shaped like a key."""
+        draw = random.Random(9).choices
+        mixed = "".join(draw(string.ascii_letters + string.digits, k=200))
+        upper = "".join(draw(string.ascii_uppercase + "234567", k=16))
+        lower = "".join(draw("0123456789abcdef", k=64))
+        begin = "-----BEGIN " + "PRIVATE KEY-----"
+        keys = [
+            ("private key", begin + "\\n" + mixed[:64] + "\\n"),
+            ("private key", begin.replace("PRIVATE", "RSA PRIVATE") + "\nProc-Type: 4,ENCRYPTED\n\n" + mixed[:64]),
+            ("Anthropic key", "sk-" + "ant-api03-" + mixed[:93] + "AA"),
+            ("OpenAI key", "sk-" + "proj-" + mixed[:74] + "T3Blbk" + "FJ" + mixed[74:148]),
+            ("OpenAI key", "sk-" + mixed[:20] + "T3Blbk" + "FJ" + mixed[20:40]),
+            ("GitHub token", "ghp" + "_" + mixed[:36]),
+            ("GitHub token", "github" + "_pat_" + mixed[:22] + "_" + mixed[22:81]),
+            ("AWS access key", "AK" + "IA" + upper),
+            ("Slack token", "xox" + "b-2147483647-2147483647123-" + mixed[:24]),
+            ("Slack token", "xapp" + "-1-A0" + upper[:9] + "-2147483647123-" + lower),
+        ]
+        text, expected = "# Notes\n\n```\n", []
+        for kind, key in keys:
+            expected.append(f"docs/leak.md:{text.count(chr(10)) + 1}: {kind};")
+            text += f"value = {key}\n"
+        (self.root / "docs" / "leak.md").write_text(text + "```\n", encoding="utf-8")
+        self.git("add", "docs/leak.md")
+        # A document nobody has added yet is reported too: the next commit would carry it.
+        (self.root / "docs" / "new.md").write_text(keys[5][1] + "\n", encoding="utf-8")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for message in [*expected, "docs/new.md:1: GitHub token;"]:
+            self.assertIn(message, result.stdout)
+        self.assertEqual(result.stdout.count("revoke the key"), len(keys) + 1, result.stdout)
+        for part in (mixed[:16], upper[:9], lower[:16]):
+            self.assertNotIn(part, result.stdout + result.stderr)
+
+    def test_placeholders_and_ignored_documents_pass_the_secret_check(self) -> None:
+        begin, end = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
+        (self.root / "docs" / "setup.md").write_text("\n".join([
+            f"The file starts with `{begin}`; its SHA-256 is {'0f1e2d3c' * 8}.",
+            f'"private_key": "{begin}\\n...\\n{end}\\n"',
+            f"{begin}\n{'X' * 64}\n{end}",
+            f"{begin}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC...\n{end}",
+            "sk-" + "ant-api03-...", "sk-" + "ant-api03-" + "x" * 95, "sk-" + "proj-your-key-here",
+            "ghp" + "_" + "x" * 36, "ghp" + "_" + string.ascii_lowercase + string.digits,
+            "AK" + "IA" + "IOSFODNN7" + "EXAMPLE", "AK" + "IA" + "X" * 16,
+            "xox" + "b-000000000000-0000000000000-" + string.ascii_lowercase[:24],
+        ]) + "\n", encoding="utf-8")
+        (self.root / ".gitignore").write_text("docs/private.md\n", encoding="utf-8")
+        (self.root / "docs" / "private.md").write_text(
+            "ghp" + "_" + "".join(random.Random(9).choices(string.ascii_letters, k=36)) + "\n",
+            encoding="utf-8",
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_link_to_an_untracked_not_ignored_target_passes(self) -> None:
         """A brand new brief or plan, linked before its first `git add`, is

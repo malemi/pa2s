@@ -1,0 +1,178 @@
+# The whole suite on Linux, and on macOS the path a person takes from get.sh to the
+# uninstaller, with the bash and the Python that Apple ships.
+#
+# Each job first prints what its runner has, and stops there with "the runner, not the
+# kit" when something is missing. The checkout and the test requirements depend on the
+# network; a failure in any other step is a failure of the kit.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux, whole suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # The commit itself and not GitHub's merge of it with main: it is the commit a release
+      # tags. The history is complete because the documentation gate looks up the baseline
+      # commit and the newest tag.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: What this runner has
+        run: |
+          sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+          bash --version | sed -n 1p
+          /usr/bin/python3 --version
+          echo "Node.js $(node --version)"
+          git --version
+          curl --version | sed -n 1p
+          zstd --version
+          stop() { echo "::error::the runner, not the kit: $1"; exit 1; }
+          # Some tests call this interpreter by its path, whatever is first on PATH.
+          /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+            || stop "/usr/bin/python3 is older than 3.11"
+          node -e 'const [a, b] = process.versions.node.split("."); process.exit(a > 22 || (a == 22 && b >= 6) ? 0 : 1)' \
+            || stop "Node.js is older than 22.6"
+
+      # Outside the checkout, where no test that reads the whole tree can meet it.
+      - name: Install the test requirements
+        id: ready
+        run: |
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -r requirements-dev.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      # The two steps run what shared/scripts/release.sh runs before a tag. The second runs
+      # even when the first fails, so that one run shows everything that is wrong.
+      - name: Shell tests
+        run: |
+          count=0; failed=""
+          for t in tests/test_*.sh; do
+            count=$((count + 1)); start=$SECONDS
+            if bash "$t" > "$RUNNER_TEMP/test.log" 2>&1; then
+              echo "PASS  $t ($((SECONDS - start))s)"
+            else
+              echo "FAIL  $t (exit $?, $((SECONDS - start))s). Its output:"
+              sed 's/^/    /' "$RUNNER_TEMP/test.log"
+              failed="$failed $t"
+            fi
+          done
+          [ -z "$failed" ] || { echo "::error::shell tests failed:$failed"; exit 1; }
+          echo "$count shell tests passed"
+
+      - name: Python tests
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 -m pytest -q -ra tests shared/scripts/tests
+
+  macos:
+    name: macOS, Apple's bash and Python
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      # Only what every Mac has: nothing from Homebrew or from the runner's own tools.
+      PATH: /usr/bin:/bin:/usr/sbin:/sbin
+      HOOK_FILES: >-
+        .claude/settings.json .codex/hooks.json .gemini/config/hooks.json
+        .config/opencode/plugins/mrcall-memory.ts
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: What this runner has
+        run: |
+          sw_vers
+          echo "PATH=$PATH"
+          bash_version="$(bash -c 'echo "$BASH_VERSION"')"
+          python_version="$(python3 --version 2>&1)"
+          echo "$(command -v bash): $bash_version"
+          echo "$(command -v python3): $python_version"
+          git --version
+          stop() { echo "::error::the runner, not the kit: $1"; exit 1; }
+          [ "$PATH" = /usr/bin:/bin:/usr/sbin:/sbin ] || stop "PATH holds more than the system directories"
+          case "$bash_version" in 3.2.*) ;; *) stop "bash is $bash_version, not 3.2" ;; esac
+          case "$python_version" in "Python 3.9."*) ;; *) stop "python3 is $python_version, not 3.9" ;; esac
+
+      - name: Installers and helpers on this bash
+        run: bash tests/test_bash32_scripts.sh
+
+      # From here on, what a person does, in the runner's own home directory. The checkout
+      # stands in for the archive get.sh would download.
+      - name: Install for every client with get.sh piped into sh, hooks on
+        env:
+          PA2S_SOURCE_DIR: ${{ github.workspace }}
+        run: |
+          cat get.sh | sh -s -- --clients all --activate-memory --yes
+          cd ~
+          for f in $HOOK_FILES; do
+            grep -q mrcall-ai-kit "$f" || { echo "::error::no kit hook in ~/$f"; exit 1; }
+          done
+
+      - name: recall status answers
+        run: python3 ~/.config/mrcall-ai-kit/recall status
+
+      - name: A hook, called the way Claude Code calls it, records the session
+        env:
+          SESSION: 7d3f1c52-0b7e-4a4e-9a53-2f0e8c1d6b90
+          PROMPT: Use the marigold colour for the report header
+        run: |
+          # Claude Code writes the session file, then runs the command registered in its
+          # settings through a shell, with the event on standard input.
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          session, project = os.environ["SESSION"], os.getcwd()
+          common = {"sessionId": session, "cwd": project, "isSidechain": False, "entrypoint": "cli"}
+          lines = [
+              {"type": "user", "uuid": "prompt-1", "parentUuid": None, "timestamp": "2026-01-01T09:00:00.000Z",
+               "origin": {"kind": "human"}, "promptSource": "typed",
+               "message": {"role": "user", "content": os.environ["PROMPT"]}},
+              {"type": "assistant", "uuid": "answer-1", "parentUuid": "prompt-1", "timestamp": "2026-01-01T09:00:05.000Z",
+               "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}], "stop_reason": "end_turn"}},
+          ]
+          folder = Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", project)
+          folder.mkdir(parents=True, exist_ok=True)
+          transcript = folder / f"{session}.jsonl"
+          transcript.write_text("".join(json.dumps({**common, **line}) + "\n" for line in lines), encoding="utf-8")
+
+          settings = json.loads((Path.home() / ".claude/settings.json").read_text(encoding="utf-8"))
+          command = next(hook["command"] for group in settings["hooks"]["Stop"] for hook in group["hooks"]
+                         if "mrcall-ai-kit" in hook["command"])
+          event = {"session_id": session, "transcript_path": str(transcript), "cwd": project,
+                   "hook_event_name": "Stop", "stop_hook_active": False}
+          print("registered command:", command, flush=True)
+          subprocess.run(command, shell=True, input=json.dumps(event), text=True, check=True)
+          PY
+          python3 ~/.config/mrcall-ai-kit/recall session "$SESSION" | tee "$RUNNER_TEMP/session.txt"
+          if ! grep -qF "$PROMPT" "$RUNNER_TEMP/session.txt"; then
+            # A hook never fails a client's turn: what went wrong is in the status.
+            python3 ~/.config/mrcall-ai-kit/recall status
+            echo "::error::the hook did not record the session"; exit 1
+          fi
+
+      - name: The installed documentation gate passes on this repository
+        run: python3 ~/.config/mrcall-ai-kit/doc-check.py --repo .
+
+      - name: Uninstall, and no kit hook is left
+        run: |
+          cat uninstall.sh | bash -s -- --yes
+          cd ~
+          for f in $HOOK_FILES; do
+            if [ -L "$f" ] || grep -qs mrcall-ai-kit "$f"; then
+              echo "::error::~/$f still runs the kit"; exit 1
+            fi
+          done

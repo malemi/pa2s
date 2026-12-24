@@ -21,6 +21,8 @@ cd "$WORK"
 git checkout --quiet -b main
 mkdir -p shared/scripts/tests tests
 cp "$KIT_DIR/shared/scripts/release.sh" shared/scripts/release.sh
+# The real ones: the line release.sh replaces has to be in the kit's own get.sh.
+cp "$KIT_DIR/get.sh" "$KIT_DIR/uninstall.sh" .
 # The gate stub: the HARNESS_VERSION line the script reads, and an exit code
 # the test controls through FAKE_GATE_EXIT.
 cat > shared/scripts/doc-check.py <<'EOF'
@@ -56,14 +58,15 @@ git add -A
 git commit --quiet -m "fixture"
 git push --quiet -u origin main 2>/dev/null
 
-# --- gh stub: records its arguments and a copy of the notes file ------------
-mkdir -p "$TEST_ROOT/bin"
-export GH_LOG="$TEST_ROOT/gh.log" GH_NOTES_COPY="$TEST_ROOT/gh.notes"
+# --- gh stub: records its arguments, the notes and every attached file ------
+mkdir -p "$TEST_ROOT/bin" "$TEST_ROOT/attached"
+export GH_LOG="$TEST_ROOT/gh.log" GH_NOTES_COPY="$TEST_ROOT/gh.notes" GH_ATTACHED="$TEST_ROOT/attached"
 cat > "$TEST_ROOT/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
 while [ $# -gt 0 ]; do
-  if [ "$1" = "--notes-file" ]; then cp "$2" "$GH_NOTES_COPY"; shift; fi
+  if [ "$1" = "--notes-file" ]; then cp "$2" "$GH_NOTES_COPY"; shift
+  elif [ -f "$1" ]; then cp "$1" "$GH_ATTACHED/"; fi
   shift
 done
 EOF
@@ -96,6 +99,16 @@ expect_fail "no '## v8.2.0' section" v8.2.0
 echo "edit" >> CHANGELOG.md
 expect_fail "modified tracked files" v8.1.0
 git checkout --quiet -- CHANGELOG.md
+
+# The version goes into one line of get.sh: gone or doubled, there is no safe copy to attach.
+sed -i.bak 's/:-main}/:-next}/' get.sh
+expect_fail "get.sh must hold the line" v8.1.0
+cp get.sh.bak get.sh; grep -xF 'PA2S_REF="${PA2S_REF:-main}"' get.sh.bak >> get.sh
+expect_fail "get.sh must hold the line" v8.1.0
+rm get.sh.bak; git checkout --quiet -- get.sh
+rm uninstall.sh
+expect_fail "uninstall.sh is missing" v8.1.0
+git checkout --quiet -- uninstall.sh
 
 git checkout --quiet -b feature
 expect_fail "branch is 'feature'" v8.1.0
@@ -133,7 +146,8 @@ out="$(release v8.1.0 --dry-run 2>&1)"; rc=$?
 if (( rc != 0 )) || grep -q '^FAIL' <<<"$out"; then
   echo "FAIL: dry run on a green tree did not pass"; echo "$out"; exit 1
 fi
-for cmd in 'git tag -a v8.1.0 -m "mrcall-ai-kit v8.1.0"' 'git push origin v8.1.0' 'gh release create v8.1.0'; do
+for cmd in 'git tag -a v8.1.0 -m "PA²S v8.1.0"' 'git push origin v8.1.0' \
+  'gh release create v8.1.0 --title "PA²S v8.1.0"' '<get.sh installing v8.1.0> uninstall.sh'; do
   grep -qF "$cmd" <<<"$out" || { echo "FAIL: dry run did not print: $cmd"; echo "$out"; exit 1; }
 done
 if git rev-parse -q --verify refs/tags/v8.1.0 >/dev/null || [[ -e "$GH_LOG" ]]; then
@@ -142,14 +156,21 @@ fi
 
 # --- the real thing ----------------------------------------------------------
 out="$(GH_REPO=owner/kit release v8.1.0 2>&1)"; rc=$?
-if (( rc != 0 )) || ! grep -q '^released mrcall-ai-kit v8.1.0$' <<<"$out"; then
+if (( rc != 0 )) || ! grep -q '^released PA²S v8.1.0$' <<<"$out"; then
   echo "FAIL: release on a green tree did not succeed"; echo "$out"; exit 1
 fi
 remote_tag="$(git --git-dir "$TEST_ROOT/remote.git" for-each-ref refs/tags/v8.1.0 --format='%(objecttype) %(contents:subject)')"
-[[ "$remote_tag" == "tag mrcall-ai-kit v8.1.0" ]] \
-  || { echo "FAIL: remote tag is '$remote_tag', expected an annotated tag with message 'mrcall-ai-kit v8.1.0'"; exit 1; }
-grep -qF 'release create v8.1.0 --repo owner/kit --title mrcall-ai-kit v8.1.0 --notes-file' "$GH_LOG" \
+[[ "$remote_tag" == "tag PA²S v8.1.0" ]] \
+  || { echo "FAIL: remote tag is '$remote_tag', expected an annotated tag with message 'PA²S v8.1.0'"; exit 1; }
+grep -qF 'release create v8.1.0 --repo owner/kit --title PA²S v8.1.0 --notes-file' "$GH_LOG" \
   || { echo "FAIL: gh was not asked to create the release as specified"; cat "$GH_LOG"; exit 1; }
+# Both files go in the call that creates the release, so it is never the latest without them.
+[[ "$(wc -l < "$GH_LOG")" -eq 1 && "$(ls "$GH_ATTACHED")" == $'get.sh\nuninstall.sh' ]] \
+  || { echo "FAIL: expected one gh call attaching get.sh and uninstall.sh"; cat "$GH_LOG"; ls "$GH_ATTACHED"; exit 1; }
+cmp uninstall.sh "$GH_ATTACHED/uninstall.sh" || { echo "FAIL: the attached uninstall.sh is another file"; exit 1; }
+changed="$(diff get.sh "$GH_ATTACHED/get.sh" | grep '^[<>]')"
+[[ "$changed" == $'< PA2S_REF="${PA2S_REF:-main}"\n> PA2S_REF="${PA2S_REF:-v8.1.0}"' ]] \
+  || { echo "FAIL: the attached get.sh must differ only in the version it installs:"; echo "$changed"; exit 1; }
 expected_notes="$(printf '## Added\n\n- the thing\n\n## Verification\n\nSuites passed.')"
 [[ "$(cat "$GH_NOTES_COPY")" == "$expected_notes" ]] \
   || { echo "FAIL: release notes differ from the changelog section"; diff <(echo "$expected_notes") "$GH_NOTES_COPY"; exit 1; }

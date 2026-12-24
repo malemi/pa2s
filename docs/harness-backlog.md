@@ -75,6 +75,31 @@ leaves a live task without its claim.
   unknown. Closing it: carry the stored measurement over when the tracker
   first records a time.
 
+## OPEN — the OpenCode watchdog finds no worker on OpenCode 2
+
+**Logged**: 2026-12-24. `watchdog-cli` and the daemon `watchdog.py`
+(`opencode/skills/orchestrator/scripts/`) read the table `session`, while
+OpenCode 2 stores sessions in `session_v2`. With OpenCode 2.5.0 and a new
+database, `watchdog-cli status` prints `{"found": false}` and
+`no such table: session`. A database upgraded from version 1 keeps the old table
+without new rows, so there workers are missed without an error. On OpenCode
+1.18.35 `status` finds them. The daemon's event and abort endpoints have not been
+tried on OpenCode 2. Closing it: read `session_v2` and try those endpoints
+against a version 2 server, or retire the watchdog.
+
+## OPEN — without `/proc`, `dashboard stop` leaves the server running
+
+**Logged**: 2026-12-24. The dashboard recognises its own server by the start time
+that `/proc/<pid>/stat` gives (`_is_live_server` in `shared/dashboard/server.py`).
+On a system without `/proc`, such as macOS, that time is never known and every
+running server looks like a leftover record. `dashboard stop` then prints
+`cleaned stale server.json`, deletes the record and leaves the server running; a
+second `stop` prints `already stopped`. `dashboard status` says `stopped` while the
+server runs, and `dashboard start` opens another one beside it. Read in the code,
+not run on a Mac; the documents say that the dashboard needs Linux. Closing it:
+take the start time from a source that macOS has too, such as `ps`, or refuse to
+start where `/proc` is missing.
+
 ## Oversized docs — reviewed
 
 One line per document the gate's oversized advisory has named, with the verdict

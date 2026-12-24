@@ -172,8 +172,8 @@ a statement of success alone is insufficient.
 ## Mechanical and semantic checks
 
 The mechanical gate indexes Markdown recursively under `docs/`, the root README,
-and the configured AGENTS index. It checks relative links, profile fields,
-execution-plan and session-memory status, inventory ownership, inline scopes,
+and the configured AGENTS index. It checks relative links, keys left in the text,
+profile fields, execution-plan and session-memory status, inventory ownership, inline scopes,
 the exact single managed block, obsolete layout conflicts, and baseline format
 and ancestry. It rejects active-context `##` headings other than `State now`,
 `Unresolved`, and `Next`; fenced content and the archive are handled separately.
@@ -225,6 +225,20 @@ special-casing is needed for this: the rule stands for both staged checks and
 ordinary ones — a target in no Git repository at all is reported as an error
 either way, catching sibling references that exist only on the maintainer's
 machine.
+
+A key in one of the indexed documents fails the gate. It looks for private keys
+(the header followed by its data) and for the keys of Anthropic, OpenAI, GitHub,
+AWS (the access key ID) and Slack at their full length, in code blocks as well as
+in prose. The message gives the file, the line and the kind of key, never the
+value. A new document is read before its first `git add`; one that Git ignores
+and does not track is not read.
+
+- **Passes on purpose:** a shortened key, one that says `EXAMPLE`, and one with
+  five characters in a row that repeat or count up, such as `xxxxx` or `12345`.
+- **Not recognised:** passwords and keys without a fixed prefix. Google API keys
+  are left out because Firebase publishes the same format in web pages by design.
+- **Repair:** put a placeholder in the document and revoke the key. Once it has
+  been committed, removing the text leaves it in the Git history.
 
 Required scope declarations remain in AGENTS, docs/README, and active-context:
 
@@ -466,5 +480,19 @@ changelog section, clean tracked tree, `main` at `origin/main`, the mechanical
 gate, all shell tests, and Python suites before tagging, pushing, and publishing.
 `--dry-run` runs checks and prints publication commands. Its fixture tests use
 a bare remote and a `gh` stub; those tests are not a production release.
+
+The tag and the release are titled `PA²S vX.Y.Z`. The release carries two files:
+`uninstall.sh`, and a copy of `get.sh` that installs the version being released.
+So `releases/latest/download/get.sh` installs the latest release, and
+`releases/download/vX.Y.Z/get.sh` that exact one; the copy in the repository
+installs `main`. The version goes into one line of `get.sh`,
+`PA2S_REF="${PA2S_REF:-main}"`, and the script refuses when that line is not there
+exactly once.
+
+GitHub runs the same shell and Python tests on Linux for every pull request and
+every push to `main`. On macOS it installs, uses and removes the kit with Apple's
+own bash and Python (`.github/workflows/tests.yml`). `release.sh` does not read
+those results: check that both jobs passed on the commit before releasing it.
+
 An explicit operator request to defer tests permits `--skip-tests`; the script
 reports shell/Python testing as deferred and retains all other release checks.
