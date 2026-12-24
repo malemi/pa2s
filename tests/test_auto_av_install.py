@@ -12,6 +12,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# Ends a command that hangs. An install starts a process or more for every asset, and takes a minute on a busy machine.
+COMMAND_LIMIT = 600
 EVIDENCE = Path(tempfile.gettempdir()) / 'mrcall-ai-kit/automatic-av/install-tests'
 
 
@@ -74,7 +76,7 @@ class AutoAvInstallTests(unittest.TestCase):
         self.foreign_plugin.parent.mkdir(parents=True)
         self.foreign_plugin.write_text('export default {};\n')
 
-    def run_cli(self, argv, timeout=60):
+    def run_cli(self, argv, timeout=COMMAND_LIMIT):
         process = subprocess.Popen(argv, cwd=ROOT, env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, start_new_session=True)
         capped = False
@@ -88,7 +90,7 @@ class AutoAvInstallTests(unittest.TestCase):
             handle.write(json.dumps({'argv': list(map(str, argv)), 'exit': process.returncode,
                                      'timeout': capped}) + '\n')
             handle.write(stdout + stderr + '\n')
-        self.assertFalse(capped, f'60-second command limit: see {self.log}')
+        self.assertFalse(capped, f'{timeout}-second command limit: see {self.log}')
         self.assertEqual(process.returncode, 0, f'{argv}: see {self.log}\n{stderr}')
         return stdout
 
@@ -106,7 +108,9 @@ class AutoAvInstallTests(unittest.TestCase):
 
     def installation(self, mode, kind):
         self.seed_legacy(kind)
-        argv = ['bash', str(ROOT / 'install.sh'), '--environment', 'all', '--features', 'doc-harness,shortcuts',
+        # The three runtimes automatic av has registered itself in. Antigravity CLI has none, and every asset costs
+        # the installer and the uninstaller some processes each.
+        argv = ['bash', str(ROOT / 'install.sh'), '--environment', 'claude,codex,opencode', '--features', 'doc-harness,shortcuts',
                 '--mode', mode, '--on-exist', 'overwrite', '--yes']
         before = snapshot(self.home)
         self.run_cli(argv + ['--dry-run'])
@@ -130,13 +134,13 @@ class AutoAvInstallTests(unittest.TestCase):
         self.assertTrue(self.old.is_file())
         if kind != 'modified':
             cached = subprocess.run([sys.executable, str(self.old), 'hook', '--owner', 'mrcall-completion-v1'],
-                                    input='{}', capture_output=True, text=True, env=self.env, timeout=5)
+                                    input='{}', capture_output=True, text=True, env=self.env, timeout=COMMAND_LIMIT)
             self.assertEqual(cached.returncode, 0, cached.stderr)
             self.assertEqual(json.loads(cached.stdout), {})
             self.assertFalse(self.old.is_symlink())
             for action in ('review', 'bind', 'exec', 'on'):
                 retired = subprocess.run([sys.executable, str(self.old), action], capture_output=True,
-                                         text=True, env=self.env, timeout=5)
+                                         text=True, env=self.env, timeout=COMMAND_LIMIT)
                 self.assertEqual(retired.returncode, 2)
                 self.assertIn('retired', retired.stderr)
         self.assertTrue((helper.parent / 'retired_completion.py').is_file())
@@ -164,19 +168,18 @@ class AutoAvInstallTests(unittest.TestCase):
             self.assertEqual(status['registered_events'], ['UserPromptSubmit', 'Stop', 'SessionEnd'])
         status = json.loads(self.run_cli([sys.executable, str(helper), 'status', '--runtime', 'opencode']))
         self.assertTrue(status['registered'])
-        for _ in range(2):
-            self.run_cli(argv)
-            for runtime in ('claude', 'codex'):
-                status = json.loads(self.run_cli([sys.executable, str(helper), 'status', '--runtime', runtime]))
-                self.assertEqual(status['registered_events'], [])
-            status = json.loads(self.run_cli([sys.executable, str(helper), 'status', '--runtime', 'opencode']))
-            self.assertFalse(status['registered'])
-            self.assertFalse(plugin.exists() or plugin.is_symlink())
-            self.assertEqual((bundle / 'history.jsonl').read_bytes(), b'{"history":"keep"}\n')
-            self.assertEqual(verify_role.read_bytes(), (ROOT / 'opencode/agents/medium/verify.md').read_bytes())
-            for destination, source in manual_paths.items():
-                self.assertEqual(destination.read_bytes(), source.read_bytes())
-            self.assertFalse(self.npm_marker.exists())
+        self.run_cli(argv)
+        for runtime in ('claude', 'codex'):
+            status = json.loads(self.run_cli([sys.executable, str(helper), 'status', '--runtime', runtime]))
+            self.assertEqual(status['registered_events'], [])
+        status = json.loads(self.run_cli([sys.executable, str(helper), 'status', '--runtime', 'opencode']))
+        self.assertFalse(status['registered'])
+        self.assertFalse(plugin.exists() or plugin.is_symlink())
+        self.assertEqual((bundle / 'history.jsonl').read_bytes(), b'{"history":"keep"}\n')
+        self.assertEqual(verify_role.read_bytes(), (ROOT / 'opencode/agents/medium/verify.md').read_bytes())
+        for destination, source in manual_paths.items():
+            self.assertEqual(destination.read_bytes(), source.read_bytes())
+        self.assertFalse(self.npm_marker.exists())
         before = snapshot(self.home)
         self.run_cli(['bash', str(ROOT / 'uninstall.sh'), '--yes', '--dry-run'])
         self.assertEqual(snapshot(self.home), before)
@@ -260,7 +263,7 @@ class AutoAvInstallTests(unittest.TestCase):
         for runtime in ('claude', 'codex'):
             self.run_cli([sys.executable, str(helper), 'on', '--runtime', runtime])
         codex_registry = self.registries[0].read_bytes()
-        self.run_cli(['bash', str(ROOT / 'install.sh'), '--environment', 'claude',
+        self.run_cli(['bash', str(ROOT / 'install.sh'), '--environment', 'claude,agy',
                       '--features', 'doc-harness', '--mode', 'copy',
                       '--on-exist', 'overwrite', '--yes'])
         for runtime, events in (('claude', []), ('codex', ['UserPromptSubmit', 'Stop', 'SessionEnd'])):

@@ -5376,6 +5376,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         t0_ms = _ms(t0)
         t1_ms = t0_ms + 10000
         cid = 'cid-partial-move-unresolved'
+        whole = 'cid-whole-move'
 
         outer = self.base / 'outer'
         _repo(outer, ['outer.py'], profile=True)
@@ -5386,9 +5387,15 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         _git(outer, 'worktree', 'add', '-q', '-b', 'feat-two', wt_2)
 
         self._session(cid, sub)
+        self._session(whole, sub)
 
         _write_jsonl(
-            self.history, _typed('SubMovedPrompt', t0_ms, sub, cid), _typed('UnresolvedPrompt', t1_ms, wt_2, cid)
+            self.history, _typed('SubMovedPrompt', t0_ms, sub, cid), _typed('UnresolvedPrompt', t1_ms, wt_2, cid),
+            _typed('WholeMovedPrompt', t1_ms + 10000, sub, whole),
+        )
+        whole_at = '2026-06-04T21:00:20Z'
+        whole_path = self._transcript(
+            whole, [_prompt(0, whole_at, 'WholeMovedPrompt'), _reply(1, whole_at, _hand_off('MovedWithItsSession'))]
         )
         tpath = self._transcript(
             cid,
@@ -5409,7 +5416,11 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         op_unresolved = ops_unres[0]['reference']
         self._reconcile(outer, op_unresolved)
 
+        op_whole = self._search(outer, 'WholeMovedPrompt', operator=True)[0]['reference']
+        self.assertEqual(self._status(outer)['checkpoints']['agy'], 1)
+
         Path(tpath).unlink()
+        whole_path.unlink()
         _repo(sub, ['sub.py'], profile=True)
 
         _git(outer, 'worktree', 'remove', '--force', wt_2)
@@ -5433,6 +5444,11 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             self.assertEqual(unres_data['state'], 'nothing-durable', msg=f'rebuild-{rb_idx}')
 
             self._assert_unknown(sub, op_unresolved)
+
+            # The session whose only prompt moved leaves nothing behind, its hand-off included.
+            self._assert_unknown(outer, op_whole)
+            self.assertEqual(self._show(sub, op_whole)['text'], 'WholeMovedPrompt', msg=f'rebuild-{rb_idx}')
+            self.assertEqual(self._status(outer)['checkpoints'].get('agy', 0), 0, msg=f'rebuild-{rb_idx}')
 
     def test_folding_nested_repo_into_parent_moves_turn_to_parent_on_rebuild(self):
         t0 = _utc(2026, 6, 4, 22, 0, 0)

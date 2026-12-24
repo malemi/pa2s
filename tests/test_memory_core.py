@@ -988,14 +988,17 @@ class OpenCodeRunPromptOriginTests(MemoryCase):
                 self.assertEqual(after, before)
 
     def test_started_after_activation_uses_the_sessions_true_first_message_not_the_batch(self):
-        # The second message is read after activation, in a session that started before it.
-        conn = self.opencode_db(('run2', None))
-        self.opencode_row(conn, 'm1', 'run2', 'user', 0, 1000, {'text': 'FXSTARTED-FIRST before activation'})
+        # The interface's prompt history keeps 50 entries, so a message missing from it is the
+        # operator's only in a session that started after activation. m2 is read after
+        # activation, in a session that started before it; m3's session started after.
+        conn = self.opencode_db(('tui2', 1500), ('tui3', 1500))
+        self.opencode_row(conn, 'm1', 'tui2', 'user', 0, 1000, {'text': 'FXSTARTED-FIRST before activation'})
         self.imp(client='opencode')
-        self.activate('1050')
-        self.opencode_row(conn, 'm2', 'run2', 'user', 1, 1100, {'text': 'FXSTARTED-SECOND after activation'})
+        self.activate('1.05')  # in seconds, between OpenCode's 1000 and 1100 milliseconds
+        self.opencode_row(conn, 'm2', 'tui2', 'user', 1, 1100, {'text': 'FXSTARTED-SECOND after activation'})
+        self.opencode_row(conn, 'm3', 'tui3', 'user', 0, 1100, {'text': 'FXSTARTED-NEW after activation'})
         self.imp(client='opencode')
-        self.assertEqual(self.column("SELECT origin FROM messages WHERE msg_id='m2'"), ['unknown'])
+        self.assertEqual(self.column('SELECT origin FROM messages ORDER BY msg_id'), ['unknown', 'unknown', 'operator'])
 
 
 class InjectedTextIsNeverTheOperatorsTests(MemoryCase):

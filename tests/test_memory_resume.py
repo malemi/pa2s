@@ -446,6 +446,8 @@ class CmdResumeCLITests(unittest.TestCase):
 
     def test_a_session_cannot_adopt_itself(self):
         self._session_with_checkpoint('fxa-source', '2026-01-01', _block())
+        plain = self.run_cli('resume', 'fxa-source', CLAUDE_CODE_SESSION_ID='fxa-source')
+        self.assertIn('No other session', plain.stdout)
         out = self.run_cli('resume', '--adopt', 'claude', 'fxa-source', CLAUDE_CODE_SESSION_ID='fxa-source')
         self.assertIn('No other session', out.stdout)
         self.assertEqual(out.stdout.rstrip().splitlines()[-1], '(No adoption recorded: no session was found.)')
