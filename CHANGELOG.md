@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.20.0 — 2026-12-24
+
 - **Changed default:** the documents promote one install command, and it installs the latest release
   instead of the tip of `main`:
   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`. Each release
