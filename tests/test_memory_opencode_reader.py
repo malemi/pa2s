@@ -9,13 +9,11 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'shared'))
 from memory import opencode as oc  # noqa: E402
-from memory.reader import ReaderError  # noqa: E402
 
 
 SCHEMA = """
@@ -33,7 +31,6 @@ CREATE TABLE part(id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_cr
 """
 
 PROJECT = '/fixture/project'
-WORK = None  # set in main()
 
 
 def _db_env(db_dir):
@@ -131,8 +128,6 @@ def build_fixture(env):
     conn.commit()
     conn.close()
 
-    commands_dir = Path(PROJECT.lstrip('/'))
-    full = data_dir.parent  # unused; command dir must live under the real working_dir path, built below
     return db_path
 
 

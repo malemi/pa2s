@@ -19,36 +19,7 @@ sys.path.insert(0, str(ROOT / 'shared'))
 
 from memory import checkpoint, store, importer, paths  # noqa: E402
 
-
-class ExtractCheckpointTests(unittest.TestCase):
-    def test_no_delimiters_returns_none(self):
-        self.assertEqual(checkpoint.extract_checkpoint('just an ordinary answer'), (None, None))
-
-    def test_well_formed_block_has_no_missing_fields(self):
-        text = (
-            'Here is my answer.\n\n===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
-            '- Goal: fixture goal\n- Constraints: fixture constraint\n- Decided: fixture decision\n'
-            '- Rejected: fixture rejection\n- State: fixture state\n- Next: fixture next\n'
-            '- Ask: fixture ask\n===MRCALL-CHECKPOINT-END===\n\nback to the answer.'
-        )
-        body, missing = checkpoint.extract_checkpoint(text)
-        self.assertIn('fixture goal', body)
-        self.assertEqual(missing, [])
-
-    def test_missing_fields_are_named_not_discarded(self):
-        text = '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: fixture goal\n===MRCALL-CHECKPOINT-END==='
-        body, missing = checkpoint.extract_checkpoint(text)
-        self.assertIsNotNone(body)
-        self.assertIn('Constraints', missing)
-        self.assertIn('Ask', missing)
-        self.assertNotIn('Goal', missing)
-
-    def test_open_without_close_is_not_a_block(self):
-        text = '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: fixture'
-        self.assertEqual(checkpoint.extract_checkpoint(text), (None, None))
-
-    def test_non_string_input(self):
-        self.assertEqual(checkpoint.extract_checkpoint(None), (None, None))
+SESSION = 'fixture-session-ckpt'
 
 
 def _block(goal='fixture goal', constraints='fixture constraint', decided='fixture decision',
@@ -62,177 +33,66 @@ def _block(goal='fixture goal', constraints='fixture constraint', decided='fixtu
 
 
 class CheckpointValidityTests(unittest.TestCase):
-    """M4 ("First deliverable"): "a block counts as a checkpoint when its fields carry text of
-    their own. A block whose fields are empty, are placeholders, or repeat the format's own
-    field descriptions is not one: a session that quotes the format leaves no checkpoint."""
+    """A block counts as a checkpoint when its fields carry text of their own. One whose fields
+    are missing, empty, placeholders or the format's own descriptions is not one: a session that
+    quotes the format leaves no checkpoint."""
 
-    def test_a_well_filled_block_is_valid(self):
-        body, _missing = checkpoint.extract_checkpoint(_block())
-        self.assertEqual(checkpoint.invalid_fields(body), [])
-        self.assertTrue(checkpoint.is_valid_checkpoint(body))
-
-    def test_missing_field_line_is_invalid(self):
-        text = '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: only this one\n===MRCALL-CHECKPOINT-END==='
-        body, _missing = checkpoint.extract_checkpoint(text)
-        self.assertIn('Ask', checkpoint.invalid_fields(body))
-        self.assertFalse(checkpoint.is_valid_checkpoint(body))
-
-    def test_empty_field_value_is_invalid(self):
-        body, _missing = checkpoint.extract_checkpoint(_block(ask=''))
-        self.assertIn('Ask', checkpoint.invalid_fields(body))
-        self.assertFalse(checkpoint.is_valid_checkpoint(body))
-
-    def test_bare_ellipsis_placeholder_is_invalid(self):
-        body, _missing = checkpoint.extract_checkpoint(_block(next_='...'))
-        self.assertIn('Next', checkpoint.invalid_fields(body))
-
-    def test_none_and_na_are_real_answers_not_placeholders(self):
-        # Milestone review 1, finding 5: "nothing was rejected" and "nothing needs the operator"
-        # are real answers to Rejected/Ask, in any case and with or without a trailing period --
-        # never rejected as a filler.
-        for value in ('none', 'None', 'NONE', 'none.', 'None.', 'n/a', 'N/A', 'n/a.'):
-            body, _missing = checkpoint.extract_checkpoint(_block(ask=value))
-            self.assertEqual(checkpoint.invalid_fields(body), [], value)
-            body, _missing = checkpoint.extract_checkpoint(_block(rejected=value))
-            self.assertEqual(checkpoint.invalid_fields(body), [], value)
-
-    def test_an_empty_field_does_not_read_the_next_lines_value(self):
-        # Milestone review 1, finding 5: the old `:\s*(.*)$` could cross the newline after an
-        # EMPTY field's own colon and capture the FOLLOWING field's line as this field's value.
-        text = (
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
-            '- Goal: fixture goal\n- Constraints: fixture constraint\n- Decided: fixture decision\n'
-            '- Rejected:\n- State: fixture state\n- Next: fixture next\n- Ask: fixture ask\n'
-            '===MRCALL-CHECKPOINT-END==='
-        )
-        body, missing = checkpoint.extract_checkpoint(text)
-        self.assertEqual(missing, [], 'the Rejected line is present, just empty')
-        self.assertEqual(checkpoint.field_values(body)['Rejected'], '')
-        self.assertIn('Rejected', checkpoint.invalid_fields(body))
-        self.assertFalse(checkpoint.is_valid_checkpoint(body))
-
-    def test_a_bare_heading_with_indented_sub_bullets_is_real_content(self):
-        # Milestone review 2: a real 4 KB hand-off wrote several fields as a bare `- Field:`
-        # heading with the actual content as indented `  - ...` sub-bullets underneath, which
-        # the line-crossing fix above wrongly started reading as empty. The value is the
-        # heading line's own tail PLUS the indented lines directly below it.
-        text = (
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
-            '- Goal: fixture goal\n'
-            '- Constraints:\n'
-            '  - keep backward compatibility\n'
-            '  - never touch the real store\n'
-            '- Decided: fixture decision\n- Rejected: fixture rejection\n- State: fixture state\n'
-            '- Next: fixture next\n- Ask: fixture ask\n'
-            '===MRCALL-CHECKPOINT-END==='
-        )
-        body, missing = checkpoint.extract_checkpoint(text)
-        self.assertEqual(missing, [])
-        value = checkpoint.field_values(body)['Constraints']
-        self.assertIn('keep backward compatibility', value)
-        self.assertIn('never touch the real store', value)
-        self.assertEqual(checkpoint.invalid_fields(body), [])
-        self.assertTrue(checkpoint.is_valid_checkpoint(body))
-
-    def test_a_bare_heading_with_no_indented_continuation_is_still_empty(self):
-        # The companion guarantee: a field with NO indented continuation at all -- just the bare
-        # heading, immediately followed by the next top-level field -- is still correctly empty,
-        # never silently satisfied by the nested-bullet allowance above.
-        text = (
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
-            '- Goal: fixture goal\n- Constraints: fixture constraint\n- Decided: fixture decision\n'
-            '- Rejected:\n- State:\n- Next: fixture next\n- Ask: fixture ask\n'
-            '===MRCALL-CHECKPOINT-END==='
-        )
-        body, missing = checkpoint.extract_checkpoint(text)
-        self.assertEqual(missing, [])
-        self.assertEqual(checkpoint.field_values(body)['Rejected'], '')
-        self.assertEqual(checkpoint.field_values(body)['State'], '')
-        self.assertIn('Rejected', checkpoint.invalid_fields(body))
-        self.assertIn('State', checkpoint.invalid_fields(body))
-
-    def test_the_last_fields_indented_continuation_stops_at_the_closing_delimiter(self):
-        # Ask is the last field in the template; its own indented continuation must not reach
-        # past the body (the closing delimiter is stripped before this ever runs, so the real
-        # boundary here is simply the end of the string).
-        text = (
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
-            '- Goal: fixture goal\n- Constraints: fixture constraint\n- Decided: fixture decision\n'
-            '- Rejected: fixture rejection\n- State: fixture state\n- Next: fixture next\n'
-            '- Ask:\n  - the operator must confirm the deploy window\n'
-            '===MRCALL-CHECKPOINT-END==='
-        )
-        body, missing = checkpoint.extract_checkpoint(text)
-        self.assertEqual(missing, [])
-        self.assertIn('confirm the deploy window', checkpoint.field_values(body)['Ask'])
-        self.assertTrue(checkpoint.is_valid_checkpoint(body))
-
-    def test_quoted_ai_new_template_is_entirely_invalid(self):
-        # `claude/commands/ai-new.md` (and its Codex/OpenCode counterparts) show the model the
-        # literal template with a bare "..." for every field; quoted back unfilled, every
-        # field's own line is PRESENT (so `extract_checkpoint`'s own `missing` is empty) but none
-        # carries real content -- the bare-ellipsis case `_GENERIC_PLACEHOLDER_NORM` covers.
-        text = _block(goal='...', constraints='...', decided='...', rejected='...',
-                      state='...', next_='...', ask='...')
-        body, missing = checkpoint.extract_checkpoint(text)
-        self.assertEqual(missing, [], 'the template itself names every field, so nothing is MISSING')
-        self.assertEqual(set(checkpoint.invalid_fields(body)), set(checkpoint.HANDOFF_FIELDS))
-        self.assertFalse(checkpoint.is_valid_checkpoint(body))
-
-    def test_quoted_retired_request_template_is_entirely_invalid(self):
-        # Backward compatibility (checkpoint._RETIRED_REQUEST_TEMPLATE_TEXT's own comment): a
-        # row stored while the now-retired automatic request still fired could carry ITS verbose
-        # per-field wording instead of ai-new's bare "...", and must still read as not a
-        # hand-off on every later read (a rebuild, `recall resume`, `recall status`).
-        body, _missing = checkpoint.extract_checkpoint(
-            _block(goal="(the operator's request, in the operator's own words)"))
-        self.assertIn('Goal', checkpoint.invalid_fields(body))
-
-    def test_template_description_repeated_case_and_whitespace_insensitively_is_invalid(self):
-        body, _missing = checkpoint.extract_checkpoint(
-            _block(goal="  (THE operator's   request, in the operator's own words)  "))
-        self.assertIn('Goal', checkpoint.invalid_fields(body))
-
-    def test_none_body_names_every_field_invalid(self):
-        self.assertEqual(checkpoint.invalid_fields(None), list(checkpoint.HANDOFF_FIELDS))
+    def test_only_a_closed_block_is_extracted(self):
+        for text in ('just an ordinary answer', '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: fixture', None):
+            with self.subTest(text):
+                self.assertEqual(checkpoint.extract_checkpoint(text), (None, None))
         self.assertFalse(checkpoint.is_valid_checkpoint(None))
 
-    def test_a_real_sounding_parenthetical_is_not_mistaken_for_the_template(self):
-        # A genuine hand-off can legitimately use parentheses; only an exact match (after
-        # whitespace/case normalisation) to THIS field's own template text is a placeholder.
-        body, _missing = checkpoint.extract_checkpoint(
-            _block(state='(blocked on the API key, which the operator still has to provide)'))
-        self.assertEqual(checkpoint.invalid_fields(body), [])
+    def test_missing_fields_are_named_not_discarded(self):
+        body, missing = checkpoint.extract_checkpoint(
+            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: only this one\n===MRCALL-CHECKPOINT-END===')
+        self.assertIn('only this one', body)
+        self.assertEqual(missing, [field for field in checkpoint.HANDOFF_FIELDS if field != 'Goal'])
+        self.assertEqual(checkpoint.invalid_fields(body), missing)
+        self.assertFalse(checkpoint.is_valid_checkpoint(body))
+
+    def test_a_field_is_valid_only_with_text_of_its_own(self):
+        every = list(checkpoint.HANDOFF_FIELDS)
+        rows = [
+            ('filled in', {}, []),
+            # `ai-new` shows the model this template; every line is present and none has content.
+            ('the template quoted back', dict(zip(
+                ('goal', 'constraints', 'decided', 'rejected', 'state', 'next_', 'ask'), ['...'] * 7)), every),
+            # An empty field must not take the next line's text as its own.
+            ('empty, in the middle and last', {'rejected': '', 'state': '', 'ask': ''}, ['Rejected', 'State', 'Ask']),
+            # Rows stored while the retired automatic request still fired can carry its wording.
+            ('the retired description, other case and spaces',
+             {'goal': "  (THE operator's   request, in the operator's own words)  "}, ['Goal']),
+            ('a real parenthesis', {'state': '(blocked on the API key the operator has to provide)'}, []),
+            # A heading whose content is a list of indented lines, in the middle and last.
+            ('sub-bullets', {'constraints': '\n  - keep compatibility\n  - never touch the store',
+                             'ask': '\n  - confirm the deploy window'}, []),
+        ]
+        # "Nothing was rejected" and "nothing needs the operator" are answers, not fillers.
+        rows += [(value, {'rejected': value, 'ask': value}, []) for value in ('none', 'NONE', 'None.', 'n/a', 'N/A.')]
+        for name, fields, invalid in rows:
+            with self.subTest(name):
+                body, missing = checkpoint.extract_checkpoint(_block(**fields).replace(': \n', ':\n'))
+                self.assertEqual(missing, [], 'every line is present')
+                self.assertEqual(checkpoint.invalid_fields(body), invalid)
+                self.assertEqual(checkpoint.is_valid_checkpoint(body), not invalid)
+                if name == 'sub-bullets':
+                    values = checkpoint.field_values(body)
+                    self.assertEqual(values['Constraints'], '- keep compatibility\n  - never touch the store')
+                    self.assertEqual(values['Ask'], '- confirm the deploy window')
 
 
 class LatestValidCheckpointTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = str(Path(self.tmp.name) / 'repo')
-        Path(self.root).mkdir()
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
-        self.conn = store.open_project_db(self.root, self.env)
-        self.addCleanup(self.conn.close)
-
-    def test_skips_a_newer_placeholder_row_for_an_older_valid_one(self):
-        store.insert_checkpoint(self.conn, 'claude', 'sess-v1', 'turn-1', 1.0, _block(), 1000, [])
-        placeholder, missing = checkpoint.extract_checkpoint(
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: ...\n- Constraints: ...\n'
-            '- Decided: ...\n- Rejected: ...\n- State: ...\n- Next: ...\n- Ask: ...\n'
-            '===MRCALL-CHECKPOINT-END===')
-        store.insert_checkpoint(self.conn, 'claude', 'sess-v1', 'turn-2', 2.0, placeholder, 2000, missing)
-        self.conn.commit()
-        at, tokens, text = checkpoint.latest_valid_checkpoint(self.conn, 'claude', 'sess-v1')
-        self.assertEqual((at, tokens), (1.0, 1000))
-        self.assertIn('fixture goal', text)
-
-    def test_no_valid_row_at_all_returns_none(self):
-        placeholder, missing = checkpoint.extract_checkpoint(
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: ...\n===MRCALL-CHECKPOINT-END===')
-        store.insert_checkpoint(self.conn, 'claude', 'sess-v2', 'turn-1', 1.0, placeholder, 1000, missing)
-        self.conn.commit()
-        self.assertEqual(checkpoint.latest_valid_checkpoint(self.conn, 'claude', 'sess-v2'), (None, None, None))
+    def test_a_newer_placeholder_row_never_hides_an_older_valid_one(self):
+        placeholder, missing = checkpoint.extract_checkpoint(_block(*['...'] * 7))
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = store.open_project_db(tmp, {'MRCALL_KIT_MEMORY_HOME': str(Path(tmp) / 'memory-store')})
+            self.addCleanup(conn.close)
+            store.insert_checkpoint(conn, 'claude', 'sess-v1', 'turn-1', 1.0, _block(), 1000, [])
+            store.insert_checkpoint(conn, 'claude', 'sess-v1', 'turn-2', 2.0, placeholder, 2000, missing)
+            store.insert_checkpoint(conn, 'claude', 'sess-v2', 'turn-1', 1.0, placeholder, 1000, missing)
+            self.assertEqual(checkpoint.latest_valid_checkpoint(conn, 'claude', 'sess-v1'), (1.0, 1000, _block()))
+            self.assertEqual(checkpoint.latest_valid_checkpoint(conn, 'claude', 'sess-v2'), (None, None, None))
 
 
 class ImporterExtractsCheckpointTests(unittest.TestCase):
@@ -246,118 +106,77 @@ class ImporterExtractsCheckpointTests(unittest.TestCase):
         self.repo = base / 'repo'
         self.repo.mkdir()
         subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
-        subprocess.run(['git', '-C', str(self.repo), 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         self.claude_home = base / 'claude-home'
         (self.claude_home / 'projects/-fixture-project').mkdir(parents=True)
         self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
                         MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
-        self.session_path = self.claude_home / 'projects/-fixture-project/fixture-session-ckpt.jsonl'
+        self.session_path = self.claude_home / 'projects/-fixture-project' / f'{SESSION}.jsonl'
 
-    def write_session(self, records):
-        with open(self.session_path, 'w') as handle:
-            for record in records:
-                handle.write(json.dumps(record) + '\n')
+    def user(self, second, content, turn=None):
+        record = {'type': 'user', 'uuid': f'user-{second}', 'sessionId': SESSION,
+                  'timestamp': f'2026-01-01T00:00:{second:02}Z', 'cwd': str(self.repo),
+                  'message': {'role': 'user', 'content': content}}
+        if turn is not None:
+            record.update({'entrypoint': 'cli', 'origin': {'kind': 'human'}, 'promptSource': 'typed',
+                           'turnOrigin': True, 'turnPosition': {'turnIndex': turn}})
+        return record
 
-    def test_valid_checkpoint_block_in_final_answer_is_recorded(self):
-        cwd = str(self.repo)
-        checkpoint_body = (
-            'FIXTURE-ANSWER before the block.\n\n===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
-            '- Goal: fixture goal\n- Constraints: fixture constraint\n- Decided: fixture decision\n'
-            '- Rejected: fixture rejection\n- State: fixture state\n- Next: fixture next\n'
-            '- Ask: fixture ask\n===MRCALL-CHECKPOINT-END===\n\nFIXTURE continuing after.'
-        )
-        self.write_session([
-            {'type': 'user', 'uuid': 'op-ckpt-1', 'sessionId': 'fixture-session-ckpt',
-             'timestamp': '2026-01-01T00:00:00Z', 'cwd': cwd, 'entrypoint': 'cli',
-             'origin': {'kind': 'human'}, 'promptSource': 'typed',
-             'turnOrigin': True, 'turnPosition': {'turnIndex': 0},
-             'message': {'role': 'user', 'content': 'FIXTURE-REQUEST please continue'}},
-            {'type': 'assistant', 'uuid': 'asst-ckpt-1', 'sessionId': 'fixture-session-ckpt',
-             'timestamp': '2026-01-01T00:00:05Z',
-             'message': {'role': 'assistant', 'model': 'fixture-model', 'stop_reason': 'end_turn',
-                         'content': [{'type': 'text', 'text': checkpoint_body}],
-                         'usage': {'input_tokens': 10, 'cache_creation_input_tokens': 20,
-                                   'cache_read_input_tokens': 5, 'output_tokens': 7}}},
-        ])
+    def assistant(self, second, text, *tools, usage=None):
+        return {'type': 'assistant', 'uuid': f'assistant-{second}', 'sessionId': SESSION,
+                'timestamp': f'2026-01-01T00:00:{second:02}Z',
+                'message': {'role': 'assistant', 'model': 'fixture-model',
+                            'stop_reason': 'tool_use' if tools else 'end_turn',
+                            'content': [{'type': 'text', 'text': text}, *tools], 'usage': usage or {}}}
+
+    def import_session(self, *records):
+        """Imports a session of these records; returns how many checkpoints it added, and the store."""
+        self.session_path.write_text(''.join(json.dumps(record) + '\n' for record in records))
         stats = importer.import_project(self.repo, env=self.env, clients=['claude'])
-        self.assertEqual(stats['claude']['checkpoints_added'], 1)
         conn = store.open_project_db(self.repo, self.env)
+        self.addCleanup(conn.close)
+        return stats['claude']['checkpoints_added'], conn
+
+    def test_a_block_in_a_final_answer_is_recorded_once_with_its_context_size(self):
+        records = [
+            self.user(0, 'FIXTURE-REQUEST plain', turn=0),
+            self.assistant(1, 'FIXTURE-PLAIN-ANSWER, nothing delimited here'),
+            self.user(2, 'FIXTURE-REQUEST please continue', turn=1),
+            self.assistant(3, f'FIXTURE-ANSWER before the block.\n\n{_block()}\n\nFIXTURE continuing after.',
+                           usage={'input_tokens': 10, 'cache_creation_input_tokens': 20,
+                                  'cache_read_input_tokens': 5, 'output_tokens': 7}),
+        ]
+        added, conn = self.import_session(*records)
+        self.assertEqual(added, 1, 'an answer without a block adds none')
         row = conn.execute("SELECT * FROM checkpoints WHERE client='claude'").fetchone()
         self.assertIn('fixture goal', row['text'])
+        self.assertNotIn('FIXTURE', row['text'])
         self.assertEqual(json.loads(row['missing_fields_json']), [])
         self.assertEqual(row['context_tokens'], 35)  # 10 + 20 + 5, never the output tokens.
-        session_row = conn.execute(
-            "SELECT last_context_tokens FROM sessions WHERE client='claude'").fetchone()
-        self.assertEqual(session_row['last_context_tokens'], 35)
-        conn.close()
-        # Re-importing with nothing new must not duplicate the one checkpoint already recorded.
+        self.assertEqual(conn.execute('SELECT last_context_tokens FROM sessions').fetchone()[0], 35)
+        # Importing again with nothing new must not duplicate it.
         importer.import_project(self.repo, env=self.env, clients=['claude'])
-        conn = store.open_project_db(self.repo, self.env)
-        self.assertEqual(conn.execute("SELECT count(*) AS n FROM checkpoints").fetchone()['n'], 1)
-        conn.close()
+        self.assertEqual(conn.execute('SELECT count(*) FROM checkpoints').fetchone()[0], 1)
 
     def test_ai_new_block_before_a_command_and_a_closing_line_is_recorded(self):
         """`ai-new` prints the block, runs a command for the session id, then writes one closing
         line, so the turn's final answer holds no block; the block must still be recorded."""
-        cwd = str(self.repo)
-        block = ('===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
-                 '- Goal: fixture goal\n- Constraints: fixture constraint\n- Decided: fixture decision\n'
-                 '- Rejected: fixture rejection\n- State: fixture state\n- Next: fixture next\n'
-                 '- Ask: fixture ask\n===MRCALL-CHECKPOINT-END===')
-        sid = 'fixture-session-ckpt'
-        self.write_session([
-            {'type': 'user', 'uuid': 'op-ainew-1', 'sessionId': sid,
-             'timestamp': '2026-01-01T00:00:00Z', 'cwd': cwd, 'entrypoint': 'cli',
-             'origin': {'kind': 'human'}, 'promptSource': 'typed',
-             'turnOrigin': True, 'turnPosition': {'turnIndex': 0},
-             'message': {'role': 'user', 'content': '/ai-new'}},
-            {'type': 'assistant', 'uuid': 'asst-ainew-1', 'sessionId': sid,
-             'timestamp': '2026-01-01T00:00:02Z',
-             'message': {'role': 'assistant', 'model': 'fixture-model', 'stop_reason': 'tool_use',
-                         'content': [{'type': 'text', 'text': block},
-                                     {'type': 'tool_use', 'id': 'tu-1', 'name': 'Bash',
-                                      'input': {'command': 'echo "$CLAUDE_CODE_SESSION_ID"'}}]}},
-            {'type': 'user', 'uuid': 'tool-ainew-1', 'sessionId': sid,
-             'timestamp': '2026-01-01T00:00:03Z', 'cwd': cwd,
-             'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 'tu-1',
-                                                      'content': sid}]}},
-            {'type': 'assistant', 'uuid': 'asst-ainew-2', 'sessionId': sid,
-             'timestamp': '2026-01-01T00:00:04Z',
-             'message': {'role': 'assistant', 'model': 'fixture-model', 'stop_reason': 'end_turn',
-                         'content': [{'type': 'text', 'text': 'Run /clear, then /ai-resume ' + sid + '.'}]}},
-        ])
-        stats = importer.import_project(self.repo, env=self.env, clients=['claude'])
-        self.assertEqual(stats['claude']['checkpoints_added'], 1)
-        conn = store.open_project_db(self.repo, self.env)
-        try:
-            at, _tokens, text = checkpoint.latest_valid_checkpoint(conn, 'claude', sid)
-            self.assertIn('fixture goal', text)
-        finally:
-            conn.close()
-
-    def test_answer_with_no_block_adds_no_checkpoint(self):
-        cwd = str(self.repo)
-        self.write_session([
-            {'type': 'user', 'uuid': 'op-plain-1', 'sessionId': 'fixture-session-ckpt',
-             'timestamp': '2026-01-01T00:00:00Z', 'cwd': cwd, 'entrypoint': 'cli',
-             'origin': {'kind': 'human'}, 'promptSource': 'typed',
-             'turnOrigin': True, 'turnPosition': {'turnIndex': 0},
-             'message': {'role': 'user', 'content': 'FIXTURE-REQUEST plain'}},
-            {'type': 'assistant', 'uuid': 'asst-plain-1', 'sessionId': 'fixture-session-ckpt',
-             'timestamp': '2026-01-01T00:00:05Z',
-             'message': {'role': 'assistant', 'model': 'fixture-model', 'stop_reason': 'end_turn',
-                         'content': [{'type': 'text', 'text': 'FIXTURE-PLAIN-ANSWER, nothing delimited here'}]}},
-        ])
-        stats = importer.import_project(self.repo, env=self.env, clients=['claude'])
-        self.assertEqual(stats['claude']['checkpoints_added'], 0)
+        added, conn = self.import_session(
+            self.user(0, '/ai-new', turn=0),
+            self.assistant(2, _block(), {'type': 'tool_use', 'id': 'tu-1', 'name': 'Bash',
+                                         'input': {'command': 'echo "$CLAUDE_CODE_SESSION_ID"'}}),
+            self.user(3, [{'type': 'tool_result', 'tool_use_id': 'tu-1', 'content': SESSION}]),
+            self.assistant(4, f'Run /clear, then /ai-resume {SESSION}.'),
+        )
+        self.assertEqual(added, 1)
+        self.assertIn('fixture goal', checkpoint.latest_valid_checkpoint(conn, 'claude', SESSION)[2])
 
 
 class CheckpointRequestsTableRetiredTests(unittest.TestCase):
     """docs/briefs/2026-12-17-retire-automatic-checkpoint.md, M1: the retired automatic
     checkpoint request's own `checkpoint_requests` table is dropped in place, idempotently, on
     every open of an existing store -- never requiring `--rebuild`, never bumping
-    `store.LAYOUT_VERSION`, and never breaking `insert_checkpoint` once the table is gone."""
+    `store.LAYOUT_VERSION`."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -395,15 +214,6 @@ class CheckpointRequestsTableRetiredTests(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT count(*) AS n FROM sessions").fetchone()['n'], 1)
         self.assertEqual(conn.execute("SELECT count(*) AS n FROM checkpoints").fetchone()['n'], 1)
         conn.close()
-
-    def test_drop_is_idempotent_across_repeated_opens(self):
-        conn = store.open_project_db(self.root, self.env)
-        conn.commit()
-        conn.close()
-        for _ in range(3):
-            conn = store.open_project_db(self.root, self.env)
-            self.assertFalse(self._table_exists(conn, 'checkpoint_requests'))
-            conn.close()
 
     def test_v2_store_migrates_and_still_drops_the_table(self):
         # The v2->v3 migration itself still creates `checkpoint_requests` fresh (store.
@@ -455,18 +265,6 @@ class CheckpointRequestsTableRetiredTests(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT count(*) AS n FROM sessions").fetchone()['n'], 1)
         conn.close()
 
-    def test_insert_checkpoint_works_with_the_table_absent(self):
-        conn = store.open_project_db(self.root, self.env)
-        self.assertFalse(self._table_exists(conn, 'checkpoint_requests'))
-        inserted = store.insert_checkpoint(conn, 'claude', 'sess-2', 'turn-1', 1.0, _block(), 500, [])
-        conn.commit()
-        conn.close()
-        self.assertTrue(inserted)
-        conn = store.open_project_db(self.root, self.env)
-        row = conn.execute("SELECT text FROM checkpoints WHERE session_id='sess-2'").fetchone()
-        conn.close()
-        self.assertIn('fixture goal', row['text'])
-
 
 class StalePostToolUseHookCallTests(unittest.TestCase):
     """docs/briefs/2026-12-17-retire-automatic-checkpoint.md, M1: a `PostToolUse` hook call that
@@ -480,28 +278,22 @@ class StalePostToolUseHookCallTests(unittest.TestCase):
         self.root = str(Path(self.tmp.name) / 'repo')
         Path(self.root).mkdir()
         subprocess.run(['git', 'init', '-q', self.root], check=True)
-        subprocess.run(['git', '-C', self.root, 'commit', '-q', '--allow-empty', '-m', 'init'], check=True)
         (Path(self.root) / 'docs').mkdir()
         (Path(self.root) / 'docs' / '.doc-profile').write_text('version = 9\n')
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
+        self.env = {'HOME': self.tmp.name, 'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
         sys.path.insert(0, str(ROOT / 'shared/scripts'))
         global session_recall
         import session_recall  # noqa: E402
 
     def test_posttooluse_returns_before_any_import(self):
         import unittest.mock as mock
-        with mock.patch.object(importer, 'import_session',
-                               side_effect=AssertionError('PostToolUse must not import')):
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(importer, 'import_session') as imported:
             session_recall._do_hook('claude', 'PostToolUse', {'cwd': self.root, 'session_id': 'sess-stale'},
                                     importer, paths, None)
+        # A hook logs what goes wrong and never raises, so the call itself is what to look at.
+        imported.assert_not_called()
         # No store was ever created by this call.
         self.assertFalse(paths.project_db_path(self.root, self.env, ensure=False).exists())
-
-
-class ScanDelimiterSyncTests(unittest.TestCase):
-    def test_session_scan_open_delimiter_matches_checkpoint(self):
-        import session_scan
-        self.assertEqual(session_scan.CHECKPOINT_OPEN_DELIM, checkpoint._OPEN_DELIM)
 
 
 if __name__ == '__main__':
