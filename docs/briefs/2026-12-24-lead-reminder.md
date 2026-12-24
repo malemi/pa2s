@@ -67,5 +67,5 @@ The scope guard is outside this rule. It is documented to deny what it cannot ch
 Accepted when:
 
 1. with their scripts missing, crashing or hanging, the hooks registered in Claude Code and Codex let the call and the turn go on, on the real clients;
-2. an update corrects the older registrations of the router and re-read hooks, and that of `verification-warnings` when it includes this optional feature; without it, the installer says how to correct that hook. It changes nothing else in the settings;
+2. the normal update gives the corrected registration to a machine that has the older one, and changes nothing else in its settings;
 3. the test fails without the correction.

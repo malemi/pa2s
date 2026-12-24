@@ -16,16 +16,9 @@ The command returns zero even when it reports a warning or diagnostic. Required
 completion checks remain separate and retain their existing refusal semantics.
 Warnings do not grant permission, block a session or establish successful tests.
 A missing, failing or hanging hook does not stop a call either: the registered command
-ends in `exit 0`, and the client gives it at most 10 seconds.
-
-A hook switched on with v9.20.1 or earlier is registered without `exit 0`, and stops
-every call when its script is missing. The default update leaves this optional feature
-out, so it does not correct that hook; it prints a warning. This corrects it, and Codex
-then asks once, in `/hooks`, to trust the changed hook:
-
-```sh
-curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features verification-warnings
-```
+ends in `exit 0`, and the client gives it at most 10 seconds. An update puts an older
+registration in this form, also when it leaves this optional feature out; Codex then
+asks once, in `/hooks`, to trust the changed hook.
 
 ## Optional runtime notifications
 
