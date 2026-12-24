@@ -86,7 +86,8 @@ class LeadReminderTests(unittest.TestCase):
         (self.counts / 'lead').write_text('{damaged')
         self.assertEqual('', self.batch(30))
 
-    def test_a_missing_script_still_exits_zero(self):
+    def test_a_broken_script_can_neither_end_nor_hold_a_turn(self):
+        self.assertEqual([1, 1], [self.hooks()[event][-1]['hooks'][0]['timeout'] for event in ('PostToolBatch', 'UserPromptSubmit')])
         script = self.kit / 'claude/lead-reminder.py'
         content = script.read_text()
         self.addCleanup(script.write_text, content)

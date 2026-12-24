@@ -50,6 +50,10 @@ The proof fails where it should. In a copy without the worker check, the worker'
 
 One call of the registered command takes a median of 35 milliseconds, and at most 64 in 40 calls, with a result of 30,000 characters.
 
+Three `Read` calls of 25,000 characters each also bring the reminder on 2.1.357, so the results of `Read` are counted as those of `Bash` are.
+
+The milestone review approved commit `8b03a32` and asked for no repairs. Its remark that no test held the one-second timeout is answered by an assertion in `tests/test_lead_reminder.py`. Two remarks are left open: calls to task-list tools such as `TaskCreate`, where the client has them, count toward the 20; and `unregister` removes both hooks for Claude Code but names only verification warnings in its message.
+
 ## Left for the closure
 
 1. Take `main` in after 9.20.1. `CHANGELOG.md` (`Unreleased`) and `docs/active-context.md` are the likely conflicts.
