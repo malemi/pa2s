@@ -16,7 +16,7 @@ agent.
 3. Adapt command prefixes to the active client automatically:
    - **Codex**: `$ai-new`, `$ai-resume`, `$recall`, `$doc-create`, `$doc-start`, `$doc-end`, `$board` (roles inherit the session model, `~/.config/mrcall-ai-kit/ai-help.sh` and `ai-tutorial.sh` for inventory/notes)
    - **Claude Code / Antigravity (`agy`) / OpenCode**: `/ai-new`, `/ai-resume`, `/recall` (`recall` skill on Claude Code), `/doc-create`, `/doc-start`, `/doc-end`, `/board` (or `board` skill), plus `/ai-budget` & `/ai-help` on Claude Code and OpenCode (`~/.config/mrcall-ai-kit/ai-help.sh` on `agy`)
-   - **Muse Code (`muse`)**: shared skills from `~/.agents/skills/` (`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`)
+   - **Muse Code (`muse`)**: every kit skill in `~/.agents/skills/`, asked for by name. No kit skill has been tried in Muse: say so when you start
 4. **One lesson at a time**: never dump the entire file at once.
    - On the first turn, give a crisp 1-sentence welcome and show the 7-lesson menu
      (`Lesson 0` through `Lesson 6`).
@@ -30,13 +30,10 @@ agent.
      installed (no `memory`), start with **Lesson 0** or the named `doc-*`/role
      chapter (`Lesson 4`/`Lesson 5`) and note that Lessons 1–3 require
      `--features doc-harness,memory`.
-   - On **Muse Code (`muse`)**, because Muse Code lacks Muse-specific
-     handoff/`recall` reader and hook support (even if a Codex install places
-     Codex skills in `~/.agents/skills/`), open with **Lesson 0** (checking
-     shared skills in `~/.agents/skills/`) and jump straight to the Muse
-     shared-skills path in **Lesson 4** (`doc-critic`, `test-prune`,
-     `ai-update-features`) and **Lesson 6** (`board`), noting that Lessons
-     1–3 require Claude Code, Codex, `agy`, or OpenCode with `memory`.
+   - On **Muse Code (`muse`)**, open with **Lesson 0**, then go to **Lesson 4**
+     and **Lesson 6** (`board`). Skip Lessons 1–3: the kit does not read Muse
+     sessions, so a handoff written there is not saved. They require Claude Code,
+     Codex, `agy`, or OpenCode with `memory`.
    - After each lesson, stop and wait for the user to try the step or reply
      (`next`, `skip`, a question, or a lesson number). Confirm what happened
      before advancing.

@@ -12,22 +12,23 @@ walks from installation to daily workflows across **Claude Code**, **Codex**,
 
 ## 1. Install and setup
 
-Run the bootstrap installer in a Linux terminal (Bash, `python3`, `tar`, and
-`curl` or `wget` required; no `sudo`):
+Run the bootstrap installer in a terminal on Linux or macOS. It needs bash 3.2 or
+newer, Python 3.9 or newer (on macOS the Command Line Tools provide it), `tar`,
+and `curl` or `wget`. It does not use `sudo`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
 ```
 
-The installer:
+This installs the latest release. The installer:
 1. Detects **Claude Code**, **Codex**, **OpenCode**, and **Antigravity (`agy`)**
-   on your machine (and populates `~/.agents/skills/` when **Codex** is selected,
-   where **Muse Code** also discovers shared skills).
+   on your machine and asks which to set up. Enter accepts the ones it found.
 2. Installs workflows, skills, and role agents in standalone `copy` mode under
    `~/.config/mrcall-ai-kit/` and each client's config directory, backing up
    any replaced files.
 3. Explains that `ai-new`, `ai-resume`, and on-demand `recall` already work
-   without background hooks, and asks whether to enable automatic hooks now.
+   without hooks, and asks whether to turn the automatic hooks on. Enter leaves
+   them off, and the installer prints the command that turns them on later.
 
 ### Common installer flags
 
@@ -37,8 +38,12 @@ Pass flags after `sh -s --`:
 - `--features LIST` — comma-separated features or `all` (default: `doc-harness,memory`; add `board`, `dashboard`, `workers`, and `supervision` for multi-client coordination, the `127.0.0.1` dashboard, OpenCode `execute` role, and cross-runtime supervision).
 - `--activate-memory` / `--no-activate-memory` — enable or keep automatic hooks dormant without prompting (`--no-activate-memory` leaves already-active hooks enabled on re-install).
 - `--yes` — non-interactive install (keeps hooks dormant on a fresh install unless `--activate-memory` is also set; preserves existing active hooks on re-install).
-- `--dry-run` — preview actions without modifying your home directory.
-- `--ref TAG` — install a specific branch or tag instead of `main` (if the selected ref predates `agy` support, `get.sh` always refuses explicit `--clients agy` selection, and when `--features` includes `memory` or `all` it also blocks installing over active kit `agy` hooks until you run `recall off agy` or pick a newer ref).
+- `--dry-run` — downloads the kit to a temporary directory and runs its installer in report-only
+  mode: it executes the downloaded code and writes nothing to your configuration.
+- `--ref REF` — install another tag or branch instead of the release that `get.sh` came with. `--ref main` is the development version. A ref older than `agy` support refuses `--clients agy`, and refuses to install `memory` over active `agy` hooks until you run `recall off agy`.
+
+To install one exact version, download `get.sh` from that release:
+`https://github.com/malemi/pa2s/releases/download/vX.Y.Z/get.sh`.
 
 From a local Git clone, run `./install.sh --help` (adds `--mode symlink` for
 developing the kit itself). After installing or updating, **restart any open
@@ -51,9 +56,8 @@ hooks so turn-end capture can execute.
 
 ## 2. Interactive tutorial inside your agent
 
-You do not need to memorize flags before trying PA²S. Open any supported coding
-agent (**Claude Code**, **Codex**, **Antigravity (`agy`)**, **OpenCode**, or
-**Muse Code**) and say:
+You do not need to memorize flags before trying PA²S. Open **Claude Code**,
+**Codex**, **Antigravity (`agy`)** or **OpenCode** and say:
 
 ```text
 I want to do a pa2s tutorial
@@ -62,11 +66,9 @@ I want to do a pa2s tutorial
 That triggers
 [`pa2s-tutorial`](https://github.com/malemi/pa2s/blob/main/shared/skills/pa2s-tutorial/SKILL.md), adapts every
 command prefix automatically to the client you are using, and walks you through
-7 short, hands-on lessons (`Lesson 0` to `Lesson 6`) one step at a time. On
-**Muse Code (`muse`)**, which lacks Muse-specific handoff/`recall` readers and
-hooks (even if Codex skills share `~/.agents/skills/`), the tutorial starts at
-Lesson 0 and adapts to the shared skills in `~/.agents/skills/` (Lesson 4 and
-Lesson 6: `board`, `doc-critic`, `test-prune`, `ai-update-features`).
+7 short, hands-on lessons (`Lesson 0` to `Lesson 6`) one step at a time.
+**Muse Code (`muse`)** loads the skill too, but it has not been tried there. In
+Muse the tutorial skips the handoff and `recall` lessons.
 
 ---
 
@@ -106,9 +108,8 @@ close → `$ai-resume` in Codex). You can also target an older session by pastin
 its ID (or an 8+ character prefix) or a renamed Claude Code / `agy` session
 name: `/ai-resume <ID-OR-NAME>` or `$ai-resume <ID-OR-NAME>`.
 
-**Muse Code (`muse`)** discovers shared skills in `~/.agents/skills/`
-(`pa2s-tutorial`, `board`, `doc-critic`, `test-prune`, `ai-update-features`)
-and lacks Muse-specific `recall` readers or runtime hooks. See
+**Muse Code (`muse`)** loads the kit's skills, but the kit does not read its
+sessions: a handoff written there is not saved, and `recall` does not find it. See
 [`platforms.md`](https://github.com/malemi/pa2s/blob/main/docs/platforms.md).
 
 ---
@@ -128,7 +129,9 @@ and handoffs for that project (and inspect files or commands from matching turns
 - **Private on your machine:** session transcripts, the `recall` SQLite store,
   and the local `board` stay outside the repository by default (`~/.local/state/mrcall-ai-kit/`;
   explicit overrides such as `MRCALL_KIT_MEMORY_HOME` or `MRCALL_KIT_BOARD_HOME`
-  change those paths) and are never committed or pushed.
+  change those paths) and are never committed or pushed. What your agent reads
+  from them goes to its model, like the rest of the session. A key pasted into a
+  session is stored with it ([limits](https://github.com/malemi/pa2s/blob/main/docs/memory.md#limits)).
 - **Shared in Git:** briefs, execution plans, and `docs/active-context.md` live
   under `docs/` so teammates receive reviewed project context on `git pull`.
 
@@ -150,22 +153,23 @@ and handoffs for that project (and inspect files or commands from matching turns
 
 ## 5. Harness-style team workflow (`doc-*`)
 
-Coding agents lose reliability when `docs/` goes stale or edits start without alignment. PA²S turns `AGENTS.md`, `docs/active-context.md`, briefs, plans, and `doc-critic` into a live, checked loop so every new session — and every teammate on `git pull` — starts from verified reality rather than outdated prose.
+Coding agents lose reliability when `docs/` goes stale or edits start without alignment. With PA²S every new session, and every teammate on `git pull`, starts from `AGENTS.md` and `docs/active-context.md`, and the documents are checked when work closes.
 
 To give a repository durable project memory and review gates, run `/doc-create`
 (Claude Code / `agy` / OpenCode) or `$doc-create` (Codex) inside the repo. Once set up:
 
 - **Start work (`doc-start`):** loads `AGENTS.md`, `docs/README.md`,
-  `docs/active-context.md`, checks mechanical integrity (`doc-check.py`), and
-  surfaces open plans and open session requests.
+  `docs/active-context.md`, runs `doc-check.py`, a script that checks links,
+  metadata and structure, and surfaces open plans and open session requests.
 - **Small fixes:** follow the fast path (implement, run one focused real check,
   state documentation impact).
 - **Substantial changes:** write a brief (`docs/briefs/YYYY-MM-DD-<slug>.md`) →
   fresh reviewer `APPROVED` → write an execution plan
   (`docs/execution-plans/YYYY-MM-DD-<slug>.md`) → fresh reviewer `APPROVED` →
   implement with milestone reviews → close.
-- **Close work (`doc-end`):** updates `docs/active-context.md`, runs `doc-critic`
-  to check doc claims against actual code, runs independent final review for
+- **Close work (`doc-end`):** updates `docs/active-context.md`, runs `doc-critic`,
+  a model that compares the documents affected by the work with the code and
+  reports what does not match, runs independent final review for
   substantial development (other applicable closures still run completion checks),
   advances the documentation baseline, and — when `release` is configured and
   not withheld — cuts a release on the release branch with no unrelated tracked
@@ -220,7 +224,7 @@ Install with `--features doc-harness,memory,board,dashboard` to add:
   client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed
   notes, record scope claims, link handoffs, and raise or
   lift `HOLD` / `VETO` coordination markers.
-- **Local operator dashboard (`127.0.0.1`, dormant by default):** a stdlib
+- **Local operator dashboard (`127.0.0.1`, Linux, dormant by default):** a stdlib
   Python web server with an ephemeral RAM auth token (`SameSite=Strict` cookie +
   CSRF checks). It gives you one browser control room over per-project `recall`
   handoffs and the live `board` feed. The dashboard alone can read existing
@@ -249,7 +253,7 @@ These two features solve different problems on different clients:
 - **Full command reference:** see [`commands.md`](https://github.com/malemi/pa2s/blob/main/docs/commands.md) for every
   command, skill, role, and opt-in feature (`router`, `shortcuts`, `reread`,
   `scope-guard`, `verification-warnings`, `migrate`).
-- **Update:** re-run `curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh`
+- **Update:** re-run `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
   (existing hooks stay active and refresh in place; Codex users should check
   `/hooks` if hook definitions changed), then restart open clients.
 - **Check memory health:** inside any Git repository, run:
@@ -259,7 +263,8 @@ python3 ~/.config/mrcall-ai-kit/recall status
 ```
 
 Look under `Activation` (`'enabled': True`), check `todo` (for example Codex
-`/hooks` trust), and inspect `hook_log` for recent errors. Full troubleshooting
+`/hooks` trust), and inspect `hook_log` for recent errors. On Python older than
+3.11 it cannot read Codex's trust record, and says so. Full troubleshooting
 lives in [`memory.md`](https://github.com/malemi/pa2s/blob/main/docs/memory.md).
 
 - **Uninstall:** remove unchanged kit-installed files and kit hook
@@ -267,7 +272,7 @@ lives in [`memory.md`](https://github.com/malemi/pa2s/blob/main/docs/memory.md).
   and `board` stores are preserved) with:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/uninstall.sh | bash -s -- --yes
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/uninstall.sh | bash -s -- --yes
 ```
 
 Replace `--yes` with `--dry-run` to preview what would be removed first.
