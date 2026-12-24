@@ -2,10 +2,13 @@
 set -eu
 
 # PA²S (Persistent Agents Across Sessions) bootstrap installer.
-# Designed for: curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
+# Designed for: curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
 
 PA2S_REPO="${PA2S_REPO:-malemi/pa2s}"
+# shared/scripts/release.sh finds the next line by its exact text and puts the released version in
+# place of `main` in the copy it attaches to a release.
 PA2S_REF="${PA2S_REF:-main}"
+DEFAULT_REF="$PA2S_REF"
 PA2S_SOURCE_DIR="${PA2S_SOURCE_DIR:-}"
 PA2S_ARCHIVE_URL="${PA2S_ARCHIVE_URL:-}"
 
@@ -16,12 +19,18 @@ ASSUME_YES=0
 DRY_RUN=0
 
 print_help() {
-  cat <<'EOF'
+  cat <<EOF
 PA²S (Persistent Agents Across Sessions) bootstrap installer.
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh
-  curl -fsSL https://raw.githubusercontent.com/malemi/pa2s/main/get.sh | sh -s -- [OPTIONS]
+  curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
+  curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- [OPTIONS]
+
+Version:
+  This copy installs $DEFAULT_REF. The copy attached to a release installs that release, and the
+  copy in the repository installs main, the development version.
+  One exact version:   curl -fsSL https://github.com/malemi/pa2s/releases/download/vX.Y.Z/get.sh | sh
+  Development version: --ref main
 
 Options:
   --clients LIST          Comma-separated clients: claude, codex, opencode, agy, both, all
@@ -30,14 +39,16 @@ Options:
                           (default: doc-harness,memory)
   --activate-memory       Register automatic turn-end/compaction hooks without prompting
   --no-activate-memory    On a fresh install, keep hooks dormant; on reinstall, preserve active hooks
-  --ref REF               Git ref (branch, tag, or commit) to download (default: main)
+  --ref REF               Git ref (branch, tag, or commit) to download (default: $DEFAULT_REF)
   --yes, -y               Non-interactive mode (keeps hooks dormant on fresh install; preserves active hooks)
-  --dry-run               Download archive to a temp dir, preview install, and write nothing to user config
+  --dry-run               Preview: downloads the kit to a temporary directory and runs its installer in
+                          report-only mode: it executes the downloaded code and writes nothing to
+                          your configuration
   --help, -h              Show this help text
 
 Environment overrides:
   PA2S_REPO               GitHub owner/repo (default: malemi/pa2s)
-  PA2S_REF                Default ref when --ref is omitted (default: main)
+  PA2S_REF                Ref to download when --ref is omitted
   PA2S_ARCHIVE_URL        Custom tarball URL to download instead of GitHub archive
   PA2S_SOURCE_DIR         Local checkout directory (skips download; useful offline/testing)
 EOF
@@ -124,6 +135,12 @@ fi
 for cmd in bash python3 tar; do
   command -v "$cmd" >/dev/null 2>&1 || die "missing required tool: $cmd"
 done
+# A Mac without the Command Line Tools has a python3 that only offers to install them.
+PYTHON_VERSION="$(python3 -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')" \
+  || die "python3 does not run; Python 3.9 or newer is required (on macOS: xcode-select --install)"
+case "$PYTHON_VERSION" in
+  [0-2].*|3.[0-8].*) die "Python 3.9 or newer is required; python3 is $PYTHON_VERSION" ;;
+esac
 
 DOWNLOADER=""
 if [ -z "$PA2S_SOURCE_DIR" ]; then
@@ -306,7 +323,6 @@ KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 CLIENTS_SPACE="$(printf '%s' "$CLIENTS" | tr ',' ' ')"
 REGISTER_SRC="$SRC_DIR/shared/memory/register.py"
 INACTIVE_SELECTED=""
-ALREADY_ACTIVE_SELECTED=""
 
 if features_has memory && [ -f "$REGISTER_SRC" ]; then
   ACTIVE_ALL="$(MRCALL_KIT_HOME="$KIT_GLOBAL" python3 - "$REGISTER_SRC" <<'PY'
@@ -320,7 +336,7 @@ PY
 )"
   for c in $CLIENTS_SPACE; do
     case " $ACTIVE_ALL " in
-      *" $c "*) ALREADY_ACTIVE_SELECTED="${ALREADY_ACTIVE_SELECTED:+${ALREADY_ACTIVE_SELECTED} }$c" ;;
+      *" $c "*) ;;
       *)        INACTIVE_SELECTED="${INACTIVE_SELECTED:+${INACTIVE_SELECTED} }$c" ;;
     esac
   done
@@ -341,9 +357,9 @@ if features_has memory; then
     else
       printf '    in client config (~/.claude/settings.json, ~/.codex/hooks.json, ~/.config/opencode/plugins/).\n'
     fi
-    printf 'Enable automatic session memory now for [%s]? [Y/n] ' "$INACTIVE_SELECTED"
+    printf 'Enable automatic session memory now for [%s]? [y/N] ' "$INACTIVE_SELECTED"
     IFS= read -r mem_reply </dev/tty || mem_reply=""
-    case "${mem_reply:-y}" in
+    case "$mem_reply" in
       [Yy]|[Yy][Ee][Ss]) ACTIVATE_TARGETS="$INACTIVE_SELECTED" ;;
       *) ACTIVATE_TARGETS="" ;;
     esac
@@ -510,6 +526,7 @@ spec.loader.exec_module(reg)
 st = reg.state()
 selected = sys.argv[2].split(',')
 codex_trust_needed = 0
+dormant = []
 for client in selected:
     info = st.get(client, {})
     enabled = info.get('enabled', False)
@@ -528,6 +545,7 @@ for client in selected:
     )
     if not enabled:
         status = 'hooks dormant (on-demand skills/commands active)'
+        dormant.append(client)
     elif missing_trust:
         status = 'hooks registered (trust in Codex /hooks to run)'
         codex_trust_needed = 1
@@ -543,6 +561,8 @@ for client in selected:
     else:
         status = 'hooks active'
     print(f'  {client}: {status}')
+if dormant:
+    print(f'  To turn the hooks on: python3 "{reg.recall_entry()}" on {" ".join(dormant)}')
 print(f'__CODEX_TRUST__={codex_trust_needed}')
 PY
 )"
@@ -578,4 +598,4 @@ fi
 if features_has doc-harness; then
   printf '  %d. To add project docs & review gates to a repo: /doc-create (Claude/OpenCode/Antigravity CLI) or $doc-create (Codex).\n' "$step"
 fi
-printf '  To uninstall later: curl -fsSL https://raw.githubusercontent.com/%s/%s/uninstall.sh | bash -s -- --yes\n' "$PA2S_REPO" "$PA2S_REF"
+printf '  To uninstall later: curl -fsSL https://github.com/%s/releases/latest/download/uninstall.sh | bash -s -- --yes\n' "$PA2S_REPO"

@@ -28,6 +28,31 @@ if (must_not_match 'left behind' "$TEST_ROOT/holds-the-text") 2>/dev/null; then
 fi
 echo "must_not_match fails on a match: PASS"
 
+# 1b. The help names the version this copy installs: main here, the release in a release's copy.
+help_main="$(env -u PA2S_REF sh "$KIT_DIR/get.sh" --help)"
+grep -qF 'This copy installs main.' <<<"$help_main"
+sed 's/^PA2S_REF="${PA2S_REF:-main}"$/PA2S_REF="${PA2S_REF:-v0.0.1}"/' "$KIT_DIR/get.sh" > "$TEST_ROOT/release-get.sh"
+help_release="$(env -u PA2S_REF sh "$TEST_ROOT/release-get.sh" --help)"
+grep -qF 'This copy installs v0.0.1.' <<<"$help_release"
+echo "get.sh --help names the version its copy installs: PASS"
+
+# 1c. A Python older than 3.9 is refused by its version, before anything is written.
+h_old_python="$TEST_ROOT/old-python"
+mkdir -p "$h_old_python/bin"
+cat > "$h_old_python/bin/python3" <<SH
+#!/bin/sh
+# Runs get.sh's own check as Python 3.8 would.
+exec "$(command -v python3)" -c "import sys; sys.version_info = (3, 8, 18); \$2"
+SH
+chmod +x "$h_old_python/bin/python3"
+if out_old_python="$(env HOME="$h_old_python" PATH="$h_old_python/bin:$PATH" PA2S_SOURCE_DIR="$KIT_DIR" sh "$KIT_DIR/get.sh" --yes 2>&1)"; then
+  echo "expected get.sh to refuse Python 3.8" >&2
+  exit 1
+fi
+grep -qF 'Python 3.9 or newer is required; python3 is 3.8.18' <<<"$out_old_python"
+test ! -e "$h_old_python/.config"
+echo "get.sh refuses a Python older than 3.9 and names it: PASS"
+
 # 2. Direct install.sh --environment comma-separated list (including agy).
 h_multi="$TEST_ROOT/multi-env"
 mkdir -p "$h_multi"
@@ -246,6 +271,22 @@ PY
 test -f "$h_pty/.config/mrcall-ai-kit/memory.on"
 grep -q 'recall\\" hook Stop' "$h_pty/.claude/settings.json"
 echo "piped get.sh interactive /dev/tty pty: PASS"
+
+# 7a. Only Enter at the hook question registers no hook, and the command printed instead turns them on.
+h_enter="$TEST_ROOT/pty-enter"
+mkdir -p "$h_enter"
+out_enter="$(printf '\n' | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_enter" PA2S_SOURCE_DIR="$KIT_DIR" \
+  python3 "$KIT_DIR/tests/pty_run.py" sh -c "cat '$KIT_DIR/get.sh' | sh -s -- --clients claude,codex" | tr -d '\r')"
+grep -qF 'Enable automatic session memory now for [claude codex]? [y/N]' <<<"$out_enter"
+test -f "$h_enter/.claude/commands/ai-new.md"
+test ! -e "$h_enter/.claude/settings.json"
+test ! -e "$h_enter/.codex/hooks.json"
+test ! -e "$h_enter/.config/mrcall-ai-kit/memory.on"
+turn_on="$(sed -n 's/^ *To turn the hooks on: //p' <<<"$out_enter")"
+env -u MRCALL_KIT_HOME -u CODEX_HOME HOME="$h_enter" sh -c "$turn_on" >/dev/null
+grep -q 'recall\\" hook Stop' "$h_enter/.claude/settings.json"
+grep -q 'recall\\" hook Stop' "$h_enter/.codex/hooks.json"
+echo "piped get.sh, only Enter at the hook question: PASS"
 
 # 7b. Direct TTY get.sh --yes --features doc-harness,scope-guard must stay non-interactive.
 h_pty_yes="$TEST_ROOT/pty-yes-scope"
