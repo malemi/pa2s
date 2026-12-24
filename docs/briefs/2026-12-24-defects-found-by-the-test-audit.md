@@ -26,10 +26,10 @@ the other four and item 1 follows in the next patch.
 
    This is rare. The maintainer's own catalog has 76 paths on record, 18 of them linked worktrees,
    and none under two repositories. It does not record the session directories of Codex and OpenCode.
-   Codex's uncompressed session files name 9, OpenCode's own store names 60, and none is a worktree
-   that changed hands. The correction therefore stays small: it extends to every client and kind of
-   path the record that the import already keeps for written files, and looks for no evidence outside
-   the session memory.
+   Of those inside a repository, Codex's uncompressed session files name 9 and OpenCode's own store
+   60, and none is a worktree that changed hands. The correction therefore stays small: it extends to
+   every client and kind of path the record that the import already keeps for written files, and looks
+   for no evidence outside the session memory.
 2. **A document that is not UTF-8 stops the documentation gate with a Python traceback.** So does
    the startup check, which every session runs first. Neither names the file.
 3. **An old number in a message.** The gate refuses an external scope with "harness v8 requires
