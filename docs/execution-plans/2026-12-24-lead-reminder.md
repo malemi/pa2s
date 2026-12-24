@@ -59,7 +59,7 @@ The milestone review approved commit `8b03a32` and asked for no repairs. Its rem
 Every command that the kit registers ends in `; exit 0` and has a time limit. That was missing from `verification-warnings` (Claude Code and Codex), from the model router and from the re-read pass; the last two had no time limit either.
 
 - `verification_warnings_register.py` writes the guarded form and still recognizes the older one, so `on`, `off` and `status` work before an update has corrected it. `/router` and `/sc` give the guarded form in the entry that they tell the session to write.
-- `shared/scripts/repair_hooks.py` corrects older registrations. `install.sh` runs it for each selected client, whatever features are selected. It appends to the kit's own commands where they stand, and leaves alone any command that is more than Python and one of the kit's scripts. If an older `register.py` stays installed, which `--on-exist skip` allows, it leaves `verification-warnings` alone and says so, because that script could not switch the new form off.
+- `shared/scripts/repair_hooks.py` corrects older registrations. `install.sh` runs it for each selected client, whatever features are selected. It appends to the kit's own commands where they stand, and leaves alone any command that is more than Python and one of the kit's scripts. If an older `register.py` stays installed, it leaves `verification-warnings` alone and says so, because that script could not switch the new form off. This happens in every update without that feature, the default one included, and with `--on-exist skip`.
 - Codex runs a changed hook only after the operator trusts it again in `/hooks`; the installer says so.
 - The scope guard keeps refusing when its script is missing.
 
@@ -74,6 +74,8 @@ Rollback: revert the commits of M2. The corrected registrations keep working wit
 ## Closure
 
 The branch contains 9.20.1. On that content both real-client tests pass with the results given above: the reminder on Claude Code 2.1.357 and 2.1.323, the hooks on Claude Code 2.1.357 and Codex 0.180.0. The tests that name `verification-warnings` pass, and so do the installer, help and tutorial tests. On the pull request, GitHub passes the whole suite on Linux and its macOS job. With several times more processes waiting than the machine has cores, one call of the reminder's command took a median of 45 milliseconds.
+
+In an isolated home set up with 9.20.0, the default update left the `verification-warnings` hook in its older form and printed the warning, and an update with `--features verification-warnings` corrected it, on Claude Code and Codex. The requester therefore narrowed the brief's acceptance condition 2 of M2 after the reviews had approved it. `docs/scope-guard.md` says what the guard does without its script and how to go on.
 
 The completion record is `doc-completion/lead-reminder.json` in the Git directory of the branch's worktree. The approved versions and the reviewers' reports are beside it, in `lead-reminder-evidence/`. Removing the worktree deletes both. The final verdict comes from a reviewer who has not judged this work before; the full completion check and `finalize` follow it.
 

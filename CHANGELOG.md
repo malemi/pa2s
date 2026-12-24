@@ -13,11 +13,18 @@ Release, after an optional first line naming the commit.
   starting a worker, it is reminded to open the document that the index names and to give the rest to a
   worker. That happens at most once per message of yours. It only advises, and workers and headless runs
   never receive it. It comes with the `verification-warnings` feature.
-- **Fixed: a missing script of the kit no longer stops Claude Code or Codex.** With its script gone, the
-  `verification-warnings` hook refused every tool call and the model router refused every prompt. The update
-  corrects what is already registered and changes nothing else in your settings. Codex then asks you to trust
-  the changed hook once in `/hooks`. The router and re-read hooks now also have a limit of 10 seconds. The
-  scope guard still refuses what it cannot check, as documented.
+- **Fixed: Claude Code and Codex go on when a script of the kit is missing**, except for the scope guard
+  (below). With its script gone, the `verification-warnings` hook refused every tool call and the model router
+  refused every prompt. The update corrects the router and re-read hooks that you have registered, gives them a
+  limit of 10 seconds, and changes nothing else in your settings.
+- **If you switched `verification-warnings` on with v9.20.1 or earlier, run this once:**
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features verification-warnings`.
+  The default update leaves this optional feature out, so it cannot correct its hook; it prints a warning when
+  yours needs it. Codex then asks you once, in `/hooks`, to trust the changed hook.
+- **The scope guard refuses every edit when its script is missing**, on Claude Code and Codex: a guard that
+  disappears without a word is worse than one that stops you. `/scope-guard off` (`$scope-guard off` on Codex)
+  switches it off without the script, and this restores the script:
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features scope-guard`.
 
 ## v9.20.1 — 2026-12-24
 

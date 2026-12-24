@@ -89,6 +89,17 @@ nonce. The host hook consumes a fresh request once, only for the exact pending
 postimage, and deletes it. The handoff does not weaken ordinary writes or make
 the sandbox request operator approval.
 
+### When its script is missing
+
+On Claude Code and Codex the guard then refuses every edit, in files without a scope
+too. This is deliberate: a guard that disappears without a word is worse than one that
+stops you. `/scope-guard off` (`$scope-guard off` on Codex) switches it off without the
+script. Installing the feature again restores the script:
+
+```sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features scope-guard
+```
+
 ## Capability levels
 
 - `full`: the runtime proves the required visible-reason ordering before retry.
