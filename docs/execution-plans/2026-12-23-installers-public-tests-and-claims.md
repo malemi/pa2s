@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 ---
 # Installers that run on Apple's own bash and Python, tests anyone can see, documents that match the code
 
