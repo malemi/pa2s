@@ -480,5 +480,19 @@ changelog section, clean tracked tree, `main` at `origin/main`, the mechanical
 gate, all shell tests, and Python suites before tagging, pushing, and publishing.
 `--dry-run` runs checks and prints publication commands. Its fixture tests use
 a bare remote and a `gh` stub; those tests are not a production release.
+
+The tag and the release are titled `PA²S vX.Y.Z`. The release carries two files:
+`uninstall.sh`, and a copy of `get.sh` that installs the version being released.
+So `releases/latest/download/get.sh` installs the latest release, and
+`releases/download/vX.Y.Z/get.sh` that exact one; the copy in the repository
+installs `main`. The version goes into one line of `get.sh`,
+`PA2S_REF="${PA2S_REF:-main}"`, and the script refuses when that line is not there
+exactly once.
+
+GitHub runs the same shell and Python tests on Linux for every pull request and
+every push to `main`. On macOS it installs, uses and removes the kit with Apple's
+own bash and Python (`.github/workflows/tests.yml`). `release.sh` does not read
+those results: check that both jobs passed on the commit before releasing it.
+
 An explicit operator request to defer tests permits `--skip-tests`; the script
 reports shell/Python testing as deferred and retains all other release checks.

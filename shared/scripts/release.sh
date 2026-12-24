@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Cut a release of mrcall-ai-kit: shared/scripts/release.sh vX.Y.Z [--dry-run]
+# Cut a release of PA²S: shared/scripts/release.sh vX.Y.Z [--dry-run]
 #
 # The version's major is the harness protocol (HARNESS_VERSION in
 # shared/scripts/doc-check.py); the rule is in docs/documentation-harness.md,
 # section "Releasing". Every check below runs and prints one PASS/FAIL line,
 # so a single run shows everything that is wrong; any FAIL stops before the
 # tag. All green: annotated tag, push, GitHub Release whose body is the
-# version's CHANGELOG.md section. --dry-run runs the same checks and prints
+# version's CHANGELOG.md section, with uninstall.sh and a copy of get.sh that
+# installs this version attached. --dry-run runs the same checks and prints
 # the three commands instead of running them.
 #
 # RELEASE_REMOTE (default origin), RELEASE_BRANCH (default main) and GH_REPO
@@ -27,7 +28,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
     --skip-tests) SKIP_TESTS=1 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $arg" >&2; exit 2 ;;
     *) VERSION="$arg" ;;
   esac
@@ -82,8 +83,8 @@ else
 fi
 
 # 4. CHANGELOG.md has a non-empty section for this version.
-NOTES_FILE="$(mktemp)"
-trap 'rm -f "$NOTES_FILE"' EXIT
+NOTES_FILE="$(mktemp)" && ASSETS="$(mktemp -d)" || exit 1
+trap 'rm -rf "$NOTES_FILE" "$ASSETS"' EXIT
 if [[ -f "$CHANGELOG" ]]; then
   # A section ends at the next version heading, not at any '## ' line: the
   # notes themselves use '## Added'-style headings at the same level.
@@ -101,7 +102,25 @@ else
   fail "$CHANGELOG is missing"
 fi
 
-# 5. No modified tracked files. Untracked files are not released and do not
+# 5. The two attached files. `gh` names an attached file after its base name, so
+#    the copy of get.sh is called get.sh too. One line of get.sh says which
+#    version it installs; the copy holds this version there and is otherwise
+#    the same file.
+REF_LINE='PA2S_REF="${PA2S_REF:-main}"'
+RELEASED_LINE="${REF_LINE/main/$VERSION}"
+if [[ "$(grep -cxF -- "$REF_LINE" get.sh 2>/dev/null)" != 1 ]]; then
+  fail "get.sh must hold the line $REF_LINE exactly once: the attached copy names $VERSION there"
+elif [[ ! -s uninstall.sh ]]; then
+  fail "uninstall.sh is missing or empty: the release attaches it"
+elif awk -v line="$REF_LINE" -v released="$RELEASED_LINE" '$0 == line { $0 = released } { print }' \
+       get.sh > "$ASSETS/get.sh" \
+     && [[ "$(diff get.sh "$ASSETS/get.sh" | grep '^[<>]')" == "< $REF_LINE"$'\n'"> $RELEASED_LINE" ]]; then
+  pass "get.sh installing $VERSION and uninstall.sh are ready to attach"
+else
+  fail "could not write a copy of get.sh that differs only in the version it installs"
+fi
+
+# 6. No modified tracked files. Untracked files are not released and do not
 #    count.
 if [[ -z "$(git status --porcelain --untracked-files=no)" ]]; then
   pass "no modified tracked files"
@@ -109,7 +128,7 @@ else
   fail "modified tracked files: commit or discard them first"
 fi
 
-# 6. On the release branch, at the remote's tip.
+# 7. On the release branch, at the remote's tip.
 CURRENT="$(git rev-parse --abbrev-ref HEAD)"
 if [[ "$CURRENT" != "$BRANCH" ]]; then
   fail "branch is '$CURRENT', releases are cut from '$BRANCH'"
@@ -126,7 +145,7 @@ else
   fi
 fi
 
-# 7. The mechanical gate.
+# 8. The mechanical gate.
 LOG_DIR="$(mktemp -d)"
 if python3 "$GATE" --repo . > "$LOG_DIR/gate.log" 2>&1; then
   pass "gate: $GATE --repo ."
@@ -134,11 +153,11 @@ else
   fail "gate: $GATE --repo . (output: $LOG_DIR/gate.log)"
 fi
 
-# 8–9. Explicit operator deferral leaves all other release checks enforced.
+# 9–10. Explicit operator deferral leaves all other release checks enforced.
 if (( SKIP_TESTS )); then
   printf 'DEFERRED  shell and Python tests: explicit --skip-tests\n'
 else
-# 8. Shell tests.
+# 9. Shell tests.
 SHELL_FAILED=()
 SHELL_COUNT=0
 for t in tests/test_*.sh; do
@@ -156,7 +175,7 @@ else
   fail "shell tests: ${SHELL_FAILED[*]} (logs: $LOG_DIR)"
 fi
 
-# 9. Python tests.
+# 10. Python tests.
 PY_DIRS=()
 for d in tests shared/scripts/tests; do [[ -d "$d" ]] && PY_DIRS+=("$d"); done
 if (( ${#PY_DIRS[@]} == 0 )); then
@@ -180,13 +199,13 @@ rm -rf "$LOG_DIR"
 # array under bash older than 4.4.
 GH_REPO_ARGS=()
 [[ -n "${GH_REPO:-}" ]] && GH_REPO_ARGS=(--repo "$GH_REPO")
-TITLE="mrcall-ai-kit $VERSION"
+TITLE="PA²S $VERSION"
 
 if (( DRY_RUN )); then
   echo "dry run: every check passed; a real run would execute"
   echo "  git tag -a $VERSION -m \"$TITLE\""
   echo "  git push $REMOTE $VERSION"
-  echo "  gh release create $VERSION ${GH_REPO_ARGS[@]+"${GH_REPO_ARGS[@]}"} --title \"$TITLE\" --notes-file <the '## $VERSION' section of $CHANGELOG>"
+  echo "  gh release create $VERSION${GH_REPO:+ --repo $GH_REPO} --title \"$TITLE\" --notes-file <the '## $VERSION' section of $CHANGELOG> <get.sh installing $VERSION> uninstall.sh"
   exit 0
 fi
 
@@ -198,5 +217,6 @@ if ! git push "$REMOTE" "$VERSION"; then
   echo "push of $VERSION failed; the local tag was removed, nothing was released" >&2
   exit 1
 fi
-gh release create "$VERSION" ${GH_REPO_ARGS[@]+"${GH_REPO_ARGS[@]}"} --title "$TITLE" --notes-file "$NOTES_FILE" || exit 1
+gh release create "$VERSION" ${GH_REPO_ARGS[@]+"${GH_REPO_ARGS[@]}"} --title "$TITLE" --notes-file "$NOTES_FILE" \
+  "$ASSETS/get.sh" uninstall.sh || exit 1
 echo "released $TITLE"
