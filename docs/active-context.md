@@ -1,5 +1,5 @@
 ---
-doc_baseline_commit: 74805c192fcaa5dcb1b60e24fceefd4e286942f7
+doc_baseline_commit: 95c90101325612b0e0a7c33dcc2142495ee10c13
 doc_baseline_date: 2026-12-24
 ---
 
@@ -15,7 +15,7 @@ Session recording and `recall` ([contract](memory.md)) are active on the maintai
 
 On Claude Code a compaction carries the work ([contract](memory.md#automatic-uses)): a worker receives nothing of its lead, a session resumed with `/ai-resume` gets back the hand-off it works from, a `claude -p` session gets back its prompts, and the summary is asked for a "Working state" section. Native evidence on 2.1.357 covers isolated runs and the maintainer's installation ([results](execution-plans/2026-12-23-compaction-carries-the-work.md#results)). `autoCompactWindow` is 400,000 there, and a client started with it reports a window of that size. The point where such a client compacts has not been measured: the results are from an earlier setting of 232,000.
 
-The lead reminder ([contract](verification-warnings.md#the-lead-reminder)), an advisory hook for Claude Code, sends the session the operator talks to to the documents and to workers. It installs switched off. Native evidence comes from isolated homes on 2.1.357 and 2.1.323 ([results](execution-plans/2026-12-24-lead-reminder.md#results)); the maintainer's installation does not have it yet. A kit hook whose script is missing does not stop Claude Code or Codex, except the scope guard's, which refuses on purpose ([contract](scope-guard.md#when-its-script-is-missing), [results](execution-plans/2026-12-24-lead-reminder.md#m2--no-broken-hook-of-the-kit-stops-the-client)); that installation still registers the model router's hook in the older form, which the next update corrects.
+The lead reminder ([contract](verification-warnings.md#the-lead-reminder)), an advisory hook for Claude Code, sends the session the operator talks to to the documents and to workers. It installs switched off, and `/lead-reminder status` says whether it is on. Native evidence comes from isolated homes on 2.1.357 and 2.1.323 ([results](execution-plans/2026-12-24-lead-reminder.md#results)). A kit hook whose script is missing does not stop Claude Code or Codex, except the scope guard's, which refuses on purpose ([contract](scope-guard.md#when-its-script-is-missing), [results](execution-plans/2026-12-24-lead-reminder.md#m2--no-broken-hook-of-the-kit-stops-the-client)); hooks registered before 9.21.0 keep the older form until an update corrects them.
 
 Antigravity CLI (`agy`) installs the documentation harness, five session-model roles, optional board and session memory. Its `Stop` hook imports turns and explicit hand-offs. `PreInvocation` restores context once per compaction. Native evidence comes from isolated installations ([runtime support](harness-runtime-support.md)). The live installation on this machine serves the other three memory clients.
 
