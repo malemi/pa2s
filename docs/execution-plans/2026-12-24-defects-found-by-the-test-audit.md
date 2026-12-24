@@ -131,6 +131,10 @@ and rebuild of the scenario.
 - A hook import of one more turn into a session of 3,000 takes as much processor time as with 9.20.0
   or less: medians of 100 and 110 ms in the main checkout, 110 and 120 ms in a linked worktree.
 - The command line of 9.20.0 imports, rebuilds and searches a memory written by the corrected version.
+- Defects put into the new code one at a time showed three risks that no test covered, and each has a
+  test now: a turn of the earlier owner that its next import does not read again, a hand-off stored in
+  a project where its turn did not run, and the only copy of a turn whose Codex file is gone while its
+  session goes on in another file.
 
 Departures from Part M:
 

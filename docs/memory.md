@@ -24,10 +24,10 @@ reaches a child repository it touched. Checkpoints and Antigravity CLI compactio
 file-write call targeting another repository still attributes that turn to the target repository.
 
 **When a path changes hands.** A linked worktree can be removed and its path taken by another
-repository, with a worktree of its own or as a repository created there. A turn stays with the
-repository that held the path when an import first saw the turn, whether it names the path through
-a file it changed, through its session's directory or, on Antigravity CLI, through the workspace of
-its prompt. That first import, in any project, records the owner of the turn
+repository, with a worktree of its own or as a repository created there. A turn, with its prompts and its
+hand-off, stays with the repository that held the path when an import first saw the turn, whether it
+names the path through a file it changed, through its session's directory or, on Antigravity CLI,
+through the workspace of its prompt. That first import, in any project, records the owner of the turn
 (`known_worktree_turns` in the catalog), and every later import and rebuild follows the record. Two
 changes are real moves, and there the record gives way: a repository created inside the recorded
 worktree (`git init` in one of its folders), and a recorded repository that no longer exists
@@ -822,7 +822,7 @@ installed binary is.
   key in any case.
 - A turn has no record of its owner when no import saw it before its path changed hands. It goes to
   the repository that holds the path now, and a rebuild in the earlier owner's project drops it
-  there. The same can happen to a Codex or OpenCode session that ran in the path under both
+  there. If the path is gone by then, a turn that both projects hold can stay in both. The same can happen to a Codex or OpenCode session that ran in the path under both
   repositories, if version 9.20.0 or earlier imported it after the change.
 - An Antigravity CLI session that ran in the path under both repositories stays whole with the first
   one if version 9.20.0 or earlier imported it. So do the prompts of a Claude Code or Antigravity CLI
