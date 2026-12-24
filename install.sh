@@ -1172,6 +1172,15 @@ for runtime in '$ACTIVE_MEMORY_CLIENTS'.split():
   rm -f "$MEMORY_REFRESH_ERR"
 fi
 
+# A hook that an earlier version registered can stop the client when its script is missing. Correct it
+# whatever features this run selects: a registration outlives the choice of its feature.
+for runtime in claude codex; do
+  [[ " $SELECTED_CLIENTS " == *" $runtime "* ]] || continue
+  if $DRY_RUN; then python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" --dry-run || true
+  else python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" || true  # it has printed its warning
+  fi
+done
+
 if $DO_SCOPE; then
   register_scope_guard() { # $1=runtime $2=registry path
     local runtime="$1" registry="$2"

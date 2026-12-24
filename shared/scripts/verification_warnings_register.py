@@ -20,10 +20,20 @@ def adapter(runtime, notice=WARNINGS):
 
 
 def command(runtime, notice=WARNINGS):
+    # Python exits with status 2 when the script is missing, and the clients take 2 as an order to block.
     if notice == REMINDER:
-        # Python exits with status 2 when the script is missing, and status 2 ends the turn.
         return 'python3 -I -S "' + str(adapter(runtime, notice)) + '" 2>/dev/null; exit 0'
-    return 'python3 "' + str(adapter(runtime)) + '"'
+    return 'python3 "' + str(adapter(runtime)) + '"; exit 0'
+
+
+def definition(runtime, notice=WARNINGS):
+    return {'type': 'command', 'command': command(runtime, notice), 'timeout': 1 if notice == REMINDER else 10}
+
+
+def owned(hook, runtime, notice):
+    """Whether the kit registered this hook, also before its command ended in `exit 0`."""
+    present = command(runtime, notice)
+    return hook.get('type') == 'command' and hook.get('command') in (present, present.removesuffix('; exit 0'))
 
 
 def config(runtime):
@@ -57,7 +67,7 @@ def events(runtime, notice):
 def enabled(runtime, notice=WARNINGS):
     if runtime == 'opencode':
         return plugin().is_symlink() and os.readlink(plugin()) == str(adapter(runtime))
-    return any(hook.get('type') == 'command' and hook.get('command') == command(runtime, notice) for group in read(runtime).get('hooks', {}).get(events(runtime, notice)[0], []) for hook in group['hooks'])
+    return any(owned(hook, runtime, notice) for group in read(runtime).get('hooks', {}).get(events(runtime, notice)[0], []) for hook in group['hooks'])
 
 
 def mutate(runtime, enable, dry, notice=WARNINGS):
@@ -80,7 +90,7 @@ def mutate(runtime, enable, dry, notice=WARNINGS):
     for event in list(hooks):
         groups = []
         for group in hooks[event]:
-            remaining = [hook for hook in group['hooks'] if not (hook.get('type') == 'command' and hook.get('command') == command(runtime, notice))]
+            remaining = [hook for hook in group['hooks'] if not owned(hook, runtime, notice)]
             if remaining:
                 groups.append({**group, 'hooks': remaining})
             elif remaining == group['hooks']:
@@ -91,7 +101,7 @@ def mutate(runtime, enable, dry, notice=WARNINGS):
             del hooks[event]
     if enable:
         for event in events(runtime, notice):
-            hooks.setdefault(event, []).append({'hooks': [{'type': 'command', 'command': command(runtime, notice), 'timeout': 1 if notice == REMINDER else 10}]})
+            hooks.setdefault(event, []).append({'hooks': [definition(runtime, notice)]})
     if hooks:
         value['hooks'] = hooks
     else:

@@ -40,7 +40,7 @@ entirely, per the Claude Code hooks schema):
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "python3 /home/<user>/.config/mrcall-ai-kit/router-hook.py" } ] }
+      { "hooks": [ { "type": "command", "command": "python3 /home/<user>/.config/mrcall-ai-kit/router-hook.py; exit 0", "timeout": 10 } ] }
     ]
   }
 }

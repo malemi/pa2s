@@ -15,6 +15,8 @@ python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/verification-warnings/v
 The command returns zero even when it reports a warning or diagnostic. Required
 completion checks remain separate and retain their existing refusal semantics.
 Warnings do not grant permission, block a session or establish successful tests.
+A missing, failing or hanging hook does not stop a call either: the registered command
+ends in `exit 0`, and the client gives it at most 10 seconds.
 
 ## Optional runtime notifications
 

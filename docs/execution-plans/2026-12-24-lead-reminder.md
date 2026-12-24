@@ -54,11 +54,24 @@ Three `Read` calls of 25,000 characters each also bring the reminder on 2.1.357,
 
 The milestone review approved commit `8b03a32` and asked for no repairs. Its remark that no test held the one-second timeout is answered by an assertion in `tests/test_lead_reminder.py`. Two remarks are left open: calls to task-list tools such as `TaskCreate`, where the client has them, count toward the 20; and `unregister` removes both hooks for Claude Code but names only verification warnings in its message.
 
+## M2 — No broken hook of the kit stops the client
+
+Every command that the kit registers ends in `; exit 0` and has a time limit. That was missing from `verification-warnings` (Claude Code and Codex), from the model router and from the re-read pass; the last two had no time limit either.
+
+- `verification_warnings_register.py` writes the guarded form and still recognizes the older one, so `on`, `off` and `status` work before an update has corrected it. `/router` and `/sc` give the guarded form in the entry that they tell the session to write.
+- `shared/scripts/repair_hooks.py` corrects older registrations. `install.sh` runs it for each selected client, whatever features are selected. It appends to the kit's own commands where they stand, and leaves alone any command that is more than Python and one of the kit's scripts. If an older `register.py` stays installed, which `--on-exist skip` allows, it leaves `verification-warnings` alone and says so, because that script could not switch the new form off.
+- Codex runs a changed hook only after the operator trusts it again in `/hooks`; the installer says so.
+- The scope guard keeps refusing when its script is missing.
+
+`tests/test_hook_guards.py` takes the commands from the register scripts and from the two command documents, runs each without its script, and runs an update over older registrations. `tests/hook_guards_native.py` breaks all the hooks at once in Claude Code 2.1.357 and Codex 0.180.0. With the scripts missing or crashing, a turn ends in 1 to 2 seconds. With all of them hanging it still ends, after 73 seconds for two calls in Claude Code and 42 for one in Codex, because each hook is given up to its limit: 10 seconds for a call or a prompt. With `--before`, the same test shows what the older commands stopped.
+
+Rollback: revert the commit. The corrected registrations keep working with the older scripts; an older `register.py` cannot remove them, so switch the feature off first.
+
 ## Left for the closure
 
 1. Take `main` in after 9.20.1. `CHANGELOG.md` (`Unreleased`) and `docs/active-context.md` are the likely conflicts.
 2. Repeat the checks named under Verification on the merged content.
-3. Run `doc-end`. Its completion record is of kind `development`, with the brief, this plan and milestone `M1` as reviews, and this plan going from `active` to `completed`. The approved versions and the reviewers' reports are in `lead-reminder-evidence/` in the Git directory of the branch's worktree; removing the worktree deletes them.
+3. Run `doc-end`. Its completion record is of kind `development`, with the brief, this plan and milestones `M1` and `M2` as reviews, and this plan going from `active` to `completed`. The approved versions and the reviewers' reports are in `lead-reminder-evidence/` in the Git directory of the branch's worktree; removing the worktree deletes them.
 4. Within it, `doc-critic` over `README.md`, `CHANGELOG.md`, `shared/tutorial.md`, `docs/README.md`, `docs/commands.md`, `docs/verification-warnings.md` and `docs/active-context.md`. It has not run on this work yet.
 5. Get the final verdict from a reviewer who has not judged this work before, then run the full completion check and `finalize`.
 

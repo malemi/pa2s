@@ -13,6 +13,10 @@ Release, after an optional first line naming the commit.
   starting a worker, it is reminded to open the document that the index names and to give the rest to a
   worker. That happens at most once per message of yours. It only advises, and workers and headless runs
   never receive it. It comes with the `verification-warnings` feature.
+- **Fixed: a missing script of the kit no longer stops Claude Code or Codex.** With its script gone, the
+  `verification-warnings` hook refused every tool call and the model router refused every prompt. The update
+  corrects what is already registered and changes nothing else in your settings. Codex then asks you to trust
+  the changed hook once in `/hooks`. The scope guard still refuses what it cannot check, as documented.
 
 ## v9.20.0 — 2026-12-24
 

@@ -51,3 +51,19 @@ The registered command, run from an installed copy, shows that:
 3. it installs switched off; on, off and status leave verification warnings and foreign hooks as they were; uninstalling removes it.
 
 In normal use it adds less than a tenth of a second to each batch.
+
+## Addition: no broken hook of the kit stops the client
+
+The rule that the reminder follows must hold for every hook that the kit registers: a hook whose script is missing, crashes or hangs never stops the call or the turn. Python exits with status 2 when it cannot open its script, and Claude Code and Codex take status 2 as an order to block. With the script missing, on the real clients:
+
+- `verification-warnings` made Claude Code 2.1.357 and Codex 0.180.0 refuse every call;
+- the model router made Claude Code refuse every prompt;
+- the memory hooks already end in `exit 0`, and the OpenCode plugins catch the failure of their helpers.
+
+The scope guard is outside this rule. It is documented to deny what it cannot check, and it stays as it is.
+
+Accepted when:
+
+1. with their scripts missing, crashing or hanging, the hooks registered in Claude Code and Codex let the call and the turn go on, on the real clients;
+2. the normal update gives the corrected registration to a machine that has the older one, and changes nothing else in its settings;
+3. the test fails without the correction.

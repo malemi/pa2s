@@ -15,7 +15,8 @@ router's Claude-only branch. Off by default: the hook checks for
 absent, at the cost of one filesystem check per prompt. `/router on` registers
 the hook in `~/.claude/settings.json` (if not already registered) and creates
 the flag; `/router off` removes only the flag, leaving registration in place;
-`/router unregister` removes both.
+`/router unregister` removes both. The registered command ends in `exit 0`, so a
+missing or failing script never blocks a prompt; an update corrects older registrations.
 
 The intended shape: the session model is a cheap engineering lead (Haiku) that
 answers trivial prompts and performs narrow local work itself. It delegates
