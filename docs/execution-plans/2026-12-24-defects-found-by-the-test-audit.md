@@ -47,18 +47,21 @@ Decisions, which the worker may correct with evidence:
    is written for the session's directory and for the workspace that an Antigravity prompt names, by
    any project's import and for all four clients. `INSERT OR IGNORE` keeps the first.
 2. **One decision, per turn.** One function answers for a turn and a path: the owner on record, or
-   today's owner of the path without one. Imports, rebuilds and the rows kept across a rebuild all
-   use it. It replaces the checks that read the record only when the path is gone, and the
-   Antigravity rule that gives a whole session to its first owner.
+   today's owner of the path without one. Imports and rebuilds use it for every turn they read, and
+   no row that a rebuild saved, because its transcript is gone, is dropped for its answer. It
+   replaces the checks that read the record only when the path is gone, and the Antigravity rule that
+   gives a whole session to its first owner.
 3. **When the record does not decide.** Someone ran `git init` in a folder of the recorded
    repository or of its worktree: `_is_live_nested_git_init` already tells this from a repository
-   created where the worktree was. Or the recorded root no longer exists, which is a repository
-   renamed before it had a store of its own.
-4. **Memory written up to 9.20.0.** For a turn without its own record, `files.own_belongs=1` and
-   `known_workspaces` may name an owner for the whole session. When that project's store holds the
-   turn, the turn is its own, and its record is written before the import overwrites the older one.
-   Another project's store is opened only when such a row names it, so an ordinary session costs one
-   query.
+   created where the worktree was, and a record in this table always means a linked worktree. Or the
+   recorded root no longer exists, which is a repository renamed before it had a store of its own.
+4. **Memory written up to 9.20.0.** `files.own_belongs=1` and `known_workspaces` may name an owner
+   for a whole session. That settles the turns that the named project's store holds, and each gets
+   its record at two moments. One is when an import decides a turn that has none. The other is before
+   an import or a rebuild puts another owner in such a row: then every turn of the session that the
+   named store holds gets its record, because an import never looks again at a turn it has read. When
+   the named store is the one being rebuilt, the rows saved before the drop answer for it. Another
+   project's store is opened only when such a row names it, so an ordinary session costs one query.
 5. **Rebuilds.** In the owner on record a rebuild keeps the turn's rows, its reconciliation mark and
    its delivery record while another repository holds the path. In another project it removes the
    turn, with that project's marks on it, only where it reads the transcript again. A copy whose
@@ -71,7 +74,9 @@ scripts run on the corrected product, with this expected result:
 - Path taken by another repository: every scenario where some import saw the turn before the change
   of hands is correct. Those without a record are as before.
 - Memory written by 9.20.0 and then read by the corrected version: correct where its catalog names
-  the earlier owner and that owner's store holds the turn, and no row worse than under 9.20.0.
+  the earlier owner and that owner's store holds the turn, and no row worse than under 9.20.0. The
+  tests take one session that ran in the path under both owners. In one the earlier owner's ordinary
+  import comes first, in the other its rebuild does.
 - Controls (`git init`, rename, worktree added again, added during the turn, moved away and back,
   restored copies): as before. Only the controls that are themselves a reuse with a record change,
   and the turn stays with its first owner.
@@ -86,7 +91,7 @@ machine can go back.
 2. A fresh reviewer repeats scenarios and injects defects of their own choice.
 3. `doc-end`: `docs/memory.md` (genuine moves, and the limit without a record),
    `docs/documentation-harness.md` (the new violation), and `CHANGELOG.md`, which names
-   `recall import --rebuild` and that limit.
+   `recall import --rebuild`, to be run in both projects, and that limit.
 4. A separate final review installs the kit in an isolated home. It runs the installed `recall`
    through a change of hands, and the installed gate on a repository with a Latin-1 document.
 5. Merge to `main`, release v9.20.1 with `release.sh`, see both public jobs pass, and update the
@@ -96,7 +101,7 @@ machine can go back.
 
 | Acceptance | Shown by |
 |---|---|
-| 1. Each turn with its owner | The new tests, one of them on memory that 9.20.0 wrote, and the experiment on the corrected product |
+| 1. Each turn with its owner | The new tests, those on memory that 9.20.0 wrote included, and the experiment on the corrected product |
 | 2. Other changes as before | The controls of the experiment |
 | 3. Forgotten record caught | The defect that part A of the audit found uncaught, injected again |
 | 4. Latin-1 document | A test of each command, and the final review |
