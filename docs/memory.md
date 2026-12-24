@@ -796,6 +796,10 @@ installed binary is.
 
 - The record is private and per-machine; it is never synchronised and never committed. A public
   repository's tracked files cite a reference and a generic paraphrase, never record text.
+- A key or password pasted into a session is stored with the session's messages until
+  `recall forget` removes the project's store, and a search returns it like any other text. The
+  client's own session files still hold it after that, and the next import reads them again:
+  revoke a key that was pasted.
 - A search covers only sessions the importer has already read; a slow or partial import, or a
   disabled feature, can make an empty result look like silence that was never there.
 - Codex's prompt history is written by its TUI only; `codex exec` and a raw app-server client
@@ -862,6 +866,9 @@ installed binary is.
   read-only and clears its reminder once every registered event has a trust entry, though it
   still cannot confirm that entry's own `trusted_hash` actually matches the current hook
   definition -- how Codex computes that hash is not established here.
+- Codex's trust record needs Python 3.11 or later: it is a TOML file, which older versions of
+  Python cannot read without another package. There `recall status` says that the record cannot
+  be read, and does not report the hooks as untrusted.
 - The per-client activation record (`memory-activated-clients.json` in the kit home) answers
   nothing for a client it has no entry for -- not a false warning, but not a detected loss
   either -- until one of the three WRITE-capable paths next runs and fills it in from that
