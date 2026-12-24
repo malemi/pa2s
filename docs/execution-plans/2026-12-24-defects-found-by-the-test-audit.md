@@ -112,7 +112,7 @@ machine can go back.
 ## Results
 
 The experiment ran on the corrected product with 87 scenarios of a path that another repository
-takes, and 86 controls. "Right" means that each turn is with its own repository after every import
+takes, and 84 controls. "Right" means that each turn is with its own repository after every import
 and rebuild of the scenario.
 
 | Memory written by | Scenarios | Right with 9.20.0 | Right now |
@@ -127,14 +127,19 @@ and rebuild of the scenario.
   the catalog of 9.20.0 no longer names the earlier one, and on Antigravity CLI it gives the whole
   session to the first.
 - Six controls changed, all from wrong to right. Each is itself a path that another repository takes,
-  with the earlier owner on record. The other 80 are as before.
+  with the earlier owner on record. Two of the six were already right on Antigravity CLI and wrong on
+  the other three clients. The other 78 are as before.
 - A hook import of one more turn into a session of 3,000 takes as much processor time as with 9.20.0
   or less: medians of 100 and 110 ms in the main checkout, 110 and 120 ms in a linked worktree.
 - The command line of 9.20.0 imports, rebuilds and searches a memory written by the corrected version.
 - Defects put into the new code one at a time showed three risks that no test covered, and each has a
   test now: a turn of the earlier owner that its next import does not read again, a hand-off stored in
   a project where its turn did not run, and the only copy of a turn whose Codex file is gone while its
-  session goes on in another file.
+  session goes on in another file. Eight other defects still pass
+  `tests/test_memory_turn_owner.py`. The review accepted them,
+  because none of its scenarios gave a wrong result with any of them in place. They concern the order
+  of the owners that 9.20.0 left, a message that another project also claims, a path reached through a
+  symlink, a session in a folder of the worktree, and two shortcuts.
 
 Departures from Part M:
 

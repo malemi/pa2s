@@ -825,7 +825,8 @@ installed binary is.
   there. If the path is gone by then, a turn that both projects hold can stay in both. The same can happen to a Codex or OpenCode session that ran in the path under both
   repositories, if version 9.20.0 or earlier imported it after the change.
 - An Antigravity CLI session that ran in the path under both repositories stays whole with the first
-  one if version 9.20.0 or earlier imported it. So do the prompts of a Claude Code or Antigravity CLI
+  one in two cases: version 9.20.0 or earlier imported it after the change, or had imported it before
+  the change in other projects only. So do the prompts of a Claude Code or Antigravity CLI
   session that ran there under both, if its transcript is deleted before its later turns are
   imported. When a path went to another repository and came back, and version 9.20.0 or earlier
   imported both projects in between, nothing tells whose a turn was: it can go to the wrong one.
