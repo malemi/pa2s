@@ -827,7 +827,6 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             p_marker = initial_prev_marker
             p_ref = initial_prev_ref
             p_workspaces = initial_prev_workspaces
-            c_turn_projects = {}
             t_active_projects = {}
             for turn in result.turns:
                 if turn.id in t_explicit:
@@ -852,7 +851,6 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                     else:
                         stored_proj = set(p_explicit) if p_explicit else None
                     if stored_proj:
-                        c_turn_projects[turn.id] = stored_proj
                         t_active_projects[turn.id] = stored_proj
                     elif sess_proj:
                         t_active_projects[turn.id] = {sess_proj}
@@ -870,7 +868,7 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                     t_active_projects[turn.id] = resolved_cont
                 elif sess_proj:
                     t_active_projects[turn.id] = {sess_proj}
-            return contending, t_explicit, c_turn_projects, t_active_projects, p_explicit, p_marker, p_ref
+            return contending, t_explicit, t_active_projects, p_explicit, p_marker, p_ref
 
         def _bound_state_key(bound_dict):
             return frozenset(
@@ -887,7 +885,6 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
             (
                 batch_contending_refs,
                 turn_explicit_projects,
-                comp_turn_projects,
                 turn_active_projects,
                 prev_explicit,
                 prev_marker,
@@ -931,7 +928,6 @@ def _import_entry_body(reader, client, project_db, catalog, root, entry, history
                 (
                     batch_contending_refs,
                     turn_explicit_projects,
-                    comp_turn_projects,
                     turn_active_projects,
                     prev_explicit,
                     prev_marker,

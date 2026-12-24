@@ -513,7 +513,7 @@ class TurnOwners:
     The first import that sees a turn at such a path records who holds it (`known_worktree_turns`),
     and that record decides for the turn from then on. It gives way only to a repository created
     inside the recorded worktree (`git init` in a folder), or when the recorded repository no longer
-    exists (renamed before it had a store of its own).
+    exists (deleted, renamed, or folded into the repository around it).
 
     New records wait in memory for `flush`, which writes them in one transaction.
     """
@@ -558,11 +558,15 @@ class TurnOwners:
         worktree, repository = known
         if live_root is None or live_root == repository:
             return True
-        if not os.path.exists(repository):
+        if not self._still_there(repository):
             return False
         top = Path(toplevel or live_root)
         created_inside = not is_linked and Path(os.path.realpath(worktree)) in top.parents
         return not (created_inside and self.live(top.parent)[0] == repository)
+
+    def _still_there(self, repository):
+        """Whether an earlier owner still exists: not deleted, renamed or folded into another repository."""
+        return os.path.exists(repository) and self.live(repository)[0] in (None, repository)
 
     def keeps(self, turn_id, directory=None):
         """Whether a record still gives the turn to this project, looking from the session's `directory`
@@ -600,12 +604,19 @@ class TurnOwners:
         known = self.recorded(turn_id, directory)
         if known is not None and self.stands(known, live_root, is_linked, toplevel):
             return known[1]
-        if live_root is None or known is not None:
+        if known is not None or not self.usable:
             return live_root
-        for repository in self._named_owners(directory):
-            if turn_id in self._held_by(repository):
-                self.record(turn_id, directory, repository)
-                return repository
+        first, named, whole_session = self._named_owners(directory)
+        holders = [repository for repository in named if turn_id in self._held_by(repository)]
+        # With nobody at the path, two stores that both hold the turn are no evidence of who came first.
+        if holders and (live_root is not None or len(holders) == 1 or holders[0] == first):
+            self.record(turn_id, directory, holders[0])
+            return holders[0]
+        if whole_session:
+            self.record(turn_id, directory, first)
+            return first
+        if live_root is None:
+            return None
         if is_linked or (toplevel and toplevel != live_root):
             self.record(turn_id, toplevel, live_root)
         return live_root
@@ -616,35 +627,52 @@ class TurnOwners:
             self.owner(turn_id, directory)
 
     def _named_owners(self, directory):
-        """The owners that memory written up to 9.20.0 names for `directory`, the earliest first.
+        """What memory written up to 9.20.0 says of `directory`: `(first owner, owners from the earliest,
+        whether the first one owns every turn)`.
 
         It named them for a whole session: the first one of a linked worktree (`known_workspaces`)
         and each project that found the session's own directory to be its own (`files.own_belongs`).
-        One of them is the owner of the turns that its store holds. Empty when only the present
-        owner is named, which is every session whose path never changed hands."""
+        One of them is the owner of the turns that its store holds. Empty when nobody but the present
+        owner is named, or a single one for a path that is gone: every session whose path never
+        changed hands, so that no other store is opened for it.
+
+        The first owner of an Antigravity session owned every turn of it. That still holds when it is
+        all there is to go by: no turn on record, and none in that owner's store."""
         if directory not in self._named:
             live_root, is_linked, toplevel = self.live(directory)
-            first = known_workspace_match(self.catalog, self.session_id, directory)
-            named = [(first[1], True)] if first is not None and first[2] else []
+            known = known_workspace_match(self.catalog, self.session_id, directory)
+            first = known[1] if known is not None and known[2] else None
             path = str(self.path)
+            named = [(first, True)] if first else []
             named += [(row[0], None) for row in self.catalog.execute(
                 'SELECT project_root FROM files WHERE client=? AND path IN (?,?) AND session_id=? '
                 'AND own_belongs=1 AND working_dir=? ORDER BY last_scanned_at',
                 (self.client, path, path.removesuffix('.zst'), self.session_id, str(directory))).fetchall()]
-            if all(repository == live_root for repository, _linked in named):
+            if len({live_root, *(repository for repository, _linked in named)} - {None}) < 2:
                 named = []
-            elif not is_linked:
+            elif live_root is not None and not is_linked:
                 # `git init` in a folder of a named owner is a real move, as it always was.
                 around, around_linked, _top = self.live(Path(toplevel or live_root).parent)
                 named = [(repository, linked) for repository, linked in named
                          if repository != around or linked not in (None, around_linked)]
-            self._named[directory] = [repository for repository, _linked in named if os.path.exists(repository)]
+            named = list(dict.fromkeys(
+                repository for repository, _linked in named if self._still_there(repository)))
+            whole_session = (
+                self.client == 'agy' and live_root is not None and first in named and first != live_root
+                and not self._held_by(first)
+                and self.catalog.execute(
+                    'SELECT 1 FROM known_worktree_turns WHERE client=? AND session_id=? LIMIT 1',
+                    (self.client, self.session_id)).fetchone() is None)
+            self._named[directory] = first, named, whole_session
         return self._named[directory]
 
     def _held_by(self, repository):
         """Ids of this session's turns in a project's store, with those a rebuild has set aside."""
-        if repository not in self._held:
-            own = repository == self.project_root and self.project_db is not None
+        own = repository == self.project_root and self.project_db is not None
+        # Another project's store does not change during a run; this project's own does.
+        cache = self._held if own else self.cache
+        key = ('_held', repository, self.client, self.session_id)
+        if key not in cache:
             conn = self.project_db if own else _open_project_db_read_only(repository, self.env)
             found = set()
             if conn is not None:
@@ -659,8 +687,8 @@ class TurnOwners:
                 finally:
                     if not own:
                         conn.close()
-            self._held[repository] = found
-        return self._held[repository]
+            cache[key] = found
+        return cache[key]
 
 
 def turn_files_touch_project(files, project_root, working_dir=None, touch_cache=None,
