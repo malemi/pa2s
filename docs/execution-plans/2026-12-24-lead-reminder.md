@@ -5,7 +5,7 @@ status: active
 
 [Approved brief](https://github.com/malemi/pa2s/blob/main/docs/briefs/2026-12-24-lead-reminder.md)
 
-One owner, one milestone, no dependency on other open plans. The work is merged only after patch release 9.20.1 and the test pruning that precedes it; `main` is taken in before the closure and the final review.
+One owner, two milestones, no dependency on other open plans. The work is merged only after patch release 9.20.1 and the test pruning that precedes it; `main` is taken in before the closure and the final review.
 
 ## Design
 
@@ -67,14 +67,16 @@ Every command that the kit registers ends in `; exit 0` and has a time limit. Th
 
 OpenCode was tried once with a changed copy of `tests/opencode_plugins_native.py`: a write goes on when the plugin links point nowhere, and when the plugins load but their scripts are missing. Antigravity CLI was not run. Its only kit hook is the memory hook, whose command the fast test runs without its script.
 
-Rollback: revert the commit. The corrected registrations keep working with the older scripts; an older `register.py` cannot remove them, so switch the feature off first.
+The reviewer who approved M1 approved this addition on commit `fe4095a` and asked for no repairs.
+
+Rollback: revert the commits of M2. The corrected registrations keep working with the older scripts; an older `register.py` cannot remove them, so switch the feature off first.
 
 ## Left for the closure
 
 1. Take `main` in after 9.20.1. `CHANGELOG.md` (`Unreleased`) and `docs/active-context.md` are the likely conflicts.
-2. Repeat the checks named under Verification on the merged content.
+2. Repeat the checks named under Verification, and the two tests of M2, on the merged content.
 3. Run `doc-end`. Its completion record is of kind `development`, with the brief, this plan and milestones `M1` and `M2` as reviews, and this plan going from `active` to `completed`. The approved versions and the reviewers' reports are in `lead-reminder-evidence/` in the Git directory of the branch's worktree; removing the worktree deletes them.
-4. Within it, `doc-critic` over `README.md`, `CHANGELOG.md`, `shared/tutorial.md`, `docs/README.md`, `docs/commands.md`, `docs/verification-warnings.md` and `docs/active-context.md`. It has not run on this work yet.
+4. Within it, `doc-critic` over `README.md`, `CHANGELOG.md`, `shared/tutorial.md`, `docs/README.md`, `docs/commands.md`, `docs/verification-warnings.md`, `docs/model-router.md` and `docs/active-context.md`. It has not run on this work yet.
 5. Get the final verdict from a reviewer who has not judged this work before, then run the full completion check and `finalize`.
 
 ## Rollback
