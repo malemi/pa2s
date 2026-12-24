@@ -23,6 +23,17 @@ reaches a child repository it touched. Checkpoints and Antigravity CLI compactio
 `tool_calls` arguments without tool-execution results or denial status, so an attempted or denied
 file-write call targeting another repository still attributes that turn to the target repository.
 
+**When a path changes hands.** A linked worktree can be removed and its path taken by another
+repository, with a worktree of its own or as a repository created there. A turn, with its prompts and its
+hand-off, stays with the repository that held the path when an import first saw the turn, whether it
+names the path through a file it changed, through its session's directory or, on Antigravity CLI,
+through the workspace of its prompt. That first import, in any project, records the owner of the turn
+(`known_worktree_turns` in the catalog), and every later import and rebuild follows the record. Two
+changes are real moves, and there the record gives way: a repository created inside the recorded
+worktree (`git init` in one of its folders), and a recorded repository that no longer exists
+because it was deleted, renamed or folded into the repository around it. "Limits" says what
+happens to a turn without a record.
+
 The record carries a model-written checkpoint, a delimited hand-off written only when the
 operator runs `ai-new` ("The checkpoint" below); nothing in the kit asks a session for one on
 its own, and it does not yet carry an automatic closure run. `recall` covers full-text search and
@@ -140,12 +151,11 @@ while `_layout_migration_preserved` or `_layout_migration_preserved_extra` still
 next `open_project_db(..., rebuild=True)` recovers and merges those pending tables first (carrying over
 unmatched preserved reconciliation entries as well) before dropping them to start the fresh rebuild. A session whose own working directory
 was a linked worktree later removed is re-derived this same way, not restored: its own file is
-still there and still read in full; a live resolution of the now-gone worktree directory cannot
-decide whether it belongs here, so the fresh pass falls back to the catalog's own recorded
-`own_belongs=1` from an earlier, confident read (`importer._belongs`, the e10 fallback) to trust
-it as belonging and re-derive it fresh, exactly as if the directory still existed. A session whose
-catalog row never reached that confident `own_belongs=1` before its worktree disappeared has no
-such fallback to trust, and is not kept by this rule either.
+still there and still read in full, and each of its turns goes to the repository on record for it
+("When a path changes hands", above). A turn without a record falls back to the catalog's own
+recorded `own_belongs=1` for the session from an earlier, confident read (`importer._belongs`), and
+is re-derived fresh exactly as if the directory still existed. A turn with neither is not kept by
+this rule.
 
 The moment any of a session's own known files is missing or only partially scanned during this
 rebuild, the rebuild keeps what the fresh pass re-derived from readable files and restores or
@@ -171,21 +181,29 @@ to being fully read and trusted completely once the `.zst` file is read. Preserv
 moved away (`_session_moved_away`). Hooks and the OpenCode plugin write new delivery records.
 
 A session whose working directory the same fresh pass finds resolving to a different,
-still-existing project, with no turn of it touching this project either, reads as a genuine move
-and keeps none of the above -- the one case short of `recall forget` where a rebuild drops a
+still-existing project, with no turn of it on record for this project or touching it either, reads
+as a genuine move and keeps none of the above -- the one case short of `recall forget` where a rebuild drops a
 session's own prior records outright (`store._session_moved_away`). The same move rule applies when a
 session's transcript file is already gone and every live prompt-history workspace path for it (along
 with any recorded session working directory) now resolves to another existing project, with prior
-own-workspace ownership and no preserved turn touching this project (`importer._history_only_sessions`,
-`store.apply_preserved_store_only_records`). When only some prompt-history entries of a vanished
+own-workspace ownership and no preserved turn on record for this project or touching it
+(`importer._history_only_sessions`, `store.apply_preserved_store_only_records`). When only some prompt-history entries of a vanished
 Antigravity CLI session resolve to another existing project while another entry remains unresolved,
-the rebuild drops only the non-touching preserved messages and turns whose references are claimed by
-the other project and retains the unresolved turns in this store. A session that only ever
+the rebuild drops only the preserved messages and turns whose references are claimed by the other
+project, and that are neither on record for this project nor touch it, and retains the unresolved
+turns in this store. A session that only ever
 belonged here by touching one of this project's own files from elsewhere, never by its own working
 directory, is not a move: its own directory has always resolved elsewhere, which reads as
 `status='complete'` via the touch, never `status='unrelated'`, so this never matches it. `recall
 forget` followed by `recall import` derives everything from the client files alone, with no record
 left to fall back to.
+
+A turn that is on record for another repository, and that changed no file of this one, leaves this
+project's store at its next rebuild, with its reconciliation mark, when the rebuild reads the turn's
+transcript again. This removes the copies that versions up to 9.20.0 left in the project that took a
+path over ("Limits" names the exceptions). A copy whose transcript the client has deleted stays. The
+owner's own rebuild brings back a turn that is missing there; until then it can be missing from both,
+and a message that was reconciled only in the wrong copy is open again.
 
 A Claude Code or Antigravity CLI root session whose own file the client has already deleted (or
 not yet written) is still imported from whatever its prompt history holds with a session id and
@@ -802,6 +820,16 @@ installed binary is.
   first, or delete the session in the client, and then run `recall forget` in the project. A turn
   that changed files of another project is stored there too, so run it there as well. Revoke the
   key in any case.
+- A turn has no record of its owner when no import saw it before its path changed hands. It goes to
+  the repository that holds the path now, and a rebuild in the earlier owner's project drops it
+  there. If the path is gone by then, a turn that both projects hold can stay in both. The same can happen to a Codex or OpenCode session that ran in the path under both
+  repositories, if version 9.20.0 or earlier imported it after the change.
+- An Antigravity CLI session that ran in the path under both repositories stays whole with the first
+  one in two cases: version 9.20.0 or earlier imported it after the change, or had imported it before
+  the change in other projects only. So do the prompts of a Claude Code or Antigravity CLI
+  session that ran there under both, if its transcript is deleted before its later turns are
+  imported. When a path went to another repository and came back, and version 9.20.0 or earlier
+  imported both projects in between, nothing tells whose a turn was: it can go to the wrong one.
 - A search covers only sessions the importer has already read; a slow or partial import, or a
   disabled feature, can make an empty result look like silence that was never there.
 - Codex's prompt history is written by its TUI only; `codex exec` and a raw app-server client

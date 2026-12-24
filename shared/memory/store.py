@@ -482,43 +482,227 @@ def _session_fully_read_this_rebuild(catalog_conn, client, session_id, project_r
     return bool(total) and total == read
 
 
-def _project_db_has_turn(project_root, client, session_id, turn_id, env=None, cache=None):
-    key = ('_has_turn', str(project_root), client, session_id, turn_id)
-    if cache is not None and key in cache:
-        return cache[key]
+def _open_project_db_read_only(project_root, env=None):
     db_path = paths.project_db_path(project_root, env=env, ensure=False)
-    found = False
-    if db_path.exists():
-        uri = f'file:{urllib.parse.quote(str(db_path), safe="/")}?mode=ro'
-        try:
-            conn = sqlite3.connect(uri, uri=True, timeout=5)
-        except sqlite3.Error:
-            conn = None
-        if conn is not None:
-            try:
-                found = (
-                    conn.execute(
-                        'SELECT 1 FROM turns WHERE client=? AND session_id=? AND turn_id=?',
-                        (client, session_id, turn_id),
-                    ).fetchone()
-                    is not None
-                )
-            except sqlite3.Error:
-                found = False
-            finally:
-                conn.close()
-    if cache is not None:
-        cache[key] = found
-    return found
+    if not db_path.exists():
+        return None
+    try:
+        return sqlite3.connect(f'file:{urllib.parse.quote(str(db_path), safe="/")}?mode=ro', uri=True, timeout=5)
+    except sqlite3.Error:
+        return None
+
+
+def saved_turn_ids(conn, project_root, client, session_id, cache):
+    """Ids of a session's turns among the rows a rebuild has set aside; the rows are read once per run."""
+    key = ('_saved_turns', str(project_root))
+    if key not in cache:
+        found = cache[key] = {}
+        if _table_exists(conn, '_layout_migration_preserved_extra'):
+            for (row_json,) in conn.execute(
+                    "SELECT row_json FROM _layout_migration_preserved_extra WHERE table_name='turns'").fetchall():
+                row = json.loads(row_json)
+                if row.get('turn_id'):
+                    found.setdefault((row.get('client'), row.get('session_id')), set()).add(row['turn_id'])
+    return cache[key].get((client, session_id), set())
+
+
+class TurnOwners:
+    """The repository that each turn of one session belongs to, for a path the turn names.
+
+    A path can change hands: a linked worktree is removed and another repository takes its place.
+    The first import that sees a turn at such a path records who holds it (`known_worktree_turns`),
+    and that record decides for the turn from then on. It gives way only to a repository created
+    inside the recorded worktree (`git init` in a folder), or when the recorded repository no longer
+    exists (deleted, renamed, or folded into the repository around it).
+
+    New records wait in memory for `flush`, which writes them in one transaction.
+    """
+
+    def __init__(self, catalog_conn, client, session_id, project_root, project_db=None, path=None,
+                 cache=None, env=None):
+        self.catalog, self.client, self.session_id = catalog_conn, client, session_id
+        self.project_root, self.project_db, self.path, self.env = str(project_root), project_db, path, env
+        self.cache = {} if cache is None else cache
+        self.usable = bool(catalog_conn is not None and client and session_id
+                           and _table_exists(catalog_conn, 'known_worktree_turns'))
+        self._records, self._held, self._named, self._new = {}, {}, {}, []
+
+    def live(self, directory):
+        """`(repository, is_linked, toplevel)` that hold an existing directory now."""
+        key = ('_live', str(directory))
+        if key not in self.cache:
+            self.cache[key] = (paths.project_worktree_info(str(directory), env=self.env)
+                               if os.path.isdir(directory) else (None, False, None))
+        return self.cache[key]
+
+    def _rows(self, turn_id):
+        if turn_id not in self._records:
+            self._records[turn_id] = dict(tuple(row) for row in self.catalog.execute(
+                'SELECT workspace_path, project_root FROM known_worktree_turns '
+                'WHERE client=? AND session_id=? AND turn_id=?',
+                (self.client, self.session_id, turn_id)).fetchall()) if self.usable and turn_id else {}
+        return self._records[turn_id]
+
+    def recorded(self, turn_id, path):
+        """`(worktree, repository)` on record for the turn at `path`, or at the nearest folder above it."""
+        rows = self._rows(turn_id)
+        if rows:
+            for start in (os.path.normpath(str(path)), os.path.realpath(str(path))):
+                for place in (start, *map(str, Path(start).parents)):
+                    if place in rows:
+                        return place, rows[place]
+        return None
+
+    def stands(self, known, live_root, is_linked, toplevel):
+        """Whether a record still decides, given who holds the path now."""
+        worktree, repository = known
+        if live_root is None or live_root == repository:
+            return True
+        if not self._still_there(repository):
+            return False
+        top = Path(toplevel or live_root)
+        created_inside = not is_linked and Path(os.path.realpath(worktree)) in top.parents
+        return not (created_inside and self.live(top.parent)[0] == repository)
+
+    def _still_there(self, repository):
+        """Whether an earlier owner still exists: not deleted, renamed or folded into another repository."""
+        return os.path.exists(repository) and self.live(repository)[0] in (None, repository)
+
+    def keeps(self, turn_id, directory=None):
+        """Whether a record still gives the turn to this project, looking from the session's `directory`
+        when that lies in the recorded worktree."""
+        inside = {str(directory), *map(str, Path(directory).parents)} if directory else ()
+        return any(repository == self.project_root
+                   and self.stands((worktree, repository), *self.live(directory if worktree in inside else worktree))
+                   for worktree, repository in self._rows(turn_id).items())
+
+    def record(self, turn_id, worktree, repository):
+        if not self.usable or not turn_id:
+            return
+        rows = self._rows(turn_id)
+        for place in (os.path.normpath(str(worktree)), os.path.realpath(str(worktree))):
+            if place not in rows:
+                rows[place] = str(repository)
+                self._new.append((self.client, self.session_id, turn_id, place, str(repository)))
+
+    def flush(self):
+        rows, self._new = self._new, []
+        if not rows:
+            return
+        alone = not self.catalog.in_transaction
+        if alone:
+            self.catalog.execute('BEGIN')
+        self.catalog.executemany(
+            'INSERT OR IGNORE INTO known_worktree_turns(client, session_id, turn_id, workspace_path, project_root) '
+            'VALUES(?,?,?,?,?)', rows)
+        if alone:
+            self.catalog.commit()
+
+    def owner(self, turn_id, directory):
+        """The repository that held `directory` when the turn ran there; `None` when nothing tells."""
+        live_root, is_linked, toplevel = self.live(directory)
+        known = self.recorded(turn_id, directory)
+        if known is not None and self.stands(known, live_root, is_linked, toplevel):
+            return known[1]
+        if known is not None or not self.usable:
+            return live_root
+        first, named, whole_session = self._named_owners(directory)
+        holders = [repository for repository in named if turn_id in self._held_by(repository)]
+        # With nobody at the path, two stores that both hold the turn are no evidence of who came first.
+        if holders and (live_root is not None or len(holders) == 1 or holders[0] == first):
+            self.record(turn_id, directory, holders[0])
+            return holders[0]
+        if whole_session:
+            self.record(turn_id, directory, first)
+            return first
+        if live_root is None:
+            return None
+        if is_linked or (toplevel and toplevel != live_root):
+            self.record(turn_id, toplevel, live_root)
+        return live_root
+
+    def settle_held_turns(self, directory):
+        """Decide every turn this project's store holds, while its row still names it as an owner."""
+        for turn_id in sorted(self._held_by(self.project_root)):
+            self.owner(turn_id, directory)
+
+    def _named_owners(self, directory):
+        """What memory written up to 9.20.0 says of `directory`: `(first owner, owners from the earliest,
+        whether the first one owns every turn)`.
+
+        It named them for a whole session: the first one of a linked worktree (`known_workspaces`)
+        and each project that found the session's own directory to be its own (`files.own_belongs`).
+        One of them is the owner of the turns that its store holds. Empty when nobody but the present
+        owner is named, or a single one for a path that is gone: every session whose path never
+        changed hands, so that no other store is opened for it.
+
+        The first owner of an Antigravity session owned every turn of it. That still holds when it is
+        all there is to go by: no turn on record, and none in that owner's store."""
+        if directory not in self._named:
+            live_root, is_linked, toplevel = self.live(directory)
+            known = known_workspace_match(self.catalog, self.session_id, directory)
+            first = known[1] if known is not None and known[2] else None
+            path = str(self.path)
+            named = [(first, True)] if first else []
+            named += [(row[0], None) for row in self.catalog.execute(
+                'SELECT project_root FROM files WHERE client=? AND path IN (?,?) AND session_id=? '
+                'AND own_belongs=1 AND working_dir=? ORDER BY last_scanned_at',
+                (self.client, path, path.removesuffix('.zst'), self.session_id, str(directory))).fetchall()]
+            if len({live_root, *(repository for repository, _linked in named)} - {None}) < 2:
+                named = []
+            elif live_root is not None and not is_linked:
+                # `git init` in a folder of a named owner is a real move, as it always was.
+                around, around_linked, _top = self.live(Path(toplevel or live_root).parent)
+                named = [(repository, linked) for repository, linked in named
+                         if repository != around or linked not in (None, around_linked)]
+            named = list(dict.fromkeys(
+                repository for repository, _linked in named if self._still_there(repository)))
+            whole_session = (
+                self.client == 'agy' and live_root is not None and first in named and first != live_root
+                and not self._held_by(first)
+                and self.catalog.execute(
+                    'SELECT 1 FROM known_worktree_turns WHERE client=? AND session_id=? LIMIT 1',
+                    (self.client, self.session_id)).fetchone() is None)
+            self._named[directory] = first, named, whole_session
+        return self._named[directory]
+
+    def _held_by(self, repository):
+        """Ids of this session's turns in a project's store, with those a rebuild has set aside."""
+        own = repository == self.project_root and self.project_db is not None
+        # Another project's store does not change during a run; this project's own does.
+        cache = self._held if own else self.cache
+        key = ('_held', repository, self.client, self.session_id)
+        if key not in cache:
+            conn = self.project_db if own else _open_project_db_read_only(repository, self.env)
+            found = set()
+            if conn is not None:
+                try:
+                    found = {row[0] for row in conn.execute(
+                        'SELECT turn_id FROM turns WHERE client=? AND session_id=?',
+                        (self.client, self.session_id)).fetchall()}
+                    found |= saved_turn_ids(conn, repository, self.client, self.session_id,
+                                            self.cache if own else {})
+                except sqlite3.Error:
+                    pass
+                finally:
+                    if not own:
+                        conn.close()
+            cache[key] = found
+        return cache[key]
 
 
 def turn_files_touch_project(files, project_root, working_dir=None, touch_cache=None,
                              catalog_conn=None, session_id=None, record_worktrees=False,
-                             preserve_removed_worktrees=False, client=None, turn_id=None, env=None):
-    """Return whether any path in `files` belongs live or via `known_workspaces` to `project_root`."""
+                             preserve_removed_worktrees=False, client=None, turn_id=None, env=None,
+                             owners=None, only_copy=False):
+    """Return whether any path in `files` belongs to `project_root`: by the turn's own record, else live
+    or via `known_workspaces`. For an `only_copy`, a saved row whose transcript is gone, the present
+    holder of the path is a sign as good as the record."""
     if not files:
         return False
     cache = touch_cache if touch_cache is not None else {}
+    if owners is None:
+        owners = TurnOwners(catalog_conn, client, session_id, project_root, cache=cache, env=env)
     resolved_root = str(Path(project_root).resolve())
     if resolved_root not in cache:
         cache[resolved_root] = paths.project_worktree_info(resolved_root, env=env)
@@ -530,8 +714,13 @@ def turn_files_touch_project(files, project_root, working_dir=None, touch_cache=
             owner, is_linked, toplevel, dir_exists, resolved_str = paths.path_project_root_info(
                 file_path, working_dir=working_dir, cache=cache
             )
+            known = owners.recorded(turn_id, resolved_str)
+            decided = known is not None and (
+                not (dir_exists or os.path.exists(known[0])) if only_copy
+                else owners.stands(known, owner, is_linked, toplevel))
             if (
                 record_worktrees
+                and not decided
                 and owner is not None
                 and toplevel
                 and (is_linked or toplevel != owner)
@@ -541,39 +730,19 @@ def turn_files_touch_project(files, project_root, working_dir=None, touch_cache=
                 record_known_workspace(
                     catalog_conn, session_id, toplevel, owner, is_worktree=is_linked, replace=False
                 )
-                if client and turn_id:
-                    record_known_worktree_turn(
-                        catalog_conn, client, session_id, turn_id, toplevel, owner
-                    )
+                owners.record(turn_id, toplevel, owner)
             effective_owner = owner
-            if not dir_exists and catalog_conn is not None and session_id:
-                turn_kw = (
-                    known_worktree_turn_match(catalog_conn, client, session_id, turn_id, resolved_str)
-                    if (client and turn_id)
-                    else None
-                )
-                if turn_kw is not None and not os.path.exists(turn_kw[0]):
-                    effective_owner = str(Path(turn_kw[1]).resolve())
-                else:
-                    kw = known_workspace_match(catalog_conn, session_id, resolved_str)
-                    if kw is not None and not os.path.exists(kw[0]):
-                        known_root = str(Path(kw[1]).resolve())
-                        if (
-                            client
-                            and turn_id
-                            and _project_db_has_turn(known_root, client, session_id, turn_id, env=env, cache=cache)
-                        ):
-                            effective_owner = known_root
-                            if record_worktrees:
-                                record_known_worktree_turn(
-                                    catalog_conn, client, session_id, turn_id, kw[0], known_root
-                                )
-                        elif preserve_removed_worktrees and (owner is None or known_root == root_owner):
-                            effective_owner = known_root
-                            if record_worktrees and client and turn_id:
-                                record_known_worktree_turn(
-                                    catalog_conn, client, session_id, turn_id, kw[0], known_root
-                                )
+            if decided:
+                effective_owner = str(Path(known[1]).resolve())
+            elif not dir_exists and catalog_conn is not None and session_id:
+                kw = known_workspace_match(catalog_conn, session_id, resolved_str)
+                if kw is not None and not os.path.exists(kw[0]):
+                    known_root = str(Path(kw[1]).resolve())
+                    if (client and turn_id and turn_id in owners._held_by(known_root)) or (
+                            preserve_removed_worktrees and (owner is None or known_root == root_owner)):
+                        effective_owner = known_root
+                        if record_worktrees:
+                            owners.record(turn_id, kw[0], known_root)
             if effective_owner == root_owner:
                 matched = True
         return matched
@@ -608,6 +777,7 @@ def _preserved_turn_touches_project(files_json, project_root, working_dir=None, 
         client=client,
         turn_id=turn_id,
         env=env,
+        only_copy=True,
     )
 
 
@@ -660,6 +830,12 @@ def apply_preserved_store_only_records(conn, catalog_conn, project_root, since,
                 bool(moved_sessions and session_key in moved_sessions)
                 or _session_moved_away(catalog_conn, row['client'], row['session_id'], project_root, since)
             )
+            if moved_cache[session_key]:
+                # Not moved away while a turn of it is still on record as this project's.
+                owners = TurnOwners(catalog_conn, *session_key, project_root, cache=touch_cache, env=env)
+                moved_cache[session_key] = not any(
+                    owners.keeps(turn_id, session_wds.get(session_key))
+                    for turn_id in saved_turn_ids(conn, project_root, *session_key, owners.cache))
         if moved_cache[session_key]:
             continue
         if table_name in _READER_WRITABLE_STORE_ONLY_TABLES:
@@ -678,7 +854,9 @@ def apply_preserved_store_only_records(conn, catalog_conn, project_root, since,
             (r['client'], r['session_id'], r['turn_id'])
             for tn, r in active_rows
             if tn == 'turns'
-            and _preserved_turn_touches_project(
+            and (TurnOwners(catalog_conn, r['client'], r['session_id'], project_root, cache=local_cache, env=env)
+                 .keeps(r['turn_id'], session_wds.get((r['client'], r['session_id'])))
+                 or _preserved_turn_touches_project(
                 r.get('files_json'),
                 project_root,
                 session_wds.get((r['client'], r['session_id'])),
@@ -688,7 +866,7 @@ def apply_preserved_store_only_records(conn, catalog_conn, project_root, since,
                 client=r['client'],
                 turn_id=r['turn_id'],
                 env=env,
-            )
+            ))
         }
         turns_with_skipped_msgs = set()
         for active_idx, (table_name, row) in enumerate(active_rows):
@@ -1949,60 +2127,6 @@ def known_workspace_project(catalog_conn, session_id, workspace_path):
     """Return a recorded project root for `(session_id, workspace_path)` or its ancestors."""
     matched = known_workspace_match(catalog_conn, session_id, workspace_path)
     return matched[1] if matched is not None else None
-
-
-def record_known_worktree_turn(catalog_conn, client, session_id, turn_id, workspace_path, project_root):
-    """Record a historical turn's owning repository for a live linked/nested worktree."""
-    if catalog_conn is None or not client or not session_id or not turn_id or not workspace_path or not project_root:
-        return
-    norm = os.path.normpath(str(workspace_path))
-    root = str(project_root)
-    catalog_conn.execute(
-        'INSERT OR IGNORE INTO known_worktree_turns(client, session_id, turn_id, workspace_path, project_root) '
-        'VALUES(?,?,?,?,?)',
-        (client, session_id, turn_id, norm, root),
-    )
-    if os.path.exists(norm):
-        real = os.path.realpath(norm)
-        if real != norm:
-            catalog_conn.execute(
-                'INSERT OR IGNORE INTO known_worktree_turns(client, session_id, turn_id, workspace_path, project_root) '
-                'VALUES(?,?,?,?,?)',
-                (client, session_id, turn_id, real, root),
-            )
-
-
-def known_worktree_turn_match(catalog_conn, client, session_id, turn_id, file_path):
-    """Return `(matched_workspace_path, project_root)` for a turn that previously touched `file_path`."""
-    if (
-        catalog_conn is None
-        or not client
-        or not session_id
-        or not turn_id
-        or not file_path
-        or not _table_exists(catalog_conn, 'known_worktree_turns')
-    ):
-        return None
-    norm = os.path.normpath(str(file_path))
-    row = catalog_conn.execute(
-        'SELECT workspace_path, project_root FROM known_worktree_turns '
-        'WHERE client=? AND session_id=? AND turn_id=? AND workspace_path=?',
-        (client, session_id, turn_id, norm),
-    ).fetchone()
-    if row is not None:
-        return (row[0], row[1])
-    for parent in Path(norm).parents:
-        parent_str = str(parent)
-        if not parent_str or parent_str == os.sep:
-            continue
-        row = catalog_conn.execute(
-            'SELECT workspace_path, project_root FROM known_worktree_turns '
-            'WHERE client=? AND session_id=? AND turn_id=? AND workspace_path=?',
-            (client, session_id, turn_id, parent_str),
-        ).fetchone()
-        if row is not None:
-            return (row[0], row[1])
-    return None
 
 
 def _rekey_catalog_project(catalog_conn, old_root, target_root):

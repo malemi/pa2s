@@ -215,6 +215,8 @@ def collect(store, review, task, now=None):
     if alive and verdict is None:
         with contextlib_suppress():
             os.killpg(review['pid'], signal.SIGTERM)
+    elif verdict is None:
+        verdict = read_verdict(review['kind'], directory)
     status = 'done' if verdict is not None else 'unavailable'
     with store.transaction():
         current = store.conn.execute('SELECT status FROM reviews WHERE id=?', (review['id'],)).fetchone()

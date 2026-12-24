@@ -19,6 +19,26 @@ Release, after an optional first line naming the commit.
   the changed hook once in `/hooks`. The router and re-read hooks now also have a limit of 10 seconds. The
   scope guard still refuses what it cannot check, as documented.
 
+## v9.20.1 — 2026-12-24
+
+- Session memory keeps a turn with the repository it ran in when the path of a removed linked
+  worktree goes to another repository. Until now such a turn could move to the new repository, or
+  show up in both. The first import that sees the turn records its owner, and later imports and
+  rebuilds follow that record. `git init` in a folder still counts as a real move, and so does a
+  repository that was deleted, renamed or folded into another one.
+- To remove a copy that an earlier version left in the wrong project, run `recall import --rebuild`
+  in that project. If the turn is then missing from its own project, run it there too. A message that
+  was reconciled only in the wrong copy is open again. A copy whose transcript the client has deleted
+  stays.
+- A turn that no import saw before the path changed hands still goes to the repository that holds
+  the path now, and `recall import --rebuild` in the earlier one drops it there. The other cases that
+  cannot be told apart are under "Limits" in `docs/memory.md`.
+- The documentation gate names a document that is not UTF-8 and goes on with the others. It stopped
+  with a traceback, also at session start.
+- Supervision reads a verdict that an independent review writes as it ends. It could count that
+  review as unavailable, and a park that the review had rejected took effect.
+- The gate's message about an obsolete scope delimiter names the current harness protocol.
+
 ## v9.20.0 — 2026-12-24
 
 - **Changed default:** the documents promote one install command, and it installs the latest release

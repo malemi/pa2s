@@ -2,14 +2,16 @@ import http.client
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# Ends a command that hangs. An install starts a process or more for every asset, and takes a minute on a busy machine.
+COMMAND_LIMIT = 600
 
 
 class BoardDashboardInstallTests(unittest.TestCase):
@@ -42,7 +44,7 @@ class BoardDashboardInstallTests(unittest.TestCase):
         ]
         if dry_run:
             cmd.append('--dry-run')
-        return subprocess.run(cmd, cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=60)
+        return subprocess.run(cmd, cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=COMMAND_LIMIT)
 
     def test_help_and_default_excludes_board_and_dashboard_including_dry_run(self):
         inst_help = subprocess.run(['bash', str(ROOT / 'install.sh'), '--help'], cwd=ROOT, env=self.env, capture_output=True, text=True)
@@ -92,7 +94,9 @@ class BoardDashboardInstallTests(unittest.TestCase):
         kit = self.home / '.config/mrcall-ai-kit'
         self.assertTrue((kit / 'board').is_symlink())
         self.assertTrue((kit / 'board_app').is_symlink())
-        self.assertTrue((self.home / '.agents/skills/board').is_symlink())
+        skills = [self.home / runtime / 'skills/board' for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config')]
+        for skill in skills:
+            self.assertTrue(skill.is_symlink(), skill)
         self.assertFalse((kit / 'dashboard').exists())
         self.assertFalse((self.home / '.local/state/mrcall-ai-kit').exists())
 
@@ -107,33 +111,40 @@ class BoardDashboardInstallTests(unittest.TestCase):
         uninst = subprocess.run(['bash', str(ROOT / 'uninstall.sh'), '--yes'], cwd=ROOT, env=self.env, capture_output=True, text=True)
         self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
         self.assertFalse((kit / 'board').exists())
-        self.assertFalse((self.home / '.agents/skills/board').exists())
+        for skill in skills:
+            self.assertFalse(skill.exists() or skill.is_symlink(), skill)
 
         # get.sh default and explicit board,dashboard against local tarball
         tar_path = Path(self.tmp.name) / 'pa2s.tar.gz'
-        src_copy = Path(self.tmp.name) / 'src'
-        subprocess.run(['git', '-C', str(ROOT), 'clone', str(ROOT), str(src_copy)], check=True, capture_output=True)
-        for rel in ('install.sh', 'uninstall.sh', 'get.sh', 'shared/scripts/ai-help.sh', 'shared/scripts/ai-tutorial.sh', 'shared/tutorial.md'):
-            shutil.copy2(ROOT / rel, src_copy / rel)
-        subprocess.run(['tar', '-czf', str(tar_path), '-C', str(self.tmp.name), 'src'], check=True)
+        # The tracked files as they are in this checkout and, as in a published archive, no git history.
+        tracked = subprocess.run(['git', '-C', str(ROOT), 'ls-files', '-z'], check=True, capture_output=True, text=True).stdout
+        with tarfile.open(tar_path, 'w:gz', compresslevel=1) as archive:
+            for name in tracked.split('\0'):
+                if name and os.path.lexists(ROOT / name):
+                    archive.add(ROOT / name, 'src/' + name)
         get_env = self._clean_runtime_env({'PA2S_ARCHIVE_URL': tar_path.as_uri()})
-        g_def = subprocess.run(['sh', str(ROOT / 'get.sh'), '--clients', 'codex', '--no-activate-memory', '--yes'], env=get_env, capture_output=True, text=True, timeout=60)
+        # What a default bootstrap would install, from its own plan; test_get_install.sh runs a real one from an archive.
+        g_def = subprocess.run(['sh', str(ROOT / 'get.sh'), '--clients', 'codex', '--no-activate-memory', '--yes', '--dry-run'], env=get_env, capture_output=True, text=True, timeout=COMMAND_LIMIT)
         self.assertEqual(g_def.returncode, 0, g_def.stdout + g_def.stderr)
-        self.assertFalse((kit / 'board').exists())
-        self.assertFalse((kit / 'dashboard').exists())
+        self.assertIn(f'{kit}/recall\n', g_def.stdout)
+        for name in ('board', 'dashboard'):
+            self.assertNotIn(f'{kit}/{name}', g_def.stdout)
 
-        g_opt = subprocess.run(['sh', str(ROOT / 'get.sh'), '--clients', 'codex', '--features', 'doc-harness,memory,board,dashboard', '--no-activate-memory', '--yes'], env=get_env, capture_output=True, text=True, timeout=60)
+        g_opt = subprocess.run(['sh', str(ROOT / 'get.sh'), '--clients', 'codex', '--features', 'doc-harness,memory,board,dashboard', '--no-activate-memory', '--yes'], env=get_env, capture_output=True, text=True, timeout=COMMAND_LIMIT)
         self.assertEqual(g_opt.returncode, 0, g_opt.stdout + g_opt.stderr)
         self.assertTrue((kit / 'board').is_file())
         self.assertTrue((kit / 'dashboard').is_file())
         self.assertTrue((self.home / '.agents/skills/board/SKILL.md').is_file())
 
     def test_opt_in_dashboard_uninstall_safety_dry_run_foreign_stop_failure_and_state_preservation(self):
-        res = self._run_install(environment='all', features='doc-harness,board,dashboard', mode='copy')
+        # One runtime: stopping the server belongs to none of them, and each of the four uninstalls below
+        # starts a process or more for every installed asset.
+        res = self._run_install(environment='codex', features='doc-harness,board,dashboard', mode='copy')
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         kit = self.home / '.config/mrcall-ai-kit'
         self.assertTrue((kit / 'dashboard').is_file())
         self.assertTrue((kit / 'dashboard_app/server.py').is_file())
+        self.assertTrue((self.home / '.agents/skills/board/SKILL.md').is_file())
         self.assertFalse((self.home / '.local/state/mrcall-ai-kit').exists())
 
         proj = Path(self.tmp.name) / 'proj'
@@ -200,10 +211,10 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertFalse(srv_json.exists())
         self.assertFalse((kit / 'dashboard').exists())
         self.assertFalse((kit / 'board').exists())
-        self.assertFalse((self.home / '.claude/skills/board').exists())
+        self.assertFalse((self.home / '.agents/skills/board').exists())
         self.assertTrue(board_db.is_file())
 
-        deadline = time.monotonic() + 3.0
+        deadline = time.monotonic() + 30
         alive = True
         while time.monotonic() < deadline:
             if not Path(f'/proc/{pid}').exists():

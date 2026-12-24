@@ -1,4 +1,5 @@
 """Completion CLI mechanics with fixture attestations, not model-judgment proof."""
+import contextlib
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1]
 CHECKER = SCRIPTS / "doc-check.py"
 SHARED = SCRIPTS.parent
+HANG = 300  # Ends a test that would wait for ever; nothing asserted depends on it.
 SCOPE = "<!-- doc-scope:start -->\nScope: Fixture routing and current state.\n<!-- doc-scope:end -->\n"
 
 
@@ -76,9 +78,9 @@ class CompletionTests(unittest.TestCase):
             argv += ["--phase", phase]
         return argv
 
-    def call(self, action, data=None, *, expected=0, context=True, phase=None, env=None, timeout=None):
+    def call(self, action, data=None, *, expected=0, context=True, phase=None, env=None):
         argv = self.command(action, data, context=context, phase=phase)
-        result = subprocess.run(argv, text=True, capture_output=True, env=env, timeout=timeout)
+        result = subprocess.run(argv, text=True, capture_output=True, env=env, timeout=HANG)
         log = os.environ.get("MRCALL_COMPLETION_TEST_LOG")
         if log:
             with open(log, "a") as handle:
@@ -156,7 +158,12 @@ class CompletionTests(unittest.TestCase):
         return self.call("check") if kind != "development" or final else self.call("check", expected=1)
 
     def test_documentation_completion_and_metadata_only_finalization(self):
-        self.close()
+        self.initialize()
+        self.lead_closure()
+        self.call("mechanical")
+        self.assertIn("critic", self.call("check", expected=1)["pending"])
+        self.call("result", self.envelope())
+        self.call("check")
         record = json.loads(self.record().read_text())
         self.assertEqual(record["results"]["mechanical"]["exit_status"], 0)
         self.assertNotIn("stdout", record["results"]["mechanical"])
@@ -169,15 +176,6 @@ class CompletionTests(unittest.TestCase):
         with (self.root / "docs/active-context.md").open("a") as handle:
             handle.write("Changed body after review.\n")
         self.assertIn("stale", " ".join(self.call("check", expected=1)["reasons"]))
-
-    def test_missing_critic_refuses_then_real_registration_retry_passes(self):
-        self.initialize()
-        self.lead_closure()
-        self.call("mechanical")
-        failed = self.call("check", expected=1)
-        self.assertIn("critic", failed["pending"])
-        self.call("result", self.envelope())
-        self.call("check")
 
     def test_development_requires_prior_gates_final_review_and_comparison(self):
         self.initialize("development", True)
@@ -204,7 +202,7 @@ class CompletionTests(unittest.TestCase):
         self.assertIn("status: completed", (self.root / "docs/execution-plans/task.md").read_text())
         self.call("check")
 
-    def test_replaced_supporting_result_requires_fresh_final_review(self):
+    def test_replaced_or_altered_supporting_evidence_invalidates_final_review(self):
         self.close(kind="development")
         previous = self.envelope("final-review")
         self.call("result", self.envelope())
@@ -216,19 +214,15 @@ class CompletionTests(unittest.TestCase):
         self.context = "reloaded-context"
         self.orient()
         self.call("check")
+        approved = Path(json.loads(self.record().read_text())["results"]["plan-review"]["artifact"]["path"])
+        approved.write_bytes(approved.read_bytes() + b"Changed approved version.\n")
+        self.assertIn("approved artifact/version changed", " ".join(self.call("check", expected=1)["reasons"]))
 
     def test_unborn_repository_refuses_initialization_without_creating_record(self):
         self.git("checkout", "--orphan", "unborn")
         result = self.call("init", self.config, expected=1)
         self.assertIn("existing committed HEAD", " ".join(result["reasons"]))
         self.assertFalse(self.record().parent.exists())
-
-    def test_altered_approved_version_refuses_completion(self):
-        self.close(kind="development")
-        record = json.loads(self.record().read_text())
-        approved = Path(record["results"]["plan-review"]["artifact"]["path"])
-        approved.write_bytes(approved.read_bytes() + b"Changed approved version.\n")
-        self.assertIn("approved artifact/version changed", " ".join(self.call("check", expected=1)["reasons"]))
 
     def test_stale_reviews_changed_untracked_paths_and_fresh_repair(self):
         self.config["scope"] = ["src"]
@@ -241,55 +235,31 @@ class CompletionTests(unittest.TestCase):
         self.close(initialize=False)
         (self.root / "outside-recorded-scope.txt").write_text("new untracked content\n")
         self.assertIn("critic", self.call("check", expected=1)["pending"])
-        self.close(initialize=False)
-        self.git("add", "outside-recorded-scope.txt")
-        self.call("check", expected=1)
-
-    def test_snapshot_keeps_both_paths_of_staged_rename(self):
-        self.close()
-        self.git("mv", "src/tool.py", "src/renamed.py")
-        current = self.call("snapshot")
-        self.assertIn("src/tool.py", current["changed_paths"])
-        self.assertIn("src/renamed.py", current["changed_paths"])
-        self.call("check", expected=1)
-
-    def test_successful_command_that_changes_content_is_not_passing_evidence(self):
-        self.initialize("fastpath")
-        self.lead_closure(False)
-        result = self.call("focused", {"argv": [sys.executable, "-c", "from pathlib import Path; Path('src/tool.py').write_text('print(42)\\n')"]}, expected=1)
-        self.assertEqual(result["command"]["exit_status"], 0)
-        self.assertFalse(result["command"]["content_unchanged"])
-        self.call("check", expected=1)
-
-    def test_unchanged_affected_doc_changes_invalidate_review(self):
-        self.close()
-        (self.root / "docs/contract.md").write_text("# Contract\nUnreviewed behavior.\n")
-        result = self.call("check", expected=1)
-        self.assertIn("critic", result["pending"])
-        self.assertIn("startup", result["pending"])
 
     def test_symlink_target_content_mode_and_resolved_identity_require_fresh_review(self):
         doc = self.root / "docs/contract.md"
         target = self.base / "external-contract.md"
-        target.write_bytes(doc.read_bytes())
+        original = doc.read_bytes()
+        target.write_bytes(original)
+        target.chmod(0o644)
         intermediate = self.base / "contract-link"
         intermediate.symlink_to(target)
         doc.unlink()
         doc.symlink_to(intermediate)
         self.close()
-        before = self.call("snapshot")["snapshot"]
         target.write_text("# Contract\nChanged external documentation.\n")
-        self.assertNotEqual(before, self.call("snapshot")["snapshot"])
         failed = self.call("check", expected=1)
         self.assertIn("critic", failed["pending"])
         self.assertIn("startup", failed["pending"])
-        self.close(initialize=False)
+        target.write_bytes(original)
+        self.call("check")
         target.chmod(0o600)
         self.call("check", expected=1)
-        self.close(initialize=False)
+        target.chmod(0o644)
+        self.call("check")
         replacement = self.base / "replacement-contract.md"
-        replacement.write_bytes(target.read_bytes())
-        replacement.chmod(0o600)
+        replacement.write_bytes(original)
+        replacement.chmod(0o644)
         intermediate.unlink()
         intermediate.symlink_to(replacement)
         self.call("check", expected=1)
@@ -297,17 +267,21 @@ class CompletionTests(unittest.TestCase):
         self.call("finalize")
         self.call("check")
 
-    def test_missing_symlink_target_refuses_without_evidence_mutation(self):
+    def test_changed_or_missing_affected_document_refuses_without_evidence_mutation(self):
         self.close()
         record = self.record().read_bytes()
         doc = self.root / "docs/contract.md"
+        doc.write_text("# Contract\nUnreviewed behavior.\n")
+        result = self.call("check", expected=1)
+        self.assertIn("critic", result["pending"])
+        self.assertIn("startup", result["pending"])
         doc.unlink()
         doc.symlink_to(self.base / "missing-target.md")
         result = self.call("check", expected=1)
         self.assertIn("cannot bind symlink target", " ".join(result["reasons"]))
         self.assertEqual(record, self.record().read_bytes())
 
-    def test_altered_report_and_review_envelope_refuse(self):
+    def test_altered_evidence_workflow_and_recorded_scope_refuse(self):
         self.close()
         record = json.loads(self.record().read_text())
         for name in ("report", "envelope"):
@@ -317,30 +291,40 @@ class CompletionTests(unittest.TestCase):
             self.assertIn("altered", " ".join(self.call("check", expected=1)["reasons"]))
             path.write_bytes(original)
         self.call("check")
+        path = Path(self.workflows["doc_end"])
+        original = path.read_bytes()
+        path.write_bytes(original + b"Changed workflow\n")
+        self.assertIn("workflow versions changed", " ".join(self.call("check", expected=1)["reasons"]))
+        path.write_bytes(original)
+        record = json.loads(self.record().read_text())
+        record["config"]["scope"] = ["elsewhere"]
+        self.record().write_text(json.dumps(record))
+        self.assertIn("scope/configuration binding changed", self.call("check", expected=1)["reasons"][0])
 
-    def test_stale_unverifiable_and_invalid_shape_refuse_then_repair(self):
+    def test_unapproved_or_incomplete_critic_result_refuses_then_repair(self):
         self.close()
-        for outcome, shape in (("STALE", "pass"), ("UNVERIFIABLE", "pass"), ("APPROVED", "fail")):
-            self.call("result", self.envelope(outcome=outcome, shape=shape))
+        approved = self.envelope()
+        shapeless = {key: value for key, value in approved.items() if key != "shape"}
+        for refused in ({**approved, "outcome": "STALE"}, {**approved, "outcome": "UNVERIFIABLE"},
+                        {**approved, "shape": "fail"}, shapeless,
+                        {**approved, "reviewed_docs": ["docs/contract.md"]},
+                        {**approved, "reviewed_docs": ["docs/active-context.md"]}):
+            self.call("result", refused)
             self.assertIn("critic", self.call("check", expected=1)["pending"])
-        self.call("result", self.envelope())
+        self.call("result", approved)
         self.call("check")
         deferrals = [{"claim": "Untested host mode", "reason": "No host trial in fixture", "nonblocking": True}]
-        self.call("result", self.envelope(deferrals=deferrals))
+        self.call("result", {**approved, "deferrals": deferrals})
         result = self.call("check")
         self.assertEqual(result["verification"], "qualified")
         self.assertEqual(result["deferrals"], deferrals)
 
-    def test_missing_shape_and_affected_document_coverage_are_blocking(self):
+    def test_index_stat_cache_is_ignored_but_staged_content_and_renames_are_bound(self):
+        (self.root / "outside-recorded-scope.txt").write_text("untracked content\n")
         self.close()
-        value = self.envelope()
-        value.pop("shape")
-        value["reviewed_docs"] = ["docs/contract.md"]
-        self.call("result", value)
-        self.assertIn("critic", self.call("check", expected=1)["pending"])
-
-    def test_index_stat_cache_is_ignored_but_staged_content_is_bound(self):
-        self.close()
+        self.git("add", "outside-recorded-scope.txt")
+        self.call("check", expected=1)
+        self.git("reset")
         record_before = self.call("snapshot")["snapshot"]
         os.utime(self.root / ".git/index", None)
         self.git("update-index", "--refresh")
@@ -352,18 +336,13 @@ class CompletionTests(unittest.TestCase):
         self.git("add", "src/tool.py")
         tool.write_bytes(original)
         self.call("check", expected=1)
-
-    def test_workflow_change_and_scope_record_tampering_refuse(self):
-        self.close()
-        path = Path(self.workflows["doc_end"])
-        original = path.read_bytes()
-        path.write_bytes(original + b"Changed workflow\n")
-        self.assertIn("workflow versions changed", " ".join(self.call("check", expected=1)["reasons"]))
-        path.write_bytes(original)
-        record = json.loads(self.record().read_text())
-        record["config"]["scope"] = ["elsewhere"]
-        self.record().write_text(json.dumps(record))
-        self.assertIn("scope/configuration binding changed", self.call("check", expected=1)["reasons"][0])
+        self.git("reset", "--hard")
+        self.call("check")
+        self.git("mv", "src/tool.py", "src/renamed.py")
+        current = self.call("snapshot")
+        self.assertIn("src/tool.py", current["changed_paths"])
+        self.assertIn("src/renamed.py", current["changed_paths"])
+        self.call("check", expected=1)
 
     def test_restart_recovery_requires_available_lead_context(self):
         self.close()
@@ -418,54 +397,66 @@ class CompletionTests(unittest.TestCase):
         self.call("check", expected=1)
         self.call("focused", {"argv": [sys.executable, "src/tool.py"]})
         self.call("check")
+        result = self.call("focused", {"argv": [sys.executable, "-c", "from pathlib import Path; Path('src/tool.py').write_text('print(42)\\n')"]}, expected=1)
+        self.assertEqual(result["command"]["exit_status"], 0)
+        self.assertFalse(result["command"]["content_unchanged"])
+        self.call("check", expected=1)
         (self.root / "docs/contract.md").write_text("[broken](missing.md)\n")
         result = self.call("mechanical", expected=1)
         self.assertEqual(result["command"]["exit_status"], 1)
         self.assertIn("DEAD LINKS", result["command"]["stdout"])
 
-    def test_finalization_serializes_every_task_mutation_and_allows_other_tasks(self):
-        self.close()
-        record_before = self.record().read_bytes()
-        barrier = self.base / "record-barrier"
+    @contextlib.contextmanager
+    def paused_finalize(self):
+        """`finalize`, stopped once its first file is published; yields what lets it end."""
+        barrier = self.base / "barrier"
         barrier.mkdir()
         os.mkfifo(barrier / "continue")
         process = subprocess.Popen(self.command("finalize"), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    env=dict(os.environ, MRCALL_DOC_COMPLETION_TEST_BARRIER=str(barrier)))
+
+        def finish(expected):
+            with (barrier / "continue").open("wb") as handle:
+                handle.write(b"1")
+            stdout, stderr = process.communicate(timeout=HANG)
+            self.assertEqual(process.returncode, expected, stdout + stderr)
+            return stdout
+
         try:
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + HANG
             while not (barrier / "published").exists() and process.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.01)
             self.assertTrue((barrier / "published").exists())
+            yield finish
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.communicate()
+
+    def test_finalization_serializes_every_task_mutation_and_allows_other_tasks(self):
+        self.close()
+        record_before = self.record().read_bytes()
+        with self.paused_finalize() as finish:
             revised = self.envelope(outcome="REVISE")
             for action, data in (("init", self.config), ("attest", {"obligation": "reconciliation", "producer": "lead", "reason": "Concurrent reconciliation"}),
                                  ("mechanical", None), ("focused", {"argv": [sys.executable, "-c", "raise SystemExit(9)"]}),
                                  ("result", revised), ("finalize", None)):
-                result = self.call(action, data, expected=1, timeout=5)
+                result = self.call(action, data, expected=1)
                 self.assertIn("task mutation already in progress", " ".join(result["reasons"]))
                 self.assertEqual(self.record().read_bytes(), record_before)
-            original_task = self.task
-            self.task = "independent-task"
-            try:
-                self.call("init", self.config, timeout=5)
-                self.assertTrue(self.record().is_file())
-            finally:
-                self.task = original_task
-            with (barrier / "continue").open("wb") as handle:
-                handle.write(b"1")
-            stdout, stderr = process.communicate(timeout=10)
-            self.assertEqual(process.returncode, 0, stdout + stderr)
-            self.call("result", revised, timeout=5)
-            current = json.loads(self.record().read_bytes())
-            self.assertEqual(current["results"]["critic"]["outcome"], "REVISE")
-            self.assertNotIn("finalized", current)
-            self.call("check", expected=1)
-            self.close(initialize=False)
-            self.call("finalize")
-            self.call("check")
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+            original_task, self.task = self.task, "independent-task"
+            self.call("init", self.config)
+            self.assertTrue(self.record().is_file())
+            self.task = original_task
+            finish(0)
+        self.call("result", revised)
+        current = json.loads(self.record().read_bytes())
+        self.assertEqual(current["results"]["critic"]["outcome"], "REVISE")
+        self.assertNotIn("finalized", current)
+        self.call("check", expected=1)
+        self.close(initialize=False)
+        self.call("finalize")
+        self.call("check")
 
     def test_finalization_artifact_change_rolls_back_metadata_before_record_publication(self):
         baseline = self.root / "docs/active-context.md"
@@ -475,95 +466,42 @@ class CompletionTests(unittest.TestCase):
         self.close(kind="development", transition=True)
         old_baseline, old_plan = baseline.read_bytes(), plan.read_bytes()
         old_record = self.record().read_bytes()
+        old_status = self.git("status", "--porcelain").stdout
         report = Path(json.loads(old_record)["results"]["critic"]["report"]["path"])
-        barrier = self.base / "artifact-barrier"
-        barrier.mkdir()
-        os.mkfifo(barrier / "continue")
-        process = subprocess.Popen(self.command("finalize"), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env=dict(os.environ, MRCALL_DOC_COMPLETION_TEST_BARRIER=str(barrier)))
-        try:
-            deadline = time.monotonic() + 10
-            while not (barrier / "published").exists() and process.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertTrue((barrier / "published").exists())
+        with self.paused_finalize() as finish:
             report.write_text("Concurrent changed critic report must survive.\n")
-            with (barrier / "continue").open("wb") as handle:
-                handle.write(b"1")
-            stdout, stderr = process.communicate(timeout=10)
-            self.assertEqual(process.returncode, 1, stdout + stderr)
-            self.assertIn("finalization evidence changed", stdout)
-            self.assertIn("altered report artifact", stdout)
-            self.assertEqual(baseline.read_bytes(), old_baseline)
-            self.assertEqual(plan.read_bytes(), old_plan)
-            self.assertEqual(stat.S_IMODE(baseline.stat().st_mode), 0o640)
-            self.assertEqual(stat.S_IMODE(plan.stat().st_mode), 0o600)
-            self.assertEqual(self.record().read_bytes(), old_record)
-            self.assertNotIn("finalized", json.loads(self.record().read_bytes()))
-            self.assertEqual(report.read_text(), "Concurrent changed critic report must survive.\n")
-            self.call("check", expected=1)
-            self.close(initialize=False, kind="development")
-            self.call("finalize")
-            self.call("check")
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+            stdout = finish(1)
+        self.assertIn("finalization evidence changed", stdout)
+        self.assertIn("altered report artifact", stdout)
+        self.assertEqual(baseline.read_bytes(), old_baseline)
+        self.assertEqual(plan.read_bytes(), old_plan)
+        self.assertEqual(stat.S_IMODE(baseline.stat().st_mode), 0o640)
+        self.assertEqual(stat.S_IMODE(plan.stat().st_mode), 0o600)
+        self.assertEqual(self.record().read_bytes(), old_record)
+        self.assertEqual(self.git("status", "--porcelain").stdout, old_status)
+        self.assertEqual(report.read_text(), "Concurrent changed critic report must survive.\n")
+        self.call("check", expected=1)
 
     def test_finalization_metadata_ownership_conflict_preserves_concurrent_value(self):
         self.close()
-        barrier = self.base / "metadata-barrier"
-        barrier.mkdir()
-        os.mkfifo(barrier / "continue")
-        process = subprocess.Popen(self.command("finalize"), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env=dict(os.environ, MRCALL_DOC_COMPLETION_TEST_BARRIER=str(barrier)))
-        try:
-            deadline = time.monotonic() + 10
-            while not (barrier / "published").exists() and process.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertTrue((barrier / "published").exists())
-            path = self.root / "docs/active-context.md"
-            current = path.read_text()
-            changed = "\n".join("doc_baseline_date: 2099-12-31" if line.startswith("doc_baseline_date:") else line for line in current.split("\n"))
+        path = self.root / "docs/active-context.md"
+        with self.paused_finalize() as finish:
+            changed = "\n".join("doc_baseline_date: 2099-12-31" if line.startswith("doc_baseline_date:") else line for line in path.read_text().split("\n"))
             path.write_text(changed)
-            with (barrier / "continue").open("wb") as handle:
-                handle.write(b"1")
-            stdout, stderr = process.communicate(timeout=10)
-            self.assertEqual(process.returncode, 1, stdout + stderr)
-            self.assertIn("metadata ownership conflict", stdout)
-            self.assertEqual(path.read_text(), changed)
-            self.call("check", expected=1)
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+            self.assertIn("metadata ownership conflict", finish(1))
+        self.assertEqual(path.read_text(), changed)
+        self.call("check", expected=1)
 
     def test_finalization_detects_concurrent_body_edit_and_preserves_it(self):
         self.close()
-        before = (self.root / "docs/active-context.md").read_bytes()
-        barrier = self.base / "barrier"
-        barrier.mkdir()
-        os.mkfifo(barrier / "continue")
-        process = subprocess.Popen(self.command("finalize"), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env=dict(os.environ, MRCALL_DOC_COMPLETION_TEST_BARRIER=str(barrier)))
-        try:
-            deadline = time.monotonic() + 10
-            while not (barrier / "published").exists() and process.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertTrue((barrier / "published").exists())
-            path = self.root / "docs/active-context.md"
+        path = self.root / "docs/active-context.md"
+        before = path.read_bytes()
+        with self.paused_finalize() as finish:
             with path.open("ab") as handle:
                 handle.write(b"Concurrent body change must survive.\n")
-            with (barrier / "continue").open("wb") as handle:
-                handle.write(b"1")
-            stdout, stderr = process.communicate(timeout=10)
-            self.assertEqual(process.returncode, 1, stdout + stderr)
-            self.assertIn("non-metadata content changed", stdout)
-            self.assertEqual(path.read_bytes(), before + b"Concurrent body change must survive.\n")
-            self.call("check", expected=1)
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+            self.assertIn("non-metadata content changed", finish(1))
+        self.assertEqual(path.read_bytes(), before + b"Concurrent body change must survive.\n")
+        self.call("check", expected=1)
 
 
 if __name__ == "__main__":

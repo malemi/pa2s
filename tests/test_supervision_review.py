@@ -2,6 +2,9 @@
 
 The reviewer is a stub command: it logs each launch and writes the verdict a test planned. No model is called.
 """
+import contextlib
+import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -9,21 +12,25 @@ import sqlite3
 import sys
 import time
 import unittest
+from unittest import mock
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from supervision_fixture import Native, isolate
+from supervision_fixture import Native, World, isolate
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from shared.supervision import cli as cli_module
+from shared.supervision import review as review_module
 
 MANDATE = 'Deliver the report. Spend at most 50000 tokens.'
-STUB = '''import json, pathlib, sys
+STUB = '''import json, pathlib, sys, time
 plan, log, directory = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
 kind = json.loads((directory / 'input.json').read_text())['kind']
 with open(log, 'a') as handle:
     handle.write(kind + ' ' + str(directory) + '\\n')
+while plan.with_name('hold').exists():
+    time.sleep(0.02)
 verdict = json.loads(plan.read_text()).get(kind)
 if verdict is not None:
     (directory / 'verdict.json').write_text(json.dumps(verdict))
@@ -41,11 +48,15 @@ ASK = {'on_shortest_path': False, 'shortest_path': 'Drop the second report', 'cu
 
 
 class ReviewTests(unittest.TestCase):
+    ahead = None                 # seconds the clock is ahead, once commands run in this process
+
     def setUp(self):
         self.root = isolate(self)
         self.state = self.root / 'state'
         self.supervisor, self.lead = str(uuid.uuid4()), str(uuid.uuid4())
         self.native = Native(self.root, self.supervisor, self.lead)
+        # The same answer to the same discovery call, without starting an interpreter for each one.
+        self.native.codex.write_text("#!/bin/sh\necho '" + json.dumps({'status': 'running', 'socketPath': str(self.native.socket)}) + "'\n")
         self.plan, self.log = self.root / 'plan.json', self.root / 'launches.log'
         stub = self.root / 'reviewer.py'
         stub.write_text(STUB)
@@ -61,7 +72,59 @@ class ReviewTests(unittest.TestCase):
         self.ref = self.cli('registry-scan', {'supervisor_id': 'team'})['registry'][-1]['ref']
 
     def cli(self, command, data=None, identifier=None, ok=True):
-        return self.native.cli(self.state, command, data, identifier, ok)
+        result = self.command(command, data, identifier, ok)
+        # A tick reads the verdict of a reviewer that ends within half a second and leaves a slower one to a later
+        # tick. Which of the two happens depends on the machine, so tick again once every reviewer has ended.
+        while command == 'tick' and not (self.root / 'hold').exists() and self.wait_for_reviewers():
+            self.command('tick')
+        return result
+
+    def wait_for_reviewers(self):
+        with contextlib.closing(sqlite3.connect(self.state / 'state.sqlite3')) as db:
+            unread = db.execute("SELECT id,pid FROM reviews WHERE status='running'").fetchall()
+        for ident, pid in unread:
+            while review_module.running(pid, self.state / 'reviews' / ident):
+                time.sleep(0.02)
+                with contextlib.suppress(ChildProcessError):
+                    os.waitpid(pid, os.WNOHANG)
+        return unread
+
+    def command(self, command, data=None, identifier=None, ok=True):
+        if self.ahead is None:
+            return self.native.cli(self.state, command, data, identifier, ok)
+        self.native.write_rollouts()
+        argv = ['--state-dir', str(self.state), '--codex-path', str(self.native.codex), command]
+        printed = io.StringIO()
+        with mock.patch('sys.stdin', io.StringIO(json.dumps(data))), contextlib.redirect_stdout(printed):
+            cli_module.main(argv if identifier is None else argv + ['--id', identifier])
+        answer = json.loads(printed.getvalue())
+        self.assertIs(answer['ok'], ok, f'{command}: {answer}')
+        return answer['result' if ok else 'error']
+
+    def run_in_this_process(self):
+        """From here on each command is the CLI's own main() in this process: it still opens the state from
+        disk, asks the native server and launches the reviewer. pause() moves its clock instead of waiting,
+        and each reading moves it 2 ms, which keeps events in order at the milliseconds the native server
+        reports: no limit depends on the machine's speed. SQLite skips fsync, because what a power cut would
+        leave on the disk is not in question here."""
+        if 'AI_KIT_SUPERVISION_TEST_CLI' in os.environ:
+            return               # an installed copy is under test, and only its own process runs that one
+        self.ahead, start, readings, connect = 0, time.time(), itertools.count(), sqlite3.connect
+
+        def without_flushes(*args, **options):
+            conn = connect(*args, **options)
+            conn.execute('PRAGMA synchronous=OFF')
+            return conn
+        for name, stand_in in (('time.time', lambda: start + self.ahead + next(readings) / 500), ('sqlite3.connect', without_flushes)):
+            patch = mock.patch(name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def pause(self, seconds):
+        if self.ahead is None:
+            time.sleep(seconds)
+        else:
+            self.ahead += seconds
 
     def create(self, **limits):
         return self.cli('task-create', {
@@ -78,7 +141,7 @@ class ReviewTests(unittest.TestCase):
         return self.cli('status')['executions'][-1]
 
     def next_wake(self):
-        time.sleep(1.2)
+        self.pause(1.2)
         return self.wake()
 
     def result(self, execution, ok=True, **fields):
@@ -227,8 +290,10 @@ class ReviewTests(unittest.TestCase):
         self.result(execution, closing=[], steps=[self.step('one.txt')])
         results = []
         for number in range(1, count + 1):
-            time.sleep(1.2)
-            (self.root / ('one.txt' if number == 1 else f'step{number}.txt')).write_text('done')
+            self.pause(1.2)
+            artifact = self.root / ('one.txt' if number == 1 else f'step{number}.txt')
+            artifact.write_text('done')
+            os.utime(artifact, (time.time(),) * 2)
             revision = self.cli('status', identifier='task')['revision']
             self.cli('task-update', {'id': 'task', 'revision': revision, 'changes': {'scope': f'fixture {number}'}})
             execution = self.wake()
@@ -278,7 +343,16 @@ class ReviewTests(unittest.TestCase):
         self.assertIn('The operator alone can decide this.', question[0]['input'][0]['text'])
 
     def test_a_review_park_the_second_reading_rejects_returns_the_task_with_the_action(self):
+        self.run_in_this_process()
+        # The convergence reviewer outlasts the tick that starts it, as a real one does.
+        hold = self.root / 'hold'
+        hold.touch()
         self.close_steps(ASK, 1, REJECT)
+        status = self.cli('status', identifier='task')
+        self.assertEqual((status['status'], status['measured']['parks'], status['measured']['reviews'][-1]['status']), ('active', [], 'running'))
+        hold.unlink()
+        self.cli('tick')
+        self.assertEqual(self.measured()['parks'][-1]['status'], 'challenging')
         self.cli('tick')
         status = self.cli('status', identifier='task')
         self.assertEqual((status['status'], status['measured']['parks'][-1]['status']), ('active', 'rejected'))
@@ -294,16 +368,18 @@ class ReviewTests(unittest.TestCase):
             'spend-since-closure': (spend, lambda: self.native[self.lead].spend(600), 0),
             'time-since-closure': (lambda: {'deadline_at': {'value': time.time() + 4, 'cites': [self.ref]}}, lambda: None, 2.4),
         }
-        for reason, (limits, act, pause) in cases.items():
+        self.run_in_this_process()
+        for number, (reason, (limits, act, pause)) in enumerate(cases.items()):
             with self.subTest(reason=reason):
                 # Each case needs its own account and task; the limits cite the mandate of that account.
-                self.setUp()
+                if number:
+                    self.setUp()
                 self.plan.write_text(json.dumps({'convergence': PATH}))
                 self.create(**limits())
                 self.native[self.lead].status = 'active'
                 self.result(self.wake(), closing=[], steps=[self.step(estimate=1)])
                 act()
-                time.sleep(pause)
+                self.pause(pause)
                 self.cli('tick')
                 self.cli('tick')
                 reasons = [review['reason'].split(':')[0] for review in self.measured()['reviews'] if review['kind'] == 'convergence']
@@ -378,6 +454,37 @@ class ReviewTests(unittest.TestCase):
         spend = status['measured']['spend']
         self.assertEqual((status['status'], spend['value'], spend['lower_bound']), ('blocked', None, 60000))
         self.assertEqual(len(spend['unknown']), 1)
+
+
+class CollectRaceTests(unittest.TestCase):
+    """collect() read the verdict once and then asked whether the reviewer's process still ran: a verdict
+    written in that gap was discarded as unavailable. Here the process check itself writes the verdict as
+    a side effect and then answers that the process has ended, placing a verdict in that gap without
+    depending on real timing."""
+
+    def test_a_verdict_written_between_the_first_read_and_the_process_ending_is_still_collected(self):
+        world = World(self)
+        task = world.create()
+        review_id = str(uuid.uuid4())
+        directory = world.store.root / 'reviews' / review_id
+        directory.mkdir(parents=True)
+        started_at = time.time() - 5
+        with world.store.transaction():
+            world.store.conn.execute(
+                'INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (review_id, task['id'], 'challenge', None, 'test', 'running', 4242, started_at, None, None, None))
+        review = {'id': review_id, 'kind': 'challenge', 'reason': 'test', 'pid': 4242, 'started_at': started_at}
+
+        def ended_after_writing_the_verdict(pid, checked_directory):
+            (checked_directory / 'verdict.json').write_text(json.dumps(UPHOLD))
+            return False
+
+        with mock.patch.object(review_module, 'running', side_effect=ended_after_writing_the_verdict):
+            verdict = review_module.collect(world.store, review, task)
+        self.assertEqual(verdict, UPHOLD)
+        row = world.store.conn.execute('SELECT status,verdict FROM reviews WHERE id=?', (review_id,)).fetchone()
+        self.assertEqual(row['status'], 'done')
+        self.assertEqual(json.loads(row['verdict']), UPHOLD)
 
 
 if __name__ == '__main__':
