@@ -58,7 +58,9 @@ The rule that the reminder follows must hold for every hook that the kit registe
 
 - `verification-warnings` made Claude Code 2.1.357 and Codex 0.180.0 refuse every call;
 - the model router made Claude Code refuse every prompt;
-- the memory hooks already end in `exit 0`, and the OpenCode plugins catch the failure of their helpers.
+- the re-read hook, which runs when a turn ends, did not stop Claude Code, but it had no time limit;
+- the memory hooks already end in `exit 0`;
+- OpenCode 2.5.0 went on, both without the plugin files and without the scripts that they start.
 
 The scope guard is outside this rule. It is documented to deny what it cannot check, and it stays as it is.
 

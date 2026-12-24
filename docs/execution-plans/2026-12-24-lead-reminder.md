@@ -65,6 +65,8 @@ Every command that the kit registers ends in `; exit 0` and has a time limit. Th
 
 `tests/test_hook_guards.py` takes the commands from the register scripts and from the two command documents, runs each without its script, and runs an update over older registrations. `tests/hook_guards_native.py` breaks all the hooks at once in Claude Code 2.1.357 and Codex 0.180.0. With the scripts missing or crashing, a turn ends in 1 to 2 seconds. With all of them hanging it still ends, after 73 seconds for two calls in Claude Code and 42 for one in Codex, because each hook is given up to its limit: 10 seconds for a call or a prompt. With `--before`, the same test shows what the older commands stopped.
 
+OpenCode was tried once with a changed copy of `tests/opencode_plugins_native.py`: a write goes on when the plugin links point nowhere, and when the plugins load but their scripts are missing. Antigravity CLI was not run. Its only kit hook is the memory hook, whose command the fast test runs without its script.
+
 Rollback: revert the commit. The corrected registrations keep working with the older scripts; an older `register.py` cannot remove them, so switch the feature off first.
 
 ## Left for the closure
