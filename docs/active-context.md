@@ -15,7 +15,7 @@ Session recording and `recall` ([contract](memory.md)) are active on the maintai
 
 On Claude Code a compaction carries the work ([contract](memory.md#automatic-uses)): a worker receives nothing of its lead, a session resumed with `/ai-resume` gets back the hand-off it works from, a `claude -p` session gets back its prompts, and the summary is asked for a "Working state" section. Native evidence on 2.1.357 covers isolated runs and the maintainer's installation ([results](execution-plans/2026-12-23-compaction-carries-the-work.md#results)). `autoCompactWindow` is 400,000 there, and a client started with it reports a window of that size. The point where such a client compacts has not been measured: the results are from an earlier setting of 232,000.
 
-The lead reminder ([contract](verification-warnings.md#the-lead-reminder)), an advisory hook for Claude Code, sends the session the operator talks to to the documents and to workers. It installs switched off. Native evidence comes from isolated homes on 2.1.357 and 2.1.323 ([results](execution-plans/2026-12-24-lead-reminder.md#results)); the maintainer's installation does not have it yet.
+The lead reminder ([contract](verification-warnings.md#the-lead-reminder)), an advisory hook for Claude Code, sends the session the operator talks to to the documents and to workers. It installs switched off. Native evidence comes from isolated homes on 2.1.357 and 2.1.323 ([results](execution-plans/2026-12-24-lead-reminder.md#results)); the maintainer's installation does not have it yet. A kit hook whose script is missing does not stop Claude Code or Codex, except the scope guard's, which refuses on purpose ([results](execution-plans/2026-12-24-lead-reminder.md#m2--no-broken-hook-of-the-kit-stops-the-client)); that installation still registers the model router's hook in the older form, which the next update corrects.
 
 Antigravity CLI (`agy`) installs the documentation harness, five session-model roles, optional board and session memory. Its `Stop` hook imports turns and explicit hand-offs. `PreInvocation` restores context once per compaction. Native evidence comes from isolated installations ([runtime support](harness-runtime-support.md)). The live installation on this machine serves the other three memory clients.
 
@@ -50,7 +50,8 @@ GitHub runs the tests on every pull request and every push to `main`
 installation for every client, a hook, the documentation gate and the
 uninstallation. The Python test files have been audited for redundancy, except
 the 22 that the [latest audit](test-audits/2026-12-24-memory-gate-and-slow-tests.md)
-lists and `tests/test_memory_turn_owner.py`, written after it. The documentation
+lists and three written since: `tests/test_memory_turn_owner.py`,
+`tests/test_lead_reminder.py` and `tests/test_hook_guards.py`. The documentation
 gate refuses a document that holds a private key or a full-length service key,
 and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
@@ -65,7 +66,6 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 - Memory record open items: turns that no import saw before their path went to another repository ([limits](memory.md#limits)), non-atomic prompt-history import, 10s busy lock wait, symlinked `settings.json` / `CLAUDE_CONFIG_DIR` / `MRCALL_KIT_HOME` gaps, partial `recall on` failures, unobserved OpenCode native round trip (isolated homes only), and ungraded benchmark answers.
 - Under a parked task, Python enforces no spend ceiling, cannot stop a runaway lead, and does not re-check acceptance against later operator messages; the local goal service is stopped and disabled (predating the account ledger).
 - Deterministic runtime interception does not cover whole-lifecycle bypasses, `doc-critic` read boundaries, routed session-memory skips, or `nr` misuse; OpenCode plugin notifications (`2.5.0`) and OpenCode 1 remain unverified, and Claude `execute` at low/medium sits below its coding floor.
-
 - Whether sessions follow the lead reminder is unmeasured; only use in real sessions can show it.
 
 ## Next
