@@ -337,6 +337,14 @@ class CmdResumeCLITests(unittest.TestCase):
         self.assertIn('fxr-other-0001', ambiguous.stderr)
         self.assertIn('fxr-other-0002', ambiguous.stderr)
 
+    def test_an_exact_id_match_wins_over_a_longer_ids_prefix_collision(self):
+        # A token that is itself one session's whole id, and also a leading prefix of a
+        # DIFFERENT, longer session id, must resolve to the exact match -- never the
+        # ambiguous-prefix refusal a plain prefix search would raise for two candidates.
+        self._session_with_checkpoint('fxr-exact-0001', '2026-01-01', _block(next_='FXRESUME-EXACT-NEXT'))
+        self._session_with_checkpoint('fxr-exact-0001-longer', '2026-01-02', _block(next_='FXRESUME-LONGER-NEXT'))
+        self.assertEqual(self.resumed('fxr-exact-0001')['session_id'], 'fxr-exact-0001')
+
     def test_a_name_survives_a_rebuild(self):
         self._session_with_checkpoint('fxr-named', '2026-01-01', _block())
         self._rename('fxr-named', 'FIXTURE-REBUILD-NAME')
