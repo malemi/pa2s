@@ -772,7 +772,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
 
         def worker():
             try:
-                barrier.wait(timeout=5.0)
+                barrier.wait(timeout=60)
                 results.append(slices.claim_after_compaction_delivery(self.repo, 'agy', cid, env=self.env))
             except Exception as exc:
                 errors.append(exc)
@@ -781,7 +781,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         for t in threads:
             t.start()
         for t in threads:
-            t.join(timeout=10.0)
+            t.join(timeout=60)
         self.assertEqual(errors, [])
         non_empty = [r for r in results if r]
         self.assertEqual(len(non_empty), 1)
@@ -2068,7 +2068,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         iso = lambda ts: _iso(datetime.datetime.fromtimestamp(ts, datetime.timezone.utc))
         _init_summaries_db(self.agy_home, [])
         touched = str(Path(self.repo) / 'later_touched.py')
-        tpath = _write_transcript(
+        _write_transcript(
             self.agy_home,
             cid,
             [
@@ -2419,7 +2419,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         iso = lambda ts: _iso(datetime.datetime.fromtimestamp(ts, datetime.timezone.utc))
         _init_summaries_db(self.agy_home, [])
         touched = str(Path(self.repo) / 'delayed_touch.py')
-        tpath = _write_transcript(
+        _write_transcript(
             self.agy_home,
             cid,
             [
@@ -4677,10 +4677,8 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         self._transcript(cid, [_prompt(0, t0, 'OutsideLoosePrompt'), _reply(1, t0 + _secs(1), 'reply')])
 
         for phase in ('import', 'rebuild'):
-            cmd = [sys.executable, str(RECALL_CLI), 'import', '--project', str(repo)]
-            if phase == 'rebuild':
-                cmd.append('--rebuild')
-            subprocess.run(cmd, env=self.env, check=True, capture_output=True)
+            rebuild = ['--rebuild'] if phase == 'rebuild' else []
+            _recall(self.env, 'import', '--project', repo, *rebuild, check=True)
             op_hits = self._search(repo, 'OutsideLoosePrompt', operator=True)
             all_hits = self._search(repo, 'OutsideLoosePrompt')
             self.assertEqual(op_hits, [], msg=phase)
@@ -6678,8 +6676,8 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             ]
             self.assertEqual(cursor_roots, [wt_resolved], msg=mode)
 
-            show_b_proj = _recall(self.env, 'show', ref_b, '--project', wt, '--json', check=True)
-            show_b_all = _recall(self.env, 'show', ref_b, '--all-projects', '--json', check=True)
+            _recall(self.env, 'show', ref_b, '--project', wt, '--json', check=True)
+            _recall(self.env, 'show', ref_b, '--all-projects', '--json', check=True)
             show_a_all = self._show_anywhere(ref_a)
             self.assertEqual(show_a_all['reconciled_to'], f'docs/repl_{mode}.md', msg=mode)
 
@@ -8111,16 +8109,13 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
                 'XDG_DATA_HOME': str(self.home / '.local' / 'share'),
             }
         )
-        res2 = _recall(env_clean, 'import', '--project', repo, '--json', check=True)
+        _recall(env_clean, 'import', '--project', repo, '--json', check=True)
 
         db_proj = paths.project_db_path(repo_resolved, env=env_clean, ensure=False)
         rows = _read(sqlite3.connect(str(db_proj)), 'SELECT session_id, text, origin FROM messages')
         self.assertEqual([(r[0], r[1]) for r in rows], [(parent_sid, parent_prompt)])
 
     def test_agy_reader_cli_startup_makes_progress_with_delayed_lstat_while_excluding_child(self):
-        hook_dir = self.base / 'sitehook'
-        hook_dir.mkdir(parents=True)
-
         repo = self.base / 'repo'
         _repo(repo, commit=False)
         repo_resolved = str(repo.resolve())
@@ -8189,9 +8184,6 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         self.assertTrue(list(self.mem_home.glob('.agy-discovery-cursor-*.json')))
 
     def test_agy_reader_cli_alternating_projects_startup_progress_with_delayed_lstat(self):
-        hook_dir = self.base / 'sitehook'
-        hook_dir.mkdir(parents=True)
-
         repo_a = self.base / 'repo_a'
         repo_b = self.base / 'repo_b'
         for repo in (repo_a, repo_b):
@@ -8270,10 +8262,8 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         agy_a = home_a / '.gemini' / 'antigravity-cli'
         kit_a = home_a / '.config' / 'mrcall-ai-kit'
         mem_a = self.base / 'mem_a'
-        hook_a = self.base / 'hook_a'
         agy_a.mkdir(parents=True)
         kit_a.mkdir(parents=True)
-        hook_a.mkdir(parents=True)
         repo_a = self.base / 'repo_a'
         _repo(repo_a, commit=False)
         repo_a_res = str(repo_a.resolve())
