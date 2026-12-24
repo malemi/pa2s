@@ -50,6 +50,8 @@ reports to the lead when another file needs a change.
      absent after a restore. Unmodified `main` fails the same assertion on bash 5.
    - An empty `crontab` command comes first on the test's `PATH`, because the uninstaller reads
      the crontab and the test must not reach the machine's own.
+   - The hooks are turned on before the uninstallation, and the test fails when any client's hook
+     file still names the kit: a merge that skips the five blocks is what this step corrects.
    - On a bash newer than 3.2 the test says so and exits 0. The other install tests cover that
      case.
 
@@ -65,15 +67,17 @@ Files: `get.sh`, `install.sh`, `uninstall.sh`, `shared/scripts/auto_av.py`,
 `tests/test_agy_install.sh`, `tests/test_scope_guard_install.sh`,
 `tests/test_register_status_wording.py`.
 
-- Import `tomllib` only in the function that uses it, in `auto_av.py` and in `register.py`. When
-  the module is missing, `recall status` says that Codex's trust record cannot be read on this
-  Python; it does not report the hooks as untrusted.
+- Import `tomllib` only in the function that uses it in `auto_av.py`, as `register.py` already
+  does, and handle its absence in both: `register.state()` does not raise, and `recall status`
+  says that Codex's trust record cannot be read on this Python instead of reporting the hooks as
+  untrusted. One of the gate's own tests fails on Python 3.9 for this cause.
 - Make the requirement check of `get.sh` (line 124) refuse a Python older than 3.9 and name the
   version it found.
 - Ask the hook question of `get.sh` with `[y/N]`. After a no, print the command that turns the
   hooks on.
-- Correct the help of `get.sh`: what a dry run executes, and that a release's own copy installs
-  that release while the copy in the repository installs `main`.
+- Correct the help of `get.sh`: what a dry run executes, and which version this copy installs. A
+  release's own copy installs that release, the copy in the repository installs `main`, and the
+  help prints the default the copy really has.
 - Delete `ALREADY_ACTIVE_SELECTED` from `get.sh`; nothing reads it.
 - Rewrite the eighteen `! grep` assertions through one small function that fails the test on a
   match. Show once that it does, on a file that holds the text.
@@ -88,12 +92,14 @@ Files: `.github/workflows/tests.yml` (new), `shared/scripts/release.sh`, `tests/
 
 - `release.sh` titles the tag and the release `PA²S vX.Y.Z`. It attaches `uninstall.sh` and a copy
   of `get.sh` whose default is the version being released, and refuses when `get.sh` does not hold
-  the agreed line exactly once. Its dry run prints the same command.
+  the agreed line exactly once. Both files go in the one `gh release create` call, so no release
+  becomes the latest without them. The dry run prints the same command.
 - The workflow runs on pull requests and on pushes to `main`, with read-only permissions.
   - **Linux** (`ubuntu-24.04`): full Git history, `requirements-dev.txt`, Node.js 22.6 or later,
     then every `tests/test_*.sh` and the Python tests, as `release.sh` runs them. Some tests call
     `/usr/bin/python3`, which must be 3.11 or later.
-  - **macOS**: `PATH` holds only `/usr/bin:/bin:/usr/sbin:/sbin`. The job prints the versions of
+  - **macOS**: full Git history too, because the gate checks the baseline commit. `PATH` holds
+    only `/usr/bin:/bin:/usr/sbin:/sbin`. The job prints the versions of
     `bash` and `python3` and stops unless they are 3.2 and 3.9. It runs
     `tests/test_bash32_scripts.sh`, then acceptance 1 of the brief with the checkout as
     `PA2S_SOURCE_DIR`: the hook call and the gate are what show that the installed kit works on
@@ -112,8 +118,6 @@ Files: `shared/scripts/doc-check.py`, `shared/scripts/tests/test_doc_check.py`,
   and Slack at their full length, so that a placeholder passes. It prints the file, the line and
   the kind of key, never the value. Google API keys stay out, because Firebase publishes the same
   format in web pages by design.
-- Make the gate's own tests pass on Python 3.9. One of them fails there today, for a cause not yet
-  known.
 - In `docs/documentation-harness.md`, describe that check, and under "Releasing" the two attached
   files.
 - In the limits of `docs/memory.md`, say that a pasted secret is stored until `recall forget`, and
@@ -126,7 +130,7 @@ Files: `shared/scripts/doc-check.py`, `shared/scripts/tests/test_doc_check.py`,
   OpenCode 2.
 
 **Check:** a test writes a key, assembled at run time, into a tracked document: the gate fails and
-its output does not contain the key. The gate's tests run once on Python 3.9, in a container.
+its output does not contain the key.
 
 ### D. Public documents — items 3, 4 and 7
 
@@ -157,19 +161,18 @@ merged difference, with the two job results.
 1. Run `doc-end`, with `doc-critic` over the changed documents. The changelog names the two
    changed defaults, credits pull request #1 and includes the corrections of
    `outside-review-fixes`. The separate final review follows.
-2. Attach `uninstall.sh` and a prepared `get.sh`, both from its own tag, to the release that is
-   then the latest. This happens once: `release.sh` needs `main` pushed before it runs the suite,
-   and until it ends the new README points at files that no earlier release has.
-3. Fast-forward `main` to the commit on which both jobs passed, push, and confirm that pull
-   request #1 shows as merged. If `main` has moved, merge it into the branch first. The release's
-   own two commits, the changelog heading and the baseline, start both jobs again on `main`, and
-   acceptance 4 reads that run.
-4. Run `release.sh v9.20.0`, which runs the full suite, the only time this plan asks for it on the
-   maintainer's machine.
+2. Make the release's own two commits on the branch, the changelog heading and the baseline, and
+   push. Both jobs run on that commit, which is the one that will carry the tag.
+3. When both have passed, fast-forward `main` to it, push, and confirm that pull request #1 shows
+   as merged. If `main` has moved, merge it into the branch first and wait for the jobs again.
+4. Run `release.sh v9.20.0`, as `doc-end` does for a heading that has no tag yet. It runs the full
+   suite, the only time this plan asks for it on the maintainer's machine. From the push of `main`
+   until it ends, about half an hour, the README's command answers with a download error and
+   installs nothing.
 
 **Check:** the README's command, run in a clean container, prints and installs v9.20.0.
 
 ## Rollback
 
 Each part is a separate merge, so reverting that merge removes it. If an attached `get.sh` is
-wrong, `gh release upload --clobber` replaces it, and `--ref main` keeps working meanwhile.
+wrong, `gh release upload --clobber` replaces it, and the copy on `main` keeps working meanwhile.
