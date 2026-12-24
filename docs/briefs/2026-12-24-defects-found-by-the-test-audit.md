@@ -25,10 +25,11 @@ the other four and item 1 follows in the next patch.
    - With Antigravity, when one session runs in the path under both owners, C's turn goes to B.
 
    This is rare. The maintainer's own catalog has 76 paths on record, 18 of them linked worktrees,
-   and none under two repositories. It does not record the session directories of Codex and OpenCode;
-   those clients' own files name 9 and 60, and none is a worktree that changed hands. The correction
-   therefore stays small: it extends to every client and kind of path the record that the import
-   already keeps for written files, and looks for no evidence outside the session memory.
+   and none under two repositories. It does not record the session directories of Codex and OpenCode.
+   Codex's uncompressed session files name 9, OpenCode's own store names 60, and none is a worktree
+   that changed hands. The correction therefore stays small: it extends to every client and kind of
+   path the record that the import already keeps for written files, and looks for no evidence outside
+   the session memory.
 2. **A document that is not UTF-8 stops the documentation gate with a Python traceback.** So does
    the startup check, which every session runs first. Neither names the file.
 3. **An old number in a message.** The gate refuses an external scope with "harness v8 requires
@@ -78,9 +79,13 @@ the other four and item 1 follows in the next patch.
 
 - A turn whose path never went to another repository keeps the project it has now.
 - Nothing that 9.20.0 keeps is lost: no turn, reconciliation mark or delivery record, by an import
-  or by a rebuild, in whatever order the projects are imported.
+  or by a rebuild, in whatever order the projects are imported. The one exception is the wrong copy
+  that the next point removes.
 - `recall import --rebuild` in a project removes what an earlier version put there wrongly, when an
-  earlier owner is on record. The release notes name the command, and the limit without a record.
+  earlier owner is on record and the turn's transcript can still be read. The marks made on that copy
+  go with it, so the turn's own project may show the message as open. A copy whose transcript is gone
+  stays, because it may be the last one. The release notes name the command, to be run in both
+  projects, and the limit without a record.
 - The hook keeps its one second: no new work per turn that grows with the size of a store or with
   the number of projects.
 - The gate reports a file that it cannot decode as a violation with its path, keeps checking the
