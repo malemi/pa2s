@@ -81,9 +81,9 @@ Release, after an optional first line naming the commit.
   - On Codex, OpenCode and Antigravity CLI the after-compaction text is unchanged.
     `docs/memory.md` ("After a compaction", "Measured support") holds the rules and the native
     observations, including where the client compacts relative to its window.
-- Two shell tests failed by chance, six runs in sixty: under `pipefail`, `grep -q` could stop reading
-  before `echo` had written everything. Three memory tests failed on an overloaded machine. None of
-  them depends on timing any more.
+- Two shell tests failed by chance, one of them in 6 runs of 60: under `pipefail`, `grep -q` could
+  stop reading before `echo` had written everything. Three memory tests failed on an overloaded
+  machine. None of them depends on timing any more.
 
 ## v9.18.0 — 2026-12-23
 

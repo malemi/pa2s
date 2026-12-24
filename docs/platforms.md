@@ -59,9 +59,10 @@ On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `
   pulls your Git repository gets committed briefs, plans, and decisions under
   `docs/` and `AGENTS.md`, never your local session store.
 - **macOS**: [GitHub runs](https://github.com/malemi/pa2s/actions/workflows/tests.yml)
-  the installer, `recall status`, one Claude Code hook call, the documentation
-  gate and the uninstaller there, with Apple's own bash 3.2 and Python 3.9.
-  Nothing else in the kit is tested on macOS. The dashboard and supervision need
+  the installer, the scripts behind `/ai-help` and `/ai-tutorial`, `recall on`,
+  `recall status`, one Claude Code hook call, the documentation gate and the
+  uninstaller there, with Apple's own bash 3.2 and Python 3.9. No command has
+  been run there from inside a client. The dashboard and supervision need
   Linux: the dashboard recognises its own process through `/proc`, so on macOS
   `dashboard stop` cannot stop it.
 
