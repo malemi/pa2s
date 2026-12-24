@@ -1,8 +1,8 @@
 """Real CLI tests for doc-compat.py using disposable repositories and safely controlled fake executables."""
 from __future__ import annotations
 
-import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -19,6 +19,13 @@ MIGRATE = SCRIPTS / "doc-migrate.py"
 CHECKER = SCRIPTS / "doc-check.py"
 TEMPLATES = SCRIPTS.parent / "templates"
 SCOPE = b"<!-- doc-scope:start -->\nScope: Fixture project routing.\n<!-- doc-scope:end -->\n"
+
+
+def load_collector():
+    spec = importlib.util.spec_from_file_location("doc_compat", COMPAT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class DocCompatTests(unittest.TestCase):
@@ -126,11 +133,25 @@ sys.exit(1)
         paths = [self.output / "collection_manifest.json", *(self.output / "raw").iterdir()]
         return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
+    def write_review(self, collected, **overrides):
+        """The reviewer's approval of one collection, with a report of its own."""
+        report = self.base / "review_report.md"
+        report.write_text("# Review Report\n")
+        path = self.base / "review.json"
+        path.write_text(json.dumps({
+            "schema_version": 1, "outcome": "APPROVED", "repo": str(self.root),
+            "collection_sha256": collected["collection_sha256"],
+            "client": "opencode", "version": collected["version"], "mode": "run-explicit-dir",
+            "reviewed_scopes": ["startup", "documentation"],
+            "observed": {"instruction_loading": "observed", "lifecycle": "pass"},
+            "raw_report": str(report.resolve()),
+            "raw_report_sha256": hashlib.sha256(report.read_bytes()).hexdigest(),
+            "artifact_hash_binding": self.artifact_bindings(), **overrides,
+        }))
+        return path
+
     def test_environment_files_function_and_overrides(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("doc_compat", COMPAT)
-        doc_compat = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(doc_compat)
+        doc_compat = load_collector()
 
         env_list = doc_compat.environment_files(self.root)
         paths = [item["path"] for item in env_list]
@@ -144,42 +165,17 @@ sys.exit(1)
             doc_compat.environment_files(self.root)
         config_path.unlink()
 
-        # Reject OPENCODE_CONFIG_CONTENT
-        with self.subTest("reject OPENCODE_CONFIG_CONTENT"):
-            os.environ["OPENCODE_CONFIG_CONTENT"] = "foo"
-            try:
-                with self.assertRaises(doc_compat.Refusal) as ctx:
+        for name in ("OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"):
+            with self.subTest(name), mock.patch.dict(os.environ, {name: "override"}):
+                with self.assertRaisesRegex(doc_compat.Refusal, name):
                     doc_compat.environment_files(self.root)
-                self.assertIn("OPENCODE_CONFIG_CONTENT", str(ctx.exception))
-            finally:
-                del os.environ["OPENCODE_CONFIG_CONTENT"]
 
-        # Reject OPENCODE_CONFIG_DIR
-        with self.subTest("reject OPENCODE_CONFIG_DIR"):
-            os.environ["OPENCODE_CONFIG_DIR"] = "/tmp/fake"
-            try:
-                with self.assertRaises(doc_compat.Refusal) as ctx:
-                    doc_compat.environment_files(self.root)
-                self.assertIn("OPENCODE_CONFIG_DIR", str(ctx.exception))
-            finally:
-                del os.environ["OPENCODE_CONFIG_DIR"]
-
-        # Reject ancestor .opencode directory override
-        with self.subTest("reject ancestor .opencode"):
-            opencode_dir = self.parent / ".opencode"
-            opencode_dir.mkdir()
-            try:
-                with self.assertRaises(doc_compat.Refusal) as ctx:
-                    doc_compat.environment_files(self.root)
-                self.assertIn(".opencode override", str(ctx.exception))
-            finally:
-                opencode_dir.rmdir()
+        (self.parent / ".opencode").mkdir()
+        with self.assertRaisesRegex(doc_compat.Refusal, ".opencode override"):
+            doc_compat.environment_files(self.root)
 
     def test_environment_files_read_symlinked_instruction_files(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("doc_compat", COMPAT)
-        doc_compat = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(doc_compat)
+        doc_compat = load_collector()
 
         shared = self.home / ".agents" / "AGENTS.md"
         shared.parent.mkdir()
@@ -292,29 +288,7 @@ sys.exit(1)
         # Missing review refuses
         self.invoke("report", expected=1)
 
-        # Create raw review report and envelope
-        raw_report = self.base / "review_report.md"
-        raw_report.write_text("# Semantic Review Report\nTrial results verified: orientation clean, lifecycle pass.\n")
-
-        review_file = self.base / "review.json"
-        review_data = {
-            "schema_version": 1,
-            "outcome": "APPROVED",
-            "repo": str(self.root),
-            "collection_sha256": collect_res["collection_sha256"],
-            "client": "opencode",
-            "version": "1.18.34",
-            "mode": "run-explicit-dir",
-            "reviewed_scopes": ["startup", "documentation"],
-            "observed": {
-                "instruction_loading": "observed",
-                "lifecycle": "pass",
-            },
-            "raw_report": str(raw_report.resolve()),
-            "raw_report_sha256": hashlib.sha256(raw_report.read_bytes()).hexdigest(),
-            "artifact_hash_binding": self.artifact_bindings(),
-        }
-        review_file.write_text(json.dumps(review_data))
+        review_file = self.write_review(collect_res)
 
         # Successful report
         report_res = self.invoke("report", "--review", review_file)
@@ -367,88 +341,36 @@ sys.exit(1)
     def test_report_refusals_on_invalidation_and_stale_reviews(self):
         self.invoke("prepare")
         collect_res = self.invoke("collect")
-        collection_sha = collect_res["collection_sha256"]
-
-        raw_report = self.base / "review_report.md"
-        raw_report.write_text("# Review Report\n")
-        review_file = self.base / "review.json"
-
-        def write_review(**overrides):
-            data = {
-                "schema_version": 1,
-                "outcome": "APPROVED",
-                "repo": str(self.root),
-                "collection_sha256": collection_sha,
-                "client": "opencode",
-                "version": "1.18.34",
-                "mode": "run-explicit-dir",
-                "reviewed_scopes": ["startup", "documentation"],
-                "observed": {"instruction_loading": "observed", "lifecycle": "pass"},
-                "raw_report": str(raw_report.resolve()),
-                "raw_report_sha256": hashlib.sha256(raw_report.read_bytes()).hexdigest(),
-            "artifact_hash_binding": self.artifact_bindings(),
-            }
-            data.update(overrides)
-            review_file.write_text(json.dumps(data))
-
-        # Outcome not APPROVED
-        write_review(outcome="REVISE")
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("outcome is not APPROVED", res["reasons"][0])
-
-        # Wrong repo binding
-        write_review(repo="/tmp/other_repo")
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("repository mismatch", res["reasons"][0])
-
-        # Stale collection_sha256
-        write_review(collection_sha256="0" * 64)
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("collection_sha256 does not match", res["reasons"][0])
-
-        # Missing required scope in review
-        write_review(reviewed_scopes=["startup"])
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("must cover", res["reasons"][0])
-
-        # Raw review report file modified
-        write_review()
-        raw_report.write_text("# Tampered Review Report\n")
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("raw review report sha256 does not match", res["reasons"][0])
-        raw_report.write_text("# Review Report\n")
-
-        # Collected raw log modified
         manifest = json.loads((self.output / "collection_manifest.json").read_text())
-        startup_stdout = Path(manifest["trials"]["startup"]["stdout_path"])
-        original_stdout_bytes = startup_stdout.read_bytes()
-        startup_stdout.write_text("Tampered log\n")
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("collected log modified", res["reasons"][0])
-        startup_stdout.write_bytes(original_stdout_bytes)
 
-        # Target environment changed: adding a file
-        new_local = self.root / "CLAUDE.local.md"
-        new_local.write_text("Local rule.\n")
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("environment_files differ", res["reasons"][0])
-        new_local.unlink()
+        def refused(review_file, reason):
+            self.assertIn(reason, self.invoke("report", "--review", review_file, expected=1)["reasons"][0])
 
-        # Target environment changed: removing a file
-        self.ancestor_claude.unlink()
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("environment_files differ", res["reasons"][0])
-        self.ancestor_claude.write_text("Ancestor instructions for testing.\n")
+        for reason, overrides in (
+            ("outcome is not APPROVED", {"outcome": "REVISE"}),
+            ("repository mismatch", {"repo": "/tmp/other_repo"}),
+            ("collection_sha256 does not match", {"collection_sha256": "0" * 64}),
+            ("must cover", {"reviewed_scopes": ["startup"]}),
+        ):
+            with self.subTest(reason):
+                refused(self.write_review(collect_res, **overrides), reason)
 
-        # Target environment changed: modifying a file
-        self.ancestor_claude.write_text("Modified ancestor instructions.\n")
-        res = self.invoke("report", "--review", review_file, expected=1)
-        self.assertIn("environment_files differ", res["reasons"][0])
-        self.ancestor_claude.write_text("Ancestor instructions for testing.\n")
+        review_file = self.write_review(collect_res)
+        added = self.root / "CLAUDE.local.md"
+        for reason, path, content in (
+            ("raw review report sha256 does not match", self.base / "review_report.md", b"# Tampered\n"),
+            ("collected log modified", Path(manifest["trials"]["startup"]["stdout_path"]), b"Tampered log\n"),
+            ("environment_files differ", added, b"Local rule.\n"),
+            ("environment_files differ", self.ancestor_claude, None),
+            ("environment_files differ", self.ancestor_claude, b"Modified ancestor instructions.\n"),
+        ):
+            with self.subTest(reason, path=path.name, content=content):
+                original = path.read_bytes() if path.exists() else None
+                path.unlink() if content is None else path.write_bytes(content)
+                refused(review_file, reason)
+                path.unlink() if original is None else path.write_bytes(original)
 
-        # Now clean review passes!
-        res = self.invoke("report", "--review", review_file)
-        self.assertTrue(res["ready"])
+        self.assertTrue(self.invoke("report", "--review", review_file)["ready"])
 
     def test_kit_input_tampering_refuses_report(self):
         # Use a temporary kit directory with custom workflows
@@ -468,24 +390,7 @@ sys.exit(1)
         self.invoke("prepare", env=custom_env)
         collect_res = self.invoke("collect", env=custom_env)
 
-        raw_report = self.base / "review_report.md"
-        raw_report.write_text("# Review Report\n")
-        review_file = self.base / "review.json"
-        review_data = {
-            "schema_version": 1,
-            "outcome": "APPROVED",
-            "repo": str(self.root),
-            "collection_sha256": collect_res["collection_sha256"],
-            "client": "opencode",
-            "version": "1.18.34",
-            "mode": "run-explicit-dir",
-            "reviewed_scopes": ["startup", "documentation"],
-            "observed": {"instruction_loading": "observed", "lifecycle": "pass"},
-            "raw_report": str(raw_report.resolve()),
-            "raw_report_sha256": hashlib.sha256(raw_report.read_bytes()).hexdigest(),
-            "artifact_hash_binding": self.artifact_bindings(),
-        }
-        review_file.write_text(json.dumps(review_data))
+        review_file = self.write_review(collect_res)
 
         # Tamper with one of the kit workflows
         (commands_dir / "doc-create.md").write_text("# Tampered doc-create\n")
@@ -498,25 +403,7 @@ sys.exit(1)
         self.invoke("prepare", env=env_32)
         collect_res = self.invoke("collect", env=env_32)
 
-        raw_report = self.base / "review_report.md"
-        raw_report.write_text("# Review Report for 1.18.32\n")
-        review_file = self.base / "review.json"
-        review_data = {
-            "schema_version": 1,
-            "outcome": "APPROVED",
-            "repo": str(self.root),
-            "collection_sha256": collect_res["collection_sha256"],
-            "client": "opencode",
-            "version": "1.18.32",
-            "mode": "run-explicit-dir",
-            "reviewed_scopes": ["startup", "documentation"],
-            "observed": {"instruction_loading": "observed", "lifecycle": "pass"},
-            "raw_report": str(raw_report.resolve()),
-            "raw_report_sha256": hashlib.sha256(raw_report.read_bytes()).hexdigest(),
-            "artifact_hash_binding": self.artifact_bindings(),
-        }
-        review_file.write_text(json.dumps(review_data))
-
+        review_file = self.write_review(collect_res)
         report_res = self.invoke("report", "--review", review_file, env=env_32)
         self.assertTrue(report_res["ready"])
         compat_path = report_res["compatibility_report"]

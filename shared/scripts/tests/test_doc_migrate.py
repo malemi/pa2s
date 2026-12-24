@@ -1,9 +1,10 @@
 """Real helper CLI tests using disposable repositories and scoped fixture attestations."""
-import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -134,7 +135,6 @@ class MigrationTests(unittest.TestCase):
                 self.checker()
                 self.invoke("rollback", "--transaction", self.transaction)
                 self.assertEqual(before, self.tree())
-                import shutil
                 shutil.rmtree(self.transaction)
 
     def test_known_codex_block_replacement_preserves_every_nonmanaged_byte(self):
@@ -216,7 +216,6 @@ class MigrationTests(unittest.TestCase):
                         self.assertEqual(manifest["completed_steps"][-1], path)
                         self.invoke("rollback", "--transaction", self.transaction)
                     self.assertEqual(before, self.tree())
-                    import shutil
                     shutil.rmtree(self.transaction)
 
     def test_crash_during_partial_file_write_is_recoverable_without_residue(self):
@@ -229,7 +228,6 @@ class MigrationTests(unittest.TestCase):
                 self.assertTrue(any((self.root / change["temporary"]).exists() for change in manifest["changes"]))
                 self.invoke("rollback", "--transaction", self.transaction)
                 self.assertEqual(before, self.tree())
-                import shutil
                 shutil.rmtree(self.transaction)
 
     def test_thin_index_overflow_refuses_before_any_publish(self):
@@ -304,7 +302,6 @@ class MigrationTests(unittest.TestCase):
         self.assertFalse(self.transaction.exists())
 
     def test_extended_environment_inventory_detects_added_removed_changed_inputs(self):
-        import importlib.util
         spec = importlib.util.spec_from_file_location("compat_inventory_test", SCRIPTS / "doc-compat.py")
         collector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(collector)
