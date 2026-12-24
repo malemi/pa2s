@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Defects that the test audit found in the product
 
