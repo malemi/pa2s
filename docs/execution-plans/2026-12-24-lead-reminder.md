@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Remind the operator's session to use documents and workers
 
