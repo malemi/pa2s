@@ -64,10 +64,24 @@ class HookGuards(unittest.TestCase):
                 'Stop': [entry('python3 ~/.config/mrcall-ai-kit/reread-hook.py'), entry("echo 'it is mine")]}},
             'codex': {'hooks': {'PreToolUse': [warnings['codex'], foreign]}}}
         for client, path in self.files.items():
-            path.parent.mkdir(parents=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(settings[client], indent=2, ensure_ascii=False) + '\n')
             path.chmod(0o640)
         return settings
+
+    def corrected(self, settings):
+        """The same settings after an update: only the kit's commands differ."""
+        expected = json.loads(json.dumps(settings))
+        for client, event, index in (('claude', 'PreToolUse', 1), ('claude', 'SessionEnd', 0), ('claude', 'UserPromptSubmit', 0),
+                                     ('claude', 'Stop', 0), ('codex', 'PreToolUse', 0)):
+            hook = expected[client]['hooks'][event][index]['hooks'][0]
+            hook.update(command=hook['command'] + '; exit 0', timeout=10)
+        return expected
+
+    def update(self, features):
+        subprocess.run(['bash', str(ROOT / 'install.sh'), '--environment', 'claude,codex', '--features', features,
+                        '--mode', 'copy', '--on-exist', 'backup', '--yes'], check=True, stdout=subprocess.DEVNULL,
+                       env={**os.environ, 'HOME': str(self.home)})
 
     def test_a_missing_script_lets_the_client_go_on(self):
         for client in ('claude', 'codex', 'agy'):
@@ -79,18 +93,24 @@ class HookGuards(unittest.TestCase):
                     self.assertLessEqual(hook['timeout'], 15)
 
     def test_an_update_corrects_the_kit_commands_and_nothing_else(self):
-        expected = json.loads(json.dumps(self.write_what_an_older_kit_registered()))
-        for client, event, index in (('claude', 'PreToolUse', 1), ('claude', 'SessionEnd', 0), ('claude', 'UserPromptSubmit', 0),
-                                     ('claude', 'Stop', 0), ('codex', 'PreToolUse', 0)):
-            hook = expected[client]['hooks'][event][index]['hooks'][0]
-            hook.update(command=hook['command'] + '; exit 0', timeout=10)
+        expected = self.corrected(self.write_what_an_older_kit_registered())
         for _ in range(2):  # the second update finds nothing to correct
-            subprocess.run(['bash', str(ROOT / 'install.sh'), '--environment', 'claude,codex', '--features', 'verification-warnings',
-                            '--mode', 'copy', '--on-exist', 'backup', '--yes'], check=True, stdout=subprocess.DEVNULL,
-                           env={**os.environ, 'HOME': str(self.home)})
+            self.update('verification-warnings')
             for client, path in self.files.items():
                 self.assertEqual(json.dumps(expected[client], indent=2, ensure_ascii=False) + '\n', path.read_text())
                 self.assertEqual(0o640, path.stat().st_mode & 0o777)
+
+    def test_the_default_update_corrects_an_older_warnings_hook_and_switches_none_on(self):
+        manager = self.kit / 'verification-warnings/register.py'
+        manager.parent.mkdir(parents=True)
+        manager.write_text('# an older version\n')
+        self.update('doc-harness,memory')
+        self.assertFalse([path for path in self.files.values() if path.exists() and 'verification-warnings' in path.read_text()])
+        self.assertEqual('# an older version\n', manager.read_text())
+        expected = self.corrected(self.write_what_an_older_kit_registered())
+        self.update('doc-harness,memory')
+        self.assertEqual(expected, {client: json.loads(path.read_text()) for client, path in self.files.items()})
+        self.assertEqual((ROOT / 'shared/scripts/verification_warnings_register.py').read_bytes(), manager.read_bytes())
 
     def test_a_kept_older_register_script_keeps_the_form_that_it_can_switch_off(self):
         self.write_what_an_older_kit_registered()

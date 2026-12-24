@@ -651,6 +651,17 @@ if $DO_WARNINGS; then
     add_one "$SCRIPT_DIR/opencode/plugins/verification-warnings.ts" "$KIT_GLOBAL/verification-warnings/opencode/verification-warnings.ts"
     add_one "$SCRIPT_DIR/opencode/commands/verification-warnings.md" "$OC_DIR/commands/verification-warnings.md"
   fi
+else
+  # Where an older version registered this feature's hook, repair_hooks.py corrects it below. The older register
+  # script could not switch the corrected hook off, so the current one comes along, and nothing else of the feature.
+  for runtime in claude codex; do
+    if [[ $runtime == claude ]]; then $WANT_CC || continue; else $WANT_CODEX || continue; fi
+    # A settings file that cannot be read is reported when the hooks are corrected.
+    if python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" --has-older-warnings 2>/dev/null; then
+      add_one "$SCRIPT_DIR/shared/scripts/verification_warnings_register.py" "$KIT_GLOBAL/verification-warnings/register.py"
+      break
+    fi
+  done
 fi
 if $DO_SUPERVISION; then
   for asset in __init__.py __main__.py cli.py store.py scheduler.py cron.py harness.py control.py runtime.py ledger.py observe.py authority.py review.py requirements.txt POLICY.md COMMANDS.md goal_acceptance.py goal_child.py goal_client.py goal_driver.py goal_native.py goal_service.py goal_setup.py goal_store.py goal.service; do
@@ -1176,7 +1187,7 @@ fi
 # whatever features this run selects: a registration outlives the choice of its feature.
 for runtime in claude codex; do
   [[ " $SELECTED_CLIENTS " == *" $runtime "* ]] || continue
-  if $DRY_RUN; then python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" --dry-run || true
+  if $DRY_RUN; then python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" --dry-run --on-exist "$ON_EXIST" || true
   else python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" || true  # it has printed its warning
   fi
 done
