@@ -5,6 +5,14 @@ KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
+# Fails the test when grep finds the text, or cannot read the file. A plain `! grep` never fails
+# one, because `set -e` ignores a negated command.
+must_not_match() {
+  local rc=0
+  grep "$@" >&2 || rc=$?
+  [[ $rc -eq 1 ]] || { echo "FAIL: found, or could not be read: grep $*" >&2; exit 1; }
+}
+
 install_scope() {
   HOME="$1" "$KIT_DIR/install.sh" --environment "$2" --features scope-guard \
     --mode "$3" --on-exist skip --yes "${@:4}"
@@ -86,7 +94,7 @@ HOME="$test_home" python3 "$register" claude off >/dev/null
 status="$(HOME="$test_home" python3 "$register" claude status)"
 [[ "$status" == *"installed, dormant"* ]]
 grep -q 'foreign-claude' "$test_home/.claude/settings.json"
-! grep -q 'scope-guard/claude' "$test_home/.claude/settings.json"
+must_not_match 'scope-guard/claude' "$test_home/.claude/settings.json"
 HOME="$test_home" python3 "$register" claude on >/dev/null
 status="$(HOME="$test_home" python3 "$register" claude status)"
 [[ "$status" == *"enabled"* ]]
@@ -111,8 +119,8 @@ echo "scope guard registration idempotence: PASS"
 HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 grep -q 'foreign-claude' "$test_home/.claude/settings.json"
 grep -q 'foreign-codex' "$test_home/.codex/hooks.json"
-! grep -q 'mrcall-ai-kit/scope-guard' "$test_home/.claude/settings.json"
-! grep -q 'mrcall-ai-kit/scope-guard' "$test_home/.codex/hooks.json"
+must_not_match 'mrcall-ai-kit/scope-guard' "$test_home/.claude/settings.json"
+must_not_match 'mrcall-ai-kit/scope-guard' "$test_home/.codex/hooks.json"
 test -f "$test_home/.config/opencode/plugins/foreign.ts"
 test ! -e "$test_home/.config/opencode/plugins/mrcall-scope-guard.ts"
 test ! -e "$test_home/.config/mrcall-ai-kit/scope-guard/scope_guard_register.py"

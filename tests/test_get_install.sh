@@ -5,12 +5,28 @@ KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
+# Fails the test when grep finds the text, or cannot read the file. A plain `! grep` never fails
+# one, because `set -e` ignores a negated command.
+must_not_match() {
+  local rc=0
+  grep "$@" >&2 || rc=$?
+  [[ $rc -eq 1 ]] || { echo "FAIL: found, or could not be read: grep $*" >&2; exit 1; }
+}
+
 # 1. Strict POSIX syntax check under sh and dash (when available).
 sh -n "$KIT_DIR/get.sh"
 if command -v dash >/dev/null 2>&1; then
   dash -n "$KIT_DIR/get.sh"
 fi
 echo "POSIX syntax check: PASS"
+
+# must_not_match does fail, on a file that holds the text.
+echo 'left behind' > "$TEST_ROOT/holds-the-text"
+if (must_not_match 'left behind' "$TEST_ROOT/holds-the-text") 2>/dev/null; then
+  echo "must_not_match accepted a file that holds the text" >&2
+  exit 1
+fi
+echo "must_not_match fails on a match: PASS"
 
 # 2. Direct install.sh --environment comma-separated list (including agy).
 h_multi="$TEST_ROOT/multi-env"
@@ -40,7 +56,7 @@ grep -q 'recall\\" hook PreInvocation' "$h_agy/.gemini/config/hooks.json"
 cat "$KIT_DIR/uninstall.sh" | env -u MRCALL_KIT_HOME HOME="$h_agy" bash -s -- --yes >/dev/null
 test ! -e "$h_agy/.gemini/config/skills/ai-new"
 test ! -e "$h_agy/.gemini/config/agents/reviewer.md"
-! grep -q 'mrcall-ai-kit/recall' "$h_agy/.gemini/config/hooks.json"
+must_not_match 'mrcall-ai-kit/recall' "$h_agy/.gemini/config/hooks.json"
 echo "piped get.sh agy auto-detect + activate + uninstall: PASS"
 
 # 3. Piped get.sh non-interactive (--yes) keeps hooks dormant while on-demand resume works.
@@ -285,8 +301,8 @@ cat "$KIT_DIR/uninstall.sh" | env -u MRCALL_KIT_HOME HOME="$h_active" bash -s --
 test ! -e "$h_active/.config/mrcall-ai-kit/recall"
 test ! -e "$h_active/.claude/commands/ai-new.md"
 test ! -e "$h_active/.agents/skills/ai-new"
-! grep -q 'mrcall-ai-kit/recall' "$h_active/.claude/settings.json"
-! grep -q 'mrcall-ai-kit/recall' "$h_active/.codex/hooks.json"
+must_not_match 'mrcall-ai-kit/recall' "$h_active/.claude/settings.json"
+must_not_match 'mrcall-ai-kit/recall' "$h_active/.codex/hooks.json"
 echo "piped uninstall.sh cleans get.sh install: PASS"
 
 # 9. Tarball archive URL path via local HTTP server (PA2S_ARCHIVE_URL).
@@ -353,13 +369,13 @@ h_old_clean="$TEST_ROOT/old-clean"
 mkdir -p "$h_old_clean"
 out_old_clean="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_clean" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --ref v9.15.0 --yes --dry-run)"
 echo "$out_old_clean" | grep -q "Installing PA²S for: claude,codex,opencode ("
-! echo "$out_old_clean" | grep -q "Installing PA²S for: .*agy"
+must_not_match "Installing PA²S for: .*agy" <<<"$out_old_clean"
 
 h_old_det="$TEST_ROOT/old-detected"
 mkdir -p "$h_old_det/.gemini/antigravity-cli" "$h_old_det/.codex"
 out_old_det="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_det" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --ref v9.15.0 --yes --dry-run)"
 echo "$out_old_det" | grep -q "Installing PA²S for: codex ("
-! echo "$out_old_det" | grep -q "Installing PA²S for: .*agy"
+must_not_match "Installing PA²S for: .*agy" <<<"$out_old_det"
 
 if err_old_agy="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_old_clean" PA2S_ARCHIVE_URL="file://$old_tar" sh -s -- --clients agy --ref v9.15.0 --yes --dry-run 2>&1)"; then
   echo "expected explicit --clients agy against pre-agy archive to fail" >&2

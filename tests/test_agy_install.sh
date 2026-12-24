@@ -9,6 +9,14 @@ done
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
+# Fails the test when grep finds the text, or cannot read the file. A plain `! grep` never fails
+# one, because `set -e` ignores a negated command.
+must_not_match() {
+  local rc=0
+  grep "$@" >&2 || rc=$?
+  [[ $rc -eq 1 ]] || { echo "FAIL: found, or could not be read: grep $*" >&2; exit 1; }
+}
+
 for command in doc-create doc-start doc-end; do
   cmp "$KIT_DIR/shared/commands/$command.md" \
       "$KIT_DIR/agy/skills/$command/WORKFLOW.md"
@@ -202,7 +210,7 @@ PY
 HOME="$bak_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist backup --yes >/dev/null
 grep -q 'Operator edit 1\.' "$bak_home/.gemini/config/AGENTS.md.bak"
-! grep -q 'Operator edit 1\.' "$bak_home/.gemini/config/AGENTS.md"
+must_not_match 'Operator edit 1\.' "$bak_home/.gemini/config/AGENTS.md"
 
 python3 - "$bak_home/.gemini/config/AGENTS.md" <<'PY'
 from pathlib import Path
@@ -278,7 +286,7 @@ p = Path(sys.argv[1])
 p.write_text(p.read_text().replace('The kit installs', 'Later checkout change. The kit installs'))
 PY
 HOME="$sym_change_home" "$snap_kit/uninstall.sh" --yes > "$TEST_ROOT/sym-uninst.out"
-! grep -q 'KEPT modified' "$TEST_ROOT/sym-uninst.out"
+must_not_match 'KEPT modified' "$TEST_ROOT/sym-uninst.out"
 test "$(cat "$sym_change_home/.gemini/config/AGENTS.md")" = 'Keep foreign rule.'
 test ! -e "$sym_change_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
 echo "symlink uninstall after checkout template change: PASS"
@@ -340,7 +348,7 @@ printf '<!-- mrcall-ai-kit:agy-agents:start -->\nexisting\n<!-- mrcall-ai-kit:ag
 HOME="$skip_block_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
 test ! -e "$skip_block_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
-! grep -q 'agy-AGENTS\.block\.sha256' "$skip_block_home/.config/mrcall-ai-kit/installed.tsv"
+must_not_match 'agy-AGENTS\.block\.sha256' "$skip_block_home/.config/mrcall-ai-kit/installed.tsv"
 
 # 9. Skip-to-uninstall preserves a pre-existing block even when byte-identical to template
 pre_match_home="$TEST_ROOT/pre-match-home"
@@ -373,7 +381,7 @@ HOME="$sym_up_home" "$sym_up_kit/install.sh" \
   --environment agy --features doc-harness --mode symlink --on-exist skip --yes >/dev/null
 grep -q 'Symlink upgrade block\.' "$sym_up_home/.gemini/config/AGENTS.md"
 HOME="$sym_up_home" "$sym_up_kit/uninstall.sh" --yes > "$TEST_ROOT/sym-up-uninst.out"
-! grep -q 'KEPT modified' "$TEST_ROOT/sym-up-uninst.out"
+must_not_match 'KEPT modified' "$TEST_ROOT/sym-up-uninst.out"
 test "$(cat "$sym_up_home/.gemini/config/AGENTS.md")" = 'Foreign rule before reinstall.'
 echo "pre-existing skip round-trip and symlink-upgrade digest update: PASS"
 
