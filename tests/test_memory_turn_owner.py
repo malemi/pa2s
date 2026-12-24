@@ -14,10 +14,11 @@ import shutil
 
 import test_memory_core as core
 import test_memory_agy_reader as agy
-from memory import importer, store
+from test_memory_resume import _block
+from memory import checkpoint, importer, store
 
 START = 1767261600  # 2026-01-01T10:00:00Z
-TEXT = ('first prompt, run for B', 'second prompt, run for C')
+TEXT = ('first prompt, run for B', 'second prompt, run for C', 'third prompt, run for B', 'fourth prompt, run for C')
 NAMED = [(client, kind) for client in ('claude', 'codex', 'opencode', 'agy') for kind in ('file', 'cwd')]
 NAMED.append(('agy', 'hist'))
 
@@ -194,6 +195,49 @@ class PathTakenByAnotherRepository(PathCase):
         self.imports(self.b, rebuild=True)
         self.assert_each_has_its_own('after a rebuild without C', c_exists=False)
 
+    def test_a_hand_off_stays_with_the_owner_of_its_turn(self):
+        # Codex: `recall resume` reads the hand-offs of a session again if an older reader catalogued it.
+        def turn_with_hand_off(n, session=0, **where):
+            self.turn(n, session, **where)
+            rows = self.records[self.sid(session)]
+            rows[-1]['payload']['content'][0]['text'] = _block(next_=TEXT[n])
+            self.files[self.sid(session)].write_text(''.join(json.dumps(row) + '\n' for row in rows))
+
+        def assert_only_its_own(repo, n):
+            hand_off, _missing = checkpoint.extract_checkpoint(_block(next_=TEXT[n]))
+            self.assertEqual(self.column('SELECT text FROM checkpoints', root=repo), [hand_off])
+
+        self.begin('codex', 'cwd')
+        turn_with_hand_off(0)
+        self.imports(self.b)
+        self.hand_over()
+        turn_with_hand_off(1)
+        turn_with_hand_off(3, session=1, cwd=self.a, target=self.path / 'written_from_a.py')
+        self.imports(self.c, self.b)
+        assert_only_its_own(self.b, 0)
+        assert_only_its_own(self.c, 1)
+        self.catalog("UPDATE files SET cursor=json_remove(cursor, '$.checkpoint_version')")
+        with contextlib.closing(store.open_project_db(str(self.c), self.env)) as conn:
+            conn.execute('DELETE FROM checkpoints')
+            conn.commit()
+        importer.refresh_codex_checkpoints(str(self.c), self.sid(0), env=self.env, budget=600)
+        assert_only_its_own(self.c, 1)
+
+    def test_a_rebuild_keeps_a_turn_whose_file_is_gone_while_its_session_goes_on_in_another(self):
+        # Codex resumes a session in a second file under the same id. Alone, that file says "moved to C".
+        self.begin('codex', 'cwd')
+        self.turn(0)
+        sid = self.sid(0)
+        first = self.files[sid].rename(self.files[sid].with_name(f'rollout-2025-12-31T00-00-00-{sid}.jsonl'))
+        self.imports(self.b)
+        self.hand_over()
+        del self.records[sid]
+        self.turn(1)
+        self.imports(self.c, self.b)
+        first.unlink()
+        self.imports(self.c, self.b, rebuild=True)
+        self.assert_each_has_its_own('after rebuilds')
+
 
 def _scenario(story, client, kind):
     def test(self):
@@ -225,10 +269,19 @@ class MemoryWrittenBy9_20_0(PathCase):
         self.assert_marked(self.b, 'after rebuilds')
 
     def test_the_earlier_owner_imports_first(self):
-        # Codex: that import turns B's own row from "belongs" to "does not", the only name B had.
-        self.before_the_correction('codex', 'cwd')
-        self.imports(self.b, self.c)
-        self.settled()
+        # Codex: that import turns B's own row from "belongs" to "does not", the only name B had,
+        # and reads again only the last of B's turns.
+        self.begin('codex', 'cwd')
+        self.turn(0)
+        self.turn(2)
+        self.imports(self.b)
+        self.as_9_20_0_left_it()
+        self.hand_over()
+        self.turn(3)
+        for rebuild in (False, True):
+            self.imports(self.b, self.c, rebuild=rebuild)
+            self.assertEqual((self.held(self.b), self.held(self.c)),
+                             (([TEXT[0], TEXT[2]], 2), ([TEXT[3]], 1)), f'rebuild={rebuild}')
 
     def test_the_earlier_owner_rebuilds_first(self):
         self.before_the_correction('codex', 'cwd')
