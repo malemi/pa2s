@@ -184,10 +184,10 @@ merged difference, with the two job results.
 - **M2**, first run of both jobs, on `d9467e9`:
   - On macOS the uninstaller stopped before removing anything. Supervision's lock was an abstract
     socket name, which only Linux has, so no Mac with that feature could uninstall. The lock has a
-    second form for other systems, and
-    [the whole job passes](https://github.com/malemi/pa2s/actions/runs/51503317405).
-  - On Linux one test of 1,423 expected a `claude` on the machine. It brings its own now, and
-    [the suite passes with no client installed](https://github.com/malemi/pa2s/actions/runs/51500344394).
+    second form for other systems.
+  - On Linux one test of 1,423 expected a `claude` on the machine. It brings its own now.
+- **Both jobs pass** on `63721f3`, the commit the final review approved
+  ([run](https://github.com/malemi/pa2s/actions/runs/51506684480)).
 - **Tests that failed by chance.** `echo "$X" | grep -q` under `pipefail` failed 6 runs of 60 in
   `tests/test_help_is_complete.sh`, and none of 120 as a here-string. Three memory tests depended
   on an import that has one second of clock time. Both repairs are also in v9.19.0.
