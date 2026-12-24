@@ -16,7 +16,7 @@ from unittest import mock
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from supervision_fixture import Native, isolate
+from supervision_fixture import Native, World, isolate
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -454,6 +454,37 @@ class ReviewTests(unittest.TestCase):
         spend = status['measured']['spend']
         self.assertEqual((status['status'], spend['value'], spend['lower_bound']), ('blocked', None, 60000))
         self.assertEqual(len(spend['unknown']), 1)
+
+
+class CollectRaceTests(unittest.TestCase):
+    """collect() read the verdict once and then asked whether the reviewer's process still ran: a verdict
+    written in that gap was discarded as unavailable. Here the process check itself writes the verdict as
+    a side effect and then answers that the process has ended, placing a verdict in that gap without
+    depending on real timing."""
+
+    def test_a_verdict_written_between_the_first_read_and_the_process_ending_is_still_collected(self):
+        world = World(self)
+        task = world.create()
+        review_id = str(uuid.uuid4())
+        directory = world.store.root / 'reviews' / review_id
+        directory.mkdir(parents=True)
+        started_at = time.time() - 5
+        with world.store.transaction():
+            world.store.conn.execute(
+                'INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (review_id, task['id'], 'challenge', None, 'test', 'running', 4242, started_at, None, None, None))
+        review = {'id': review_id, 'kind': 'challenge', 'reason': 'test', 'pid': 4242, 'started_at': started_at}
+
+        def ended_after_writing_the_verdict(pid, checked_directory):
+            (checked_directory / 'verdict.json').write_text(json.dumps(UPHOLD))
+            return False
+
+        with mock.patch.object(review_module, 'running', side_effect=ended_after_writing_the_verdict):
+            verdict = review_module.collect(world.store, review, task)
+        self.assertEqual(verdict, UPHOLD)
+        row = world.store.conn.execute('SELECT status,verdict FROM reviews WHERE id=?', (review_id,)).fetchone()
+        self.assertEqual(row['status'], 'done')
+        self.assertEqual(json.loads(row['verdict']), UPHOLD)
 
 
 if __name__ == '__main__':

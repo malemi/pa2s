@@ -64,6 +64,27 @@ SECRET_FORMATS = tuple((kind, re.compile(pattern)) for kind, pattern in (
 ))
 
 
+class UndecodableDoc(Exception):
+    def __init__(self, path: Path):
+        super().__init__(str(path))
+        self.path = path
+
+
+def read_doc(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise UndecodableDoc(path) from None
+
+
+def undecodable_violation(exc: UndecodableDoc, root: Path) -> str:
+    try:
+        rel = exc.path.relative_to(root).as_posix()
+    except ValueError:
+        rel = str(exc.path)
+    return f"{rel}: cannot be decoded as UTF-8"
+
+
 def repo_root(explicit: str | None) -> Path:
     if explicit:
         return Path(explicit).resolve()
@@ -86,8 +107,12 @@ def read_profile(root: Path) -> tuple[dict[str, str], list[str], bool]:
     }
     errors: list[str] = []
     if prof.exists():
+        try:
+            profile_text = read_doc(prof)
+        except UndecodableDoc as exc:
+            return values, [undecodable_violation(exc, root)], profile_exists
         seen: set[str] = set()
-        for number, line in enumerate(prof.read_text(encoding="utf-8").splitlines(), 1):
+        for number, line in enumerate(profile_text.splitlines(), 1):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -187,7 +212,7 @@ def canonical_repo_dirs(root: Path, index_file: str) -> set[str]:
     idx = root / index_file
     if not idx.exists():
         return set()
-    lines = idx.read_text(encoding="utf-8").splitlines()
+    lines = read_doc(idx).splitlines()
     try:
         start = next(i for i, ln in enumerate(lines) if ln.strip() == "## Services")
     except StopIteration:
@@ -332,7 +357,12 @@ def check_dead_links(root: Path, index_file: str, harness_file: str) -> list[str
     pending: list[tuple[Path, str, Path]] = []
     for doc in index_docs(root, index_file, harness_file):
         base = doc.parent
-        for m in MD_LINK.finditer(strip_code(doc.read_text(encoding="utf-8"))):
+        try:
+            text = read_doc(doc)
+        except UndecodableDoc as exc:
+            errors.append(undecodable_violation(exc, root))
+            continue
+        for m in MD_LINK.finditer(strip_code(text)):
             target = m.group(1).strip()
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
@@ -391,7 +421,11 @@ def check_doc_scopes(root: Path, index_file: str, harness_file: str) -> list[str
     errors: list[str] = []
     for doc in index_docs(root, index_file, harness_file):
         rel = doc.relative_to(root).as_posix()
-        lines = doc.read_text(encoding="utf-8").splitlines()
+        try:
+            lines = read_doc(doc).splitlines()
+        except UndecodableDoc:
+            errors.append(f"{rel}: cannot be decoded as UTF-8")
+            continue
         visible: list[tuple[int, str]] = []
         fenced = False
         for i, line in enumerate(lines):
@@ -414,7 +448,7 @@ def check_doc_scopes(root: Path, index_file: str, harness_file: str) -> list[str
         for number, line in legacy_external:
             errors.append(
                 f"{rel}:{number + 1}: obsolete external index-scope delimiter "
-                f"`{line.strip()}`; harness v8 requires inline scope"
+                f"`{line.strip()}`; harness v{HARNESS_VERSION} requires inline scope"
             )
 
         if not starts and not ends and not marker_like:
@@ -476,7 +510,11 @@ def check_secrets(root: Path, index_file: str, harness_file: str) -> list[str]:
     for rel, doc in docs.items():
         if rel in ignored:
             continue
-        text = doc.read_text(encoding="utf-8")
+        try:
+            text = read_doc(doc)
+        except UndecodableDoc:
+            errors.append(f"{rel}: cannot be decoded as UTF-8")
+            continue
         for kind, pattern in SECRET_FORMATS:
             for match in pattern.finditer(text):
                 if not is_placeholder(match.group(1)):
@@ -578,7 +616,10 @@ def check_index_thin(root: Path, index_file: str, maximum: int) -> list[str]:
     index = root / index_file
     if not maximum or not index.is_file():
         return []
-    text = index.read_text(encoding="utf-8")
+    try:
+        text = read_doc(index)
+    except UndecodableDoc as exc:
+        return [undecodable_violation(exc, root)]
     count = len(text.splitlines())
     if count > maximum:
         return [
@@ -622,8 +663,8 @@ def check_doc_sizes(root: Path, index_file: str, harness_file: str, maximum: int
         if rel in SIZE_EXEMPT:
             continue
         try:
-            text = doc.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            text = read_doc(doc)
+        except (OSError, UndecodableDoc):
             continue
         # `count("\n")` and not `splitlines()`: the latter also breaks on form
         # feeds and unicode separators, so it can report more lines than `wc -l`.
@@ -684,15 +725,18 @@ def frontmatter(text: str) -> tuple[dict[str, str], set[str]] | None:
 
 
 def read_frontmatter(path: Path) -> tuple[dict[str, str], set[str]] | None:
-    with path.open(encoding="utf-8") as handle:
-        first = handle.readline()
-        if first.strip() != "---":
-            return None
-        lines = [first]
-        for line in handle:
-            lines.append(line)
-            if line.strip() == "---":
-                return frontmatter("".join(lines))
+    try:
+        with path.open(encoding="utf-8") as handle:
+            first = handle.readline()
+            if first.strip() != "---":
+                return None
+            lines = [first]
+            for line in handle:
+                lines.append(line)
+                if line.strip() == "---":
+                    return frontmatter("".join(lines))
+    except UnicodeDecodeError:
+        raise UndecodableDoc(path) from None
     return None
 
 
@@ -703,7 +747,11 @@ def check_plan_statuses(root: Path) -> list[str]:
     errors: list[str] = []
     for plan in sorted(plans.rglob("*.md")):
         rel = plan.relative_to(root)
-        parsed = read_frontmatter(plan)
+        try:
+            parsed = read_frontmatter(plan)
+        except UndecodableDoc:
+            errors.append(f"{rel}: cannot be decoded as UTF-8")
+            continue
         if parsed is None:
             errors.append(f"{rel}: missing YAML frontmatter with `status`")
             continue
@@ -732,7 +780,11 @@ def check_session_statuses(root: Path) -> list[str]:
     errors: list[str] = []
     for session in sorted(sessions.glob("*.md")):
         rel = session.relative_to(root)
-        parsed = read_frontmatter(session)
+        try:
+            parsed = read_frontmatter(session)
+        except UndecodableDoc:
+            errors.append(f"{rel}: cannot be decoded as UTF-8")
+            continue
         if parsed is None:
             errors.append(f"{rel}: missing YAML frontmatter with `status`")
             continue
@@ -762,7 +814,10 @@ def check_open_sessions(root: Path) -> list[str]:
         return []
     open_files: list[str] = []
     for session in sorted(sessions.glob("*.md")):
-        parsed = read_frontmatter(session)
+        try:
+            parsed = read_frontmatter(session)
+        except UndecodableDoc:
+            continue
         metadata = parsed[0] if parsed else {}
         if metadata.get("status", "").lower() == "open":
             open_files.append(session.relative_to(root).as_posix())
@@ -788,7 +843,10 @@ def check_unstated_issues(root: Path) -> list[str]:
     for issue in sorted(issues.glob("*.md")):
         if issue.name.lower() == "readme.md":
             continue
-        parsed = read_frontmatter(issue)
+        try:
+            parsed = read_frontmatter(issue)
+        except UndecodableDoc:
+            continue
         metadata = parsed[0] if parsed else {}
         status = str(metadata.get("status", "")).lower()
         if not status:
@@ -885,7 +943,10 @@ def check_baseline(root: Path) -> list[str]:
     context = root / "docs" / "active-context.md"
     if not context.is_file():
         return []
-    parsed = read_frontmatter(context)
+    try:
+        parsed = read_frontmatter(context)
+    except UndecodableDoc as exc:
+        return [undecodable_violation(exc, root)]
     metadata = parsed[0] if parsed else {}
     baseline = metadata.get("doc_baseline_commit", "")
     if parsed and "doc_baseline_commit" in parsed[1]:
@@ -913,9 +974,13 @@ def check_living_context(root: Path) -> list[str]:
     context = root / "docs" / "active-context.md"
     if not context.is_file():
         return []
+    try:
+        text = read_doc(context)
+    except UndecodableDoc as exc:
+        return [undecodable_violation(exc, root)]
     errors: list[str] = []
     fenced = False
-    for number, raw in enumerate(context.read_text(encoding="utf-8").splitlines(), 1):
+    for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if line.startswith("```") or line.startswith("~~~"):
             fenced = not fenced          # a `## ...` inside a code fence is content, not a heading
@@ -943,8 +1008,8 @@ def sub_repo_index(root: Path, name: str) -> Path | None:
         return None
     index_name = "AGENTS.md"
     try:
-        profile = (base / "docs" / ".doc-profile").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        profile = read_doc(base / "docs" / ".doc-profile")
+    except (OSError, UndecodableDoc):
         profile = ""
     for raw in profile.splitlines():
         line = raw.split("#", 1)[0].strip()
@@ -967,15 +1032,15 @@ def check_orientation_heads(root: Path, index_file: str) -> list[str]:
     missing: list[str] = []
     try:
         names = sorted(canonical_repo_dirs(root, index_file) - {"docs"})
-    except (OSError, UnicodeDecodeError):
+    except (OSError, UndecodableDoc):
         return []
     for name in names:
         idx = sub_repo_index(root, name)
         if idx is None:
             continue
         try:
-            text = idx.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            text = read_doc(idx)
+        except (OSError, UndecodableDoc):
             continue
         if ORIENTATION_MARKER in text:
             continue
@@ -989,7 +1054,10 @@ def check_orientation_heads(root: Path, index_file: str) -> list[str]:
 
 def check_inventory(root: Path, index_file: str, ignore: set[str]) -> list[str]:
     errors: list[str] = []
-    canonical = canonical_repo_dirs(root, index_file)
+    try:
+        canonical = canonical_repo_dirs(root, index_file)
+    except UndecodableDoc as exc:
+        return [undecodable_violation(exc, root)]
     if not canonical:
         return [f"meta mode requires a non-empty `## Services` table in {index_file}"]
     on_disk = {d.name for d in root.iterdir() if is_independent_repo(d) and d.name not in ignore}
@@ -1009,7 +1077,10 @@ def check_inventory(root: Path, index_file: str, ignore: set[str]) -> list[str]:
 def check_no_dup_index(root: Path, index_file: str) -> list[str]:
     """README.md / docs/README.md must not carry a repo-inventory TABLE."""
     errors: list[str] = []
-    repos = canonical_repo_dirs(root, index_file) - {"docs"}
+    try:
+        repos = canonical_repo_dirs(root, index_file) - {"docs"}
+    except UndecodableDoc as exc:
+        return [undecodable_violation(exc, root)]
     if not repos:
         return errors
     for rel in ("README.md", "docs/README.md"):
@@ -1028,7 +1099,12 @@ def check_no_dup_index(root: Path, index_file: str) -> list[str]:
                     f"{index_file}; replace with a pointer"
                 )
 
-        for ln in doc.read_text(encoding="utf-8").splitlines():
+        try:
+            text = read_doc(doc)
+        except UndecodableDoc as exc:
+            errors.append(undecodable_violation(exc, root))
+            continue
+        for ln in text.splitlines():
             if ln.lstrip().startswith("|"):
                 block.append(ln)
             elif block:
@@ -1098,7 +1174,10 @@ def check_memory_startup(root: Path) -> tuple[dict | None, list[str]]:
 
 def startup_facts(root: Path, prof: dict[str, str]) -> dict:
     context = root / "docs/active-context.md"
-    parsed = read_frontmatter(context) if context.is_file() else None
+    try:
+        parsed = read_frontmatter(context) if context.is_file() else None
+    except UndecodableDoc:
+        parsed = None
     baseline = (parsed[0] if parsed else {}).get("doc_baseline_commit", "")
     valid = bool(baseline) and not check_baseline(root)
     drift = None
@@ -1124,7 +1203,10 @@ def startup_facts(root: Path, prof: dict[str, str]) -> dict:
             git_errors.append(result.stderr.strip())
     plans = []
     for path in sorted((root / "docs/execution-plans").rglob("*.md")):
-        parsed = read_frontmatter(path)
+        try:
+            parsed = read_frontmatter(path)
+        except UndecodableDoc:
+            parsed = None
         status = (parsed[0] if parsed else {}).get("status", "unknown").lower()
         if not parsed or "status" in parsed[1] or status not in PLAN_STATUSES:
             status = "unknown"
@@ -1134,7 +1216,10 @@ def startup_facts(root: Path, prof: dict[str, str]) -> dict:
     for path in sorted((root / "docs/known-issues").glob("*.md")):
         if path.name.lower() == "readme.md":
             continue
-        parsed = read_frontmatter(path)
+        try:
+            parsed = read_frontmatter(path)
+        except UndecodableDoc:
+            parsed = None
         status = (parsed[0] if parsed else {}).get("status", "unknown").lower()
         if not parsed or "status" in parsed[1]:
             status = "unknown"

@@ -204,6 +204,15 @@ class DocCheckTests(Repository):
                 reported = [line for line in result.stdout.splitlines() if f"docs/{name}.md:" in line]
                 self.assertTrue(any(expected in line for line in reported), result.stdout)
 
+    def test_external_scope_message_names_the_installed_protocol(self) -> None:
+        checker = load_checker()
+        self.write(
+            "docs/old.md",
+            "<!-- doc-index-scope:start -->\nIndex: AGENTS.md\nScope: old\n<!-- doc-index-scope:end -->\n",
+        )
+        result = self.check()
+        self.assertIn(f"harness v{checker.HARNESS_VERSION} requires inline scope", result.stdout)
+
     def test_absent_multiline_and_fenced_example_scopes_are_accepted(self) -> None:
         self.write("docs/absent.md", "# Optional\n")
         self.write("docs/multiline.md", SCOPE.replace("document.", "document; it does\nnot own design."))
@@ -495,6 +504,31 @@ class DocCheckTests(Repository):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("docs/active-context.md: required doc-scope routing document does not exist", result.stdout)
 
+    def test_an_undecodable_document_is_named_without_a_second_violation(self) -> None:
+        context = self.root / "docs" / "active-context.md"
+        context.write_bytes("# Context\n\nCaf\xe9 au lait\n".encode("latin-1"))
+        self.write("docs/note.md", "[missing](nope.md)\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("[DEAD LINKS]", result.stdout)
+        self.assertIn("docs/note.md", result.stdout)
+        for group in ("[DOC SCOPE]", "[BASELINE]", "[LIVING CONTEXT]"):
+            self.assertIn(group, result.stdout)
+        self.assertIn("docs/active-context.md: cannot be decoded as UTF-8", result.stdout)
+        self.assertNotIn("missing required doc-scope block", result.stdout)
+        self.assertNotIn("missing frontmatter `doc_baseline_commit`", result.stdout)
+
+    def test_an_undecodable_document_does_not_crash_startup_or_json(self) -> None:
+        context = self.root / "docs" / "active-context.md"
+        context.write_bytes("# Context\n\nCaf\xe9 au lait\n".encode("latin-1"))
+        for flags in ((), ("--startup",), ("--json",), ("--startup", "--json")):
+            with self.subTest(flags=flags):
+                result = self.check(*flags)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("docs/active-context.md: cannot be decoded as UTF-8", result.stdout)
+
     def test_the_archive_may_grow_and_hold_dated_sections(self) -> None:
         """Cold storage grows forever by design; only active-context.md is shaped and sized."""
         self.write("docs/active-context-archive.md", "## 2026-05-28 — old\nnarrative\n" * 2500)
@@ -643,6 +677,29 @@ class DocCheckTests(Repository):
         self.assertIn("[DEAD LINKS]", result.stdout)
         self.assertIn("docs/projects/acme/status.md: 500 lines", result.stdout)
         self.assertIn("sub/AGENTS.md: no orientation head", result.stdout)
+
+    def test_inventory_drift_reports_unlisted_and_stale_repos(self) -> None:
+        self.make_meta(phantom="# Phantom\n")
+        shutil.rmtree(self.root / "phantom")
+        (self.root / "shadow").mkdir()
+        self.git_in(self.root / "shadow", "init", "-b", "main")
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[INVENTORY DRIFT]", result.stdout)
+        self.assertIn("phantom/` but that directory does not exist", result.stdout)
+        self.assertIn("repo `shadow/` is checked out under the repo root but is MISSING", result.stdout)
+
+    def test_duplicate_index_reports_a_repeated_inventory_table(self) -> None:
+        self.make_meta(alpha="# Alpha\n", beta="# Beta\n", gamma="# Gamma\n")
+        self.write(
+            "README.md",
+            "# Readme\n\n| Service | Path |\n|---|---|\n"
+            "| alpha | `alpha/` |\n| beta | `beta/` |\n| gamma | `gamma/` |\n",
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[DUPLICATE INDEX]", result.stdout)
+        self.assertIn("README.md: a markdown table lists 3 repos", result.stdout)
 
     def test_startup_text_json_share_every_fact_and_diagnostic(self):
         self.write("docs/known-issues/open.md", "---\nstatus: open\n---\n")
