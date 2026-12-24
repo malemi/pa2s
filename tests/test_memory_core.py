@@ -24,6 +24,12 @@ from memory.reader import session_file  # noqa: E402
 import session_scan  # noqa: E402
 
 CLI = ROOT / 'shared/scripts/session_recall.py'
+# `slice after-compaction` gives its own import one second of wall-clock time, which an overloaded
+# machine can use up before the session file is read. Tests about what that import finds, not how
+# fast, run the command with the limit lifted.
+UNHURRIED_CLI = [sys.executable, '-c',
+                 'import sys; sys.path.insert(0, sys.argv.pop(1)); import session_recall; '
+                 'session_recall.AFTER_COMPACTION_IMPORT_BUDGET = 60; session_recall.main()', str(CLI.parent)]
 
 
 class OriginRuleTests(unittest.TestCase):
@@ -3094,7 +3100,7 @@ class AfterCompactionSliceSelfImportsTests(unittest.TestCase):
         # No prior `recall import` and no store at all: this call alone must create the store and
         # import this session before computing the text, exactly as a first mid-turn compaction
         # would find it.
-        result = subprocess.run([sys.executable, str(CLI), 'slice', 'after-compaction',
+        result = subprocess.run([*UNHURRIED_CLI, 'slice', 'after-compaction',
                                  '--client', 'claude', '--session', 'sd12'],
                                 cwd=str(self.repo), text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3140,7 +3146,7 @@ class AfterCompactionDeliveryRecordTests(unittest.TestCase):
 
     def test_a_delivery_is_recorded_with_bytes_and_the_compaction_it_answers(self):
         self._write_session_with_compaction()
-        result = subprocess.run([sys.executable, str(CLI), 'slice', 'after-compaction',
+        result = subprocess.run([*UNHURRIED_CLI, 'slice', 'after-compaction',
                                  '--client', 'claude', '--session', 'sd13'],
                                 cwd=str(self.repo), text=True, capture_output=True, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3162,7 +3168,7 @@ class AfterCompactionDeliveryRecordTests(unittest.TestCase):
 
     def test_status_shows_the_delivery_count(self):
         self._write_session_with_compaction()
-        subprocess.run([sys.executable, str(CLI), 'slice', 'after-compaction',
+        subprocess.run([*UNHURRIED_CLI, 'slice', 'after-compaction',
                        '--client', 'claude', '--session', 'sd13'],
                       cwd=str(self.repo), text=True, capture_output=True, env=self.env, check=True)
         result = subprocess.run([sys.executable, str(CLI), 'status', '--json'], cwd=str(self.repo),
