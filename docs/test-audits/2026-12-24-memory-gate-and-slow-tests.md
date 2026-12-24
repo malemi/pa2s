@@ -17,15 +17,15 @@ one breaks.
 
 ## Result
 
-The Python suite goes from 1,452 tests to 1,021, and from 48,077 lines to 35,396. Every test passes
+The Python suite goes from 1,452 tests to 1,021, and from 48,077 lines to 35,414. Every test passes
 before and after, except the 28 that are skipped in both because they need an isolated root
 environment.
 
 | Part | Tests | Lines |
 |---|---|---|
-| A. Antigravity reader | 142 → 125 | 13,645 → 8,812 |
+| A. Antigravity reader | 142 → 125 | 13,645 → 8,828 |
 | B. Memory core | 252 → 150 | 7,983 → 2,667 |
-| C. The seven other memory files | 249 → 91 | 3,783 → 2,203 |
+| C. The seven other memory files | 249 → 91 | 3,783 → 2,205 |
 | D. Documentation gate | 283 → 129 | 3,767 → 2,673 |
 | E. The twelve slowest others | 12 → 12 | 6,351 → 6,487 in their six files |
 
@@ -50,6 +50,23 @@ together took 1,261 s before and 797 s after.
 four also passed on `a1f4619`, at 20% and at 8%. Parts A and B give the limit behind each, found in
 the code, and a test that makes it run out on purpose.
 
+**What the tests no longer execute.** Both versions ran once with coverage.py in every Python
+process, branches included. Of the 9,892 product lines that the old tests executed, the new ones
+missed 30 at first:
+
+| Lines | Why the old tests executed them | Now |
+|---|---|---|
+| `shared/memory/importer.py`, 18 lines: a session that moved to another repository as a whole | One removed test, which passed even with this code broken | The test that replaced it moves a whole session too, and fails with the defect (part A, 43) |
+| `shared/memory/paths.py` 277, 363, 385, 466 | A new Git directory got the inode number of the deleted one | The same test executes them when the file system reuses the number: 5 runs in 10 before, 6 in 10 now |
+| `shared/memory/opencode.py` 403, 440, 441, 450, 452 | Some tests read the maintainer's own OpenCode commands by accident | No test, old or new, checks what these lines do |
+| `shared/memory/checkpoint.py` 159 | A test passed `None` to `invalid_fields`, which the product never does | The check for `None` that the product relies on is tested |
+| `shared/memory/claude_reader.py` 117 | A stored cursor that is not a dictionary | Removed on purpose, for the reason in part C |
+| `shared/scripts/doc-check.py` 113 | A profile that names a missing index, in a test about other messages | Without `AGENTS.md` the gate reports it in three other findings |
+
+During this measurement one old test failed,
+`test_same_second_compaction_stays_in_owning_workspace_across_rebuild`: the hook ran past its limit
+of one second, as in the six tests that part A describes. In the new version the clock stands still.
+
 ## What this round does not cover
 
 These 22 files have never been audited, except for four of their tests in part E
@@ -70,7 +87,7 @@ The 23 shell tests in `tests/` were out of scope.
 
 ## Part A — `tests/test_memory_agy_reader.py`
 
-State audited: `a1f4619`, 142 tests, 13,645 lines. Result: 125 tests, 8,812 lines.
+State audited: `a1f4619`, 142 tests, 13,645 lines. Result: 125 tests, 8,828 lines.
 
 Every original test is in one of these groups:
 
@@ -110,7 +127,7 @@ Each scenario still drives the `recall` command line and reads the result as a u
 | | Before | After |
 |---|---|---|
 | Tests | 142 | 125 |
-| Lines | 13,645 | 8,812 |
+| Lines | 13,645 | 8,828 |
 | Whole file, one process, machine load about 29 | 693 s | 384 s (124 tests, before the hook-limit test was added) |
 | The same 11 tests of both versions, one after the other, load about 80: wall time | 37 s | 21 s |
 | The same 11 tests: processor time | 25.6 s | 10.8 s |
@@ -126,7 +143,7 @@ under load, and the new one, also pass with 20% of one processor, twice, in 15 s
 |---|---|---|
 | `test_repeated_distinct_history_prompts_when_only_later_was_in_transcript` | `test_identical_prompts_two_seconds_apart_preserve_both_timestamps`, case `both_bound_initially` | Same history, transcript, commands and assertions. The prompts are 2 s apart instead of 60 s, inside the matching window, which is the harder case. |
 | `test_late_bound_copy_does_not_duplicate_slash_command_while_transcript_exists` | `test_late_command_binding_with_existing_rename_preserves_repeats_and_rebuild`, case `repeat_12s` | Same offsets (4, 10, 12 s), command and assertions, with a `/rename` added. |
-| `test_git_init_in_subdir_after_transcript_deleted_moves_without_duplication` | `test_partial_move_with_unresolved_workspace_preserves_unresolved_turn_on_rebuild` | The latter repeats every step and assertion, and adds a second turn that must stay. |
+| `test_git_init_in_subdir_after_transcript_deleted_moves_without_duplication` | `test_partial_move_with_unresolved_workspace_preserves_unresolved_turn_on_rebuild` | The latter repeats every step and assertion with a session of which one prompt stays, and with a second session that moves as a whole, whose hand-off must leave too. |
 | `test_same_second_mixed_loose_a_and_bound_b_isolates_turn_checkpoint_and_compaction` | `test_same_second_prompts_keep_turn_checkpoint_and_compaction_in_the_bound_repo` | Two prompts of the same three-prompt scenario, with the same assertions. The survivor gained the order in which the bound prompt comes last. |
 | `test_same_second_mixed_bound_b_first_and_loose_a_second_isolates_turn_checkpoint_and_compaction` | The same test, bound prompt first | As above. |
 
@@ -215,6 +232,7 @@ Names are given without `test_`.
 | `40-unread-file-without-a-project-never-settles` | `agy_reader_cli_partial_touch_then_unrelated_eof_clears_after_compaction_marker`, `agy_reader_cli_unattributed_partial_eof_unblocks_startup_and_recovers_later_metadata` | the two process tests of an unfinished file |
 | `41-bound-history-always-first` | `five_prompt_same_second_rebuild_preserves_b_ref_exclusivity_and_turn4_unknown`, `interleaved_loose_and_session_identical_prompts_align_both` | order of bound and loose prompts; the same two tests fail in the original file |
 | `42-project-import-without-a-limit` | `bounded_split_open_turn_preserves_prompt_without_workspace`, `msg0_recovered_after_deadline_partial_pre_workspace_import`, `pre_edit_partial_progress_and_mid_scan_workspace_arrival`, `touch_only_bounded_partial_import_without_working_dir_advances_forward` | the limit of a project import; the same four tests fail in the original file |
+| `43-session-moved-as-a-whole-not-recorded` | `partial_move_with_unresolved_workspace_preserves_unresolved_turn_on_rebuild` | removed `git_init_in_subdir_after_transcript_deleted...`, which passed with this defect: the hand-off stayed in the project the session had left |
 
 ### Gaps from before: defects that no test shows
 
@@ -552,15 +570,16 @@ of the rule is now exposed through a client's own import: see defects `17`, `99`
 Each patch in `B-defects/` starts with the command that was run and the tests that failed; from 40 on
 it also names each failing case, because those runs used `unittest`, which goes on to the next case.
 Every patch was undone after its run. Every test that replaces two or more originals has at least one,
-and in the protected categories every merged case has one that makes it fail. Seven tests that each
-replace one original, under a new name, have none:
+and in the protected categories every merged case has one that makes it fail. Of
+the seven tests that each replace one original under a new name, the integration review gave four a
+defect that both the original and the new test catch:
 `test_a_path_outside_any_repository_is_refused_not_given_its_own_empty_store`,
 `InjectedTextIsNeverTheOperatorsTests.test_opencode`,
-`test_one_operator_message_keeps_the_prompts_of_unknown_origin_out`,
-`test_an_expired_deadline_stops_at_a_line_boundary_and_resumes`,
-`test_a_pretty_printed_session_stores_no_message_and_raises_the_advisory`,
 `test_another_projects_older_store_is_never_opened_for_migration` and
-`test_global_search_finds_a_worktree_store_before_any_local_search`.
+`test_global_search_finds_a_worktree_store_before_any_local_search`. Three have none:
+`test_one_operator_message_keeps_the_prompts_of_unknown_origin_out`,
+`test_an_expired_deadline_stops_at_a_line_boundary_and_resumes` and
+`test_a_pretty_printed_session_stores_no_message_and_raises_the_advisory`.
 
 Three tests first missed a defect and were corrected:
 
@@ -713,7 +732,7 @@ store, because the migration has already brought them up to date; `95` covers th
 | | Before | After |
 |---|---|---|
 | Tests | 249 | 91 |
-| Lines | 3,783 | 2,203 |
+| Lines | 3,783 | 2,205 |
 | Time, the seven files alone, one run after the other at load 24 to 29 | 101 s | 34 s |
 | Processor time of the same runs | 18 s | 9 s |
 
@@ -738,7 +757,7 @@ Which session `recall resume` chooses, and what it prints:
 | `test_a_still_running_claude_session_is_passed_over_for_a_stopped_one`, `test_every_other_session_confirmed_running_still_picks_the_newest`, `test_no_matching_file_is_not_confirmed_running` | Merged into `test_a_running_session_is_chosen_only_when_every_other_one_is_running` | D10, D11 |
 | `test_resume_by_name`, `test_a_name_longer_than_8_characters_that_matches_no_id_still_works_as_a_name`, `test_resume_by_a_multi_word_name`, `test_resume_by_an_unambiguous_prefix_of_at_least_8_characters`, `test_a_prefix_shorter_than_8_characters_is_never_matched_as_an_id`, `test_an_ambiguous_prefix_lists_the_candidates_and_exits_nonzero`, `test_resume_by_an_unknown_name_says_so`, `test_renamed_session_is_findable_by_name`, `test_an_unknown_name_finds_nothing` | Merged into `test_a_session_is_found_by_name_or_by_the_start_of_its_id` | D16, D17, D18 |
 | `test_resume_by_exact_session_id` | Removed: every `--adopt claude ID` test finds its session by exact id | D19 |
-| `test_resume_by_id_excludes_the_asking_session` | Removed: `test_a_session_cannot_adopt_itself` asks for its own id and finds nothing | D19 |
+| `test_resume_by_id_excludes_the_asking_session` | Merged into `test_a_session_cannot_adopt_itself`, which asks for its own id with and without `--adopt` | D19, D107 |
 | `test_rename_survives_a_rebuild` | Kept as `test_a_name_survives_a_rebuild`, with the shared setup | D26 |
 | `test_no_other_session_says_so_in_one_line`, `test_resume_by_name_after_clear_copied_the_title_to_the_asking_session` | Kept; the first now states the whole output | D20 |
 | `test_a_term_that_is_also_the_resume_subcommand_name_is_a_search_not_a_crash` | Kept as `test_the_word_resume_can_be_searched` | D103 |
@@ -978,6 +997,7 @@ Each patch in `C-defects/` was applied alone, the command run, and the patch und
 | D104 checkpoint insert needs the retired table | `tests/test_memory_checkpoint.py -k "recorded"` | `test_a_block_in_a_final_answer_is_recorded_once_with_its_context_size`, `test_ai_new_block_before_a_command_and_a_closing_line_is_recorded` |
 | D105 retired table created again on open | `tests/test_memory_checkpoint.py -k "Retired"` | `test_table_is_dropped_on_open_and_other_rows_are_unchanged`, `test_v2_store_migrates_and_still_drops_the_table` |
 | D106 commentary hand off lost | `tests/test_memory_resume.py -k "commentary"` | `test_codex_commentary_checkpoint_can_close_on_the_next_user_message`, `test_codex_commentary_survives_incremental_import_and_final_has_precedence` |
+| D107 plain id lookup finds the asking session | `tests/test_memory_resume.py -k "adopt_itself"` | `test_a_session_cannot_adopt_itself` |
 
 ## Part D: the documentation gate, evidence, compatibility, migration and scope guard
 
