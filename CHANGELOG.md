@@ -8,7 +8,7 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
-- **Closing a session reads a quarter of the text.** The `doc-end` workflow goes from 38 KB to under 10 KB on every
+- **Closing a session reads a quarter of the text.** The `doc-end` workflow goes from 38 KB to about 10 KB on every
   client. The release steps and the rules for oversized documents are separate files, read only when they apply.
 - **No more JSON by hand.** `doc-check.py --completion` takes flags for every step and fills in hashes, paths and
   bindings itself. Judgments, and the digests a reviewer was given, still come from the person or agent who closes.
