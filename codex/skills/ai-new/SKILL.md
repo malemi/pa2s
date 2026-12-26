@@ -45,6 +45,8 @@ field, with no blank line between them; the record reads a field only that far.
   path of the plan that lists them. Say which steps may run in parallel. When the work is long,
   remind the next agent to give steps to workers, each with a model suited to its task.
 - **Ask**: what only the operator can give, and which step waits for it.
+  Something that could make the steps unnecessary, such as a finished version elsewhere, is not a
+  remark to pass on: settle it now, or make settling it the first step.
 
 Leave out what does not help that agent work:
 

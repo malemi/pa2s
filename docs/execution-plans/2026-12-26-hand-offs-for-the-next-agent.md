@@ -32,3 +32,18 @@ Scope: Steps, checks and rollback for the [brief](../briefs/2026-12-26-hand-offs
    with the source.
 
 Rollback: install the previous release. No stored data changes.
+
+## Results
+
+One long Claude Code session wrote its hand-off for a Codex session with the branch's text: 6,219
+characters, against 12,518 from the same session with the 9.21.0 text. Two Codex sessions resumed it
+in a disposable clone, and neither asked anything.
+
+- First run: the clone still held a tag with the finished work. The hand-off told Codex to report the
+  tag and continue from step 1. Codex began the checks of step 1, then moved the branch to the tag.
+  The text of `Ask` now says to settle such a thing or to make settling it the first step.
+- Second run: a clone without the tag, and the hand-off without its two mentions of it (5,827
+  characters). Codex committed step 1 as written, then ran steps 2 and 3 in parallel with workers.
+
+No hand-off has been written since the change to `Ask`, and none has been tried natively from
+Codex, OpenCode or agy.
