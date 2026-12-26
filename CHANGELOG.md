@@ -8,6 +8,18 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **Closing a session reads a quarter of the text.** The `doc-end` workflow goes from 38 KB to under 10 KB on every
+  client. The release steps and the rules for oversized documents are separate files, read only when they apply.
+- **No more JSON by hand.** `doc-check.py --completion` takes flags for every step and fills in hashes, paths and
+  bindings itself. Judgments, and the digests a reviewer was given, still come from the person or agent who closes.
+  `--input FILE` keeps working.
+- **A closure settles what you said.** Every open message of the session being closed is settled in a document,
+  marked as nothing durable, or left open with a reason in `docs/active-context.md`. The marks are written only once
+  the documents are final.
+- `recall open` accepts `--session ID` and `--since DATE`.
+- Known limit: Codex's default sandbox keeps the message store read-only, so a closure there completes but settles no
+  message, and says so.
+
 ## v9.21.1 — 2026-12-26
 
 - **`ai-new` writes for the agent that comes next, on every client.** The hand-off states the goal in plain

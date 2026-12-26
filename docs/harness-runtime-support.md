@@ -92,6 +92,27 @@ ambiguous supplied evidence stops migration before managed files change;
 omitting an optional report does not. Installing the
 kit does not migrate repositories or silently repair client configuration.
 
+## Closure
+
+What `doc-end` delivers to the model before it starts, workflow plus entry file, in bytes:
+
+| Client | v9.21.1 | now |
+|---|---:|---:|
+| Claude Code | 38,018 | 9,508 |
+| OpenCode | 38,018 | 9,508 |
+| Codex | 39,002 | 10,063 |
+| Antigravity CLI | 39,012 | 10,073 |
+
+`release.md` (5,753 bytes) and `oversized.md` (4,032 bytes) are read only when they apply.
+
+The workflow was run natively on Claude Code only: @N
+On Codex, OpenCode and Antigravity CLI the installed files were compared with their source, and no closure was
+run. A test covers that the checker finds a Codex session and its messages through `CODEX_THREAD_ID`. Codex's
+default workspace sandbox keeps the message store read-only (checked with `codex sandbox` 0.180.0): there the
+closure completes, says that no message was settled, and leaves them open. Run it with write access to
+`~/.local/state/mrcall-ai-kit/` to settle them. OpenCode and Antigravity CLI name no session the checker reads:
+pass `--session ID`.
+
 ## Cost and bypass observations
 
 The frozen prototype comparison used the same Codex prompts and runtime

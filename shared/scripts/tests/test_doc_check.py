@@ -150,7 +150,10 @@ class DocCheckTests(Repository):
             COMMANDS / "doc-start.md": ("docs/projects/**", "docs/sessions/**", "--startup"),
             # Text once "split" out of an index went into a generated file, to be destroyed.
             COMMANDS / "doc-end.md": (
-                "Work traces", "## Oversized docs — reviewed", "`docs/harness-backlog.md`",
+                "Work trace", "## Oversized docs — reviewed", "`docs/harness-backlog.md`",
+                "$kit/doc-end/oversized.md", "$kit/doc-end/release.md",
+            ),
+            COMMANDS.parent / "doc-end" / "oversized.md": (
                 "`split` means deletion, never relocation.", "Never move text into a generated file.",
                 "A durable document is never an append target.",
                 "belongs in the template that produces the file",
@@ -161,7 +164,7 @@ class DocCheckTests(Repository):
                 "Cumulative billed tokens and visible text totals are not actual context occupancy.",
                 "`Oversized docs — reviewed` ledger in `docs/harness-backlog.md`",
                 "`doc-start` reports size advisories without editing files. During `doc-end`",
-                "deletion-first split rules in the closure workflow",
+                "deletion-first split rules in `shared/doc-end/oversized.md`",
                 "do not relocate redundant prose into existing or generated documents",
             ),
         }

@@ -124,7 +124,7 @@ EOF
   echo "  doc-harness    [cross-tool → Claude Code + Codex + OpenCode + Antigravity CLI]"
   echo "     commands:   $(list_entries "$SCRIPT_DIR/shared/commands")"
   echo "     skills:     ai-update-features, doc-critic, kit-role-rules, pa2s-tutorial, test-prune (Codex omits kit-role-rules)"
-  echo "     scripts:    doc-check.py + doc-compat.py + doc-evidence.py + doc-keywords.py + doc-migrate.py + skill-path.py + AGENTS.block.md + legacy/, and ai-help, ai-tutorial and"
+  echo "     scripts:    doc-check.py + doc-compat.py + doc-evidence.py + doc-keywords.py + doc-migrate.py + skill-path.py + AGENTS.block.md + legacy/ + doc-end/, and ai-help, ai-tutorial and"
   echo "                 ai-budget  (-> ~/.config/mrcall-ai-kit/)"
   echo "     agents:     $(list_entries "$SCRIPT_DIR/claude/agents/medium")  [Claude Code only — the role"
   echo "                 agents the doc-* commands delegate to; installed with doc-harness]"
@@ -506,6 +506,9 @@ if $DO_DOC; then
     [[ -f "$SCRIPT_DIR/shared/templates/$legacy_asset" ]] || { echo "Missing install source: $SCRIPT_DIR/shared/templates/$legacy_asset" >&2; exit 1; }
   done
   add_one "$SCRIPT_DIR/shared/templates/legacy" "$KIT_GLOBAL/legacy"
+  # doc-end reads these two only when a release is due or an oversized document needs a verdict.
+  add_one "$SCRIPT_DIR/shared/doc-end/release.md" "$KIT_GLOBAL/doc-end/release.md"
+  add_one "$SCRIPT_DIR/shared/doc-end/oversized.md" "$KIT_GLOBAL/doc-end/oversized.md"
   # ai-help emits its own listing from here rather than inline in the command:
   # Claude Code delimits an injected shell block with backticks, and the script
   # needs backticks of its own to format a model column.

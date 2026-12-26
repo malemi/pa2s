@@ -5,9 +5,7 @@ description: End repository work by reconciling living docs to code and session 
 
 # Consolidate a documented work session
 
-Read `WORKFLOW.md` beside this selected `SKILL.md` completely, then execute it.
-Use the catalog-declared skill path unless repository instructions require a
-local override and that individual entry exists. Resolve support files relative
-to the selected entry, never another skill's directory.
-
-The shared workflow may contain Claude-style command metadata or pre-injected shell snippets. Treat metadata as capability guidance and run indicated commands with Codex tools at the relevant step. When it requests `doc-critic`, resolve that skill independently from its catalog declaration and any required, present local override. Its `SKILL.md` is the complete critic workflow; there is no sibling `WORKFLOW.md`. Preserve all verification and baseline rules.
+Read `WORKFLOW.md` beside this `SKILL.md` completely, then execute it with Codex
+tools; run its pre-injected `!` commands yourself. Keep this catalog-declared path
+unless the repository requires a local override that exists. Resolve `doc-critic`
+from its own catalog entry: its `SKILL.md` is complete and has no `WORKFLOW.md`.

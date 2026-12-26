@@ -48,7 +48,7 @@ Only `ai-new` requests a handoff. The kit does not read Muse sessions, so a hand
 |---|---|---|---|---|---|---|
 | **`doc-create`** | `/doc-create` | `$doc-create` | `/doc-create` | `/doc-create` | Bootstraps `AGENTS.md`, `docs/README.md`, `docs/active-context.md`, `docs/briefs/`, and `docs/execution-plans/` in a Git repo. | `doc-harness` *(default)* |
 | **`doc-start`** | `/doc-start` | `$doc-start` | `/doc-start` | `/doc-start` | Loads the project's documents at session start, runs `doc-check.py`, a script that checks links, metadata and structure, and surfaces open plans and open session requests. | `doc-harness` *(default)* |
-| **`doc-end`** | `/doc-end` | `$doc-end` | `/doc-end` | `/doc-end` | Updates the living docs, runs `doc-check.py` and `doc-critic`, runs final checks, advances the doc baseline, and cuts a release when configured. | `doc-harness` *(default)* |
+| **`doc-end`** | `/doc-end` | `$doc-end` | `/doc-end` | `/doc-end` | Updates the living docs, settles the session's open operator messages, runs `doc-check.py` and `doc-critic`, runs final checks, advances the doc baseline, and cuts a release when configured. | `doc-harness` *(default)* |
 | **`doc-critic`** | `doc-critic` skill | `$doc-critic` | `doc-critic` skill | `doc-critic` skill | A model compares the documents affected by the work with the code and reports what does not match. It also checks the shape of `docs/active-context.md`. | `doc-harness` *(default)* |
 
 ---

@@ -272,7 +272,7 @@ reviewed` ledger in `docs/harness-backlog.md`: `keep whole` with a reason, or
 `split` plus an ordinary backlog item. Existing rows are not reconsidered on
 every run. Projects are outside automatic cleanup; active-context shape belongs
 to reconciliation. A verdict does not authorize a split. Follow the full
-deletion-first split rules in the closure workflow: do not relocate redundant
+deletion-first split rules in `shared/doc-end/oversized.md`: do not relocate redundant
 prose into existing or generated documents to evade a size advisory.
 
 A clean mechanical gate proves graph/metadata consistency, not factual truth.
@@ -381,6 +381,28 @@ reported separately. Advance the baseline only after mechanical success, zero
 STALE findings, valid living-context shape, and all applicable reviews. Narrow
 baseline/status finalization is distinct from changing reviewed prose.
 
+The closing session states its evidence as flags of `doc-check.py --completion
+ACTION` (`--completion ACTION --help` lists them). The checker fills in the
+schema version, the repository binding, the installed workflow paths, the scope
+digest and the file hashes, and stores each result beside its record under
+`<git-dir>/doc-completion/`. It never fills in a judgment: outcome, producer,
+report, reviewed documents, shape, deferrals, version comparisons, and the
+snapshot and evidence digest a reviewer was given are the caller's, and a stale
+digest is refused. `--input FILE` still accepts the same data as JSON.
+
+Closure also settles what the operator said. With session memory present and the
+session known (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` or `--session`), the
+reconciliation is refused while an open message of that session has no decision:
+settled in a document, nothing durable, or left open with a reason and its
+reference in `docs/active-context.md`. `finalize` writes the marks only after the
+documents are final; if that fails it says so, prints the commands that remain,
+and completes them when run again. Without a store, a known session, or write
+access to the store, it records that nothing was settled and continues.
+
+`doc-end` reads two further files, installed once under
+`~/.config/mrcall-ai-kit/doc-end/`, only when they apply: `release.md` to cut a
+release, `oversized.md` to give a newly oversized document its verdict.
+
 The completion checker is a refusing CLI gate when invoked. It is not a
 host-level guarantee that a model cannot bypass the entire lifecycle or invent
 an attestation. Preserve actual result references, pending obligations, and
@@ -475,7 +497,7 @@ at every passing closure on the release branch (`main`) whose `Unreleased` secti
 is not empty and whose tracked tree carries no unrelated changes; it needs no
 separate authorization, and skips when not on `main`, when unrelated tracked
 changes exist, when `Unreleased` is empty, or when the operator withholds the
-release in the current task. Phase 5 owns version selection, changelog/commit
+release in the current task. `shared/doc-end/release.md` owns version selection, changelog/commit
 ordering, baseline update, push, and invocation; unrelated tracked work is not
 included.
 

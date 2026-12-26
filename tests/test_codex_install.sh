@@ -33,6 +33,7 @@ for mode in copy symlink; do
   test -f "$test_home/.config/mrcall-ai-kit/doc-migrate.py"
   test -f "$test_home/.config/mrcall-ai-kit/doc-compat.py"
   test -f "$test_home/.config/mrcall-ai-kit/skill-path.py"
+  diff -r "$KIT_DIR/shared/doc-end" "$test_home/.config/mrcall-ai-kit/doc-end"
   diff -qr "$KIT_DIR/shared/templates/legacy" "$test_home/.config/mrcall-ai-kit/legacy"
   python3 "$test_home/.config/mrcall-ai-kit/doc-migrate.py" --help > /dev/null
   python3 "$test_home/.config/mrcall-ai-kit/doc-compat.py" --help > /dev/null
@@ -100,6 +101,7 @@ for mode in copy symlink; do
   test ! -L "$keywords"
   test ! -e "$test_home/.config/mrcall-ai-kit/skill-path.py"
   test ! -L "$test_home/.config/mrcall-ai-kit/skill-path.py"
+  test ! -e "$test_home/.config/mrcall-ai-kit/doc-end/release.md"
   test ! -e "$test_home/.claude/commands/doc-create.md"
   test ! -e "$test_home/.agents/skills/doc-create"
   test ! -L "$test_home/.agents/skills/doc-create"
