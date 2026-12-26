@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.22.0 — 2026-12-26
+
 - **Closing a session reads a quarter of the text.** The `doc-end` workflow goes from 38 KB to about 10 KB on every
   client. The release steps and the rules for oversized documents are separate files, read only when they apply.
 - **No more JSON by hand.** `doc-check.py --completion` takes flags for every step and fills in hashes, paths and
