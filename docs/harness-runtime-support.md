@@ -98,14 +98,19 @@ What `doc-end` delivers to the model before it starts, workflow plus entry file,
 
 | Client | v9.21.1 | now |
 |---|---:|---:|
-| Claude Code | 38,018 | 9,508 |
-| OpenCode | 38,018 | 9,508 |
-| Codex | 39,002 | 10,063 |
-| Antigravity CLI | 39,012 | 10,073 |
+| Claude Code | 38,018 | 9,562 |
+| OpenCode | 38,018 | 9,562 |
+| Codex | 39,002 | 10,117 |
+| Antigravity CLI | 39,012 | 10,127 |
 
 `release.md` (5,753 bytes) and `oversized.md` (4,032 bytes) are read only when they apply.
 
-The workflow was run natively on Claude Code only: @N
+The workflow was run natively on Claude Code only: one development closure
+with a pending release (Claude Code 2.1.357, Opus 5.6, interactive, in a disposable repository with its own message
+store). It passed its gates, wrote no JSON by hand, had a separate final reviewer, moved the plan to `completed`, ran a
+second documentation completion after the changelog commit and pushed the release tag. Of two instructions in one
+earlier message, it wrote one into the contract and left the message open for the other, cited in the snapshot. The
+whole session used 1,095,282 tokens in 22 calls: 956,688 cache reads, 120,312 new input, 18,282 output.
 On Codex, OpenCode and Antigravity CLI the installed files were compared with their source, and no closure was
 run. A test covers that the checker finds a Codex session and its messages through `CODEX_THREAD_ID`. Codex's
 default workspace sandbox keeps the message store read-only (checked with `codex sandbox` 0.180.0): there the

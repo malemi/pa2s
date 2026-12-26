@@ -20,7 +20,7 @@ Read `docs/active-context.md` every time. Continue if any holds: uncommitted or 
 ## Phase 1 — Orient
 !`git status --short`
 !`git log --oneline -n 15`
-The change set is `git diff <doc_baseline_commit>..HEAD`, plus staged, unstaged and untracked files. The baseline must resolve to an ancestor of `HEAD`; otherwise say one is being established. Never guess a range or claim uncertain work for this session. List every affected document: changed ones, unchanged contracts and routing entries the change touches, and capabilities no document covers. Read them.
+The change set is `git diff <doc_baseline_commit>..HEAD`, plus staged, unstaged and untracked files. The baseline is in the frontmatter of `docs/active-context.md` and must resolve to an ancestor of `HEAD`; otherwise say one is being established. Never guess a range or claim uncertain work for this session. List every affected document: changed ones, unchanged contracts and routing entries the change touches, and capabilities no document covers. Read them.
 
 ## Phase 2 — Gather
 From the diff: structure, dependencies, tests, debt. From the session, which git cannot show: decisions and reasons, rejected approaches, corrections, constraints. Read `docs/sessions/<id>.md` only if the router named it this turn.
