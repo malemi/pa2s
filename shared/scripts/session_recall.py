@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 import datetime
+import errno
 import hashlib
 import json
 import os
@@ -667,8 +668,16 @@ def cmd_open(args, importer, mpaths, mstore):
     if args.existing and not (mpaths.has_live_project_store(root) or mpaths.project_alias_roots(root)):
         print("null" if args.json else "This project has no session memory.")
         return
-    _refresh(root, importer)
-    conn = mstore.open_project_db(root)
+    try:
+        _refresh(root, importer)
+        conn = mstore.open_project_db(root)
+    except OSError as exc:
+        # A sandbox can keep the store out of reach, as Codex's default one does. A caller that
+        # asked with --existing must be able to tell that from a store it can use.
+        if not (args.existing and exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM)):
+            raise
+        print(json.dumps({"unavailable": str(exc)}) if args.json else f"The session memory cannot be written here: {exc}")
+        return
     try:
         every = conn.execute(
             "SELECT reference, client, session_id, at, text FROM messages WHERE state='open' ORDER BY at DESC").fetchall()

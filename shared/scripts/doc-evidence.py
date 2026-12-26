@@ -387,6 +387,9 @@ def message_decisions(record, data):
     if opened is None:
         require(not supplied, "this project has no session memory, so no message can be settled")
         return {"coverage": "no session memory", "decisions": []}
+    if isinstance(opened, dict):
+        require(not supplied, f"no message can be settled here, where the session memory cannot be written: {opened['unavailable']}")
+        return {"coverage": f"the session memory cannot be written here, so no message was settled: {opened['unavailable']}", "decisions": []}
     previous = record["attestations"].get("reconciliation", {}).get("messages", {}).get("decisions", [])
     decisions = {item["reference"]: item for item in previous}
     root = Path(record["binding"]["repo"])
