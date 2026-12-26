@@ -1,8 +1,17 @@
 ---
-status: active
+status: superseded
 ---
 
 # Record, recall, checkpoint and automatic closure
+
+Closed on 2026-12-26 as superseded by [a lighter closure that settles what the operator said](2026-12-26-lighter-closure-from-the-record.md).
+
+- M1 to M3 stand, except the automatic checkpoint request, [retired](2026-12-17-retire-automatic-checkpoint.md) earlier.
+- M4: `/ai-new` and `recall resume` are delivered. Continuity text at every session start is dropped, because the operator accepted a command and manual hand-offs instead. Closure from the record moves to the new plan; automatic closure is described in its brief as a later step.
+- M5, the before/after measurement, is dropped. Its baseline can no longer run, the defaults it was to decide are retired, and a new one would cost about 110 million tokens. Whether memory improves results is therefore unmeasured.
+- M6 and M7 move to the new plan.
+
+The text below is the plan as it stood, with its evidence.
 
 [Approved brief](../briefs/2026-12-06-session-recall.md)
 
