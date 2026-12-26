@@ -661,12 +661,21 @@ def cmd_show(args, importer, mpaths, mstore):
 
 
 def cmd_open(args, importer, mpaths, mstore):
+    # A date without a time is local midnight, as `doc_baseline_date` is a local date.
+    since = datetime.datetime.fromisoformat(args.since).timestamp() if args.since else None
     root = _resolve_project(args, mpaths)
+    if args.existing and not (mpaths.has_live_project_store(root) or mpaths.project_alias_roots(root)):
+        print("null" if args.json else "This project has no session memory.")
+        return
     _refresh(root, importer)
     conn = mstore.open_project_db(root)
     try:
-        rows = conn.execute(
+        every = conn.execute(
             "SELECT reference, client, session_id, at, text FROM messages WHERE state='open' ORDER BY at DESC").fetchall()
+        # A message without a time passes `--since`: nothing says it is older.
+        rows = [row for row in every
+                if (args.session is None or row["session_id"] == args.session)
+                and (since is None or row["at"] is None or row["at"] >= since)]
         if args.json:
             print(json.dumps([dict(row) for row in rows]))
             return
@@ -675,6 +684,8 @@ def cmd_open(args, importer, mpaths, mstore):
         for row in rows:
             # Same D6 fix as `cmd_search`/`cmd_session`: a readable time, not raw epoch seconds.
             print(f"[{row['reference']}] {row['client']}/{row['session_id']} {_readable_time(row['at'])}\n{row['text']}\n")
+        if len(every) > len(rows):
+            print(f"{len(every) - len(rows)} other open operator message(s) of this project are not shown.")
     finally:
         conn.close()
 
@@ -1210,7 +1221,11 @@ def recall_main(argv):
     show_p = sub.add_parser("show", parents=[common_sub])
     show_p.add_argument("ref")
 
-    sub.add_parser("open", parents=[common_sub])
+    open_p = sub.add_parser("open", parents=[common_sub])
+    open_p.add_argument("--session", help="only this session's messages")
+    open_p.add_argument("--since", metavar="DATE", help="only messages from this ISO date on")
+    open_p.add_argument("--existing", action="store_true",
+                        help="answer nothing (null with --json) instead of creating a store")
 
     reconcile_p = sub.add_parser("reconcile", parents=[common_sub])
     reconcile_p.add_argument("refs", nargs="+")

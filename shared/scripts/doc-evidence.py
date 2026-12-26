@@ -1,6 +1,7 @@
 """Content-bound completion records for doc-check.py; judgments remain attestations."""
 from __future__ import annotations
 
+import argparse
 import contextlib
 import datetime
 import fcntl
@@ -9,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -100,6 +102,14 @@ def write_bytes(path, data, mode=0o600):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def evidence_directory(binding):
+    """Where the checker stores the envelopes it builds, and a caller may keep raw reports."""
+    path = record_path(binding).with_suffix("")
+    no_symlinks(path)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
 
 
 def save(record):
@@ -344,6 +354,93 @@ def init(binding, data, checker):
     return record
 
 
+def store_command(record, *args):
+    """The installed `recall` for this project, or None where memory is not installed."""
+    entry = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config/mrcall-ai-kit"))) / "recall"
+    return [sys.executable, str(entry), "--project", record["binding"]["repo"], *args] if entry.exists() else None
+
+
+def ask_store(record, *args):
+    argv = store_command(record, "--json", *args)
+    if argv is None:
+        return None
+    result = subprocess.run(argv, capture_output=True, text=True)
+    require(result.returncode != 2, f"{argv[1]} is older than this checker; install the kit's memory feature again")
+    require(result.returncode == 0, "the session memory could not be read: " + (result.stderr.strip() or f"exit {result.returncode}"))
+    return json.loads(result.stdout)
+
+
+def known_session(data):
+    if data.get("session"):
+        return data["session"]
+    # A client started from another client's shell carries both variables, and neither says which is asking.
+    found = [os.environ[name] for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID") if os.environ.get(name)]
+    require(len(found) < 2, "the environment names two sessions; pass --session with this one's ID")
+    return found[0] if found else None
+
+
+def message_decisions(record, data):
+    """Every open message of this session with where it went; earlier decisions of the task stand unless replaced."""
+    supplied = data.get("messages", [])
+    require(isinstance(supplied, list) and all(isinstance(item, dict) for item in supplied), "messages must be a list of decisions")
+    opened = ask_store(record, "open", "--existing")
+    if opened is None:
+        require(not supplied, "this project has no session memory, so no message can be settled")
+        return {"coverage": "no session memory", "decisions": []}
+    previous = record["attestations"].get("reconciliation", {}).get("messages", {}).get("decisions", [])
+    decisions = {item["reference"]: item for item in previous}
+    root = Path(record["binding"]["repo"])
+    for item in supplied:
+        reference, decision = item.get("reference"), item.get("decision")
+        require(isinstance(reference, str) and bool(reference), "each message decision needs its reference")
+        require(decision in {"settled", "nothing-durable", "left-open"}, f"{reference}: decide settled, nothing-durable or left-open")
+        value = {"reference": reference, "decision": decision}
+        if decision == "settled":
+            value["to"] = item.get("to")
+        if decision == "left-open":
+            require(isinstance(item.get("reason"), str) and bool(item["reason"].strip()), f"{reference}: a message left open needs a reason")
+            value["reason"] = item["reason"]
+        decisions[reference] = value
+    references = {row["reference"] for row in opened}
+    snapshot_text = (root / "docs/active-context.md").read_text(encoding="utf-8")
+    for reference, value in decisions.items():
+        if reference not in references:
+            require(ask_store(record, "show", reference).get("origin") == "operator", f"{reference} is not an operator message of this project")
+        if value["decision"] == "settled":
+            file_digest(root / relative(str(value["to"] or "").partition("#")[0]))
+        if value["decision"] == "left-open":
+            require(bool(re.search(rf"(?<![\w-]){re.escape(reference)}(?![\w-])", snapshot_text)), f"{reference} is left open but docs/active-context.md does not cite it")
+    session = known_session(data)
+    missing = [row["reference"] for row in opened if row["session_id"] == session and row["reference"] not in decisions]
+    require(not missing, f"open messages of this session have no decision: {' '.join(missing)}; read them with `recall open --session {session}`")
+    return {"coverage": f"session {session}" if session else "session unknown; its messages were not checked",
+            "decisions": [decisions[key] for key in sorted(decisions)]}
+
+
+def write_marks(record):
+    """Mark the settled messages in the store. Documents are final by now, so a failure is reported, not undone."""
+    marked = record.setdefault("marked", {})
+    groups = {}
+    for item in record["attestations"].get("reconciliation", {}).get("messages", {}).get("decisions", []):
+        if item["decision"] != "left-open":
+            target = ["--to", item["to"]] if item["decision"] == "settled" else ["--nothing"]
+            if marked.get(item["reference"]) != target:
+                groups.setdefault(tuple(target), []).append(item["reference"])
+    written, failures, remaining = 0, [], []
+    for target, references in groups.items():
+        argv = store_command(record, "reconcile", *references, *target)
+        result = subprocess.run(argv, capture_output=True, text=True) if argv else None
+        if result is not None and result.returncode == 0:
+            marked.update({reference: list(target) for reference in references})
+            written += len(references)
+        else:
+            failures.append(result.stderr.strip() if result is not None else "recall is no longer installed")
+            remaining.append(shlex.join(argv or ["recall", "reconcile", *references, *target]))
+    if written:
+        save(record)
+    return written, failures, remaining
+
+
 def attestation(record, data, checker):
     require(data.get("producer") == "lead", "lead-only decisions require producer=lead")
     obligation = data.get("obligation")
@@ -371,8 +468,11 @@ def attestation(record, data, checker):
             record["impact"] = {"doc_impact": data["doc_impact"], "affected_docs": docs, "reason": data["reason"], "work_trace": data["work_trace"]}
         require("impact" in record, "record the lead impact decision before reconciliation")
         value = {"producer": "lead", "reason": data["reason"], "snapshot": snapshot_digest(snapshot(record, checker))}
+        if obligation == "reconciliation":
+            value["messages"] = message_decisions(record, data)
     record["attestations"][obligation] = value
     save(record)
+    return value
 
 
 def run_check(record, action, data, checker):
@@ -405,10 +505,12 @@ def prior_artifact(record, gate, gate_id):
     return None
 
 
-def register_result(record, filename, checker):
-    path = Path(filename).resolve()
-    data = json.loads(path.read_text())
-    require(isinstance(data, dict), "review envelope must be a JSON object")
+def register_result(record, data, checker, path=None):
+    """Record one review envelope: the caller's file at `path`, or one built from flags and stored here."""
+    if path is None:
+        built = packed(data) + b"\n"
+        path = evidence_directory(record["binding"]) / f"{data['gate_kind']}-{hashed(built)[:16]}.json"
+        write_bytes(path, built)
     require(data.get("schema_version") == 1, "review envelope requires schema_version 1")
     for key, value in record["binding"].items():
         require(data.get(key) == value, "review result task/repository/worktree mismatch")
@@ -597,12 +699,160 @@ def finalize(record, checker, context_id):
     return {**outcome, "state": "finalized", "baseline": before["head"], "dirty_paths": after["changed_paths"], "baseline_meaning": "reviewed ancestor HEAD; dirty working content remains separate"}
 
 
-def main(args, checker):
+def action_parser(action):
+    parser = argparse.ArgumentParser(prog=f"doc-check.py --completion {action}", allow_abbrev=False,
+                                     description="These flags build the data that --input carries as JSON.")
+    add = parser.add_argument
+    if action == "init":
+        add("--kind", required=True, help="documentation, development or fastpath")
+        add("--scope", nargs="+", action="extend", required=True, metavar="PATH")
+        add("--base", required=True, metavar="COMMIT")
+        add("--plan-transition", metavar="PLAN", help="active plan that finalization marks completed")
+        add("--brief", metavar="PATH")
+        add("--plan", metavar="PATH")
+        add("--milestone", nargs=2, action="append", default=[], metavar=("ID", "PATH"))
+        add("--workflow", nargs=2, action="append", default=[], metavar=("NAME", "PATH"), help="doc_start, doc_end or doc_critic, when not the installed one")
+    elif action == "attest":
+        add("--obligation", required=True, help="startup, impact or reconciliation")
+        add("--producer", required=True, help="lead: these decisions are never a worker's")
+        add("--available", action="store_true", help="startup: the documents are in the lead's context now")
+        add("--document", nargs="+", action="extend", default=[], metavar="PATH")
+        add("--doc-impact", choices=("yes", "no"))
+        add("--affected-doc", nargs="+", action="extend", default=[], metavar="PATH")
+        add("--work-trace", metavar="TEXT")
+        add("--reason", metavar="TEXT")
+        add("--session", metavar="ID", help="this client session, when the environment does not name it")
+        add("--settled", nargs=2, action="append", default=[], metavar=("REF", "PATH"), help="message that this document now carries")
+        add("--nothing", nargs="+", action="extend", default=[], metavar="REF", help="messages that hold nothing durable")
+        add("--left-open", nargs=2, action="append", default=[], metavar=("REF", "REASON"), help="message still owed, cited in docs/active-context.md")
+    elif action == "result":
+        add("--gate", required=True, help="critic, final-review, brief-review, plan-review or milestone-review")
+        add("--gate-id", metavar="ID", help="the declared milestone")
+        add("--producer", required=True)
+        add("--outcome", required=True)
+        add("--report", required=True, metavar="PATH", help="absolute path of the reviewer's raw report")
+        add("--artifact", metavar="PATH", help="earlier review: absolute path of the version it approved")
+        add("--snapshot", metavar="DIGEST", help="critic, final review: the one the reviewer was given")
+        add("--evidence-digest", metavar="DIGEST", help="final review: the one the reviewer was given")
+        add("--skill", metavar="NAME", help="critic: doc-critic")
+        add("--reviewed-doc", nargs="+", action="extend", default=[], metavar="PATH")
+        add("--shape", choices=("pass", "fail"))
+        add("--compared", nargs=4, action="append", default=[], metavar=("GATE", "SCOPE_PRESERVED", "SUBSTANTIVE_CHANGES", "REASON"),
+            help="final review: its yes/no judgments on an approved version, as brief-review yes no 'why'")
+        add("--nonblocking-deferral", nargs=2, action="append", default=[], metavar=("CLAIM", "REASON"))
+    return parser
+
+
+def installed_workflows(root, chosen):
+    """The workflow files of the client that asks. The kit installs the same bytes for every client."""
+    home = Path.home()
+    skills = {"doc_start": "doc-start/WORKFLOW.md", "doc_end": "doc-end/WORKFLOW.md", "doc_critic": "doc-critic/SKILL.md"}
+    commands = {"doc_start": "commands/doc-start.md", "doc_end": "commands/doc-end.md", "doc_critic": "skills/doc-critic/SKILL.md"}
+    layouts = [(home / ".claude", commands), (home / ".agents/skills", skills), (home / ".config/opencode", commands),
+               (home / ".gemini/config/skills", skills)]
+    if os.environ.get("CODEX_THREAD_ID"):
+        layouts.insert(0, layouts.pop(1))
+    result = {}
+    for key, value in chosen:
+        require(key in skills, f"unknown workflow {key}: name doc_start, doc_end or doc_critic")
+        result[key] = value
+    for key, name in skills.items():
+        local = root / ".agents/skills" / name
+        if key not in result and local.parent.joinpath("SKILL.md").is_file():
+            result[key] = str(local if local.is_file() else local.with_name("SKILL.md"))
+    for directory, names in layouts:
+        if all((directory / name).is_file() for name in names.values()):
+            return {**{key: str(directory / name) for key, name in names.items()}, **result}
+    require(set(result) == set(skills), "the installed doc-start, doc-end and doc-critic were not found; name them with --workflow")
+    return result
+
+
+def init_input(options, binding):
+    data = {"kind": options.kind, "scope": options.scope, "base": options.base,
+            "workflows": installed_workflows(Path(binding["repo"]), options.workflow)}
+    if options.plan_transition:
+        data["plan_transition"] = {"path": options.plan_transition, "from": "active", "to": "completed"}
+    if options.brief or options.plan or options.milestone:
+        require(options.kind == "development", "only a development task declares --brief, --plan and --milestone")
+        data["reviews"] = {"brief": options.brief, "plan": options.plan, "milestones": dict(options.milestone)}
+    return data
+
+
+def attest_input(options, context_id):
+    given = {name for name, value in vars(options).items() if value} - {"obligation", "producer"}
+    allowed = {"startup": {"available", "document"}, "impact": {"doc_impact", "affected_doc", "work_trace", "reason"},
+               "reconciliation": {"reason", "session", "settled", "nothing", "left_open"}}
+    require(options.obligation in allowed, "invalid lead obligation")
+    extra = given - allowed[options.obligation]
+    require(not extra, f"{options.obligation} does not take " + ", ".join("--" + name.replace("_", "-") for name in sorted(extra)))
+    data = {"obligation": options.obligation, "producer": options.producer}
+    if options.obligation == "startup":
+        return {**data, "documents": options.document, "context_id": context_id, "available": options.available}
+    data["reason"] = options.reason
+    if options.obligation == "impact":
+        return {**data, "doc_impact": {"yes": True, "no": False}.get(options.doc_impact), "affected_docs": options.affected_doc, "work_trace": options.work_trace}
+    messages = ([{"reference": ref, "decision": "settled", "to": path} for ref, path in options.settled]
+                + [{"reference": ref, "decision": "nothing-durable"} for ref in options.nothing]
+                + [{"reference": ref, "decision": "left-open", "reason": reason} for ref, reason in options.left_open])
+    references = [item["reference"] for item in messages]
+    require(len(references) == len(set(references)), "a message has two decisions")
+    return {**data, "session": options.session, "messages": messages}
+
+
+def result_input(options, record):
+    """The envelope of one review. Digests and judgments the reviewer owns are never filled in here."""
+    root = Path(record["binding"]["repo"])
+    data = {"schema_version": 1, **record["binding"], "gate_kind": options.gate, "producer": options.producer, "outcome": options.outcome,
+            "report": options.report,
+            "deferrals": [{"claim": claim, "reason": reason, "nonblocking": True} for claim, reason in options.nonblocking_deferral]}
+    closing = {"--snapshot": options.snapshot, "--reviewed-doc": options.reviewed_doc, "--shape": options.shape}
+    if options.gate in {"critic", "final-review"}:
+        require(bool(options.snapshot), "state the --snapshot that the reviewer was given")
+        require(not options.artifact and not options.gate_id, f"{options.gate} does not take --artifact or --gate-id")
+        data.update(snapshot=options.snapshot, reviewed_docs=options.reviewed_doc, shape=options.shape)
+        if options.gate == "critic":
+            require(not options.evidence_digest and not options.compared, "critic does not take --evidence-digest or --compared")
+            return {**data, "skill": options.skill}
+        require(bool(options.evidence_digest), "state the --evidence-digest that the reviewer was given")
+        data["evidence_digest"] = options.evidence_digest
+        data["approved_versions"] = []
+        for key, preserved, substantive, reason in options.compared:
+            previous = record["results"].get(key, {})
+            require("artifact" in previous, f"no approved version is recorded for {key}")
+            require({preserved, substantive} <= {"yes", "no"}, f"{key}: answer yes or no to scope preserved and to substantive changes")
+            data["approved_versions"].append({"gate_key": key, "source": previous["source"], "approved_sha256": previous["artifact"]["sha256"],
+                                              "current_sha256": file_digest(root / previous["source"]), "scope_preserved": preserved == "yes",
+                                              "substantive_changes": substantive == "yes", "comparison_reason": reason})
+        return data
+    require(not any(closing.values()) and not options.evidence_digest and not options.compared and not options.skill,
+            f"{options.gate} takes --artifact and --report, not the flags of a closing review")
+    require(bool(options.artifact), "state the --artifact that the reviewer approved")
+    gate_id = options.gate_id or {"brief-review": "brief", "plan-review": "plan"}.get(options.gate)
+    return {**data, "scope_digest": record["scope_digest"], "gate_id": gate_id, "source": prior_artifact(record, options.gate, gate_id),
+            "artifact": {"path": options.artifact, "sha256": file_digest(Path(options.artifact))}}
+
+
+def main(args, checker, rest=(), command=None):
+    parser = action_parser(args.completion)
+    if args.help:
+        parser.print_help()
+        return 0
+    if args.input and (rest or command is not None):
+        parser.error("--input replaces the action's own flags; give one or the other")
+    if command is not None and args.completion != "focused":
+        parser.error("only a focused check takes a command after --")
+    options = None if args.input else parser.parse_args(rest)
     result = {"action": args.completion, "passed": False, "reasons": [], "limit": LIMIT}
     try:
         root = checker.repo_root(args.repo)
         binding = identity(root, args.task)
         data = json.loads(Path(args.input).read_text()) if args.input else {}
+        if options and args.completion == "init":
+            data = init_input(options, binding)
+        elif options and args.completion == "attest":
+            data = attest_input(options, args.context_id)
+        elif options and args.completion == "focused":
+            data = {"argv": command}
         require(isinstance(data, dict), "completion input must be a JSON object")
         if args.completion not in {"recover", "check"}:
             _, profile_errors, _ = checker.read_profile(root)
@@ -614,12 +864,15 @@ def main(args, checker):
         with task_mutation_lock(binding) if mutation else contextlib.nullcontext():
             if args.completion == "init":
                 record = init(binding, data, checker)
-                result.update(passed=True, state="initialized", scope_digest=record["scope_digest"], required=required(record))
+                result.update(passed=True, state="initialized", scope_digest=record["scope_digest"], required=required(record),
+                              workflows=record["config"]["workflows"], evidence_directory=str(evidence_directory(binding)))
             else:
                 record = load(binding)
                 if args.completion == "attest":
-                    attestation(record, data, checker)
+                    value = attestation(record, data, checker)
                     result.update(passed=True, state="attested", obligation=data["obligation"])
+                    if "messages" in value:
+                        result["messages"] = value["messages"]
                 elif args.completion == "snapshot":
                     current = snapshot(record, checker)
                     result.update(passed=True, snapshot=snapshot_digest(current), evidence_digest=evidence_digest(record), scope_digest=record["scope_digest"], binding=binding, changed_paths=current["changed_paths"])
@@ -627,14 +880,21 @@ def main(args, checker):
                     value = run_check(record, args.completion, data, checker)
                     result.update(passed=value["exit_status"] == 0 and value["content_unchanged"], command=value)
                 elif args.completion == "result":
-                    require(bool(args.input), "result requires --input review envelope")
-                    result.update(passed=True, recorded=register_result(record, args.input, checker))
+                    path = Path(args.input).resolve() if args.input else None
+                    result.update(passed=True, recorded=register_result(record, data if path else result_input(options, record), checker, path))
                 elif args.completion in {"check", "recover"}:
                     result.update(completion(record, checker, args.context_id, args.phase))
                     if args.completion == "recover":
                         result["recovery"] = "Only this task was loaded. Records cannot restore unavailable lead knowledge; reload and attest a new context_id after context loss."
                 elif args.completion == "finalize":
                     result.update(finalize(record, checker, args.context_id))
+                    written, failures, remaining = write_marks(record)
+                    result["messages_marked"] = written
+                    if failures:
+                        result["passed"] = False
+                        result["remaining_commands"] = remaining
+                        result["reasons"] = ["the documents are finalized, but messages are not marked: " + "; ".join(failures)
+                                             + "; finalize again before committing, or run the remaining commands"]
         result["record"] = str(record_path(binding))
     except (Refusal, OSError, ValueError, KeyError, TypeError) as exc:
         result["passed"] = False

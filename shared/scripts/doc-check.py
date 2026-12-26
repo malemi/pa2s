@@ -1234,16 +1234,27 @@ def startup_facts(root: Path, prof: dict[str, str]) -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Documentation integrity gate (mrcall-ai-kit).")
+    # What follows `--` is the command of a focused check, never a flag of this one.
+    argv, command = sys.argv[1:], None
+    if "--" in argv:
+        argv, command = argv[:argv.index("--")], argv[argv.index("--") + 1:]
+    ap = argparse.ArgumentParser(description="Documentation integrity gate (mrcall-ai-kit).", add_help=False,
+                                 epilog="Each completion action takes its own flags: --completion ACTION --help.")
+    ap.add_argument("-h", "--help", action="store_true", help="show this help")
     ap.add_argument("--repo", help="repo root (default: git toplevel, else cwd)")
     ap.add_argument("--startup", action="store_true", help="include compact startup facts")
     ap.add_argument("--json", action="store_true", help="emit structured diagnostics")
     ap.add_argument("--completion", choices=("init", "attest", "snapshot", "mechanical", "focused", "result", "check", "recover", "finalize"), help="explicit mutating-task evidence action; never required by startup alone")
     ap.add_argument("--task", help="worktree-local completion task ID")
-    ap.add_argument("--input", help="JSON input or actual review envelope for completion action")
+    ap.add_argument("--input", help="JSON input or actual review envelope, in place of the action's own flags")
     ap.add_argument("--context-id", help="caller attestation identifying currently available lead context")
     ap.add_argument("--phase", choices=("pre-review",), help="check all obligations except final-review")
-    args = ap.parse_args()
+    args, rest = ap.parse_known_args(argv)
+    if args.help and not args.completion:
+        ap.print_help()
+        return 0
+    if not args.completion and (rest or command is not None):
+        ap.error("unrecognized arguments: " + " ".join(rest or ["--"]))
     if args.completion:
         if args.startup:
             ap.error("--startup and --completion are separate operations")
@@ -1251,7 +1262,7 @@ def main() -> int:
         spec = importlib.util.spec_from_file_location("doc_evidence", Path(__file__).resolve().with_name("doc-evidence.py"))
         evidence = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(evidence)
-        return evidence.main(args, sys.modules[__name__])
+        return evidence.main(args, sys.modules[__name__], rest, command)
 
     root = repo_root(args.repo)
     prof, profile_errors, _ = read_profile(root)

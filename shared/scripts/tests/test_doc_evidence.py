@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 CHECKER = SCRIPTS / "doc-check.py"
@@ -23,11 +24,18 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-class CompletionTests(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
+        # Neither the kit installed on this machine nor the session that runs the tests takes part.
+        for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "MRCALL_KIT_MEMORY_HOME"):
+            if name in os.environ:
+                self.addCleanup(os.environ.__setitem__, name, os.environ.pop(name))
+        environment = mock.patch.dict(os.environ, {"HOME": str(self.base / "home"), "MRCALL_KIT_HOME": str(self.base / "kit")})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.root = self.base / "repo"
         (self.root / "docs/execution-plans").mkdir(parents=True)
         (self.root / "docs/briefs").mkdir()
@@ -157,6 +165,8 @@ class CompletionTests(unittest.TestCase):
             self.call("result", self.envelope("final-review"))
         return self.call("check") if kind != "development" or final else self.call("check", expected=1)
 
+
+class CompletionTests(Fixture):
     def test_documentation_completion_and_metadata_only_finalization(self):
         self.initialize()
         self.lead_closure()
@@ -502,6 +512,199 @@ class CompletionTests(unittest.TestCase):
             self.assertIn("non-metadata content changed", finish(1))
         self.assertEqual(path.read_bytes(), before + b"Concurrent body change must survive.\n")
         self.call("check", expected=1)
+
+
+class FlagTests(Fixture):
+    """The same record without hand-written JSON."""
+
+    def flags(self, action, *arguments, expected=0):
+        argv = self.command(action) + [str(value) for value in arguments]
+        result = subprocess.run(argv, text=True, capture_output=True, timeout=HANG)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return json.loads(result.stdout) if expected != 2 else result.stderr
+
+    def development_by_flags(self):
+        source, plan = "docs/briefs/task.md", "docs/execution-plans/task.md"
+        self.flags("init", "--kind", "development", "--scope", *self.config["scope"], "--base", self.config["base"], "--plan-transition", plan,
+                   "--brief", source, "--plan", plan, "--milestone", "M1", plan, *[part for item in self.workflows.items() for part in ("--workflow", *item)])
+        report = self.base / "report.txt"
+        report.write_text("Fixture report.\n")
+        for gate, path, extra in (("brief-review", source, ()), ("plan-review", plan, ()), ("milestone-review", plan, ("--gate-id", "M1"))):
+            approved = self.base / (gate + ".md")
+            shutil.copyfile(self.root / path, approved)
+            self.flags("result", "--gate", gate, "--producer", "fixture-reviewer", "--outcome", "APPROVED", "--report", report, "--artifact", approved, *extra)
+        self.flags("attest", "--obligation", "startup", "--producer", "lead", "--available", "--document", *self.documents)
+        self.flags("attest", "--obligation", "impact", "--producer", "lead", "--doc-impact", "yes", "--affected-doc", "docs/contract.md", "--reason", "Fixture impact.", "--work-trace", "fixture")
+        self.flags("attest", "--obligation", "reconciliation", "--producer", "lead", "--reason", "Fixture reconciled.")
+        self.flags("focused", "--", sys.executable, "src/tool.py", "--", "--json")
+        self.flags("mechanical")
+        self.review = ("--producer", "fixture", "--outcome", "APPROVED", "--report", report, "--reviewed-doc", "docs/contract.md", "docs/active-context.md", "--shape", "pass")
+        self.flags("result", "--gate", "critic", "--skill", "doc-critic", "--snapshot", self.call("snapshot")["snapshot"], *self.review)
+        self.compared = [part for key in ("brief-review", "plan-review", "milestone-review:M1") for part in ("--compared", key, "yes", "no", "Same text.")]
+
+    def final(self, current, *compared, expected=0):
+        return self.flags("result", "--gate", "final-review", "--snapshot", current["snapshot"], "--evidence-digest", current["evidence_digest"],
+                          *self.review, *compared, expected=expected)
+
+    def test_flags_and_json_give_the_same_record(self):
+        self.development_by_flags()
+        self.final(self.call("snapshot"), *self.compared)
+        self.call("check")
+        by_flags = json.loads(self.record().read_text())
+        self.record().unlink()
+        self.config.update(kind="development", reviews={"brief": "docs/briefs/task.md", "plan": "docs/execution-plans/task.md", "milestones": {"M1": "docs/execution-plans/task.md"}},
+                           plan_transition={"path": "docs/execution-plans/task.md", "from": "active", "to": "completed"})
+        self.call("init", self.config)
+        for name in ("brief-review", "plan-review", "milestone-review"):
+            stored, = self.record().with_suffix("").glob(name + "-*.json")
+            self.call("result", json.loads(stored.read_text()))
+        self.orient()
+        self.call("attest", {"obligation": "impact", "producer": "lead", "doc_impact": True, "affected_docs": ["docs/contract.md"], "reason": "Fixture impact.", "work_trace": "fixture"})
+        self.call("attest", {"obligation": "reconciliation", "producer": "lead", "reason": "Fixture reconciled."})
+        self.call("focused", {"argv": [sys.executable, "src/tool.py", "--", "--json"]})
+        self.call("mechanical")
+        for name in ("critic", "final-review"):
+            stored, = self.record().with_suffix("").glob(name + "-*.json")
+            envelope = json.loads(stored.read_text())
+            if name == "final-review":  # The digest covers where each envelope lies, which is all that differs.
+                envelope["evidence_digest"] = self.call("snapshot")["evidence_digest"]
+            self.call("result", envelope)
+        by_json = json.loads(self.record().read_text())
+        for record in (by_flags, by_json):
+            for result in record["results"].values():
+                result.pop("envelope", None)
+                result.pop("evidence_digest", None)
+        self.assertEqual(by_flags, by_json)
+        self.call("check")
+        self.call("finalize")
+
+    def test_digests_and_judgments_of_a_reviewer_are_never_filled_in(self):
+        self.development_by_flags()
+        given = self.call("snapshot")
+        for missing in ("--snapshot", "--evidence-digest"):
+            flags = ["--snapshot", given["snapshot"], "--evidence-digest", given["evidence_digest"]]
+            del flags[flags.index(missing):flags.index(missing) + 2]
+            self.assertIn(missing, self.flags("result", "--gate", "final-review", *flags, *self.review, *self.compared, expected=1)["reasons"][0])
+        self.assertIn("compare every approved", self.final(given, expected=1)["reasons"][0])
+        self.assertIn("yes or no", self.final(given, "--compared", "brief-review", "", "no", "Same.", expected=1)["reasons"][0])
+        self.assertIn("substantive", self.final(given, *["yes" if part == "no" else part for part in self.compared], expected=1)["reasons"][0])
+        with (self.root / "docs/contract.md").open("a") as handle:
+            handle.write("Changed after the review was given its snapshot.\n")
+        self.assertIn("stale", self.final(given, *self.compared, expected=1)["reasons"][0])
+
+    def test_misplaced_flags_are_refused(self):
+        self.assertIn("unrecognized", self.flags("snapshot", "--reason", "x", expected=2))
+        self.assertIn("one or the other", self.flags("init", "--input", self.input_file(self.config), "--kind", "documentation", expected=2))
+        self.assertIn("after --", self.flags("mechanical", "--", "true", expected=2))
+        self.call("init", self.config)
+        self.assertIn("--settled", self.flags("attest", "--obligation", "impact", "--producer", "lead", "--settled", "op-1", "docs/contract.md", expected=1)["reasons"][0])
+
+    def test_the_installed_workflows_are_found(self):
+        base = ("init", "--kind", "documentation", "--scope", "docs", "--base", "HEAD")
+        self.assertIn("--workflow", self.flags(*base, expected=1)["reasons"][0])
+        for name in ("doc-start/WORKFLOW.md", "doc-end/WORKFLOW.md", "doc-critic/SKILL.md"):
+            path = Path(os.environ["HOME"]) / ".agents/skills" / name
+            path.parent.mkdir(parents=True)
+            path.write_text("Fixture workflow.\n")
+        self.assertIn(".agents/skills/doc-end/WORKFLOW.md", self.flags(*base)["workflows"]["doc_end"])
+
+
+class MessageTests(Fixture):
+    """A closure decides every open message of its session, and marks them only when it has succeeded."""
+
+    def setUp(self):
+        super().setUp()
+        kit = self.base / "kit"
+        kit.mkdir()
+        (kit / "recall").symlink_to(SCRIPTS / "session_recall.py")
+
+    def store(self, *messages):
+        sys.path.insert(0, str(SHARED))
+        self.addCleanup(sys.path.remove, str(SHARED))
+        from memory import store
+        catalog, _ = store.prepare_project_store(str(self.root))
+        catalog.close()
+        conn = store.open_project_db(str(self.root))
+        for number, (reference, client, session, at) in enumerate(messages):
+            store.insert_message(conn, client, session, f"m{number}", None, at, f"Fixture message {number}.", "operator", "fixture", reference, "open")
+        conn.commit()
+        conn.close()
+
+    def recall(self, *arguments):
+        result = subprocess.run([sys.executable, str(self.base / "kit/recall"), "--project", str(self.root), *arguments], text=True, capture_output=True, timeout=HANG)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def opened(self):
+        return {row["reference"] for row in json.loads(self.recall("--json", "open"))}
+
+    def reconcile(self, *arguments, expected=0):
+        argv = self.command("attest") + ["--obligation", "reconciliation", "--producer", "lead", "--reason", "Fixture.", *arguments]
+        result = subprocess.run(argv, text=True, capture_output=True, timeout=HANG)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        value = json.loads(result.stdout)
+        return value["messages"] if not expected else value["reasons"][0]
+
+    def test_open_filters_by_session_and_date_and_counts_the_rest(self):
+        self.store(("op-aaaaaaaaaa", "claude", "one", 1767312000), ("op-bbbbbbbbbb", "codex", "two", 1735776000), ("op-cccccccccc", "claude", "two", None))
+        text = self.recall("open", "--session", "one")
+        self.assertIn("op-aaaaaaaaaa", text)
+        self.assertNotIn("op-bbbbbbbbbb", text)
+        self.assertIn("2 other open operator message(s)", text)
+        since = json.loads(self.recall("--json", "open", "--since", "2026-01-01"))
+        self.assertEqual({row["reference"] for row in since}, {"op-aaaaaaaaaa", "op-cccccccccc"})
+
+    def test_no_store_is_no_obligation_and_creates_none(self):
+        self.initialize()
+        self.lead_closure()
+        self.assertEqual(self.reconcile()["coverage"], "no session memory")
+        self.assertIn("no session memory", self.reconcile("--nothing", "op-aaaaaaaaaa", expected=1))
+        self.assertFalse(list(Path(os.environ["HOME"]).rglob("*.sqlite*")))
+
+    def test_every_message_of_the_session_needs_a_decision_that_holds(self):
+        self.store(("op-aaaaaaaaaa", "codex", "mine", 1), ("op-bbbbbbbbbb", "codex", "mine", 2), ("op-cccccccccc", "claude", "other", 3))
+        self.initialize()
+        self.orient()
+        self.call("attest", {"obligation": "impact", "producer": "lead", "doc_impact": True, "affected_docs": [], "reason": "Fixture.", "work_trace": "fixture"})
+        self.assertIn("session unknown", self.reconcile()["coverage"])
+        os.environ["CODEX_THREAD_ID"] = "mine"
+        refusal = self.reconcile("--nothing", "op-aaaaaaaaaa", expected=1)
+        self.assertIn("op-bbbbbbbbbb", refusal)
+        self.assertNotIn("op-cccccccccc", refusal)
+        self.assertIn("does not cite", self.reconcile("--nothing", "op-aaaaaaaaaa", "--left-open", "op-bbbbbbbbbb", "Later.", expected=1))
+        self.assertIn("does not exist", self.reconcile("--nothing", "op-aaaaaaaaaa", "--settled", "op-bbbbbbbbbb", "docs/absent.md", expected=1))
+        self.assertIn("no operator message", self.reconcile("--nothing", "op-aaaaaaaaaa", "op-bbbbbbbbbb", "op-dddddddddd", expected=1))
+        with (self.root / "docs/active-context.md").open("a") as handle:
+            handle.write("A request remains (op-bbbbbbbbbb).\n")
+        self.reconcile("--nothing", "op-aaaaaaaaaa", "--left-open", "op-bbbbbbbbbb", "Later.")
+        self.assertEqual(len(self.reconcile()["decisions"]), 2, "earlier decisions of the task stand")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "other"
+        self.assertIn("two sessions", self.reconcile(expected=1))
+        self.assertIn("op-cccccccccc", self.reconcile("--session", "other", expected=1))
+
+    def test_marks_follow_a_successful_finalization_and_are_completed_on_a_second_run(self):
+        self.store(("op-aaaaaaaaaa", "claude", "mine", 1), ("op-bbbbbbbbbb", "claude", "other", 2))
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "mine"
+        self.initialize()
+        self.orient()
+        self.call("attest", {"obligation": "impact", "producer": "lead", "doc_impact": True, "affected_docs": ["docs/contract.md"], "reason": "Fixture.", "work_trace": "fixture"})
+        self.reconcile("--nothing", "op-aaaaaaaaaa", "--settled", "op-bbbbbbbbbb", "docs/contract.md")
+        self.call("finalize", expected=1)
+        self.assertEqual(len(self.opened()), 2, "a refused finalization marks nothing")
+        self.call("mechanical")
+        self.call("result", self.envelope())
+        recall = self.base / "kit/recall"
+        recall.unlink()
+        recall.write_text("import sys\nsys.exit('store is locked')\n")
+        result = self.call("finalize", expected=1)
+        self.assertEqual(result["state"], "finalized")
+        self.assertIn("store is locked", result["reasons"][0])
+        self.assertEqual(len(result["remaining_commands"]), 2)
+        recall.unlink()
+        recall.symlink_to(SCRIPTS / "session_recall.py")
+        self.assertEqual(self.call("finalize")["messages_marked"], 2)
+        self.assertEqual(self.opened(), set())
+        self.assertEqual(self.call("finalize")["messages_marked"], 0)
 
 
 if __name__ == "__main__":
