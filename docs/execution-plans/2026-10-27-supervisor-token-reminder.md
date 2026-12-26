@@ -1,7 +1,9 @@
 ---
-status: active
+status: superseded
 ---
 # Supervisor token reminder
+
+Closed on 2026-12-26 as superseded. M1 works: every supervisor message of two real supervisions carried the reminder. The rules of M2 ship in `shared/supervision/POLICY.md` and both supervisor skills. The [controller repair](2026-11-14-supervision-controller-repair.md) replaced the rest of M2: assessments run on triggers, not at every scheduled check, and the code refuses a message behind an unread one or on a heartbeat alone. That a supervisor recognizes waste is not proven, and the proof is not pursued because of its cost ([limit](../supervision.md#what-a-model-judges)). The text below is the plan as it stood; its unticked boxes stay unmet.
 
 Brief: ../briefs/2026-10-27-supervisor-token-reminder.md
 Evidence: `/tmp/supervisor-token-reminder-20261027/`, retained.

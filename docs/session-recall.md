@@ -77,7 +77,7 @@ The preregistered adoption rule requires twenty comparable pairs, successful iso
 
 ## The second protocol
 
-The [memory plan](execution-plans/2026-12-06-session-recall.md) measures recall of what was said in conversations. Its runs use the same runner under a second protocol, selected when `key/manifest.json` holds `"protocol": 2`. The first protocol's code path is unchanged. Both protocols build their image from one definition, which now also installs `zstd`, so a new preparation of the first experiment builds a different image; its exact replay uses the retained image, as before.
+The [memory plan](execution-plans/2026-12-06-session-recall.md) was to measure recall of what was said in conversations. Its runs use the same runner under a second protocol, selected when `key/manifest.json` holds `"protocol": 2`. The first protocol's code path is unchanged. Both protocols build their image from one definition, which now also installs `zstd`, so a new preparation of the first experiment builds a different image; its exact replay uses the retained image, as before.
 
 | Location under the private directory | Contents |
 |---|---|
@@ -97,4 +97,4 @@ python3 tests/session_recall_native.py "$state" baseline --jobs 4
 
 Give `prepare` one `--metadata-only PATH` for each link target of the frozen documents that a view cannot hold. The view then shows a stand-in with none of the target's content, and the mechanical gate stays clean. `prepare` records the image, the client binaries and versions, the models, the flags, the installer's output and the digest of the freeze file. Later actions refuse to run when one of them changed. A profile, one arm on one client, is immutable once it has a result, and an arm prepared later must match the profiles that have results. `baseline` ends by sealing the arm: `runs/baseline/seal.json` covers every result, transcript and diff, the installer logs and a copy of the environment record, and the tree becomes read-only.
 
-The baseline arm of the memory plan is sealed. Its second arm, the grading and the report follow the capabilities they measure.
+Only the baseline arm of the memory plan was run. The plan is closed without the second arm, the grading or the report, so this protocol has no result on whether memory improves answers.

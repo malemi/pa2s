@@ -166,6 +166,9 @@ Nothing checks these, and no completed native trial has measured them:
 - whether the task still states what the operator last asked for;
 - whether the lead's path converges, and what to tell the lead;
 - whether the session that receives a question presents it and waits;
+- whether the supervisor recognizes wasted work, such as a redundant check or
+  overlapping delegation, and corrects it: no real run has shown it, and a
+  native trial was stopped because spending did not fall;
 - whether the supervisor keeps to the CLI: a message sent to a session by other
   means reads as the operator's.
 

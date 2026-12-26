@@ -1,6 +1,6 @@
 ---
-doc_baseline_commit: 95c90101325612b0e0a7c33dcc2142495ee10c13
-doc_baseline_date: 2026-12-24
+doc_baseline_commit: 715f6b6b41fca710379782bce61537aa28d68080
+doc_baseline_date: 2026-12-26
 ---
 
 # Active Context
@@ -11,7 +11,7 @@ Scope: Volatile snapshot of current verified state, unresolved work, and immedia
 
 ## State now
 
-Session recording and `recall` ([contract](memory.md)) are active on the maintainer's machine for Claude Code, Codex, and OpenCode (`recall status`), with Codex running hooks once trusted. The [memory plan](execution-plans/2026-12-06-session-recall.md) has completed M1–M3 (`tests.test_session_recall_native_v2`), not M4–M7, and its automatic checkpoint request is retired: hand-offs are written only through `ai-new` ([retirement plan](execution-plans/2026-12-17-retire-automatic-checkpoint.md)); hooks use best-effort exit-0 wrappers, and `doc-check.py --startup` surfaces `advisories.memory`. Explicit `ai-new`/`ai-resume` handoffs have native evidence on Claude Code, Codex and Antigravity CLI (OpenCode real-model round trip unverified); `get.sh` / `install.sh` keep `memory` dormant by default ([platform register](platforms.md)), and automatic continuity at every start stays open.
+Session recording and `recall` ([contract](memory.md)) are active on the maintainer's machine for Claude Code, Codex, and OpenCode (`recall status`), with Codex running hooks once trusted. Hand-offs are written only through `ai-new` ([retirement plan](execution-plans/2026-12-17-retire-automatic-checkpoint.md)), and a new session receives an earlier hand-off only through `ai-resume`. The [memory plan](execution-plans/2026-12-06-session-recall.md) is closed: whether memory improves results is unmeasured, and `doc-end` does not use the record yet. Hooks use best-effort exit-0 wrappers, and `doc-check.py --startup` surfaces `advisories.memory`. Explicit `ai-new`/`ai-resume` handoffs have native evidence on Claude Code, Codex and Antigravity CLI (OpenCode real-model round trip unverified); `get.sh` / `install.sh` keep `memory` dormant by default ([platform register](platforms.md)).
 
 On Claude Code a compaction carries the work ([contract](memory.md#automatic-uses)): a worker receives nothing of its lead, a session resumed with `/ai-resume` gets back the hand-off it works from, a `claude -p` session gets back its prompts, and the summary is asked for a "Working state" section. Native evidence on 2.1.357 covers isolated runs and the maintainer's installation ([results](execution-plans/2026-12-23-compaction-carries-the-work.md#results)). `autoCompactWindow` is 400,000 there, and a client started with it reports a window of that size. The point where such a client compacts has not been measured: the results are from an earlier setting of 232,000.
 
@@ -63,7 +63,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 - Live mixed-runtime peer turns, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
 - On Codex, memory hooks are terminal-observed only; split resumed sessions remain unobserved, and `/hooks` re-trusts changed definitions without content verification in `recall status`.
 - On Claude Code an in-process teammate's compaction is unobserved, and the summary's "Working state" section is a request the model followed in every observed compaction, not a guarantee.
-- Memory record open items: turns that no import saw before their path went to another repository ([limits](memory.md#limits)), non-atomic prompt-history import, 10s busy lock wait, symlinked `settings.json` / `CLAUDE_CONFIG_DIR` / `MRCALL_KIT_HOME` gaps, partial `recall on` failures, unobserved OpenCode native round trip (isolated homes only), and ungraded benchmark answers.
+- Memory record open items: turns that no import saw before their path went to another repository ([limits](memory.md#limits)), non-atomic prompt-history import, 10s busy lock wait, symlinked `settings.json` / `CLAUDE_CONFIG_DIR` / `MRCALL_KIT_HOME` gaps, partial `recall on` failures, unobserved OpenCode native round trip (isolated homes only).
 - Under a parked task, Python enforces no spend ceiling, cannot stop a runaway lead, and does not re-check acceptance against later operator messages; the local goal service is stopped and disabled (predating the account ledger).
 - Deterministic runtime interception does not cover whole-lifecycle bypasses, `doc-critic` read boundaries, routed session-memory skips, or `nr` misuse; OpenCode plugin notifications (`2.5.0`) and OpenCode 1 remain unverified, and Claude `execute` at low/medium sits below its coding floor.
 - Whether sessions follow the lead reminder is unmeasured; only use in real sessions can show it.
@@ -72,5 +72,5 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 - Before resuming supervision after upgrading from v9.16.0 or earlier, follow the recovery procedure in the supervision guide across every root sharing the ledger.
 - The [supervision backlog](https://github.com/malemi/pa2s/blob/main/docs/harness-backlog.md) covers an operator-session switch during observation and legacy allowance trackers with no reading time.
-- Memory plan: finish M4 auto-continuity text/checks before remaining M4–M7 (M5 waits for operator spend limit).
-- Complete native verification for [supervisor token reminder](execution-plans/2026-10-27-supervisor-token-reminder.md); keep downstream profile orientation, migration, verification bindings, and model-resolution refreshes explicit.
+- Implement the [lighter closure](execution-plans/2026-12-26-lighter-closure-from-the-record.md): `doc-end` settles the operator's open messages and shrinks to 10 KB, then the critic asks for a check behind each entry here. Automatic closure is a later step that the operator decides.
+- Keep downstream profile orientation, migration, verification bindings, and model-resolution refreshes explicit.
