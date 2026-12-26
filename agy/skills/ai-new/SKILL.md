@@ -43,7 +43,8 @@ field, with no blank line between them; the record reads a field only that far.
 - **Next**: the steps in order, starting with one that can be done at once. Give each its exact
   commands and paths and how to tell that it is done. Give this detail up to the next result that
   can change the plan, such as a review or a test run; after that, one line for each step, or the
-  path of the plan that lists them. Say which steps may run in parallel. When the work is long, remind the next agent to give steps to workers, each with a model suited to its task.
+  path of the plan that lists them. Say which steps may run in parallel. When the work is long,
+  remind the next agent to give steps to workers, each with a model suited to its task.
 - **Ask**: what only the operator can give, and which step waits for it.
 
 Leave out what does not help that agent work:
