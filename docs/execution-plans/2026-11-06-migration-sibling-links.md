@@ -1,10 +1,12 @@
 ---
-status: active
+status: completed
 created: 2026-11-06
 brief: ../briefs/2026-11-06-migration-sibling-links.md
 ---
 
 # Migration staging sibling links
+
+Closed on 2026-12-26: the change is in commit 303051e and has shipped since v9.7.0. The 12 migration tests pass, and a real migration beside a sibling repository and its rollback worked on that date. The contract is in [the harness documentation](../documentation-harness.md). The text below is the plan as it was carried out; the obligations its last paragraphs leave open were never recorded through the checker.
 
 Brief APPROVED by `/root/migration_sibling_brief_review`, SHA256
 ab9d5bb778b0a1e11fd6ffea8941e6cc832cc91ee8fc747a29b7be6502bc1e1b.

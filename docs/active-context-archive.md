@@ -4,6 +4,13 @@ The supervision controller, debugger role, opt-in shared `board`, and opt-in loc
 
 - Release `Unreleased` (`CHANGELOG.md`) as `v9.16.1` via `shared/scripts/release.sh` after M3/M5 reviews, `doc-critic`, and final review.
 
+## 2026-12-26 — Memory and token-reminder plans before their closure
+
+Session recording and `recall` ([contract](memory.md)) are active on the maintainer's machine for Claude Code, Codex, and OpenCode (`recall status`), with Codex running hooks once trusted. The [memory plan](execution-plans/2026-12-06-session-recall.md) has completed M1–M3 (`tests.test_session_recall_native_v2`), not M4–M7, and its automatic checkpoint request is retired: hand-offs are written only through `ai-new` ([retirement plan](execution-plans/2026-12-17-retire-automatic-checkpoint.md)); hooks use best-effort exit-0 wrappers, and `doc-check.py --startup` surfaces `advisories.memory`. Explicit `ai-new`/`ai-resume` handoffs have native evidence on Claude Code, Codex and Antigravity CLI (OpenCode real-model round trip unverified); `get.sh` / `install.sh` keep `memory` dormant by default ([platform register](platforms.md)), and automatic continuity at every start stays open.
+
+- Memory plan: finish M4 auto-continuity text/checks before remaining M4–M7 (M5 waits for operator spend limit).
+- Complete native verification for [supervisor token reminder](execution-plans/2026-10-27-supervisor-token-reminder.md); keep downstream profile orientation, migration, verification bindings, and model-resolution refreshes explicit.
+
 ## 2026-12-16 — v9.16.1 snapshot compaction
 
 Historical notes archived verbatim from `docs/active-context.md`:
