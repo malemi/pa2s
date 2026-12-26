@@ -661,14 +661,17 @@ class MessageTests(Fixture):
         self.assertIn("no session memory", self.reconcile("--nothing", "op-aaaaaaaaaa", expected=1))
         self.assertFalse(list(Path(os.environ["HOME"]).rglob("*.sqlite*")))
 
+    @unittest.skipIf(os.geteuid() == 0, "root writes through file permissions")
     def test_a_store_out_of_reach_is_reported_and_does_not_stop_the_closure(self):
-        recall = self.base / "kit/recall"
-        recall.unlink()
-        recall.write_text("print('{\"unavailable\": \"read-only\"}')\n")
+        self.store(("op-aaaaaaaaaa", "codex", "mine", 1))
+        os.environ["CODEX_THREAD_ID"] = "mine"
+        directory = next(Path(os.environ["HOME"]).rglob("projects"))
+        directory.chmod(0o500)
+        self.addCleanup(directory.chmod, 0o700)
         self.initialize()
         self.lead_closure()
         self.assertIn("cannot be written here", self.reconcile()["coverage"])
-        self.assertIn("read-only", self.reconcile("--nothing", "op-aaaaaaaaaa", expected=1))
+        self.assertIn("Permission denied", self.reconcile("--nothing", "op-aaaaaaaaaa", expected=1))
 
     def test_every_message_of_the_session_needs_a_decision_that_holds(self):
         self.store(("op-aaaaaaaaaa", "codex", "mine", 1), ("op-bbbbbbbbbb", "codex", "mine", 2), ("op-cccccccccc", "claude", "other", 3))

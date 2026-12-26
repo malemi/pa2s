@@ -37,3 +37,8 @@ Check: the critic finds no such entry in the rewritten snapshot and blocks on on
 ## Cost and rollback
 
 The native closure is stopped at 3 million tokens, cache reads included, and what it did not reach is reported. One run replaces the three first planned, whose ceiling of 15 million was out of proportion to the risk: the clients share one workflow text and one checker, and differ in the entry file, the session variable and the tool names. The backlog pass is separate, with a limit of 300,000 tokens. Rollback is a revert and a reinstallation of the previous release: the flags are additive, old records stay readable, and message marks remain valid.
+
+## Results
+
+- M1 and M2 are implemented. The bytes delivered per client and the native closure are in [runtime support](../harness-runtime-support.md#closure). M3 is open.
+- The checker reports, instead of refusing, a message store that a sandbox keeps read-only: Codex's default sandbox does, and a refusal would have blocked every closure there.
