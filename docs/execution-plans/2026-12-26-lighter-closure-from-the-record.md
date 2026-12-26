@@ -11,10 +11,10 @@ One owner, on a branch in its own worktree. M1 and M2 are merged and released to
 
 - `shared/scripts/session_recall.py`: `recall open` accepts `--session ID` and `--since DATE`.
 - `shared/scripts/doc-check.py` and `doc-evidence.py`: flags for `init`, `attest`, `focused` and `result` build the data that `--input` carries today and pass it to the same validation. The checker fills in the schema version, the binding, the workflow paths, the scope digest and the file hashes, and stores the envelope in its own record directory. The caller still states the outcome, producer, report, reviewed documents, shape, deferrals, version comparisons, and the `snapshot` and `evidence_digest` that the reviewer was given.
-- `attest reconciliation` takes a decision per message: settled in a document, nothing durable, or left open with a reason. When a store exists and the session is known (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or given by flag), it refuses if an open message of that session has no decision. A message that arrives later stays open for the next closure.
+- `attest reconciliation` takes a decision per message: settled in a document, nothing durable, or left open with a reason. When a store exists and the session is known (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or given by flag), it refuses if an open message of that session has no decision, or if one left open is not cited in `docs/active-context.md`. A message that arrives later stays open for the next closure.
 - `finalize` writes the marks through `recall reconcile` after the documents are finalized. If that fails it says so, and running it again completes the marks.
 
-Check: `shared/scripts/tests/test_doc_evidence.py` and the `recall` tests pass with new cases for: a record built from flags equal to one built from JSON; a stale snapshot refused; a message without a decision refused; no mark after a refused finalization; marks completed on a second run; no store. Then a milestone review.
+Check: `shared/scripts/tests/test_doc_evidence.py` and the `recall` tests pass with new cases for: a record built from flags equal to one built from JSON; a stale snapshot refused; a message without a decision, or left open and not cited, refused; no mark after a refused finalization; marks completed on a second run; no store. Then a milestone review.
 
 ## M2 — `doc-end` in 10 KB, settling messages
 
@@ -29,7 +29,7 @@ Check: the entry file and workflow of each client total at most 10,240 bytes; th
 
 ## M3 — Each entry of the snapshot can be checked
 
-- `shared/skills/doc-critic/SKILL.md` reports an entry of `State now` or `Unresolved` that has neither a check nor a message reference; `doc-end` asks for one when it writes an entry, inside its 10 KB. A machine without the store reports a reference that it cannot resolve as an advisory.
+- `shared/skills/doc-critic/SKILL.md` reports an entry of `State now` or `Unresolved` that has neither a check nor a message reference, blocking only for entries that the closure wrote or changed; `doc-end` asks for one when it writes an entry, inside its 10 KB. A machine without the store reports a reference that it cannot resolve as an advisory.
 - Bring this repository's `docs/active-context.md` to the rule. A reference stands beside a generic paraphrase, because the repository is public.
 
 Check: the critic finds no such entry in the rewritten snapshot and reports the one planted in a fixture. Then the final review and closure of the whole plan with the new `doc-end`.
