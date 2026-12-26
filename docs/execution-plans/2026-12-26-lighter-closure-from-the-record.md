@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 ---
 # A lighter closure that settles what the operator said
 
@@ -23,9 +23,9 @@ Check: `shared/scripts/tests/test_doc_evidence.py` and the `recall` tests pass w
 - The gather step reads `recall open --session` and `recall open --since <baseline date>`, and reports how many older messages are open. A fast-path closure without a completion record marks its messages with `recall reconcile`.
 - Regenerate the Codex and Antigravity CLI copies. Update `docs/documentation-harness.md`, `docs/memory.md`, `docs/commands.md` and `docs/harness-runtime-support.md`, the last with the bytes delivered before and after.
 - Before the rewrite, list every obligation and refusal of the present text with its new place or the reason it goes. A new place is the checker, the workflow or one of the two conditional files; `docs/documentation-harness.md` does not count, because it is not installed. The milestone reviewer checks that list against both versions.
-- After installation, one worker makes the single pass over this project's backlog that the brief describes, and reports only counts.
+- The single pass over this project's backlog that the brief describes starts separately, after the release. M2 delivers the prompt for it.
 
-Check: the entry file and workflow of each client total at most 10,240 bytes; the install and uninstall tests pass for the four clients. Native closures in a disposable repository with its own store: a documentation closure on Claude Code and one on Codex, and a development closure with a pending release on Claude Code. Each one passes its gates, writes no JSON by hand and leaves none of its session's messages without a decision; the last loads the release file and cuts the release in the fixture. OpenCode and Antigravity CLI are checked by installed content only, and that limit is written in `docs/harness-runtime-support.md`. Then the milestone review, and a release.
+Check: the entry file and workflow of each client total at most 10,240 bytes; the install and uninstall tests pass for the four clients. One native closure on Claude Code, in a small disposable repository with its own store: a development closure with a pending release. It passes its gates, writes no JSON by hand, leaves none of its session's messages without a decision, loads the release file and cuts the release in the fixture. The release needs a second, documentation-only completion task after the changelog commit, so the same run also covers a documentation closure. Codex, OpenCode and Antigravity CLI are checked by installed content only, and that limit is written in `docs/harness-runtime-support.md`. For Codex, whose session is named by `CODEX_THREAD_ID`, a test covers that the checker finds the session and its messages through that variable. Then the milestone review, and a release.
 
 ## M3 — Each entry of the snapshot can be checked
 
@@ -36,4 +36,4 @@ Check: the critic finds no such entry in the rewritten snapshot and blocks on on
 
 ## Cost and rollback
 
-Native closures are the main cost: three, estimated at 1 to 7 million input-side tokens each, mostly cache reads. Read the first one's usage before starting the second, and stop native runs at 15 million in total, reporting what was not run. The backlog pass is separate, with a limit of 300,000 tokens. Rollback is a revert and a reinstallation of the previous release: the flags are additive, old records stay readable, and message marks remain valid.
+The native closure is stopped at 3 million tokens, cache reads included, and what it did not reach is reported. One run replaces the three first planned, whose ceiling of 15 million was out of proportion to the risk: the clients share one workflow text and one checker, and differ in the entry file, the session variable and the tool names. The backlog pass is separate, with a limit of 300,000 tokens. Rollback is a revert and a reinstallation of the previous release: the flags are additive, old records stay readable, and message marks remain valid.
