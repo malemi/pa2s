@@ -8,12 +8,14 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.21.1 — 2026-12-26
+
 - **`ai-new` writes for the agent that comes next, on every client.** The hand-off states the goal in plain
   words, says what is authorised and who set each limit, and lists the next steps in order, with commands and
   the sign that each is done. Quotations, dates, history and anything a document already holds stay out unless
   they change what the next agent does. Hand-offs already written stay readable.
-- **The closing line follows the client you name.** `/ai-new the next session is Codex` ends with "open Codex in
-  the project folder and type `$ai-resume <ID>`". Until now it always named the client it ran in.
+- **The closing line follows the client you name.** On Claude Code, `/ai-new the next session is
+  Codex` ends with "open Codex in the project folder and type `$ai-resume <ID>`". Until now it always named the client it ran in.
 - On Claude Code, a compaction summary is asked for the goal in plain words and only for the instructions that
   still limit the work.
 

@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 
 # Plan: hand-offs written for the next agent
