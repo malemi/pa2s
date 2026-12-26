@@ -28,12 +28,20 @@ reviewed, released and useful alone. One owner per milestone.
   (`coding_agent_index`). An entry without scores is not a candidate, as now.
   Requirements that name an unknown index are refused, as now.
 - `shared/roles/requirements.json`: `execute` ranks on `coding_agent` with floor
-  55; `plan` and `orchestrate` rank on `intelligence`. Ceilings unchanged.
+  55; `plan` and `orchestrate` rank on `intelligence` and each declares
+  `ceilings: {"medium": 6}` in its rule. Keep the runtime ceilings and their
+  existing fallback for roles without an explicit ceiling. Validate role
+  overrides against the runtime's budget names and prices. Apply an explicit
+  role ceiling independently of any runtime ceiling increase, and refuse the
+  refresh if no eligible model meets that ceiling. Report the role's ceiling
+  in the selection and the printed result.
 - `shared/scripts/build-agents.py`: change only if it reads a field that M1 removes.
 - Run `resolve-models.py --apply` with `opencode` on the `PATH`, then
   `build-agents.py`. `models.json` and the 33 renderings change by generation.
 - `tests/test_resolver.py`: fixtures in the new shape; drop the tests of the
-  key and of the join; add one for an entry whose index is null.
+  key and of the join; add one for an entry whose index is null. Cover the
+  role-specific medium cap, unchanged picks for the other roles and budgets,
+  and refusal without writing when the cap has no eligible candidate.
 - Docs: `shared/roles/README.md`, and every line that says a key is needed
   (`git grep -n OPENROUTER_API_KEY`, leaving briefs, plans and archives alone).
 
@@ -45,9 +53,14 @@ catalogue of 2026-12-26:
 | Claude Code | low | Sonnet 5.6 | Sonnet 5.6 | not used |
 | Claude Code | medium, high | Opus 5.6 | Sonnet 5.6 | not used |
 | OpenCode | low | GPT-6.1 Terra | below the floor: `subq-savant-1.5` | GPT-6.1 Terra |
-| OpenCode | medium, high | Opus 5.6 | Sonnet 5.6 | Opus 5.6 |
+| OpenCode | medium | Opus 5.6 | Sonnet 5.6 | GPT-6.1 Terra ($5, intelligence 47) |
+| OpenCode | high | Opus 5.6 | Sonnet 5.6 | Opus 5.6 |
 
-A different result is accepted when the refresh's printed scores explain it.
+A different result is accepted when the refresh's printed scores explain it
+and the explicit role caps are respected. The free catalogue and `opencode
+models` confirm the prior OpenCode medium plan and leads used
+`openrouter/qwen/qwen3.8-max-0902` at $6, and that GPT-6.1 Terra is the
+highest-intelligence reachable candidate at or below $6.
 
 **Done when**
 

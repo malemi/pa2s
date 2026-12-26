@@ -89,7 +89,9 @@ the model of the session itself; the opt-in router.
 - A file the operator edited is never overwritten.
 - The daily job is off until it is switched on: the kit is public, and an
   installation must not add a cron line or network traffic by itself.
-- The price ceilings stay as they are. They are the operator's spending control.
+- Runtime price ceilings stay as they are. The OpenCode medium ceiling for
+  `plan` and `orchestrate` is capped separately at $6 per million output tokens,
+  the cost of the current selection. The role cap cannot be raised automatically.
 - No score is invented, and stale choices are shown with their date.
 - No credential and no metered call in steps 1 and 2. They may use a delegation
   on Claude Code that the work's own review needs anyway, which draws on the
@@ -100,6 +102,9 @@ the model of the session itself; the opt-in router.
 
 - A refresh runs without a key and, at medium, gives `reviewer` on Claude Code
   the highest-scoring Claude model under the ceiling.
+- At medium, OpenCode's plan and leads select the highest-scoring eligible
+  model at or below $6 per million output tokens. The other roles retain their
+  budget ceilings.
 - With the daily job on, installed agents of Claude Code and OpenCode name
   models chosen from data at most 25 hours old: 24 for the cache, one for the
   hourly run, while the machine is on and has a network.
@@ -125,6 +130,7 @@ the model of the session itself; the opt-in router.
   At `low` on OpenCode the $0.25 model is chosen with either floor, because it has
   the best coding score under the $5 ceiling; the refresh marks it below the floor.
   Today's choice there, at about $4, has no score in the free data.
-- `plan` and `orchestrate`, on OpenCode only, rank on `intelligence_index`. At
-  medium they move from a $6 model to Opus 5.6 at $20. The `low` budget keeps
-  them at $5.
+- `plan` and `orchestrate`, on OpenCode only, rank on `intelligence_index`.
+  At medium the $6 cap preserves the current price band, with GPT-6.1 Terra
+  (intelligence 47, $5) selected from the free catalogue. The `low` budget
+  keeps the $5 runtime ceiling and `high` remains uncapped.
