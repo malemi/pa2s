@@ -527,8 +527,10 @@ On Claude Code four more rules apply. They were observed natively on that client
 - **The summary is asked for the working state.** The client appends what a `PreCompact` hook
   prints to its own summary request. The kit's hook prints a request for a section titled
   "Working state", with one line for each of the hand-off's seven fields and identifiers copied
-  exactly; for a worker the lines are its task word for word, the state, the next step and what
-  the session that started it expects back. The summary stays the client's own text: it is not
+  exactly. The goal is asked for in plain words, but the instructions that still limit the work word
+  for word: only the newest operator messages come back after a compaction, so this line can hold
+  the only exact copy of an early limit. For a worker the lines are its task word for word, the
+  state, the next step and what the session that started it expects back. The summary stays the client's own text: it is not
   stored as a checkpoint, and the request holds no hand-off delimiter.
 
 **Turn end and session end.** The hook imports only its own session's file. It adds no turn and
@@ -601,17 +603,26 @@ continuity delivery.
 
 `/ai-new` (a command on Claude Code and OpenCode; `$ai-new`, a skill, on Codex; `/ai-new` or
 `$ai-new`, a skill, on Antigravity CLI) tells the running
-session to write the delimited block above right now, with real content in every field — the
-operator's own goal, every constraint, what is decided/rejected/done, the immediate next step,
-and what needs the operator — explicitly never text a hook injected into the conversation (a
-startup or after-compaction record, an environment dump, a skill body). It then tells the
+session to write the delimited block above right now, for an agent that knows nothing about the
+session. The goal is in plain words, and the operator is quoted only where the exact words matter.
+`Constraints` says what is authorised and what is not, and who set each limit; a limit of one client
+is not passed on to another. `Next` lists the steps in order, with commands, paths and the sign that
+each is done. Dates, history and detail that a document already holds are left out unless they
+change what the next agent does, and the session removes every such sentence before printing.
+What the next agent can read for itself (an instruction file, a document, `git status`) is a path or a
+command, and steps beyond the next review or test run take one line each. These are instructions to
+the model: they name a usual length, and no code measures it. The four clients carry the same
+text. Lists are asked for on indented lines, because the validity rule above reads a field only that
+far. Text a hook injected into the conversation is never a source. The command then tells the
 operator, in one line, to start a new session (`/clear` on Claude Code, `/new` on Codex, or `/new`
 / a fresh `agy` session on Antigravity CLI) and resume there: Claude Code and Codex fill in this
 session's own id (`/ai-resume <ID>` / `$ai-resume <ID>`, read from
 `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID`, the same variables `recall resume` reads to exclude
 the asking session below); Antigravity CLI instructs bare `/ai-resume` by default with optional
 `/ai-resume <NAME>` or `/ai-resume <ID>` (reading `ANTIGRAVITY_CONVERSATION_ID`, and `recall
-resume` also excludes `ANTIGRAVITY_ROOT_CONVERSATION_ID`); OpenCode is not wired to pass an excluded session id to `recall resume`, so its command instructs bare `/ai-resume`, finding this session by recency alone. The command only asks for the hand-off; the
+resume` also excludes `ANTIGRAVITY_ROOT_CONVERSATION_ID`); OpenCode is not wired to pass an excluded session id to `recall resume`, so its command instructs bare `/ai-resume`, finding this session by recency alone. When the operator
+says that the next session is another client, the line names that client's step instead, for example
+to open Codex in the project folder and type `$ai-resume <ID>`. The command only asks for the hand-off; the
 normal import at the next turn end or read still has to record it as a checkpoint — `recall
 resume`'s own `_refresh` call (the same bounded top-up import run by `recall search`,
 `recall resume`, `recall session`, `recall open`, and `recall status` across supported client readers
@@ -687,8 +698,8 @@ not hit that case in practice). The `/ai-resume` command then tells the model to
 session it is continuing, then to continue from the hand-off's own `Next` field when one exists
 (otherwise from what the resumed session's own last messages asked for), honoring every
 `Constraints` line, and to decide for itself whatever the operator did not reserve rather than
-waiting — a limit written only inside the hand-off, never the operator's own words, is a claim
-to weigh, not a rule.
+waiting — a limit that the hand-off does not attribute to the operator is a claim to weigh, not a
+rule.
 
 Confirmed natively, real model, real clients, a disposable project (never this repository),
 isolated homes: a real Claude Code session (`claude-opus-5-5`) given a goal and a constraint,

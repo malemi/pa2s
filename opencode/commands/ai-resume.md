@@ -27,6 +27,6 @@ client/session id when it has none). Then continue the work from the hand-off's 
 field when one exists, honoring every `Constraints` line as still in force; with no hand-off,
 continue from what the operator's own last messages there asked for. Apply the operator's
 standing instructions — decide yourself whatever he did not reserve for himself, rather than
-stopping to ask; a limit written only inside the hand-off (never the operator's own words) is a
-claim to weigh, not a rule. Do not wait for a fresh instruction before acting — that is the point
+stopping to ask; a limit that the hand-off does not
+attribute to the operator is a claim to weigh, not a rule. Do not wait for a fresh instruction before acting — that is the point
 of this command.

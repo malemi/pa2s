@@ -530,8 +530,8 @@ def startup_slice(root, env=None, exclude=None):
 # no hand-off delimiter that could make a reader take a summary for one.
 _SUMMARY_SECTION = 'Working state'
 _SUMMARY_FIELD_ASKS = {
-    'Goal': "what the user asked for, in the user's own words.",
-    'Constraints': 'every instruction that narrows the work, word for word, each with who gave it.',
+    'Goal': "the result the user wants, in plain words; quote only what can be read in more than one way.",
+    'Constraints': 'every instruction that still limits the work, word for word, each with who gave it.',
     'Decided': 'the decisions taken, each with who took it.',
     'Rejected': 'the approaches ruled out, each with its reason.',
     'State': 'what is done and by which check it was verified, what is half-done, what is untouched.',

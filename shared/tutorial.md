@@ -304,7 +304,9 @@ start a new session and resume there — filling in its own id on Claude Code
 and Codex (`/ai-resume <ID>`, `$ai-resume <ID>`), instructing bare
 `/ai-resume` by default on Antigravity CLI (with optional `/ai-resume <NAME>`
 after `/rename` or `/ai-resume <ID>`), and instructing bare `/ai-resume` on
-OpenCode (where no session id is wired into the kit's exclusion).
+OpenCode (where no session id is wired into the kit's exclusion). When the
+next session is another client, say so (`/ai-new the next session is Codex`):
+the agent then names that client's step.
 `recall resume [ID-OR-NAME]` — and the matching `/ai-resume` (Claude Code,
 Antigravity CLI), `$ai-resume` (Codex) — then prints the project's most
 recent other session (excluding the asking session by session ID on Claude

@@ -93,7 +93,8 @@ PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode
 shared per-project store on your machine** (`~/.local/state/mrcall-ai-kit/memory/` by default, overridable via `XDG_STATE_HOME` / `MRCALL_KIT_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported client stores within the import budget even when automatic hooks are off, while `recall show` reads already-indexed records).
 You are never locked into the client you started with:
 
-1. In **Codex**, save your work with `$ai-new` and close Codex.
+1. In **Codex**, save your work with `$ai-new` and close Codex. If you say which client comes next,
+   as in `$ai-new the next session is Claude Code`, the closing line gives the step for that client.
 2. Open **Antigravity (`agy`)**, **Claude Code**, or **OpenCode** in the same Git
    repository and type `/ai-resume`.
 3. Without arguments, your new client picks from the project's other sessions

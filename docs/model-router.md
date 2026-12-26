@@ -108,12 +108,12 @@ outgoing window:
 
 ```
 ## Hand-off
-- Goal: <in the operator's own words, not paraphrased into task-speak>
-- Constraints: <first, because these are exactly what compaction destroys>
+- Goal: <the result the operator wants, in plain words; quoted only where the exact words matter>
+- Constraints: <what is authorised, what is not, the limits that still hold, and who set each>
 - Decided: <what was settled, and what it turned on>
 - Rejected: <what was considered and ruled out, with the reason>
 - State: <what is done, what is half-done, what is untouched>
-- Next: <the immediate next action>
+- Next: <the steps in order, with commands, paths and how to tell that each is done>
 - Ask: <what needs the operator, and nothing that does not>
 ```
 
