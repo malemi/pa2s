@@ -42,6 +42,11 @@ reviewed, released and useful alone. One owner per milestone.
   key and of the join; add one for an entry whose index is null. Cover the
   role-specific medium cap, unchanged picks for the other roles and budgets,
   and refusal without writing when the cap has no eligible candidate.
+- `install.sh`: under `--on-exist backup`, `install_item()` first asks
+  `unchanged_installed_item()`: a file whose digest matches the manifest is
+  replaced without a new backup, and a backup already recorded stays recorded.
+  This prerequisite is needed before installing M1 because the maintainer
+  already has existing backups. Exercise it through a repeated copy install.
 - Docs: `shared/roles/README.md`, and every line that says a key is needed
   (`git grep -n OPENROUTER_API_KEY`, leaving briefs, plans and archives alone).
 
@@ -128,12 +133,8 @@ highest-intelligence reachable candidate at or below $6.
   `shared/commands/ai-budget.md`, the new lock module and
   `shared/supervision/cron.py`.
 - `install.sh`: install the resolver with `requirements.json` and `agents.json`.
-  Install the lock module with `doc-harness` and with supervision.
-  Under `--on-exist backup`, `install_item()` first asks
-  `unchanged_installed_item()`: a file whose digest matches the manifest is
-  replaced without a new backup, and a backup already recorded stays recorded.
-  Today a file that differs from the new source, or that has no recorded backup,
-  is moved aside, so every update after a refresh would leave another `.bak` file.
+  Install the lock module with `doc-harness` and with supervision. Reuse the
+  ownership-aware backup handling from M1 for refreshed files.
 - `uninstall.sh`: remove the cron block, the selection, the log and the lock module.
 - Tests: extend `tests/test_ai_budget.sh` and `tests/test_budget_install.sh`,
   with a local server for the catalogue and a stand-in `crontab`; run
