@@ -47,7 +47,7 @@ outside this cross-client documentation contract.
 Filesystem skill selection uses the installed read-only `skill-path.py`:
 
 ```bash
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/skill-path.py" --declared "$declared_skill"
+python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/skill-path.py" --declared "$declared_skill"
 ```
 
 Set `declared_skill` from the actual catalog. Pass `--local "$local_entry"` only
@@ -329,8 +329,12 @@ untouched while the agent proposes preservation and requests consent; ambiguous
 layouts require a concrete resolution question instead of a guessed merge. Installing the kit
 does not migrate repositories or change client instruction-loading settings.
 
-For a v9 repository that still carries the exact former managed delivery block
-with `~/.config/mrcall-ai-kit`, update it using the current helper:
+For a v9 repository that still carries either exact former managed delivery
+block (the pre-rename configuration path or the legacy environment-variable
+name with the current path), update it using the current helper. The exact
+current-path legacy-variable block remains compatible during the transition.
+A custom `PA2S_HOME` should retain its legacy HOME alias until those repository
+blocks are updated:
 
 ```sh
 python3 "$HOME/.config/pa2s/doc-migrate.py" dry-run --repo PATH

@@ -30,6 +30,8 @@ volume; no production DB copies, no manual source backups.
 Owner: defaults and repository-workflow worker. Change only current paths, not
 stable identities. `MRCALL_KIT_*`, plugin filenames, protocol markers, the
 per-user cron lock address and checkpoint delimiters retain their identities.
+The [environment-name follow-up](2026-12-27-pa2s-environment-names.md) makes
+`PA2S_*` canonical while retaining the legacy override aliases.
 Protected, separately provisioned `/var/lib/mrcall-ai-kit-goals` and temporary
 coordination/evidence names outside the three roots are outside this migration.
 

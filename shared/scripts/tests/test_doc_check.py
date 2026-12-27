@@ -87,6 +87,8 @@ class Repository(unittest.TestCase):
         self.outside = Path(temp.name) / "outside.md"
         self.outside.write_text("outside any repository\n", encoding="utf-8")
         self.env = dict(os.environ, MRCALL_KIT_HOME=str(self.kit_home))
+        for name in ("PA2S_HOME", "PA2S_MEMORY_HOME", "PA2S_MEMORY_SLICE_TIMEOUT"):
+            self.env.pop(name, None)
 
     @staticmethod
     def write_profile(root: Path, extra: str = "", *, mode: str = "leaf", version: str = "9") -> None:
@@ -978,6 +980,25 @@ class DocCheckMemoryStartupTests(Repository):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("memory", facts)
         self.assertIn("did not finish within 0.2s", facts["advisories"]["memory"][0])
+
+    def test_canonical_home_and_timeout_win_over_legacy_values(self) -> None:
+        canonical = self.kit_home.with_name("canonical-kit")
+        canonical.mkdir()
+        (canonical / "AGENTS.block.md").write_bytes(HARNESS_TEMPLATE.read_bytes())
+        (self.kit_home / "AGENTS.block.md").write_text("wrong legacy template\n")
+        (canonical / "recall").write_text("import time\ntime.sleep(60)\n")
+        self.write_recall("raise RuntimeError('wrong legacy helper')\n")
+        self.env.update(PA2S_HOME=str(canonical), PA2S_MEMORY_SLICE_TIMEOUT="0.2")
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                if legacy:
+                    self.env.update(MRCALL_KIT_HOME=str(self.kit_home), MRCALL_KIT_MEMORY_SLICE_TIMEOUT="1")
+                else:
+                    self.env.pop("MRCALL_KIT_HOME", None)
+                    self.env.pop("MRCALL_KIT_MEMORY_SLICE_TIMEOUT", None)
+                result, facts = self.startup()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("did not finish within 0.2s", facts["advisories"]["memory"][0])
 
     def test_plain_invocation_without_startup_never_calls_recall(self) -> None:
         called = self.kit_home / "called"

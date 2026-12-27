@@ -6,7 +6,7 @@ conversations): what the operator typed, what the session
 answered, what files and commands each turn touched. One command, `recall`, searches and manages
 that record the same way in every client. By default the record lives outside
 every repository (under `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/memory/`;
-`MRCALL_KIT_MEMORY_HOME` overrides that path explicitly) and is never
+`PA2S_MEMORY_HOME` overrides that path explicitly) and is never
 committed; a public repository's own tracked files cite a reference and a generic paraphrase, never
 record text.
 
@@ -51,7 +51,7 @@ skills on Codex and Antigravity CLI, and the OpenCode plugin and commands. It cr
 The Codex reader needs the `zstd` program to read a rollout the client has compressed.
 
 ```sh
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" on claude opencode agy
+python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/recall" on claude opencode agy
 ```
 
 Name one or more of `claude`, `codex`, `opencode`, `agy`. With no name, `recall on` activates
@@ -290,7 +290,7 @@ carrying one complete recognized kit envelope (`origin.ENVELOPE_KINDS`) with no 
 Every form is invoked the same way in every client:
 
 ```sh
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" ...
+python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/recall" ...
 ```
 
 | Form | Does |
@@ -892,7 +892,7 @@ installed binary is.
 - OpenCode's `context` hook waits on a `python3` subprocess (the import/slice call) before every
   model request, measured 0.15-0.19s against the fixture store, bounded by a 5s default
   (`opencode/plugins/memory.ts`'s `RUN_TIMEOUT_MS`, overridable via
-  `MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS`, matching `shared/scripts/doc-check.py`'s own
+  `PA2S_OPENCODE_RUN_TIMEOUT_MS`, matching `shared/scripts/doc-check.py`'s own
   `MEMORY_SLICE_TIMEOUT`), after which the process is killed and the call resolves as if it had
   failed outright (empty text, nothing injected) rather than hanging the turn.
 - The startup health check warns only inside a harness repository: `doc-check.py --startup` is

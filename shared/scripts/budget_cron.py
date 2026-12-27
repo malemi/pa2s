@@ -11,12 +11,12 @@ import subprocess
 import sys
 
 try:
-    from cron_lock import mutation_lock
+    from cron_lock import mutation_lock, rename_environment_token
 except ModuleNotFoundError as error:
     if error.name != 'cron_lock':
         raise
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'supervision'))
-    from cron_lock import mutation_lock
+    from cron_lock import mutation_lock, rename_environment_token
 
 
 LOCK = '.ai-budget.lock'
@@ -103,7 +103,7 @@ def owned_minute(line, kit):
     tail = [str(kit / 'ai-budget.py'), 'refresh', '--if-stale', '>/dev/null', '2>&1']
     if (not 0 <= minute <= 59 or len(tokens) != 11 or tokens[:2] != ['/usr/bin/env', '-i']
             or tokens[2] != f'HOME={Path.home()}' or not tokens[3].startswith('PATH=')
-            or tokens[4] != f'MRCALL_KIT_HOME={kit}' or not Path(tokens[5]).is_absolute()
+            or tokens[4] not in (f'PA2S_HOME={kit}', f'MRCALL_KIT_HOME={kit}') or not Path(tokens[5]).is_absolute()
             or tokens[6:] != tail):
         raise CronError('Unrecognized owned ai-budget cron command; preserved crontab')
     return minute
@@ -129,6 +129,17 @@ def locate(existing, kit):
     return ''.join(lines[:start]), ''.join(lines[start:start + 3]), ''.join(lines[start + 3:]), minute
 
 
+def rename_environment(existing, kit):
+    """Convert the kit's verified existing cron assignment without rescheduling."""
+    prefix, block, suffix, _ = locate(existing, Path(kit).absolute())
+    if not block:
+        return existing
+    lines = block.splitlines(keepends=True)
+    lines[1] = rename_environment_token(
+        lines[1], 'MRCALL_KIT_HOME', 'PA2S_HOME', error_type=CronError)
+    return prefix + ''.join(lines) + suffix
+
+
 def command(kit, minute):
     home = Path.home()
     path = os.pathsep.join(dict.fromkeys(os.environ.get('PATH', os.defpath).split(os.pathsep)))
@@ -138,7 +149,7 @@ def command(kit, minute):
         raise CronError('Automatic refresh requires a copy installation and an available Python interpreter')
     if any(c in str(home) + path + str(kit) + str(interpreter) for c in '\r\n'):
         raise CronError('Cron paths and environment must not contain newlines')
-    args = ['/usr/bin/env', '-i', f'HOME={home}', f'PATH={path}', f'MRCALL_KIT_HOME={kit}',
+    args = ['/usr/bin/env', '-i', f'HOME={home}', f'PATH={path}', f'PA2S_HOME={kit}',
             str(interpreter), str(script), 'refresh', '--if-stale']
     return f'{minute} * * * * ' + shlex.join(args).replace('%', '\\%') + ' >/dev/null 2>&1'
 

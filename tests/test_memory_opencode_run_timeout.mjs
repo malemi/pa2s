@@ -14,7 +14,9 @@ import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-process.env.MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS = '200'
+delete process.env.PA2S_OPENCODE_RUN_TIMEOUT_MS
+delete process.env.PA2S_HOME
+process.env.MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS = '500'
 
 const work = mkdtempSync(join(tmpdir(), 'opencode-run-timeout-'))
 
@@ -24,7 +26,10 @@ writeFileSync(hangingEntry, 'import time\ntime.sleep(60)\n')
 const fastEntry = join(work, 'recall-fast')
 writeFileSync(fastEntry, 'import sys\nprint("fast-stdout")\n')
 
-const { run, RUN_TIMEOUT_MS } = await import('../opencode/plugins/memory.ts')
+const legacy = await import('../opencode/plugins/memory.ts')
+assert.equal(legacy.RUN_TIMEOUT_MS, 500, 'the legacy env override remains supported')
+process.env.PA2S_OPENCODE_RUN_TIMEOUT_MS = '200'
+const { run, RUN_TIMEOUT_MS } = await import('../opencode/plugins/memory.ts?canonical')
 
 assert.equal(RUN_TIMEOUT_MS, 200, 'the env override must take effect for this test')
 
@@ -43,6 +48,8 @@ assert.equal(RUN_TIMEOUT_MS, 200, 'the env override must take effect for this te
 
 // An ordinary fast call still resolves normally, with its real stdout, well under the bound.
 {
+  process.env.PA2S_HOME = work
+  process.env.MRCALL_KIT_HOME = join(work, 'missing')
   writeFileSync(join(work, 'recall'), 'import sys\nprint("fast-stdout")\n')
   const started = Date.now()
   const result = await run(['status'])

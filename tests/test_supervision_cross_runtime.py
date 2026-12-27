@@ -966,7 +966,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             cron_obj = Cron(cdir, cli_path=str(cli_fake), interpreter=str(interp_fake), env=env_custom)
             cmd = cron_obj.command()
             self.assertIn('XDG_STATE_HOME=', cmd)
-            self.assertIn('MRCALL_KIT_BOARD_HOME=', cmd)
+            self.assertIn('PA2S_BOARD_HOME=', cmd)
             # Verify _owned_state & deactivate_owned accept those preserved vars
             from cron import _owned_state
             line_cmd = cmd.replace(' >/dev/null 2>&1', '')

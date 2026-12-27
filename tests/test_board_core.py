@@ -86,6 +86,19 @@ class BoardCoreTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((self.board_home / 'board.sqlite3').stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.state_parent.stat().st_mode), 0o755)
 
+    def test_cli_canonical_board_home_precedes_legacy_alias(self):
+        canonical = self.state_parent / 'canonical-board'
+        args = ['--json', 'status']
+        for env, expected in (
+            (self.env, self.board_home),
+            ({**self.env, 'PA2S_BOARD_HOME': ''}, self.board_home),
+            ({**self.env, 'PA2S_BOARD_HOME': str(canonical)}, canonical),
+            ({**self.env, 'MRCALL_KIT_BOARD_HOME': '', 'PA2S_BOARD_HOME': str(canonical)}, canonical),
+        ):
+            status = json.loads(self.run_cli(args, env=env).stdout)['result']
+            self.assertEqual(status['path'], str(expected / 'board.sqlite3'))
+            self.assertFalse(expected.exists())
+
     def test_symlink_hardlink_and_unsafe_permissions_refused(self):
         with BoardStore(self.board_home) as store:
             store.post(str(self.repo), 'muse', 'muse-1', 'init', attribution_source='self-declared')

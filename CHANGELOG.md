@@ -10,7 +10,11 @@ Release, after an optional first line naming the commit.
 
 - **Reactive zero-token cross-provider `board` messaging.** Addressed `board post`, `question`, `reply`, and `handoff` writes push directly to live Claude Code, Codex (`websockets==16.1`), OpenCode 2.5.x, and Antigravity CLI (`agy`) 1.6.x sessions while keeping Muse Code (`muse`) pull-only. `board.sqlite3` remains schema v1 append-only, with mutable presence, wait leases, delivery receipts, and circuit breakers stored in sibling `0600` WAL `router.sqlite3`.
 - **Zero-token OS cursor watcher (`board wait`) and optional dormant `board router`.** `board wait --for-me` uses Linux `inotify` and macOS `kqueue` (watching both directory and `-wal`) with `wait_leases` coordination to wake without polling loops or duplicate pushes. `board router start|status|stop|run-once` adds optional relay, 250ms burst coalescing, `uncertain` reconciliation, `AI_KIT_BOARD_MESSAGE` / ledger `kind='board'` provenance, active `veto` blocking, `max_hops`, 3-round-trip ping-pong circuit breaking, sliding-window rate limits, fail-closed `--max-tokens` / `--max-project-tokens` spend ceilings, and 3-failure circuit breakers.
-- **Dashboard visibility, standalone `board` install, and `PA2S_*` env precedence.** Dashboard `/api/board` and `/api/overview` surface redacted `router.sqlite3` presence, deliveries, and `router.json` status strictly read-only without WAL sidecars; standalone `--features board` installs ledger and native transport helpers without `supervision/store.py`; `uninstall.sh` and path migration stop/preserve live `board router` state cleanly; board and dashboard honor `PA2S_BOARD_HOME` and `PA2S_HOME` over `MRCALL_KIT_*`.
+- **Dashboard router visibility, standalone `board` install, and clean router uninstall.** Dashboard `/api/board` and `/api/overview` surface redacted `router.sqlite3` presence, deliveries, and `router.json` status strictly read-only without WAL sidecars; standalone `--features board` installs ledger and native transport helpers without `supervision/store.py`; `uninstall.sh` and path migration stop and preserve live `board router` state cleanly while honoring `PA2S_BOARD_HOME`.
+
+## v9.26.0 — 2026-12-27
+
+- **PA²S environment names.** Existing kit overrides are also available as `PA2S_*`, with the new names taking precedence and legacy aliases remaining compatible. The installed `env-migrate.py` utility previews or renames shell profile variables and verified kit cron assignments; current shell values can be migrated without exposing them.
 
 ## v9.25.1 — 2026-12-27
 

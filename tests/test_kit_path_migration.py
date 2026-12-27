@@ -24,7 +24,8 @@ def home(tmp_path):
     env = dict(os.environ, HOME=str(home), PATH=f'{commands}:{os.environ["PATH"]}',
                XDG_STATE_HOME=str(home / 'state'), XDG_DATA_HOME=str(home / 'share'),
                PYTHONDONTWRITEBYTECODE='1')
-    for key in ('MRCALL_KIT_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
+    for key in ('PA2S_HOME', 'PA2S_MEMORY_HOME', 'PA2S_BOARD_HOME', 'PA2S_DASHBOARD_HOME',
+                'MRCALL_KIT_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
                 'MRCALL_SUPERVISION_RUNTIME', 'MRCALL_VERIFICATION_WARNINGS_STATE', 'MRCALL_SCOPE_GUARD_CORE',
                 'CODEX_HOME', 'CLAUDE_CONFIG_DIR'):
         env.pop(key, None)
@@ -182,13 +183,14 @@ def test_preflight_refuses_collisions_without_mutation(home, collision):
     assert tree(root) == before
 
 
-def test_migration_refuses_override_into_relocated_root(home):
+@pytest.mark.parametrize('name', ['PA2S_BOARD_HOME', 'MRCALL_KIT_BOARD_HOME'])
+def test_migration_refuses_override_into_relocated_root(home, name):
     root, env = home
-    env['MRCALL_KIT_BOARD_HOME'] = str(root / 'state/mrcall-ai-kit/custom-board')
+    env[name] = str(root / 'state/mrcall-ai-kit/custom-board')
     before = tree(root)
     result = installer(env)
     assert result.returncode != 0, result.stdout + result.stderr
-    assert 'MRCALL_KIT_BOARD_HOME points inside a root being moved' in result.stderr
+    assert f'{name} points inside a root being moved' in result.stderr
     assert tree(root) == before
 
 

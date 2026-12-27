@@ -130,6 +130,7 @@ class MigrationTests(unittest.TestCase):
         shutil.copyfile(MIGRATE, migrate)
         checker = kit / "doc-check.py"
         env = dict(os.environ, MRCALL_KIT_HOME=str(kit))
+        env.pop("PA2S_HOME", None)
         env.pop("MRCALL_DOC_HARNESS_TEMPLATE", None)
         argv = [sys.executable, str(migrate), "inspect", "--repo", str(self.root), "--mode", "leaf", "--json"]
         before = self.tree()

@@ -492,6 +492,8 @@ def cron_plan(old, moves, cli, states):
         for token in tokens[:-2]:
             if '=' in token and not token.startswith('/'):
                 name, value = token.split('=', 1)
+                if name == 'MRCALL_KIT_BOARD_HOME':
+                    name = 'PA2S_BOARD_HOME'
                 token = name + '=' + mapped(value, moves)
             else:
                 token = mapped(token, moves)
@@ -653,7 +655,7 @@ def proc_argv(pid):
 
 def dashboard_plan(state_roots, cli, moves):
     result = []
-    explicit = os.environ.get('MRCALL_KIT_DASHBOARD_HOME')
+    explicit = os.environ.get('PA2S_DASHBOARD_HOME') or os.environ.get('MRCALL_KIT_DASHBOARD_HOME')
     homes = {state / 'dashboard' for state in state_roots}
     if explicit:
         homes.add(Path(explicit))

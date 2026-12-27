@@ -3,7 +3,7 @@
 # beside the kit: it records the level, re-points each link or re-copies each
 # copy, and logs every move. A copy install switches with the checkout gone.
 set -euo pipefail
-unset MRCALL_KIT_HOME
+unset PA2S_HOME MRCALL_KIT_HOME
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"

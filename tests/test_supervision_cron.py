@@ -11,7 +11,7 @@ import uuid
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from shared.supervision.cron import Cron, activate, deactivate, deactivate_owned, mutation_lock
+from shared.supervision.cron import Cron, activate, deactivate, deactivate_owned, mutation_lock, rename_environment
 from shared.supervision.store import StateCommittedError, Store, StoreError
 
 
@@ -41,6 +41,46 @@ class CronTests(unittest.TestCase):
         env.start()
         os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
         self.addCleanup(env.stop)
+
+    def test_environment_rename_keeps_verified_cron_tokens_and_foreign_commands(self):
+        from shared.scripts import budget_cron
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kit = root / "kit space%"
+            kit.mkdir()
+            (kit / 'ai-budget.py').touch()
+            # The legacy token spelling within the PATH value is not an assignment.
+            with patch.dict(os.environ, {'PATH': str(root / 'MRCALL_KIT_HOME=foreign')}):
+                canonical = budget_cron.command(kit, 19)
+            legacy = canonical.replace('PA2S_HOME=', 'MRCALL_KIT_HOME=', 1)
+            start, end = budget_cron.markers(kit)
+            foreign = '# MRCALL_KIT_HOME=unrelated\n5 * * * * /foreign/job\n'
+            existing = foreign + start + '\n' + legacy + '\n' + end + '\n'
+            expected = foreign + start + '\n' + canonical + '\n' + end + '\n'
+            self.assertEqual(budget_cron.rename_environment(existing, kit), expected)
+            self.assertEqual(budget_cron.rename_environment(expected, kit), expected)
+            self.assertEqual(budget_cron.rename_environment(foreign, kit), foreign)
+            self.assertEqual(budget_cron.locate(existing, kit)[3], 19)
+
+            cli = root / 'cli.py'
+            cli.touch()
+            board = root / "board 'space%"
+            cron = Cron(root / 'state', cli_path=cli, env={
+                'HOME': tmp, 'PATH': os.defpath,
+                'MRCALL_KIT_BOARD_HOME': str(root / 'legacy-board'),
+                'PA2S_BOARD_HOME': str(board),
+            })
+            canonical = cron.command()
+            legacy = canonical.replace('PA2S_BOARD_HOME=', 'MRCALL_KIT_BOARD_HOME=', 1)
+            self.assertNotIn('legacy-board', canonical)
+            existing = foreign + cron.start + '\n' + legacy + '\n' + cron.end + '\n'
+            expected = foreign + cron.start + '\n' + canonical + '\n' + cron.end + '\n'
+            self.assertEqual(rename_environment(existing, cli), expected)
+            self.assertEqual(rename_environment(expected, cli), expected)
+            self.assertEqual(rename_environment(foreign, cli), foreign)
+            ambiguous = existing.replace(str(cron.interpreter), 'PA2S_BOARD_HOME=/other ' + str(cron.interpreter), 1)
+            with self.assertRaises(StoreError):
+                rename_environment(ambiguous, cli)
 
     def test_deactivate_owned_custom_roots_and_history(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Use PA²S environment variable names
 
@@ -59,6 +59,22 @@ cases where the same path proves both names.
   ones. Owner: managed tooling, shipped instructions and targeted tooling
   tests; lead handles durable docs/changelog.
   
+## Verified results
+
+- The runtime owner passed nine focused compatibility, state and cron tests,
+  plus actual OpenCode process, router disable and budget status checks. New
+  and legacy cron formats are recognized, ambiguous blocks refuse and the
+  migration preserves schedules and unrelated lines.
+- The utility owner passed actual shell/profile/cron and installer tests,
+  including the v9.23.0 archived bootstrap, owned profile links, and
+  before/after Bash execution of arithmetic, existence tests, read and printf
+  variable names. Conflicting or ambiguous dynamic references refuse before
+  writes. The installed utility preserves previous custom HOME compatibility.
+- The managed-tooling owner passed 12 focused CLI cases, including exact
+  earlier/current-path v9 block upgrades and rollback, compatibility checking,
+  customized-block refusal and canonical precedence. Combined integration
+  review is approved.
+
 ## Integration and release
 
 - Focused real checks cover new/legacy/conflicting runtime overrides,

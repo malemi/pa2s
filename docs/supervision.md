@@ -21,10 +21,10 @@ registry, builds the task from them, shows the authority text exactly as Python
 renders it, the operator session and the identities, and creates the task.
 `supervision/POLICY.md` holds what the supervisor judges and
 `supervision/COMMANDS.md` every command, under
-`${MRCALL_KIT_HOME:-$HOME/.config/pa2s}`.
+`${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}`.
 
 ```sh
-kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
+kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
 python3 "$kit_root/supervision/runtime.py" setup
 python3 "$kit_root/supervision/runtime.py" run --state-dir /absolute/state-root status
 ```
@@ -197,7 +197,7 @@ each `task-state` request to preserve them.
    task. Confirm all are paused across all roots before resuming any.
 
    ```sh
-   kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
+   kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
    supervision_cli() {
      python3 "$kit_root/supervision/runtime.py" run --state-dir "$state_root" "$@"
    }
@@ -292,7 +292,7 @@ new state root. New schema 3 roots support:
 
 One owned cron block per state root runs `tick` every minute with a minimal
 environment and absolute paths (`--codex-path`, `--claude-path`, and when set
-`CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME`, and `MRCALL_KIT_BOARD_HOME`). One assessment per supervisor is in flight; a
+`CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME`, and `PA2S_BOARD_HOME`). One assessment per supervisor is in flight; a
 tick dispatches at most ten. Overlapping ticks skip the held lock. Task edits,
 pause, cancellation and detachment invalidate old executions and pending
 convergence reviews. A verdict for a removed target is never redirected.
@@ -479,7 +479,7 @@ Ordinary supervision installation supplies dormant assets. Default setup uses th
 current UID, GID and HOME for controller, native bridge, candidate and checker:
 
 ```sh
-kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
+kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
 goal_root="$HOME/.local/state/pa2s/goals"
 python3 -I "$kit_root/supervision/goal_setup.py" --root "$goal_root" \
   --websockets-source /absolute/websockets --cadence-seconds 180 \

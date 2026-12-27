@@ -1,12 +1,41 @@
 from contextlib import contextmanager
 import errno
 import fcntl
+import io
 import os
 import pwd
+import shlex
 import socket
 import sys
 
 BUSY = 'another dashboard launch or cron change is in progress for this user'
+
+
+def rename_environment_token(command, legacy, canonical, *, error_type=RuntimeError):
+    """Rename one assignment in a command already validated by its owner.
+
+    Keep the raw spelling of every argument, including shell quoting and cron's
+    percent escaping. A matching string inside another assignment's value is
+    not an environment token.
+    """
+    stream = io.StringIO(command)
+    lexer = shlex.shlex(stream, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ''
+    previous = 0
+    for token in lexer:
+        end = stream.tell()
+        if token.startswith(legacy + '='):
+            raw = command[previous:end]
+            start = len(raw) - len(raw.lstrip())
+            if raw[start:start + 1] in ("'", '"'):
+                start += 1
+            if not raw.startswith(legacy + '=', start):
+                raise error_type('unrecognized quoted legacy cron assignment; preserved crontab')
+            offset = previous + start
+            return command[:offset] + canonical + command[offset + len(legacy):]
+        previous = end
+    return command
 
 
 @contextmanager

@@ -376,6 +376,7 @@ mkdir -p "$syn"
 tar -xzf "$tarball" -C "$TEST_ROOT/syn"
 cp "$KIT_DIR/install.sh" "$syn/install.sh"
 cp "$KIT_DIR/get.sh" "$syn/get.sh"
+cp "$KIT_DIR/shared/scripts/env-migrate.py" "$syn/shared/scripts/env-migrate.py"
 tar -czf "$tarball" -C "$TEST_ROOT/syn" mrcall-ai-kit-test
 
 python3 - "$KIT_DIR/get.sh" "$tarball" "$h_url" <<'PY'

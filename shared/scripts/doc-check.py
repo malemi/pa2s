@@ -8,6 +8,7 @@ status, baseline, and living-context checks are mechanical checks only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,7 @@ MD_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 # An inline code span: a run of backticks, its content, the same run again.
 INLINE_CODE = re.compile(r"(`+)[^`]*?\1")
 HARNESS_VERSION = 9
+PREVIOUS_V9_DELIVERY_SHA256 = "6fea65231f0e861b04c3d66264b8b5d55cc26322d7eb3e86aae55dae1a675a60"
 UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
 # Bytes per token: a stated convention for English prose, NOT a tokenizer result.
 # It carries none of the argument — every size comparison is a ratio between two
@@ -529,7 +531,7 @@ def check_secrets(root: Path, index_file: str, harness_file: str) -> list[str]:
 
 def find_harness_template() -> Path | None:
     configured = os.environ.get("MRCALL_DOC_HARNESS_TEMPLATE")
-    kit_home = os.environ.get("MRCALL_KIT_HOME")
+    kit_home = os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME")
     candidates = [
         Path(configured) if configured else None,
         Path(kit_home) / "AGENTS.block.md" if kit_home else None,
@@ -562,6 +564,17 @@ def managed_block_span(data: bytes, name: bytes = b"delivery") -> tuple[int, int
     return markers[0][1], markers[1][2]
 
 
+def previous_delivery_block_matches(current: bytes, target: bytes) -> bool:
+    """The exact v9 block with PA²S paths and the former environment name."""
+    return (
+        hashlib.sha256(current).hexdigest() == PREVIOUS_V9_DELIVERY_SHA256
+        and current.replace(
+            b"${MRCALL_KIT_HOME:-$HOME/.config/pa2s}",
+            b"${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}",
+        ) == target
+    )
+
+
 def check_harness_template(root: Path, harness_file: str) -> list[str]:
     errors = []
     for rel in ("CLAUDE.md", "CLAUDE.local.md", ".claude/rules/doc-harness.md"):
@@ -585,7 +598,9 @@ def check_harness_template(root: Path, harness_file: str) -> list[str]:
     if span is None:
         return errors + ["AGENTS.md: expected exactly one managed delivery block"]
     first, last = span
-    if actual[first:last] != expected.rstrip(b"\n"):
+    current = actual[first:last]
+    expected = expected.rstrip(b"\n")
+    if current != expected and not previous_delivery_block_matches(current, expected):
         errors.append("AGENTS.md: managed delivery block differs from canonical template")
     return errors
 
@@ -875,7 +890,7 @@ def check_protocol_release(root: Path) -> tuple[list[str], list[str]]:
 
     Only the kit checkout carries `shared/scripts/doc-check.py` at its root, so
     this is silent in every other repository. The installed checkout — the one
-    the machine's `${MRCALL_KIT_HOME:-~/.config/pa2s}/doc-check.py`
+    the machine's `${PA2S_HOME:-${MRCALL_KIT_HOME:-~/.config/pa2s}}/doc-check.py`
     resolves into — is enforced on every branch and detached HEAD, because
     symlinks expose its working tree machine-wide the moment it changes; any
     other checkout (linked worktree, clone, copy-mode install) is enforced
@@ -898,7 +913,7 @@ def check_protocol_release(root: Path) -> tuple[list[str], list[str]]:
     if not match:
         return [], []
     protocol = int(match.group(1))
-    kit_home = Path(os.environ.get("MRCALL_KIT_HOME") or (Path.home() / ".config" / "pa2s"))
+    kit_home = Path(os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME") or (Path.home() / ".config" / "pa2s"))
     installed = kit_home / "doc-check.py"
     try:
         installed_checkout = installed.exists() and installed.resolve().is_relative_to(root.resolve())
@@ -1142,11 +1157,12 @@ def check_memory_startup(root: Path) -> tuple[dict | None, list[str]]:
     then adds no key to the startup facts at all, same as before this
     health check existed.
     """
-    entry = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config" / "pa2s"))) / "recall"
+    kit_home = os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config" / "pa2s"))
+    entry = Path(kit_home) / "recall"
     if not entry.exists():
         return None, []
     try:
-        timeout = float(os.environ.get("MRCALL_KIT_MEMORY_SLICE_TIMEOUT", MEMORY_SLICE_TIMEOUT))
+        timeout = float(os.environ.get("PA2S_MEMORY_SLICE_TIMEOUT") or os.environ.get("MRCALL_KIT_MEMORY_SLICE_TIMEOUT", MEMORY_SLICE_TIMEOUT))
     except ValueError:
         timeout = MEMORY_SLICE_TIMEOUT
     try:

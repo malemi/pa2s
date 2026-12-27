@@ -35,7 +35,7 @@ session gets a shared-memory file,
 discipline, same repo, readable with `cat`.
 
 A process that keeps no session memory, such as a scheduled headless run that
-starts, does one job and exits, sets `MRCALL_KIT_SESSION_MEMORY=off` in its
+starts, does one job and exits, sets `PA2S_SESSION_MEMORY=off` in its
 environment. The hook then prints nothing for it and pins no path.
 
 **Where it lives**: the repository the session started in, decided once and

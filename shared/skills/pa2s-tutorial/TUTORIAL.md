@@ -65,7 +65,7 @@ one real workflow inside the user's active coding agent.
 3. Run `/ai-resume` (no ID needed).
 
 **Why it works:**
-- PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) of a repository into **one local per-project store** on your machine (`~/.local/state/pa2s/memory/` by default; overridable via `XDG_STATE_HOME` / `MRCALL_KIT_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported readers within the import budget even when hooks are off).
+- PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) of a repository into **one local per-project store** on your machine (`~/.local/state/pa2s/memory/` by default; overridable via `XDG_STATE_HOME` / `PA2S_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported readers within the import budget even when hooks are off).
 - Want to target a specific older session instead of the latest? Pass an 8+ character ID prefix or a session name: `/ai-resume <ID-OR-NAME>`.
 
 *Reply `next` for Lesson 3, or ask a question about switching clients.*

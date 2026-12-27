@@ -72,7 +72,7 @@ def _kit_state_base(env=None):
 
 def default_dashboard_home(env=None):
     env = os.environ if env is None else env
-    explicit = env.get('MRCALL_KIT_DASHBOARD_HOME')
+    explicit = env.get('PA2S_DASHBOARD_HOME') or env.get('MRCALL_KIT_DASHBOARD_HOME')
     if explicit:
         return _abs_no_follow(explicit)
     return _kit_state_base(env) / 'dashboard'
@@ -80,7 +80,7 @@ def default_dashboard_home(env=None):
 
 def default_memory_home(env=None):
     env = os.environ if env is None else env
-    explicit = env.get('MRCALL_KIT_MEMORY_HOME')
+    explicit = env.get('PA2S_MEMORY_HOME') or env.get('MRCALL_KIT_MEMORY_HOME')
     if explicit:
         return _abs_no_follow(explicit)
     return _kit_state_base(env) / 'memory'
@@ -1206,7 +1206,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     runtime_mod = mods.get('runtime')
     env_map = dict(os.environ if env is None else env)
     if board_home is not None:
-        env_map['MRCALL_KIT_BOARD_HOME'] = str(assert_no_symlinks(board_home))
+        env_map['PA2S_BOARD_HOME'] = str(assert_no_symlinks(board_home))
 
     raw_state = _nonempty_str(payload.get('state_dir'), 'state_dir')
     target_state = assert_no_symlinks(raw_state)

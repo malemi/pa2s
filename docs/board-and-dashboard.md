@@ -7,14 +7,13 @@ Scope: Durable reference for the opt-in PA²S shared local coordination board (`
 The `board` and `dashboard` features add local coordination, reactive
 cross-provider messaging, and operator visibility across coding clients while
 keeping state on your machine by default under
-`${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/`. The `board` CLI, router,
-dashboard board reads, path migration, and `uninstall.sh` honor nonempty
-`PA2S_BOARD_HOME` over `MRCALL_KIT_BOARD_HOME` (and nonempty `PA2S_HOME` over
-`MRCALL_KIT_HOME` for installed kit helpers), while supervision's board veto
-and cron helpers still read `MRCALL_KIT_BOARD_HOME`; dashboard home honors
-`MRCALL_KIT_DASHBOARD_HOME`. Both features are opt-in (`--features board`,
-`--features dashboard`) and dormant after installation: `install.sh` writes code
-assets only and creates no SQLite databases or background processes.
+`${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/` (each component accepts its own
+override: `PA2S_BOARD_HOME` and `PA2S_DASHBOARD_HOME`, taking precedence over
+legacy `MRCALL_KIT_BOARD_HOME` and `MRCALL_KIT_DASHBOARD_HOME`, with
+`PA2S_HOME` taking precedence over `MRCALL_KIT_HOME` for installed kit
+helpers). Both features are opt-in (`--features board`, `--features dashboard`)
+and dormant after installation: `install.sh` writes code assets only and
+creates no SQLite databases or background processes.
 
 ## Shared local coordination board (`board`)
 
@@ -31,7 +30,8 @@ helpers (`$KIT_GLOBAL/supervision/{ledger.py,claude_transport.py,codex_transport
 and `$KIT_GLOBAL/session_scan.py` when `supervision`/`memory` are not also
 selected, omitting `supervision/store.py`), and the `board` skill
 (`shared/skills/board/SKILL.md`), usable from Claude Code, Codex, OpenCode,
-Antigravity (`agy`), and Muse Code (`muse`).
+Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
+`${PA2S_BOARD_HOME:-${MRCALL_KIT_BOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board}}/board.sqlite3`.
 
 - **Storage split**:
   - `board.sqlite3` stays at `PRAGMA user_version = 1` under an owner-only
@@ -173,7 +173,7 @@ Antigravity (`agy`), and Muse Code (`muse`).
 
 ```sh
 ./install.sh --environment codex --features dashboard --mode copy --on-exist backup --yes
-dash_cli="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/dashboard"
+dash_cli="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/dashboard"
 python3 "$dash_cli" start
 python3 "$dash_cli" status
 python3 "$dash_cli" stop
@@ -236,7 +236,7 @@ tab. Slow reads can extend the interval. Use **Refresh** for a manual update.
 - **Loopback only**: The server binds exclusively to `127.0.0.1` (non-loopback
   `--host` values are rejected with an error) on an ephemeral port by default.
 - **Ephemeral token**: Each `start` generates a fresh random token kept only in
-  process RAM and printed once on startup. `${MRCALL_KIT_DASHBOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard}/server.json`
+  process RAM and printed once on startup. `${PA2S_DASHBOARD_HOME:-${MRCALL_KIT_DASHBOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard}}/server.json`
   (`0700` dir, `0600` file, symlink-checked) records only `pid`, `start_ticks`,
   `host`, `port`, `started_at`, and allowlisted `supervision_state_dirs`—never
   the bearer token.
@@ -287,7 +287,7 @@ For Codex, run the following setup before preview or launch. The probe
 loads `websockets==16.1` exclusively from the private environment.
 
 ```sh
-kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
+kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
 python3 "$kit_root/supervision/runtime.py" setup
 ```
 
@@ -337,9 +337,14 @@ threads. If the error reports a committed change, refresh before retrying.
 
 ## Uninstall and preservation
 
-`uninstall.sh` verifies ownership and presence of `$KIT_GLOBAL/dashboard` and
-`$KIT_GLOBAL/dashboard_app` before stopping any running dashboard process
-(`dashboard stop`), and then separately verifies ownership and presence of
+`uninstall.sh` first verifies ownership and presence of `$KIT_GLOBAL/dashboard`
+and `$KIT_GLOBAL/dashboard_app` (aborting non-zero before stopping the server
+or removing dashboard assets if either is missing or modified), then stops any
+running dashboard process at the `--dashboard-home` resolved from its own
+environment (`PA2S_DASHBOARD_HOME` / `XDG_STATE_HOME`) via `dashboard stop`
+(removing stale or stopped `server.json` safely; instances started with a
+different explicit `--dashboard-home` remain running until stopped with that
+path). It then separately verifies ownership and presence of
 `$KIT_GLOBAL/board` and `$KIT_GLOBAL/board_app` before stopping any running
 board router daemon (`board router stop`, guarded on `board_app/router.py` for
 pre-router installs and honoring `PA2S_BOARD_HOME` over

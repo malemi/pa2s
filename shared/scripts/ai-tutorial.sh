@@ -25,7 +25,7 @@ if [ -z "${TUTORIAL:-}" ]; then
 fi
 
 WANT="${1:-}"
-kit_home="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
+kit_home="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
 
 here="Codex"
 tutorial_cmd='~/.config/pa2s/ai-tutorial.sh'

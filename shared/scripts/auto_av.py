@@ -34,7 +34,7 @@ EVENTS = ('UserPromptSubmit', 'Stop', 'SessionEnd')
 
 
 def home():
-    return Path(os.environ.get('MRCALL_KIT_HOME', str(Path.home() / '.config/pa2s'))) / 'auto-av'
+    return Path(os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME', str(Path.home() / '.config/pa2s'))) / 'auto-av'
 
 
 def assets():

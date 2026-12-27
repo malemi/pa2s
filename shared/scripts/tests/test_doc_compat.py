@@ -111,6 +111,8 @@ sys.exit(1)
             PATH=f"{self.fake_bin}:{os.environ.get('PATH', '')}",
             MRCALL_DOC_HARNESS_TEMPLATE=str(TEMPLATES / "AGENTS.block.md"),
         )
+        for name in ("PA2S_HOME", "PA2S_DIR"):
+            self.env.pop(name, None)
 
     def tree(self) -> dict[str, tuple[bytes, int]]:
         result = {}
@@ -396,6 +398,23 @@ sys.exit(1)
         (commands_dir / "doc-create.md").write_text("# Tampered doc-create\n")
         res = self.invoke("report", "--review", review_file, env=custom_env, expected=1)
         self.assertIn("kit bound inputs differ", res["reasons"][0])
+
+    def test_canonical_kit_dir_wins_over_legacy_override(self):
+        canonical = self.base / "canonical"
+        legacy = self.base / "legacy"
+        for kit in (canonical, legacy):
+            shared = kit / "shared"
+            (shared / "commands").mkdir(parents=True)
+            (shared / "skills/doc-critic").mkdir(parents=True)
+            for name in ("doc-create.md", "doc-start.md", "doc-end.md"):
+                (shared / "commands" / name).write_text(f"# {name}\n")
+            (shared / "skills/doc-critic/SKILL.md").write_text("# critic\n")
+
+        self.invoke("prepare", env=dict(self.env, PA2S_DIR=str(canonical), MRCALL_KIT_DIR=str(legacy)))
+        prepared = json.loads((self.output / "preparation.json").read_text())
+        paths = {Path(item["path"]) for item in prepared["kit_inputs"]}
+        self.assertIn(canonical / "shared/commands/doc-create.md", paths)
+        self.assertNotIn(legacy / "shared/commands/doc-create.md", paths)
 
     def test_doc_migrate_consumes_generated_compatibility_report_for_1_18_32(self):
         # Test full pipeline with version 1.18.32, which doc-migrate currently accepts

@@ -60,7 +60,7 @@ def home() -> Path:
 
 
 def kit_dir() -> Path:
-    return Path(os.environ.get("MRCALL_KIT_HOME", str(home() / ".config" / "pa2s")))
+    return Path(os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME", str(home() / ".config" / "pa2s")))
 
 
 def recall_entry() -> Path:
@@ -110,7 +110,7 @@ def command(event: str, runtime: str) -> str:
     # Review A1: the registered command must never be able to report a blocking exit status to
     # the client, whatever happens to the script it names -- missing (an interrupted uninstall,
     # or a bare `rm` of the entry point by hand), unreadable, or an older revision that does not
-    # even recognise the `hook` subcommand (`MRCALL_KIT_HOME` symlinked into a checkout later
+    # even recognise the `hook` subcommand (`PA2S_HOME` symlinked into a checkout later
     # checked out to a commit before this feature existed). None of that is something the script
     # itself can defend against once invoked -- `python3` can fail to find or parse the file
     # before a single line of `session_recall.py`'s own code (its own "a hook entry always exits
@@ -642,24 +642,28 @@ def _file_contains_all(path: Path, markers: tuple[str, ...]) -> bool:
     return all(marker in text for marker in markers)
 
 
+def _has_recall_skill(path: Path) -> bool:
+    return any(_file_contains_all(path, (name, "recall")) for name in ("PA2S_HOME", "MRCALL_KIT_HOME"))
+
+
 def _has_kit_client_files(runtime: str) -> bool:
     if runtime == "opencode":
         return opencode_adapter().exists()
     if runtime == "claude":
-        return _file_contains_all(
-            home() / ".claude" / "skills" / "recall" / "SKILL.md", ("MRCALL_KIT_HOME", "recall")
+        return _has_recall_skill(
+            home() / ".claude" / "skills" / "recall" / "SKILL.md"
         ) or _file_contains_all(
             home() / ".claude" / "commands" / "ai-new.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
         )
     if runtime == "codex":
-        return _file_contains_all(
-            home() / ".agents" / "skills" / "recall" / "SKILL.md", ("MRCALL_KIT_HOME", "recall")
+        return _has_recall_skill(
+            home() / ".agents" / "skills" / "recall" / "SKILL.md"
         ) or _file_contains_all(
             home() / ".agents" / "skills" / "ai-new" / "SKILL.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
         )
     if runtime == "agy":
-        return _file_contains_all(
-            agy_config_dir() / "skills" / "recall" / "SKILL.md", ("MRCALL_KIT_HOME", "recall")
+        return _has_recall_skill(
+            agy_config_dir() / "skills" / "recall" / "SKILL.md"
         ) or _file_contains_all(
             agy_config_dir() / "skills" / "ai-new" / "SKILL.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
         )
