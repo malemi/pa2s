@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Repair the verified code-review findings
 
