@@ -75,9 +75,10 @@ that ceiling, the refresh refuses to write a selection. The installed
 the routes listed by `opencode models`; if the listing is unavailable, the
 machine retains its previous OpenCode choice and can refresh Claude Code.
 The machine's `models.json` stores each client's date of choice and SHA-256
-of the parsed requirements. With `--if-stale`, the resolver reuses a choice
-younger than 24 hours made with the current requirements and fetches the
-catalogue only when a client needs a new choice and can be resolved.
+of the parsed requirements. With `--if-stale`, the resolver reuses a complete
+selection younger than 24 hours made with the current requirements and, for
+OpenCode, a verified route listing. It fetches the catalogue only when a client
+needs a new choice and can be resolved.
 
 Refresh runs through a manual command or an explicitly enabled hourly job.
 An install places the rendering for the machine's budget, read from

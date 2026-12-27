@@ -118,9 +118,10 @@ new PA²S roots.
   `~/.config/pa2s/agents/<runtime>/<budget>/` and in the live agent
   file. Only that line changes. A budget switch keeps copying renderings, so it
   needs no network.
-- `--if-stale` downloads only when the selection is at least 24 hours old, or
-  was made with other requirements. Otherwise it applies the saved selection,
-  which restores current models after a kit update has put the shipped ones back.
+- `--if-stale` reuses a complete selection less than 24 hours old, made with
+  the current requirements and, for OpenCode, a verified route listing. Otherwise
+  it downloads the catalogue when the client can be resolved. Reapplying a saved
+  selection restores current models after a kit update has put shipped ones back.
 - A failed download, an unreadable answer or a role without a candidate changes
   no agent file. The message goes to the kit's log, not to cron mail.
 - A file is changed only when its digest matches the last one in
