@@ -253,14 +253,20 @@ focused tests. No worker starts modifying the real installation.
   as appropriate. Do not add a new ledger contract to a legacy provisioned goal
   runtime that did not have it. Map live `goals.document.acceptance.bundle_path`
   and other explicitly typed absolute acceptance paths under the moved tree;
-  verify package/digest bindings and pinned executable content. Recompute
-  `acceptance_digest` exactly as `goal_acceptance.digest` only where the bound
-  paths change; verify the prior digest first. Record the former and new path
-  digest relationship in a goal audit event, never rewrite historical receipts,
+  verify the relocated checker bundle bytes and the pinned identities of
+  executables whose paths actually move. Preserve external executable bindings
+  and hashes exactly, even if they already drifted; native goal acceptance still
+  verifies those hashes before any run. Recompute `acceptance_digest` exactly as
+  `goal_acceptance.digest` only where the bound paths change; verify the prior
+  digest first. Record the former and new path digest relationship and preserved
+  bindings in a goal audit event, never rewrite historical receipts,
   previous acceptance evidence or run output. Preserve goal status, generation,
   counters, attempts and outbox. Completed goal proofs stay intact. Ensure no
   running checker/child before the move, and that subsequent acceptance can
   open the same bundle at the new location without changing its pinned contents.
+  The exact verified local goal `control.sock` may move as a stale owned socket
+  inode after the service lock and endpoint quiescence check; other special files
+  are refused. The goal service removes its own stale endpoint on startup.
 - For `shared/supervision/runtime.py`'s owned runtime (`.ai-kit-owned` marker)
   relocate the virtual environment and correct generated absolute entrypoint
   shebangs/activation config and relevant internal links, not dependency package
