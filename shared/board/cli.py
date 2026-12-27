@@ -6,7 +6,17 @@ import json
 import sqlite3
 import sys
 
+from .presence import discover_all, prune_stale, touch_caller
+from .router import (
+    deliver_entry_inline,
+    run_router_once,
+    start_router,
+    status_router,
+    stop_router,
+)
+from .router_store import RouterStore
 from .store import (
+    AGENT_RUNTIMES,
     KINDS,
     RUNTIMES,
     BoardError,
@@ -27,6 +37,7 @@ def _add_routing_flags(subparser, *, include_target=True):
     subparser.add_argument('--max-hops', type=int, help='Causal hop ceiling for this thread (1..16, default 4)')
     subparser.add_argument('--max-tokens', type=int, help='Optional fail-closed token ceiling for target sessions')
     subparser.add_argument('--no-push', action='store_true', help='Write to board only without reactive delivery')
+    subparser.add_argument('--ensure-router', action='store_true', help='Start dormant board router if not already running')
 
 
 def _build_parser():
@@ -98,6 +109,30 @@ def _build_parser():
     p_wait.add_argument('--kind', choices=KINDS, help='Filter by entry kind')
     p_wait.add_argument('--timeout', type=float, default=None, help='Optional timeout in seconds')
 
+    p_pres = sub.add_parser('presence', help='Inspect, register, or prune live session presence')
+    p_pres.add_argument('action', nargs='?', default='list', choices=('list', 'register', 'prune'),
+                        help='Presence action (default: list)')
+    p_pres.add_argument('--runtime-filter', choices=AGENT_RUNTIMES, help='Filter presence listing by runtime')
+    p_pres.add_argument('--persist', action='store_true', help='Persist discovered live sessions into router.sqlite3')
+
+    p_router = sub.add_parser('router', help='Manage the optional local board relay daemon')
+    rsub = p_router.add_subparsers(dest='router_action', required=True)
+    p_rstart = rsub.add_parser('start', help='Start the local board router daemon')
+    p_rstart.add_argument('--max-project-tokens', type=int, default=None,
+                          help='Optional fail-closed token ceiling for target sessions')
+    p_rstart.add_argument('--foreground', action='store_true', help='Run router in foreground')
+    p_rstart.add_argument('--ready-fd', type=int, default=None, help=argparse.SUPPRESS)
+    rsub.add_parser('status', help='Show board router daemon status without creating files')
+    rsub.add_parser('stop', help='Stop the running board router daemon cleanly')
+    p_ronce = rsub.add_parser('run-once', help='Execute one deterministic router pass')
+    p_ronce.add_argument('--max-project-tokens', type=int, default=None,
+                         help='Optional fail-closed token ceiling for target sessions')
+
+    p_deliv = sub.add_parser('deliveries', help='List recorded peer delivery receipts')
+    p_deliv.add_argument('--entry-id', help='Filter receipts by board entry ID')
+    p_deliv.add_argument('--state', help='Filter receipts by delivery state')
+    p_deliv.add_argument('--limit', type=int, default=50, help='Maximum delivery rows (1..500)')
+
     sub.add_parser('active', help='List active claims, HOLDs, VETOes, and open questions')
     sub.add_parser('status', help='Show board summary and store status')
     return parser
@@ -112,13 +147,16 @@ def _format_entry(item):
         to_rt = meta.get('to_runtime') or '*'
         to_sid = f":{meta['to_session']}" if meta.get('to_session') else ''
         target = f' @{to_rt}{to_sid}'
+    deliv = ''
+    if isinstance(item.get('delivery'), dict) and item['delivery'].get('state'):
+        deliv = f" [delivery={item['delivery']['state']}]"
     return (
-        f"#{item['sequence']} {item['id']} {item['kind'].upper()}{scope}{ref}{target} "
+        f"#{item['sequence']} {item['id']} {item['kind'].upper()}{scope}{ref}{target}{deliv} "
         f"({item['runtime']}:{item['session_id']} via {item['attribution_source']}): {item['body']}"
     )
 
 
-def _print_result(result, as_json, command):
+def _print_result(result, as_json, command, extra=None):
     if as_json:
         print(json.dumps({'ok': True, 'result': result}, allow_nan=False))
         return
@@ -134,6 +172,61 @@ def _print_result(result, as_json, command):
             return
         for item in result.get('entries', []):
             print(_format_entry(item))
+    elif command == 'presence':
+        if extra == 'register':
+            print(
+                f"registered {result['runtime']}:{result['session_id']} "
+                f"(project={result['project_root']}, endpoint={'yes' if result.get('has_endpoint') else 'no'})"
+            )
+            return
+        if extra == 'prune':
+            print(
+                f"pruned presence={len(result.get('removed_presence', []))} "
+                f"wait_leases={result.get('removed_leases', 0)}"
+            )
+            return
+        if not result:
+            print('(no live or registered sessions)')
+            return
+        for item in result:
+            print(
+                f"{item['runtime']}:{item['session_id']} status={item.get('live_status') or item.get('state')} "
+                f"push={'yes' if item.get('can_accept_input') else 'no'} "
+                f"endpoint={'yes' if item.get('has_endpoint') else 'no'} "
+                f"project={item.get('project_root') or '-'}"
+            )
+    elif command == 'router':
+        if extra == 'status':
+            if result.get('running'):
+                print(f"running pid={result['pid']}")
+            else:
+                print('stopped' + (' (stale router.json detected)' if result.get('stale') else ''))
+        elif extra == 'stop':
+            if result.get('stopped'):
+                print(f"stopped pid={result.get('pid')}")
+            elif result.get('stale_cleaned'):
+                print('cleaned stale router.json')
+            else:
+                print('already stopped')
+        elif extra == 'start':
+            print(f"board router started pid={result.get('pid')} backend={result.get('backend', '-')}")
+        else:
+            print(
+                f"router pass: processed={result.get('processed_entries', 0)} "
+                f"deliveries={len(result.get('deliveries', []))} "
+                f"reconciled={len(result.get('reconciled', []))} "
+                f"last_sequence={result.get('last_sequence', 0)}"
+            )
+    elif command == 'deliveries':
+        if not result:
+            print('(no delivery records)')
+            return
+        for item in result:
+            err = f" err={item['last_error']}" if item.get('last_error') else ''
+            print(
+                f"{item['entry_id']} -> {item['target_runtime']}:{item['target_session_id']} "
+                f"state={item['state']} via={item['via']} attempts={item['attempts']}{err}"
+            )
     elif command == 'active':
         for label, key in (
             ('Claims', 'active_claims'),
@@ -157,24 +250,124 @@ def _print_result(result, as_json, command):
         print(_format_entry(result))
 
 
+def _maybe_touch_read_caller(board_home, args, project):
+    """Refresh caller presence only when router.sqlite3 already exists (never creates files)."""
+    if project is None:
+        return
+    try:
+        rt, sid, _src = detect_actor(args.runtime, args.session_id)
+    except BoardError:
+        return
+    try:
+        touch_caller(
+            board_home, rt, sid, project,
+            create_if_missing=False, install_root=_INSTALL_ROOT,
+        )
+    except (BoardError, OSError, sqlite3.Error):
+        pass
+
+
 def main(argv=None):
     parser = _build_parser()
     args = parser.parse_args(argv)
-    read_commands = ('feed', 'active', 'status', 'wait')
-    is_read = args.command in read_commands
+    read_commands = ('feed', 'active', 'status', 'wait', 'deliveries')
+    is_read = args.command in read_commands or (args.command == 'presence' and args.action == 'list')
 
     try:
         if args.all_projects and not is_read:
-            raise BoardError('--all-projects is valid only for read commands (feed, active, status, wait)')
+            raise BoardError(
+                '--all-projects is valid only for read commands (feed, active, status, wait, deliveries, presence list)'
+            )
+
+        if args.command == 'router':
+            if args.router_action == 'status':
+                result = status_router(args.board_home)
+            elif args.router_action == 'stop':
+                result = stop_router(args.board_home)
+            elif args.router_action == 'start':
+                if args.foreground:
+                    out = start_router(
+                        args.board_home,
+                        max_project_tokens=args.max_project_tokens,
+                        foreground=True,
+                        ready_fd=args.ready_fd,
+                        entry_path=_ENTRY_PATH,
+                        install_root=_INSTALL_ROOT,
+                    )
+                    return int(out.get('exit_code', 0))
+                result = start_router(
+                    args.board_home,
+                    max_project_tokens=args.max_project_tokens,
+                    foreground=False,
+                    entry_path=_ENTRY_PATH,
+                    install_root=_INSTALL_ROOT,
+                )
+            else:
+                result = run_router_once(
+                    args.board_home,
+                    max_project_tokens=args.max_project_tokens,
+                    install_root=_INSTALL_ROOT,
+                )
+            _print_result(result, args.json, 'router', extra=args.router_action)
+            return 0
+
+        if args.command == 'presence':
+            if args.action == 'prune':
+                result = prune_stale(args.board_home, install_root=_INSTALL_ROOT)
+            elif args.action == 'register':
+                project = canonical_project(args.project)
+                runtime, session_id, _source = detect_actor(args.runtime, args.session_id)
+                result = touch_caller(
+                    args.board_home, runtime, session_id, project,
+                    create_if_missing=True, install_root=_INSTALL_ROOT, capture_baseline=True,
+                )
+                if result is None:
+                    raise BoardError(f'runtime {runtime!r} cannot register agent presence')
+            else:
+                project = None if args.all_projects else canonical_project(args.project)
+                result = discover_all(
+                    args.board_home,
+                    project_root=project,
+                    runtime=args.runtime_filter,
+                    install_root=_INSTALL_ROOT,
+                    persist=bool(args.persist),
+                )
+            _print_result(result, args.json, 'presence', extra=args.action)
+            return 0
+
+        if args.command == 'deliveries':
+            if args.limit < 1 or args.limit > 500:
+                raise BoardError('limit must be in 1..500')
+            project = None if args.all_projects else canonical_project(args.project)
+            states = [args.state] if args.state else None
+            with RouterStore(args.board_home, read_only=True) as rstore:
+                result = rstore.list_deliveries(
+                    project_root=project,
+                    entry_id=args.entry_id,
+                    states=states,
+                    limit=args.limit,
+                )
+            _print_result(result, args.json, 'deliveries')
+            return 0
+
         ref_only = args.command in ('lift', 'reply')
         if ref_only:
             project = canonical_project(args.project) if args.project is not None else None
         else:
             project = None if args.all_projects else canonical_project(args.project)
+
         if args.command == 'wait':
             runtime, session_id = None, None
             if args.for_me:
                 runtime, session_id, _source = detect_actor(args.runtime, args.session_id)
+                if project is not None:
+                    try:
+                        touch_caller(
+                            args.board_home, runtime, session_id, project,
+                            create_if_missing=True, install_root=_INSTALL_ROOT,
+                        )
+                    except (BoardError, OSError, sqlite3.Error):
+                        pass
             result = wait_for_entries(
                 args.board_home,
                 project=project,
@@ -200,6 +393,7 @@ def main(argv=None):
                     }
                 else:
                     result = store.status(project=project)
+            _maybe_touch_read_caller(args.board_home, args, project)
         else:
             runtime, session_id, source = detect_actor(args.runtime, args.session_id)
             deliver = 'none' if getattr(args, 'no_push', False) else None
@@ -260,6 +454,29 @@ def main(argv=None):
                         target_runtime=args.to_runtime, target_session_id=args.to_session,
                         max_hops=args.max_hops, max_tokens=args.max_tokens, deliver=deliver,
                     )
+            entry_project = result.get('project_root') or project
+            if entry_project is not None:
+                try:
+                    touch_caller(
+                        args.board_home, runtime, session_id, entry_project,
+                        create_if_missing=True, install_root=_INSTALL_ROOT,
+                    )
+                except (BoardError, OSError, sqlite3.Error):
+                    pass
+            if args.command in ('post', 'question', 'reply', 'handoff'):
+                try:
+                    deliv = deliver_entry_inline(
+                        args.board_home,
+                        result,
+                        ensure_router=bool(getattr(args, 'ensure_router', False)),
+                        install_root=_INSTALL_ROOT,
+                        entry_path=_ENTRY_PATH,
+                    )
+                except Exception as exc:
+                    deliv = {'state': 'pending_relay', 'last_error': str(exc)}
+                if deliv is not None:
+                    result = dict(result, delivery=deliv)
+
         _print_result(result, args.json, args.command)
         return 0
     except (BoardError, sqlite3.Error, OSError, ValueError) as error:

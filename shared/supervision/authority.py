@@ -15,7 +15,8 @@ ASK_FIRST = (
     'making a payment',
 )
 MARKERS = ('AI_KIT_SUPERVISOR_EVENT ', 'AI_KIT_GOAL_EVENT ', 'AI_KIT_OPERATOR_QUESTION ',
-           'AI_KIT_SUPERVISION_NOTICE ', 'AI_KIT_SUPERVISION_MESSAGE ', 'AI_KIT_SUPERVISION_EVENT ')
+           'AI_KIT_SUPERVISION_NOTICE ', 'AI_KIT_SUPERVISION_MESSAGE ', 'AI_KIT_SUPERVISION_EVENT ',
+           'AI_KIT_BOARD_MESSAGE ')
 PARK_REASONS = ('ask-first', 'operator-restriction', 'operator-input',
                 'limit-reached', 'closure-bounds', 'delivery-unresolved')
 OPERATOR_REASONS = PARK_REASONS[:3]

@@ -17,6 +17,7 @@ import uuid
 from .store import BoardError, RUNTIMES, default_board_home, validate_session_id
 
 ROUTER_SCHEMA_VERSION = 1
+_UNSET = object()
 _SECRET_ENDPOINT_KEYS = frozenset({'csrf_token', 'password', 'token', 'peer_token', 'auth', 'secret'})
 
 
@@ -463,6 +464,29 @@ class RouterStore:
                 (runtime, session_id, waiter_pid),
             )
 
+    def prune_stale_wait_leases(self):
+        now = time.time()
+        removed = 0
+        with self._transaction():
+            rows = self.conn.execute('SELECT runtime, session_id, waiter_pid, waiter_start_ticks, expires_at FROM wait_leases').fetchall()
+            for row in rows:
+                dead = row['expires_at'] < now
+                if not dead:
+                    if row['waiter_start_ticks']:
+                        dead = not is_same_process(row['waiter_pid'], row['waiter_start_ticks'])
+                    else:
+                        try:
+                            os.kill(row['waiter_pid'], 0)
+                        except OSError:
+                            dead = True
+                if dead:
+                    self.conn.execute(
+                        'DELETE FROM wait_leases WHERE runtime=? AND session_id=?',
+                        (row['runtime'], row['session_id']),
+                    )
+                    removed += 1
+        return removed
+
     def has_live_wait_lease(self, runtime, session_id, project_root=None):
         if self.conn is None:
             return False
@@ -515,9 +539,9 @@ class RouterStore:
             row = self.conn.execute('SELECT * FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
             return self._delivery_row(row)
 
-    def update_delivery(self, delivery_id, *, state=None, via=None, native_msg_id=None,
-                        last_error=None, next_retry_at=None, increment_attempts=False,
-                        coalesced_entries=None):
+    def update_delivery(self, delivery_id, *, state=None, via=None, native_msg_id=_UNSET,
+                        last_error=_UNSET, next_retry_at=_UNSET, increment_attempts=False,
+                        coalesced_entries=None, expected_states=None):
         now = time.time()
         sets = ['updated_at=?']
         params = [now]
@@ -527,25 +551,36 @@ class RouterStore:
         if via is not None:
             sets.append('via=?')
             params.append(via)
-        if native_msg_id is not None:
+        if native_msg_id is not _UNSET:
             sets.append('native_msg_id=?')
             params.append(native_msg_id)
-        if last_error is not None:
+        if last_error is not _UNSET:
             sets.append('last_error=?')
             params.append(last_error)
-        if next_retry_at is not None or state in ('delivered', 'uncertain', 'unresolved', 'pull_only',
-                                                  'blocked_veto', 'blocked_max_hops', 'blocked_ping_pong',
-                                                  'blocked_spend_limit'):
+        if next_retry_at is not _UNSET:
             sets.append('next_retry_at=?')
             params.append(next_retry_at)
+        elif state in ('delivered', 'uncertain', 'unresolved', 'pull_only',
+                       'blocked_veto', 'blocked_max_hops', 'blocked_ping_pong',
+                       'blocked_spend_limit'):
+            sets.append('next_retry_at=?')
+            params.append(None)
         if coalesced_entries is not None:
             sets.append('coalesced_entries_json=?')
             params.append(json.dumps(list(coalesced_entries)))
         if increment_attempts:
             sets.append('attempts=attempts+1')
+        where = 'delivery_id=?'
         params.append(delivery_id)
+        if expected_states:
+            exp = list(expected_states)
+            ph = ','.join('?' for _ in exp)
+            where += f' AND state IN ({ph})'
+            params.extend(exp)
         with self._transaction():
-            self.conn.execute(f"UPDATE deliveries SET {', '.join(sets)} WHERE delivery_id=?", tuple(params))
+            cur = self.conn.execute(f"UPDATE deliveries SET {', '.join(sets)} WHERE {where}", tuple(params))
+            if expected_states and cur.rowcount == 0:
+                return None
             row = self.conn.execute('SELECT * FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
             return self._delivery_row(row) if row else None
 
@@ -579,23 +614,51 @@ class RouterStore:
         ).fetchall()
         return [self._delivery_row(r) for r in rows]
 
-    def recent_push_counts(self, project_root, target_runtime, target_session_id, window_seconds=60.0):
+    def recent_push_counts(self, project_root, target_runtime, target_session_id, window_seconds=60.0,
+                           exclude_delivery_id=None, exclude_delivery_ids=None):
         if self.conn is None:
             return 0, 0
         since = time.time() - float(window_seconds)
         push_states = ('delivered', 'uncertain', 'queued', 'claimed')
         ph = ','.join('?' for _ in push_states)
+        excluded = []
+        if exclude_delivery_id is not None:
+            excluded.append(exclude_delivery_id)
+        if exclude_delivery_ids:
+            for item in exclude_delivery_ids:
+                if item is not None and item not in excluded:
+                    excluded.append(item)
+        if excluded:
+            excl_ph = ','.join('?' for _ in excluded)
+            excl_sql = f' AND delivery_id NOT IN ({excl_ph})'
+            excl_args = tuple(excluded)
+        else:
+            excl_sql = ''
+            excl_args = ()
         target_cnt = self.conn.execute(
-            f"SELECT COUNT(*) FROM deliveries WHERE target_runtime=? AND target_session_id=? "
-            f"AND via IN ('inline','router') AND state IN ({ph}) AND created_at>=?",
-            (target_runtime, target_session_id, *push_states, since),
+            f"SELECT COUNT(DISTINCT COALESCE(native_msg_id, delivery_id)) FROM deliveries "
+            f"WHERE target_runtime=? AND target_session_id=? "
+            f"AND via IN ('inline','router') AND state IN ({ph}) AND created_at>=?{excl_sql}",
+            (target_runtime, target_session_id, *push_states, since, *excl_args),
         ).fetchone()[0]
         project_cnt = self.conn.execute(
-            f"SELECT COUNT(*) FROM deliveries WHERE project_root=? "
-            f"AND via IN ('inline','router') AND state IN ({ph}) AND created_at>=?",
-            (project_root, *push_states, since),
+            f"SELECT COUNT(DISTINCT COALESCE(native_msg_id, delivery_id)) FROM deliveries "
+            f"WHERE project_root=? "
+            f"AND via IN ('inline','router') AND state IN ({ph}) AND created_at>=?{excl_sql}",
+            (project_root, *push_states, since, *excl_args),
         ).fetchone()[0]
         return int(target_cnt), int(project_cnt)
+
+    def list_due_retries(self, now=None, limit=100):
+        if self.conn is None:
+            return []
+        ts = time.time() if now is None else float(now)
+        rows = self.conn.execute(
+            "SELECT * FROM deliveries WHERE state IN ('pending_relay', 'rate_limited', 'circuit_open') "
+            "AND (next_retry_at IS NULL OR next_retry_at <= ?) ORDER BY sequence ASC LIMIT ?",
+            (ts, int(limit)),
+        ).fetchall()
+        return [self._delivery_row(r) for r in rows]
 
     @staticmethod
     def _delivery_row(row):

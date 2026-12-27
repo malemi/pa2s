@@ -35,6 +35,10 @@ def _load_board_pkg():
     cli_spec.loader.exec_module(cli_mod)
     cli_mod._INSTALL_ROOT = install_root
     cli_mod._ENTRY_PATH = str(logical)
+    router_mod = sys.modules.get('board_app.router')
+    if router_mod is not None:
+        router_mod._INSTALL_ROOT = install_root
+        router_mod._ENTRY_PATH = str(logical)
     return cli_mod
 
 

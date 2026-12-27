@@ -386,15 +386,21 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
         raise BoardError('--timeout must be a nonnegative number of seconds')
 
     with BoardCursorWatcher(board_home=board_home, env=env, ensure_dir=True) as watcher:
-        cursor = watcher.current_max_sequence() if since_seq is None else int(since_seq)
         deadline = None if timeout is None else (time.monotonic() + float(timeout))
         lease_active = False
 
         if for_me:
             ttl = max(60.0, float(timeout) + 60.0) if timeout is not None else 3600.0
+            initial_since = 0 if since_seq is None else int(since_seq)
+            with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                rstore.register_wait_lease(runtime, session_id, project, initial_since, ttl_seconds=ttl)
+            lease_active = True
+
+        cursor = watcher.current_max_sequence() if since_seq is None else int(since_seq)
+        if for_me and since_seq is None:
+            ttl = max(60.0, float(timeout) + 60.0) if timeout is not None else 3600.0
             with RouterStore(watcher.root, read_only=False, env=env) as rstore:
                 rstore.register_wait_lease(runtime, session_id, project, cursor, ttl_seconds=ttl)
-            lease_active = True
 
         try:
             page_limit = 200
@@ -405,6 +411,7 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
                     matched = [e for e in entries if entry_matches_recipient(e, runtime, session_id)] if for_me else entries
                     if matched:
                         if for_me:
+                            deliverable = []
                             with RouterStore(watcher.root, read_only=False, env=env) as rstore:
                                 for item in matched:
                                     claimed = rstore.claim_delivery(
@@ -413,16 +420,36 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
                                         runtime, session_id,
                                         via='wait', state='delivered',
                                     )
-                                    if claimed is None:
-                                        existing = rstore.get_delivery_for(item['id'], runtime, session_id)
-                                        if existing and existing['state'] in ('pending_relay', 'deferred_waiting', 'rate_limited'):
-                                            rstore.update_delivery(existing['delivery_id'], state='delivered', via='wait')
-                        return {
-                            'timed_out': False,
-                            'backend': watcher.backend,
-                            'last_sequence': cursor,
-                            'entries': matched,
-                        }
+                                    if claimed is not None:
+                                        deliverable.append(item)
+                                        continue
+                                    existing = rstore.get_delivery_for(item['id'], runtime, session_id)
+                                    if existing and existing['state'] in (
+                                        'pending_relay', 'deferred_waiting', 'rate_limited', 'circuit_open'
+                                    ):
+                                        updated = rstore.update_delivery(
+                                            existing['delivery_id'],
+                                            state='delivered',
+                                            via='wait',
+                                            last_error=None,
+                                            expected_states=('pending_relay', 'deferred_waiting', 'rate_limited', 'circuit_open'),
+                                        )
+                                        if updated is not None:
+                                            deliverable.append(item)
+                            if not deliverable:
+                                if len(entries) >= page_limit:
+                                    continue
+                                # All matched entries were already delivered/terminal; continue waiting.
+                                matched = []
+                            else:
+                                matched = deliverable
+                        if matched:
+                            return {
+                                'timed_out': False,
+                                'backend': watcher.backend,
+                                'last_sequence': cursor,
+                                'entries': matched,
+                            }
                     if len(entries) >= page_limit:
                         continue
                 if deadline is not None:

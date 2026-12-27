@@ -11,7 +11,7 @@ ENVELOPE_OPEN = re.compile(r'^<mrcall-kit-memory kind="(' + '|'.join(ENVELOPE_KI
 SUPERVISION_MARKERS = (
     'AI_KIT_SUPERVISOR_EVENT ', 'AI_KIT_GOAL_EVENT ', 'AI_KIT_OPERATOR_QUESTION ',
     'AI_KIT_SUPERVISION_NOTICE ', 'AI_KIT_SUPERVISION_MESSAGE ', 'AI_KIT_SUPERVISION_EVENT ',
-    '<cross-session-message',
+    'AI_KIT_BOARD_MESSAGE ', '<cross-session-message',
 )
 
 
