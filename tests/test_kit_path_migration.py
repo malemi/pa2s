@@ -1,0 +1,343 @@
+"""Exercise the installer migration transaction in isolated home directories."""
+from pathlib import Path
+import hashlib
+import os
+import stat
+import subprocess
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def home(tmp_path):
+    home = tmp_path / 'home'
+    home.mkdir()
+    commands = tmp_path / 'bin'
+    commands.mkdir()
+    crontab = commands / 'crontab'
+    crontab.write_text('#!/bin/sh\nif [ "$1" = -l ]; then echo "no crontab for fixture" >&2; exit 1; fi\nexit 14\n')
+    crontab.chmod(0o700)
+    env = dict(os.environ, HOME=str(home), PATH=f'{commands}:{os.environ["PATH"]}',
+               XDG_STATE_HOME=str(home / 'state'), XDG_DATA_HOME=str(home / 'share'),
+               PYTHONDONTWRITEBYTECODE='1')
+    for key in ('MRCALL_KIT_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
+                'MRCALL_SUPERVISION_RUNTIME', 'MRCALL_VERIFICATION_WARNINGS_STATE', 'MRCALL_SCOPE_GUARD_CORE',
+                'CODEX_HOME', 'CLAUDE_CONFIG_DIR'):
+        env.pop(key, None)
+    legacy = home / '.config/mrcall-ai-kit'
+    legacy.mkdir(parents=True)
+    (legacy / 'installed.tsv').write_text('')
+    (legacy / 'budget').write_text('low\n')
+    state = home / 'state/mrcall-ai-kit'
+    state.mkdir(parents=True)
+    (state / 'evidence').write_text('retained state')
+    data = home / 'share/mrcall-ai-kit'
+    data.mkdir(parents=True)
+    (data / 'evidence-a').write_text('retained data')
+    new_data = home / 'share/pa2s'
+    new_data.mkdir()
+    (new_data / 'releases').write_text('preexisting release evidence')
+    return home, env
+
+
+def tree(root):
+    result = {}
+    for path in root.rglob('*'):
+        mode = path.lstat().st_mode
+        payload = os.readlink(path) if path.is_symlink() else hashlib.sha256(path.read_bytes()).hexdigest() if stat.S_ISREG(mode) else None
+        result[str(path.relative_to(root))] = (mode, payload)
+    return result
+
+
+def installer(env, *args):
+    return subprocess.run(['bash', str(ROOT / 'install.sh'), '--environment', 'claude', '--features', 'shortcuts',
+                           '--mode', 'copy', '--on-exist', 'backup', '--yes', *args], env=env, text=True, capture_output=True, timeout=60)
+
+
+def test_dry_run_and_disjoint_data_merge(home):
+    root, env = home
+    before = tree(root)
+    dry = installer(env, '--dry-run')
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert 'PA²S installed-path migration:' in dry.stdout
+    assert tree(root) == before
+    result = installer(env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'PA²S installed-path migration committed' in result.stdout
+    assert (root / '.config/pa2s/budget').read_text() == 'low\n'
+    assert (root / 'state/pa2s/evidence').read_text() == 'retained state'
+    assert (root / 'share/pa2s/evidence-a').read_text() == 'retained data'
+    assert (root / 'share/pa2s/releases').read_text() == 'preexisting release evidence'
+    for path in (root / '.config/mrcall-ai-kit', root / 'state/mrcall-ai-kit', root / 'share/mrcall-ai-kit'):
+        assert not os.path.lexists(path)
+    repeat = installer(env)
+    assert repeat.returncode == 0, repeat.stdout + repeat.stderr
+    assert 'PA²S installed-path migration:' not in repeat.stdout
+
+
+@pytest.mark.parametrize('collision', ['config', 'state', 'data', 'symlink'])
+def test_preflight_refuses_collisions_without_mutation(home, collision):
+    root, env = home
+    if collision == 'config':
+        (root / '.config/pa2s').mkdir()
+    elif collision == 'state':
+        (root / 'state/pa2s').mkdir()
+    elif collision == 'data':
+        (root / 'share/pa2s/evidence-a').write_text('foreign conflicting evidence')
+    else:
+        external = root / 'external'
+        external.mkdir()
+        (root / 'state/mrcall-ai-kit/evidence').unlink()
+        (root / 'state/mrcall-ai-kit').rmdir()
+        (root / 'state/mrcall-ai-kit').symlink_to(external, target_is_directory=True)
+    before = tree(root)
+    result = installer(env)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert 'migration refused' in result.stderr
+    assert tree(root) == before
+
+
+def test_migration_refuses_override_into_relocated_root(home):
+    root, env = home
+    env['MRCALL_KIT_BOARD_HOME'] = str(root / 'state/mrcall-ai-kit/custom-board')
+    before = tree(root)
+    result = installer(env)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert 'MRCALL_KIT_BOARD_HOME points inside a root being moved' in result.stderr
+    assert tree(root) == before
+
+
+def test_interruption_after_entrypoint_fence_retries_without_legacy_link(home):
+    root, env = home
+    old = root / '.config/mrcall-ai-kit'
+    (old / 'recall').write_text('from pathlib import Path\nPath(__file__).parent.mkdir(parents=True, exist_ok=True)\n')
+    interrupted = installer(dict(env, PA2S_MIGRATION_TEST_CRASH_AFTER=str(old)))
+    assert interrupted.returncode == 88, interrupted.stdout + interrupted.stderr
+    assert not os.path.lexists(old)
+    fenced = root / '.config/.pa2s-migration/fenced-config'
+    assert (fenced / 'recall').is_file()
+    attempted = subprocess.run([sys.executable, str(old / 'recall')], env=env, capture_output=True)
+    assert attempted.returncode != 0
+    assert not os.path.lexists(old)
+    dry = installer(env, '--dry-run')
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert fenced.is_dir() and not os.path.lexists(old)
+    retry = installer(env)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    assert (root / '.config/pa2s/recall').is_file()
+    assert not os.path.lexists(old)
+    assert not (root / '.config/.pa2s-migration').exists()
+
+
+def test_forward_retry_preserves_board_write_after_entrypoint_publication(home):
+    root, env = home
+    old = root / '.config/mrcall-ai-kit'
+    new = root / '.config/pa2s'
+    project = root / 'project'
+    project.mkdir()
+    subprocess.run(['git', 'init', '-q', str(project)], env=env, check=True)
+    board_source = ROOT / 'shared/scripts/board.py'
+    (old / 'board').symlink_to(board_source)
+    (old / 'installed.tsv').write_text(f'2026-12-26T23:00:00Z\tsymlink\t{old / "board"}\t{board_source}\t\t\n')
+    actor = ['--project', str(project), '--runtime', 'codex', '--session-id', 'forward-retry-fixture']
+    seeded = subprocess.run([sys.executable, str(old / 'board'), '--board-home', str(root / 'state/mrcall-ai-kit/board'),
+                             *actor, 'post', 'Before migration'], env=env, text=True, capture_output=True)
+    assert seeded.returncode == 0, seeded.stdout + seeded.stderr
+    interrupted = installer(dict(env, PA2S_MIGRATION_TEST_CRASH_AFTER='publish-config'))
+    assert interrupted.returncode == 88, interrupted.stdout + interrupted.stderr
+    assert not os.path.lexists(old)
+    assert (new / 'board').is_file()
+    journal = root / '.config/.pa2s-migration/journal.json'
+    assert '"state": "forward"' in journal.read_text()
+    posted = subprocess.run([sys.executable, str(new / 'board'), *actor, 'post', 'After publication'],
+                            env=env, text=True, capture_output=True)
+    assert posted.returncode == 0, posted.stdout + posted.stderr
+    retry = installer(env)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    feed = subprocess.run([sys.executable, str(new / 'board'), '--project', str(project), 'feed'], env=env, text=True, capture_output=True)
+    assert feed.returncode == 0, feed.stdout + feed.stderr
+    assert 'Before migration' in feed.stdout and 'After publication' in feed.stdout
+    assert not os.path.lexists(old)
+    assert not (root / 'state/mrcall-ai-kit').exists()
+    assert not journal.exists()
+
+
+def test_foreign_prefix_siblings_are_preserved(home):
+    root, env = home
+    old = root / '.config/mrcall-ai-kit'
+    sibling = root / '.config/mrcall-ai-kit-evidence'
+    sibling.mkdir()
+    (sibling / 'record').write_text('external evidence')
+    settings = root / '.claude/settings.json'
+    settings.parent.mkdir()
+    settings.write_text('{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"python3 ' + str(sibling / 'record') + '"}]}]}}\n')
+    original_settings = settings.read_bytes()
+    asset = root / '.claude/commands/ai-resume.md'
+    asset.parent.mkdir()
+    asset.write_text('Locally edited path: ' + str(sibling / 'record') + '\n')
+    (old / 'installed.tsv').write_text(f'2026-12-26T23:00:00Z\tcopy\t{asset}\t{ROOT / "claude/commands/ai-resume.md"}\t\t{"0" * 64}\n')
+    result = installer(env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert settings.read_bytes() == original_settings
+    assert asset.read_text() == 'Locally edited path: ' + str(sibling / 'record') + '\n'
+    assert (sibling / 'record').read_text() == 'external evidence'
+
+
+def test_modified_asset_with_actual_legacy_root_still_refuses(home):
+    root, env = home
+    old = root / '.config/mrcall-ai-kit'
+    asset = root / '.claude/commands/ai-resume.md'
+    asset.parent.mkdir(parents=True)
+    asset.write_text('Locally edited path: ${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall\n')
+    (old / 'installed.tsv').write_text(f'2026-12-26T23:00:00Z\tcopy\t{asset}\t{ROOT / "claude/commands/ai-resume.md"}\t\t{"0" * 64}\n')
+    before = tree(root)
+    result = installer(env)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert 'locally modified or foreign installed asset still references a moved path' in result.stderr
+    assert tree(root) == before
+
+
+def test_known_settings_alias_chain_retains_topology_and_rebinds_target(home):
+    root, env = home
+    old = root / '.config/mrcall-ai-kit'
+    new = root / '.config/pa2s'
+    source = ROOT / 'shared/scripts/session_recall.py'
+    (old / 'recall').symlink_to(source)
+    (old / 'installed.tsv').write_text(f'2026-12-26T23:00:00Z\tsymlink\t{old / "recall"}\t{source}\t\t\n')
+    actual = old / 'shared-settings.json'
+    actual.write_text('{"foreign":"keep","hooks":{"Stop":[{"hooks":[{"type":"command","command":"python3 \\"' + str(old / 'recall') + '\\" hook Stop --client claude; exit 0","timeout":15}]}]}}\n')
+    alias = root / 'settings-alias'
+    alias.symlink_to(actual)
+    settings = root / '.claude/settings.json'
+    settings.parent.mkdir()
+    settings.symlink_to('../settings-alias')
+    result = installer(env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert settings.is_symlink() and os.readlink(settings) == '../settings-alias'
+    assert alias.is_symlink() and os.readlink(alias) == str(new / 'shared-settings.json')
+    assert '"foreign": "keep"' in settings.read_text()
+    assert str(new / 'recall') in settings.read_text()
+    assert not os.path.lexists(old)
+
+
+def test_late_state_destination_never_merges(home, monkeypatch):
+    import contextlib
+    import importlib.util
+    root, env = home
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    spec = importlib.util.spec_from_file_location('late_state_migration', ROOT / 'shared/scripts/path-migrate.py')
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    new_state = root / 'state/pa2s'
+
+    class LateDestination:
+        @staticmethod
+        def mutation_lock():
+            return contextlib.nullcontext()
+
+        @staticmethod
+        def preflight(*args):
+            return {}
+
+        @staticmethod
+        def suspend(plan, journal):
+            return None
+
+        @staticmethod
+        def tick_fence(plan):
+            return contextlib.nullcontext()
+
+        @staticmethod
+        def quiesce(plan, journal):
+            assert not (root / '.config/mrcall-ai-kit').exists()
+            new_state.mkdir()
+            (new_state / 'foreign').write_text('new independent data')
+
+    monkeypatch.setattr(migration, 'state_module', lambda: LateDestination())
+    monkeypatch.setattr(sys, 'argv', [str(ROOT / 'shared/scripts/path-migrate.py'), 'apply'])
+    assert migration.main() == 1
+    assert (root / '.config/mrcall-ai-kit/installed.tsv').is_file()
+    assert (root / 'state/mrcall-ai-kit/evidence').read_text() == 'retained state'
+    assert list(new_state.iterdir()) == [new_state / 'foreign']
+    assert (new_state / 'foreign').read_text() == 'new independent data'
+    assert not (root / '.config/pa2s').exists()
+    assert not (root / '.config/.pa2s-migration').exists()
+
+
+def test_state_only_legacy_conflicts_with_existing_executable_root(home):
+    root, env = home
+    old = root / '.config/mrcall-ai-kit'
+    (old / 'installed.tsv').unlink()
+    (old / 'budget').unlink()
+    old.rmdir()
+    new = root / '.config/pa2s'
+    new.mkdir()
+    (new / 'recall').write_text('existing executable')
+    before = tree(root)
+    result = installer(env, '--dry-run')
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert 'legacy state or data remains beside an existing PA²S configuration' in result.stderr
+    assert tree(root) == before
+
+
+def test_state_only_legacy_upgrades_when_neither_config_exists(home):
+    root, env = home
+    old = root / '.config/mrcall-ai-kit'
+    (old / 'installed.tsv').unlink()
+    (old / 'budget').unlink()
+    old.rmdir()
+    result = installer(env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (root / 'state/pa2s/evidence').read_text() == 'retained state'
+    assert (root / 'share/pa2s/evidence-a').read_text() == 'retained data'
+    assert (root / '.config/pa2s/installed.tsv').is_file()
+    assert not os.path.lexists(old)
+
+
+def test_owned_stale_goal_control_socket_moves_with_local_goal_state(home):
+    import json
+    import socket
+    root, env = home
+    goal = root / 'state/mrcall-ai-kit/goals'
+    (goal / 'state').mkdir(parents=True)
+    lock = goal / 'state/service.lock'
+    lock.touch(mode=0o600)
+    (goal / 'config.json').write_text(json.dumps({'mode': 'local', 'version': 1, 'root': str(goal), 'native_paths': []}))
+    cwd = Path.cwd()
+    try:
+        os.chdir(goal)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind('control.sock')
+    finally:
+        os.chdir(cwd)
+    stale = goal / 'control.sock'
+    stale.chmod(0o600)
+    inode = stale.lstat().st_ino
+    result = installer(env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    moved = root / 'state/pa2s/goals/control.sock'
+    assert stat.S_ISSOCK(moved.lstat().st_mode)
+    assert moved.lstat().st_ino == inode
+    assert not os.path.lexists(stale)
+
+
+def test_unrecognized_socket_refuses_without_mutation(home):
+    import socket
+    root, env = home
+    old = root / 'state/mrcall-ai-kit'
+    cwd = Path.cwd()
+    try:
+        os.chdir(old)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind('foreign.sock')
+    finally:
+        os.chdir(cwd)
+    before = tree(root)
+    result = installer(env, '--dry-run')
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert 'unsafe object in relocated root' in result.stderr
+    assert tree(root) == before

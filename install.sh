@@ -52,7 +52,7 @@ BUDGET_FILE="$KIT_GLOBAL/budget"            # this machine's budget; medium when
 AGENT_HOME="$KIT_GLOBAL/agents"             # every budget's rendering, installed: <runtime>/<budget>/<name>.md
 
 ENVIRONMENT="" ; FEATURES="" ; MODE="" ; ON_EXIST="" ; ACTIVATE_SCOPE="" ; ACTIVATE_WARNINGS=""
-ASSUME_YES=false ; DRY_RUN=false
+ASSUME_YES=false ; DRY_RUN=false ; PATH_INVENTORY=false
 
 list_entries() { # $1=dir → comma-joined basenames (strip .md), or (none)
   local d="$1" out="" f
@@ -225,6 +225,7 @@ while [[ $# -gt 0 ]]; do
     --activate-scope-guard) ACTIVATE_SCOPE="${2:-}"; shift 2 ;;
     --yes|-y)      ASSUME_YES=true;      shift ;;
     --dry-run)     DRY_RUN=true;         shift ;;
+    --path-inventory) PATH_INVENTORY=true; shift ;;
     --print-kit-home) printf '%s\n' "$KIT_GLOBAL"; exit 0 ;;
     --help|-h) print_help; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
@@ -419,11 +420,69 @@ fi
 case "$MODE" in symlink|copy) ;; *) echo "--mode must be symlink|copy" >&2; exit 1 ;; esac
 case "$ON_EXIST" in skip|overwrite|backup) ;; *) echo "--on-exist must be skip|overwrite|backup" >&2; exit 1 ;; esac
 
+MIGRATION_NEEDED=false
+MIGRATION_RECOVERY=false
+MIGRATION_SCRIPT="$SCRIPT_DIR/shared/scripts/path-migrate.py"
+if ! $PATH_INVENTORY; then
+  legacy_config="$HOME/.config/mrcall-ai-kit"
+  legacy_state="${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit"
+  legacy_data="${XDG_DATA_HOME:-$HOME/.local/share}/mrcall-ai-kit"
+  journal="$HOME/.config/.pa2s-migration"
+  for candidate in "$legacy_config" "$legacy_state" "$legacy_data" "$journal"; do
+    if [[ -e "$candidate" || -L "$candidate" ]]; then MIGRATION_NEEDED=true; break; fi
+  done
+  if $MIGRATION_NEEDED; then
+    PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" inspect
+    if [[ -e "$journal" || -L "$journal" ]]; then MIGRATION_RECOVERY=true; fi
+    if [[ -f "$legacy_config/installed.tsv" ]]; then MANIFEST="$legacy_config/installed.tsv"; BUDGET_FILE="$legacy_config/budget"; fi
+  fi
+fi
+
+continue_after_migration() {
+  local clients="" features="" item feature
+  $WANT_CC && clients="${clients:+$clients,}claude"
+  $WANT_CODEX && clients="${clients:+$clients,}codex"
+  $WANT_OC && clients="${clients:+$clients,}opencode"
+  $WANT_AGY && clients="${clients:+$clients,}agy"
+  $DO_DOC && features="${features:+$features,}doc-harness"
+  $DO_ORCH && features="${features:+$features,}orchestration"
+  $DO_WORKERS && features="${features:+$features,}workers"
+  $DO_MIGRATE && features="${features:+$features,}migrate"
+  $DO_ROUTER && features="${features:+$features,}router"
+  $DO_SCOPE && features="${features:+$features,}scope-guard"
+  $DO_WARNINGS && features="${features:+$features,}verification-warnings"
+  $DO_REREAD && features="${features:+$features,}reread"
+  $DO_SHORTCUTS && features="${features:+$features,}shortcuts"
+  $DO_SUPERVISION && features="${features:+$features,}supervision"
+  $DO_MEMORY && features="${features:+$features,}memory"
+  $DO_BOARD && features="${features:+$features,}board"
+  $DO_DASHBOARD && features="${features:+$features,}dashboard"
+  local scope="" warnings=""
+  $ACTIVATE_CC && scope="${scope:+$scope,}claude"
+  $ACTIVATE_CODEX && scope="${scope:+$scope,}codex"
+  $ACTIVATE_OC && scope="${scope:+$scope,}opencode"
+  for item in ${WARNING_RUNTIMES[@]+"${WARNING_RUNTIMES[@]}"}; do warnings="${warnings:+$warnings,}$item"; done
+  [[ -n "$features" ]] || { echo "Nothing to install. Exiting." >&2; exit 1; }
+  PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" apply
+  local args=(--environment "$clients" --features "$features" --mode "$MODE" --on-exist "$ON_EXIST" --yes)
+  [[ -z "$scope" ]] || args+=(--activate-scope-guard "$scope")
+  [[ -z "$warnings" ]] || args+=(--activate-verification-warnings "$warnings")
+  exec bash "$SCRIPT_DIR/install.sh" "${args[@]}"
+}
+
+if $MIGRATION_RECOVERY; then
+  if $DRY_RUN; then echo "Dry-run leaves the pending migration journal untouched."; exit 0; fi
+  if ! $ASSUME_YES; then ask_yn "Recover and retry the pending directory migration?" n || { echo "Aborted."; exit 0; }; fi
+  continue_after_migration
+fi
+
 # ── Budget: which rendering of each agent the runtimes read ────────────────
 # Checked where an agent is planned, so a run that places no agent does not
 # depend on it.
 BUDGET=medium ; BUDGET_FROM="the default, $BUDGET_FILE is absent"
-if [[ -f "$BUDGET_FILE" ]]; then
+if $PATH_INVENTORY; then
+  BUDGET="${PA2S_INVENTORY_BUDGET:-medium}"
+elif [[ -f "$BUDGET_FILE" ]]; then
   BUDGET="$(tr -d '[:space:]' < "$BUDGET_FILE")" ; BUDGET_FROM="$BUDGET_FILE"
 fi
 
@@ -550,6 +609,7 @@ if $DO_DOC; then
     for agent in "$SCRIPT_DIR/codex/agents"/*.toml; do
       add_one "$agent" "$CODEX_AGENTS_DIR/$(basename "$agent")"
       if [[ "$ON_EXIST" == skip && ( -e "$CODEX_AGENTS_DIR/$(basename "$agent")" || -L "$CODEX_AGENTS_DIR/$(basename "$agent")" ) ]] \
+         && ! $PATH_INVENTORY && ! { $MIGRATION_NEEDED && unchanged_installed_item "$CODEX_AGENTS_DIR/$(basename "$agent")"; } \
          && { [[ -L "$CODEX_AGENTS_DIR/$(basename "$agent")" ]] || ! cmp -s "$agent" "$CODEX_AGENTS_DIR/$(basename "$agent")"; }; then
         echo "Codex role conflict: $CODEX_AGENTS_DIR/$(basename "$agent") is symlinked or differs from the kit profile. Use --on-exist backup or overwrite; no files were installed." >&2
         exit 1
@@ -557,7 +617,7 @@ if $DO_DOC; then
     done
     add_one "$SCRIPT_DIR/codex/scripts/agent-roster.py" "$KIT_GLOBAL/codex-agent-roster.py"
     add_one "$SCRIPT_DIR/codex/AGENTS.block.md" "$KIT_GLOBAL/codex-AGENTS.block.md"
-    python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check --home "$HOME"
+    if ! $PATH_INVENTORY; then python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check --home "$HOME"; fi
   fi
   if $WANT_AGY; then
     for command in doc-create doc-start doc-end; do
@@ -588,7 +648,7 @@ if $DO_DOC; then
         exit 1
       fi
     fi
-    python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check --home "$HOME" --target .gemini/config/AGENTS.md --marker agy-agents
+    if ! $PATH_INVENTORY; then python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check --home "$HOME" --target .gemini/config/AGENTS.md --marker agy-agents; fi
   fi
   if $WANT_OC; then
     add_dir "$SCRIPT_DIR/shared/commands" "$OC_DIR/commands"
@@ -841,6 +901,11 @@ if $DO_SHORTCUTS; then
   fi
 fi
 [[ ${#PLAN_SRC[@]} -gt 0 ]] || { echo "Nothing to install. Exiting." >&2; exit 1; }
+if $PATH_INVENTORY; then
+  for ((i=0; i<${#PLAN_SRC[@]}; i++)); do printf 'PA2S-INVENTORY\t%s\t%s\n' "${PLAN_SRC[$i]}" "${PLAN_DST[$i]}"; done
+  exit 0
+fi
+
 
 # ── Retired names: find the kit's files under them ─────────────────────────
 # retired.txt holds one file per line: the repository path, a tab, and the
@@ -1012,6 +1077,11 @@ for runtime in ${WARNING_RUNTIMES[@]+"${WARNING_RUNTIMES[@]}"}; do echo "  activ
 # ── Confirm ────────────────────────────────────────────────────────────────
 if ! $DRY_RUN && ! $ASSUME_YES; then
   ask_yn "Proceed?" n || { echo "Aborted."; exit 0; }
+fi
+
+if $MIGRATION_NEEDED; then
+  if $DRY_RUN; then echo "Dry-run leaves the existing installation untouched; owned assets will be refreshed as part of the migration."; exit 0; fi
+  continue_after_migration
 fi
 
 # ── Execute ────────────────────────────────────────────────────────────────

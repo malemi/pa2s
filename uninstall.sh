@@ -39,6 +39,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 if $DRY_RUN; then export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -e "$HOME/.config/.pa2s-migration" || -L "$HOME/.config/.pa2s-migration" ]]; then
+  echo "PA²S directory migration recovery is pending; retry the installer before uninstalling." >&2
+  exit 1
+fi
 
 [[ -f "$MANIFEST" ]] || { echo "No install manifest at $MANIFEST — nothing to uninstall."; exit 0; }
 

@@ -247,6 +247,7 @@ if [ -n "$PA2S_SOURCE_DIR" ]; then
   [ -f "$PA2S_SOURCE_DIR/install.sh" ] || die "PA2S_SOURCE_DIR does not contain install.sh: $PA2S_SOURCE_DIR"
   SRC_DIR="$PA2S_SOURCE_DIR"
 else
+  export PA2S_BOOTSTRAP_TEMP_SOURCE=1
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pa2s-install.XXXXXX")"
   ARCHIVE_FILE="$TMP_DIR/pa2s.tar.gz"
   EXTRACT_DIR="$TMP_DIR/src"
