@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.25.0 — 2026-12-27
+
 - **Keep Claude Code and OpenCode role models current automatically.** `/ai-budget refresh` selects current models for all three budgets from the free OpenRouter catalogue. `/ai-budget auto on` enables an hourly freshness check, off by default. Offline budget switches use the cached selection, existing edited role files and backups are preserved, and status reports model selection dates per client.
 
 ## v9.24.0 — 2026-12-27
