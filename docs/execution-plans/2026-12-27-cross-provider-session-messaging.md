@@ -47,7 +47,7 @@ status: completed
     absent and creates no files when absent) with tables `router_cursor`,
     `presence`, `wait_leases`, `deliveries`
     (`UNIQUE(entry_id, target_runtime, target_session_id)`), and
-    `circuit_breakers`. Implement cross-OS `_proc_start_id(pid)` (`linux:<ticks>`
+    `circuit_breakers`. Implement cross-OS `proc_start_id(pid)` (`linux:<ticks>`
     from `/proc/<pid>/stat` field 19 when available, falling back to
     `ps:<lstart>` via `ps -p <pid> -o stat=,lstart=` on macOS/BSD, rejecting
     zombies). Redact endpoint secrets (`csrf_token`, `password`, `token`) in
@@ -131,7 +131,7 @@ status: completed
     - `uncertain` deliveries are never blindly resent; reconciled via
       `reconcile()` to `delivered` or `unresolved`.
     - Dormant `board router start|status|stop|run-once` daemon spawning
-      `_ENTRY_PATH` and reusing `.router.lock`, cross-OS `_proc_start_id`,
+      `_ENTRY_PATH` and reusing `.router.lock`, cross-OS `proc_start_id`,
       `router.json` (`0600`), and readiness-pipe lifecycle.
 - **Verification**:
   `pytest tests/test_board_messaging.py tests/test_board_transports.py tests/test_board_core.py tests/test_supervision_control.py tests/test_supervision_cross_runtime.py`

@@ -272,8 +272,9 @@ Install with `--features doc-harness,memory,board,dashboard` to add:
 - **Local operator dashboard (`127.0.0.1`, Linux, dormant by default):** a stdlib
   Python web server with an ephemeral RAM auth token (`SameSite=Strict` cookie +
   CSRF checks). It gives you one browser control room over per-project `recall`
-  handoffs, the live `board` feed, and read-only board presence/delivery/router
-  status (with endpoint secrets stripped). The dashboard alone can read existing
+  handoffs and the live `board` feed, while its JSON API (`/api/board` and
+  `/api/overview`) also exposes read-only board presence, delivery, and router
+  status with endpoint secrets stripped. The dashboard alone can read existing
   supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions
   require the separate `supervision` feature. The browser registers tasks without enabling cron. Board writes require `board`.
