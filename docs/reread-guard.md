@@ -48,7 +48,9 @@ The global AGENTS blocks (`~/.codex/AGENTS.md` and `~/.gemini/config/AGENTS.md`)
 role profiles, and copied Antigravity CLI role profiles (`~/.gemini/config/agents/`) require installer
 refresh; in symlink mode, symlinked `agy` role Markdown files, source-linked OpenCode agents and the
 Claude role skill reflect checkout edits without reinstalling (though new sessions/workers may need a
-discovery refresh to load changes). `skip` preserves an existing block. Installation preserves
+discovery refresh to load changes). On ordinary updates, `skip` preserves an
+existing block; the installed-directory migration updates a verified owned
+block even with `skip`. Installation preserves
 operator-owned surrounding text; no repository migration is needed. Existing sessions require a restart to receive the refreshed global block.
 
 Native Codex CLI 0.163.0, isolated copy install, ephemeral workspace-write turns,
