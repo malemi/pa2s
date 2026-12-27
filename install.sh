@@ -70,7 +70,7 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
                     [--mode symlink|copy] [--on-exist skip|overwrite|backup]
                     [--activate-scope-guard RUNTIMES|all]
                     [--activate-verification-warnings RUNTIMES|all]
-                    [--yes] [--dry-run] [--help]
+                    [--yes] [--dry-run] [--path-inventory] [--print-kit-home] [--help]
 
   --environment: which AI tools to install for. claude, codex, opencode, agy, a
               comma-separated combination (e.g. claude,agy), or a shorthand:
@@ -119,6 +119,8 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
               Doc-harness retires owned automatic-av registrations.
               Manual av remains available through the shortcuts feature.
   --dry-run:  print exactly what would be written, and write nothing.
+  --path-inventory: print the source and destination inventory used by directory
+              migration in tab-separated rows, and exit without writes.
   --print-kit-home: report the default install root and exit without writes.
   --help:     this text.
 
