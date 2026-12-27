@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.25.1 — 2026-12-27
+
 - **Update legacy symlink installations through the copy bootstrap.** Verified owned source-backed assets and new dependencies become standalone copies in the recoverable path migration, even for omitted retained features. The previous checkout and recorded backups are preserved.
 - **Actionable session setup diagnostics.** Missing or incompatible kit helpers and newer documentation profiles show the published update command, while project migration remains explicit.
 
