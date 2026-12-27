@@ -98,6 +98,44 @@ def substitution_end(source, pos, backticks):
     raise ValueError('unterminated command substitution; review this profile manually')
 
 
+def check_array_subscript(source, opening, *, compound_entry=False):
+    """Subscripts can evaluate bare names or use literal associative keys."""
+    pos = opening + 1
+    depth = 1
+    quote = None
+    while pos < len(source):
+        char = source[pos:pos + 1]
+        if char == b'\\' and quote != b"'":
+            pos += 2
+            continue
+        if quote != b"'" and (char == b'`' or source[pos:pos + 2] == b'$('):
+            pos = substitution_end(source, pos, char == b'`')
+            continue
+        if quote is not None:
+            if char == quote:
+                quote = None
+        elif char in (b"'", b'"', b'`'):
+            quote = char
+        elif char == b'[':
+            depth += 1
+        elif char == b']':
+            depth -= 1
+            if depth == 0:
+                break
+        pos += 1
+    if compound_entry and source[pos + 1:pos + 2] != b'=' and source[pos + 1:pos + 3] != b'+=':
+        return []
+    # Bash determines the meaning of this syntax at runtime. Do not rename
+    # only a declaration while leaving an index that still reads its old name.
+    tokens = []
+    for token in IDENTIFIER.finditer(source, opening + 1, pos):
+        if token[0].decode() in NAMES:
+            raise ValueError('kit variable in array subscript; review this profile manually')
+        if token[0] in KNOWN:
+            tokens.append((token.start(), token.end(), token[0]))
+    return tokens
+
+
 def shell_identifiers(source):
     """Find assignments, declarations and expansions, leaving literal text alone."""
     found = []
@@ -107,6 +145,7 @@ def shell_identifiers(source):
     declaration = env_assignments = False
     command = None
     expect_name = skip_word = False
+    compound_depth = 0
     heredocs = []
     legacy_names = {name.encode() for name in NAMES}
     while pos < len(source):
@@ -144,6 +183,8 @@ def shell_identifiers(source):
             if word_start:
                 if not skip_word and (declaration or expect_name):
                     match = IDENTIFIER.match(source, pos + 1)
+                    if match and source[match.end():match.end() + 1] == b'[':
+                        found.extend(check_array_subscript(source, match.end()))
                     if match and match[0] in KNOWN and source[match.end():match.end() + 1] in (char, b'='):
                         found.append((match.start(), match.end(), match[0]))
                     elif expect_name and source[pos + 1:pos + 2] in (b'$', b'`'):
@@ -165,6 +206,8 @@ def shell_identifiers(source):
                     end += 1
             match = IDENTIFIER.match(source, end)
             if match:
+                if source[pos + 1:pos + 2] == b'{' and source[match.end():match.end() + 1] == b'[':
+                    found.extend(check_array_subscript(source, match.end()))
                 if match[0] in KNOWN:
                     found.append((match.start(), match.end(), match[0]))
                 pos = match.end()
@@ -215,9 +258,16 @@ def shell_identifiers(source):
         if char in b' \t\r':
             word_start = True
         elif char in b'\n;|&()':
+            if char == b'(' and (compound_depth or source[pos - 1:pos] == b'='):
+                compound_depth += 1
+            elif char == b')' and compound_depth:
+                compound_depth -= 1
             word_start = command_start = True
             declaration = env_assignments = expect_name = skip_word = False
             command = None
+        elif compound_depth and word_start and char == b'[':
+            found.extend(check_array_subscript(source, pos, compound_entry=True))
+            word_start = command_start = False
         elif word_start and command_start and char == b'[':
             command = b'[[' if source[pos:pos + 2] == b'[[' else b'['
             pos += len(command)
@@ -235,6 +285,8 @@ def shell_identifiers(source):
             continue
         elif word_start and (match := IDENTIFIER.match(source, pos)):
             name = match[0]
+            if source[match.end():match.end() + 1] == b'[':
+                found.extend(check_array_subscript(source, match.end()))
             assignment = source[match.end():match.end() + 1] == b'='
             if name in KNOWN:
                 if not skip_word and (expect_name or declaration or ((command_start or env_assignments) and assignment)):

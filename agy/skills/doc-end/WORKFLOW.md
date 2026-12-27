@@ -65,7 +65,7 @@ After compaction or a resume: `dc recover` with a new token, reload the document
 7. `dc check`, then `dc finalize`. It alone advances the baseline and the plan and then marks the messages; never edit those values by hand. If marking fails, run it again or run the commands it prints.
 
 ## Phase 5 — Release
-After `finalize`, if the profile has `release = <command>` and the operator has not withheld it, read `$kit/doc-end/release.md` and cut the release when `CHANGELOG.md` has content under `## Unreleased` or its newest `## vX.Y.Z` has no tag, and you are on the release branch (`main` unless the repository says otherwise) or a protocol major waits on this one. It needs no further authorization. Otherwise report `none, <reason>`, or `not configured`.
+After `finalize`, if the profile has `release = <command>` and the operator has not withheld it, read `$kit/doc-end/release.md` before deciding whether a release is needed. On the release branch (`main` unless the repository says otherwise), or when a protocol major waits on this one, follow its pending-publication and version-selection rules even if `Unreleased` is empty or the newest tag exists. It needs no further authorization. Otherwise report `none, <reason>`, or `not configured`.
 
 ## Output
 `Session state consolidated. Baseline advanced to <sha>. [docs touched]. [mechanical gate]. [completion: passed|qualified, <record>]. [messages: N settled, N nothing durable, N left open; N older open]. [keyword coverage]. [semantic review: N confirmed, N repaired, N unverifiable]. [work trace: created|updated <slug> | not needed]. [release: vX.Y.Z cut | none, <reason> | not cut — <reason> | not configured].`

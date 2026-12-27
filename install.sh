@@ -1168,6 +1168,13 @@ install_item() { # $1=src $2=dst
         fi ;;
       overwrite) $DRY_RUN || rm -rf "$dst"; echo "  remove   $dst (overwrite)" ;;
     esac
+  elif [[ "$ON_EXIST" == backup ]]; then
+    bak="$(prior_backup "$dst")"
+    if [[ -n "$bak" && ( -e "$bak" || -L "$bak" ) ]]; then
+      echo "  keep backup $bak; reinstall absent kit file $dst"
+    else
+      bak=""
+    fi
   fi
   if $DRY_RUN; then echo "  [dry]    $item_mode $dst"; return; fi
   mkdir -p "$(dirname "$dst")"

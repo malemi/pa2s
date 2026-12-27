@@ -118,6 +118,32 @@ count="$(awk -F '\t' -v dest="$combo_home/.claude/commands/nr.md" \
 }
 echo "shortcuts + doc-harness combined install has no duplicate destination: PASS"
 
+# A removed replacement does not relinquish the user's recorded backup.
+# Reinstall both a file and directory through the normal backup policy and
+# restore them through the ordinary uninstaller.
+deleted_home="$TEST_ROOT/deleted-home"
+deleted_command="$deleted_home/.claude/commands/nr.md"
+deleted_skill="$deleted_home/.agents/skills/nr"
+mkdir -p "$(dirname "$deleted_command")" "$deleted_skill"
+printf 'operator command\n' > "$deleted_command"
+printf 'operator skill\n' > "$deleted_skill/SKILL.md"
+HOME="$deleted_home" "$KIT_DIR/install.sh" --environment claude,codex --features shortcuts \
+  --mode copy --on-exist backup --yes >/dev/null
+manifest="$deleted_home/.config/pa2s/installed.tsv"
+command_backup="$(awk -F '\t' -v dest="$deleted_command" '$3 == dest { print $5 }' "$manifest")"
+skill_backup="$(awk -F '\t' -v dest="$deleted_skill" '$3 == dest { print $5 }' "$manifest")"
+[[ -f "$command_backup" && -f "$skill_backup/SKILL.md" ]]
+rm "$deleted_command"
+rm -r "$deleted_skill"
+HOME="$deleted_home" "$KIT_DIR/install.sh" --environment claude,codex --features shortcuts \
+  --mode symlink --on-exist backup --yes >/dev/null
+[[ "$(awk -F '\t' -v dest="$deleted_command" '$3 == dest { backup=$5 } END { print backup }' "$manifest")" == "$command_backup" ]]
+[[ "$(awk -F '\t' -v dest="$deleted_skill" '$3 == dest { backup=$5 } END { print backup }' "$manifest")" == "$skill_backup" ]]
+HOME="$deleted_home" "$KIT_DIR/uninstall.sh" --yes --restore-backups >/dev/null
+[[ "$(cat "$deleted_command")" == 'operator command' && "$(cat "$deleted_skill/SKILL.md")" == 'operator skill' ]]
+[[ ! -e "$command_backup" && ! -e "$skill_backup" ]]
+echo "deleted destination reinstall preserves file and directory backup restoration: PASS"
+
 # Every case above selects more than one runtime, so none of them can catch a
 # per-runtime gate that stopped gating. Install into one runtime at a time and
 # require the other two to receive nothing.

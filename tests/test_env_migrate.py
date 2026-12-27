@@ -291,3 +291,41 @@ printf '%s\\n' "$MRCALL_KIT_DIR"
     assert profile.read_text() == original
     after = subprocess.run(['bash', '-eu', str(profile)], env=env, text=True, capture_output=True, check=True)
     assert before.stdout == after.stdout == 'new\n'
+
+
+def test_indexed_array_refuses_before_changing_profiles(tmp_path):
+    first = tmp_path / '.profile'
+    first.write_text('export MRCALL_KIT_DIR=checkout\n')
+    second = tmp_path / '.bashrc'
+    originals = [
+        'export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=1\nvalues=(zero one)\n'
+        'printf "%s\\n" "${values[MRCALL_KIT_MEMORY_SLICE_TIMEOUT]}"\n',
+        'export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=1\nvalues=(zero one)\n'
+        'values[MRCALL_KIT_MEMORY_SLICE_TIMEOUT]=two\nprintf "%s\\n" "${values[1]}"\n',
+        'export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=1\nvalues=(zero one)\n'
+        'printf "%s\\n" "${values[$(printf 0) + MRCALL_KIT_MEMORY_SLICE_TIMEOUT]}"\n',
+        'export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=1\nvalues=(zero one)\n'
+        'printf -v "values[MRCALL_KIT_MEMORY_SLICE_TIMEOUT]" %s two\nprintf "%s\\n" "${values[1]}"\n',
+        'export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=1\nvalues=([MRCALL_KIT_MEMORY_SLICE_TIMEOUT]=one)\n'
+        'printf "%s\\n" "${values[1]}"\n',
+        'export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=1\ndeclare -a values=(\n'
+        '  [0]=zero [MRCALL_KIT_MEMORY_SLICE_TIMEOUT]=one\n)\nprintf "%s\\n" "${values[1]}"\n',
+    ]
+    env = environment(tmp_path)
+    for original, expected in zip(originals, ('one\n', 'two\n', 'one\n', 'two\n', 'one\n', 'one\n')):
+        second.write_text(original)
+        before = subprocess.run(['bash', '-eu', str(second)], env=env, text=True, capture_output=True, check=True)
+        result = invoke(tmp_path, '--apply')
+        assert result.returncode == 1 and 'array subscript' in result.stderr
+        assert first.read_text() == 'export MRCALL_KIT_DIR=checkout\n'
+        assert second.read_text() == original
+        after = subprocess.run(['bash', '-eu', str(second)], env=env, text=True, capture_output=True, check=True)
+        assert before.stdout == after.stdout == expected
+
+    second.write_text('export PA2S_MEMORY_SLICE_TIMEOUT=1\nvalues=([0]=zero [PA2S_MEMORY_SLICE_TIMEOUT]=one)\n'
+                      'printf "%s\\n" "${values[PA2S_MEMORY_SLICE_TIMEOUT]}"\n')
+    result = invoke(tmp_path, '--apply')
+    assert result.returncode == 0, result.stderr
+    assert first.read_text() == 'export PA2S_DIR=checkout\n'
+    assert subprocess.run(['bash', '-eu', str(second)], env=env, text=True, capture_output=True,
+                          check=True).stdout == 'one\n'
