@@ -516,8 +516,11 @@ completes it; the gate reads local tags only and never fetches.
 
 `CHANGELOG.md` contains `Unreleased` and dated version sections. With a configured
 command, `doc-end` Phase 5 first retries the newest `## vX.Y.Z` heading when no
-matching tag exists (even if `Unreleased` is empty, unless withheld; the release
-command itself enforces `main` and a clean tracked tree). Otherwise, it releases
+matching tag exists. For the kit's release command it also checks publication
+of an existing newest tag and retries an incomplete Release or missing
+required assets, even if `Unreleased` is empty, unless withheld. A conflict or
+unavailable publication check retains the pending version and reports the
+diagnostic. Otherwise, it releases
 at every passing closure on the release branch (`main`) whose `Unreleased` section
 is not empty and whose tracked tree carries no unrelated changes; it needs no
 separate authorization, and skips when not on `main`, when unrelated tracked
@@ -527,11 +530,15 @@ ordering, baseline update, push, and invocation; unrelated tracked work is not
 included.
 
 `shared/scripts/release.sh` runs from the checkout, never the installed command
-directory. It checks semver, matching protocol major, tag absence, nonempty
-changelog section, clean tracked tree, `main` at `origin/main`, the mechanical
-gate, all shell tests, and Python suites before tagging, pushing, and publishing.
-`--dry-run` runs checks and prints publication commands. Its fixture tests use
-a bare remote and a `gh` stub; those tests are not a production release.
+directory. It checks semver, matching protocol major, intended tag identity,
+nonempty changelog section, clean tracked tree, `main` at `origin/main`, the
+mechanical gate, shell tests and Python suites before tagging, pushing and
+publishing. A retry verifies the same intended HEAD and existing tag and
+publication content, then completes missing steps without overwriting existing
+assets. `--publication-status` is read-only: exit 0 means the tagged release and
+required assets are complete, exit 3 means pending publication, and exit 1
+reports an error or conflict. `--dry-run` runs checks and prints publication
+commands. Fixture tests use a bare remote and a `gh` stub.
 
 The tag and the release are titled `PA²S vX.Y.Z`. The release carries two files:
 `uninstall.sh`, and a copy of `get.sh` that installs the version being released.

@@ -182,7 +182,7 @@ and the opt-in shared board and local dashboard in [`docs/board-and-dashboard.md
 - `CHANGELOG.md` — release notes per version. `doc-end` cuts a release through
   `shared/scripts/release.sh` after a passing closure on the release branch (`main`)
   with no unrelated tracked changes and a non-empty `Unreleased` section (or retries
-  the newest untagged `## vX.Y.Z` heading even when `Unreleased` is empty), unless
+  the newest incomplete publication even when `Unreleased` is empty), unless
   the operator withholds it (rule, skips and refusals: `docs/documentation-harness.md`, "Releasing").
 
 ### Conventions

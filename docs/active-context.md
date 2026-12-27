@@ -29,9 +29,14 @@ The opt-in [board and dashboard](https://github.com/malemi/pa2s/blob/main/docs/b
 support local coordination and reactive cross-provider peer messaging across
 five clients (`claude`, `codex`, `opencode`, `agy` push-capable; `muse`
 pull-only). `board.sqlite3` remains schema `v1` append-only while sibling
-`router.sqlite3` tracks presence, `wait_leases`, receipts, and circuit
-breakers; `board wait` uses Linux `inotify` / macOS `kqueue`, and `board router`
+`router.sqlite3` schema v2 tracks presence, filtered `wait_leases`, receipts,
+submission attempts and circuit breakers. Automatic delivery fixes a target
+once resolved, requires explicit auto metadata, persists claims before native
+submission, and retains an unresolved receipt for ambiguous outcomes.
+`board wait` uses Linux `inotify` / macOS `kqueue`, and `board router`
 installs dormant with loop, rate, `veto`, and fail-closed token-spend guards.
+Stop previous-version board router/wait processes and finish in-flight
+pushes before a writer transactionally upgrades v1 router state.
 Standalone `--features board` installs ledger and native transport helpers
 without `supervision/store.py`, and dashboard `/api/board` projects redacted
 router/presence/delivery state strictly read-only. Dashboard supervision

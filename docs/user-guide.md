@@ -175,8 +175,8 @@ To give a repository durable project memory and review gates, run `/doc-create`
   substantial development (other applicable closures still run completion checks),
   advances the documentation baseline, and — when `release` is configured and
   not withheld — cuts a release on the release branch with no unrelated tracked
-  changes if `Unreleased` is non-empty (or retries the newest untagged
-  `## vX.Y.Z` heading even when `Unreleased` is empty; see
+  changes if `Unreleased` is non-empty (or retries the newest pending version,
+  including incomplete kit publication even when `Unreleased` is empty; see
   [`documentation-harness.md`](https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md)).
 
 ---
@@ -324,6 +324,11 @@ These two features solve different problems on different clients:
   checkout and run `./install.sh --mode symlink` with the desired client and
   feature choices. The bootstrap refuses legacy-layout refs while the PA²S
   installation is present.
+  Before updating a running reactive board installation, stop its router
+  (`python3 ~/.config/pa2s/board router stop`), end any old `board wait`
+  commands and let in-flight pushes finish. The next writer upgrades the
+  router database from schema 1 to 2. Restart the router with its usual
+  options when needed.
   Session workflows report the same update command when a kit helper is missing
   or too old. Select the needed feature, restart the client and retry. A
   repository with an older supported documentation profile still requires an
@@ -345,8 +350,9 @@ These two features solve different problems on different clients:
   ```
 
   Pass explicit shell file paths to select other profiles. The utility reports
-  name conflicts or ambiguous dynamic shell references before writes and never
-  displays values. Review a refused profile manually. The cron option
+  name conflicts or ambiguous shell references (including legacy names in
+  Bash array subscripts) before writes and never displays values. Review a
+  refused profile manually. The cron option
   covers verified kit-owned commands, preserving their schedule and other
   lines. The shell command retains the legacy HOME alias for custom kit roots;
   file migration leaves legacy HOME definitions by default. Update old

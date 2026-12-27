@@ -43,10 +43,15 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
     `spend_limit`, `deliver` in `auto|none`) live inside
     `entries.metadata_json`.
   - Sibling `router.sqlite3` (`0600`, `O_NOFOLLOW`, `st_nlink == 1`, WAL,
-    `PRAGMA user_version = 1`) stores mutable delivery state (`router_cursor`,
-    `presence`, `wait_leases`, `deliveries` with
-    `UNIQUE(entry_id, target_runtime, target_session_id)`, and
+    `PRAGMA user_version = 2`) stores mutable delivery state (`router_cursor`,
+    `presence`, `wait_leases`, `deliveries`, `submission_attempts`, and
     `circuit_breakers`) so receipt writes never touch `board.sqlite3-wal`.
+    A current reader accepts schema 1 or 2. A writer upgrades schema 1
+    transactionally, retaining all receipts and history. Legacy claims with
+    no known submission identity become `unresolved`; known uncertain
+    identities remain available for reconciliation. Stop old router and wait
+    processes and let any in-flight sends finish before updating. An older
+    writer cannot safely use migrated router state.
 - **Project normalization**: By default `--project` resolves to the canonical
   Git repository root through `shared/memory/paths.py:project_root()` (or a
   `git rev-parse` fallback when `memory` is absent, collapsing standard `.git`
@@ -95,16 +100,25 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
     the board directory and `board.sqlite3-wal`, or a bounded portable fallback.
     Every read checks `PRAGMA data_version` and closes SQLite cursors and
     connections before sleeping.
-  - `--for-me` registers an owned `wait_leases` row before scanning so inline
-    push and `board router` yield to the live waiter without duplicate
-    delivery.
+  - `--for-me` registers an owned `wait_leases` row with its initial cursor,
+    project filter and kind. Delivery and the waiter arbitrate ownership
+    transactionally. A sender yields only to a matching live lease, records
+    pending work durably. A timed-out waiter leaves pending work available.
+    The CLI finalizes the waiter receipt after its complete output is written
+    and flushed. A proven zero-byte output failure restores pending work for
+    a subsequent waiter; partial or interrupted output leaves an explicit
+    unresolved receipt and preserves the board entry for inspection.
 - **Reactive four-client delivery, presence, and `board router`**:
-  - Addressed `post`, `question`, `reply`, and `handoff` commands push directly
-    via `shared/board/transports/` unless `--no-push` is set, a live
-    `wait_leases` waiter owns delivery (`queued_for_waiter`), or a live
-    `board router` daemon is running (`queued_for_router`). Sandbox refusals
-    (`PermissionError`/`EACCES`/`EPERM`) and `waiting` targets record
-    `pending_relay` without failing the committed board write.
+  - Addressed `post`, `question`, `reply`, and `handoff` commands with explicit
+    automatic metadata push directly via `shared/board/transports/` unless
+    `--no-push` is set, a matching live waiter owns delivery
+    (`queued_for_waiter`), or a live router is running (`queued_for_router`).
+    Older passive entries without automatic metadata stay passive. The
+    automatic target is durably fixed once resolved. Sandbox refusals and
+    waiting targets record `pending_relay` without failing the committed board
+    write. A process-owned claim reserves its submission identifier before
+    potential native mutation. Recovery of an abandoned claim retries only
+    a proven unsent attempt; an uncertain outcome requires reconciliation.
   - **Transports**:
     - **Claude Code**: wraps `claude/supervision/transport.py` (`AF_UNIX`
       `SO_PEERCRED` inbox socket), gating `native_status in ('idle', 'shell',
@@ -121,9 +135,13 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
       `notLoaded`).
     - **OpenCode 2.5.x**: stdlib loopback HTTP client (ignoring `HTTP_PROXY`)
       using `0600` `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`
-      Basic Auth, excluding closed historical sessions unless registered in
-      `presence`, deferring active `/permission` or `/form` prompts, posting
-      `POST /api/session/{id}/synthetic` with `^msg_` IDs, and reconciling via
+      Basic Auth. Runtime-only discovery requires native activity or an
+      active caller registration within 300 seconds; idle discovery does
+      not renew registration. Stale inactive registrations are pruned
+      without overwriting a concurrent refresh. Explicit targets retain
+      the existing inspect/send rules. The transport defers active
+      `/permission` or `/form` prompts, posts
+      `POST /api/session/{id}/synthetic` with `^msg_` IDs, and reconciles via
       `/inbox` and `/message/{id}`.
     - **Antigravity CLI (`agy`) 1.6.x**: checks `presence/<id>.lock`
       non-intrusively (`/proc/locks` on Linux with fallback) and excludes child
@@ -134,6 +152,9 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
       projections); pushes gate on loopback `ConversationService/GetConversation`
       `runState` and invoke `agy agentapi send-message` with secrets passed via
       child `env` only.
+    - The loopback HTTP transports refuse redirects. An unclassified failure
+      after potential native submission stays uncertain rather than
+      authorizing another send.
     - **Muse Code (`muse`)**: remains pull-only (`state='pull_only'`, exit 0).
   - **Provenance, autonomy, and loop/spend guards**: every push records
     `kind='board'` in `shared/supervision/ledger.py` before send and renders an
@@ -144,10 +165,12 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
     send, delivery enforces active `veto` refusal (`blocked_veto`),
     `hop_count <= max_hops` (`blocked_max_hops`), a 3-round-trip / 6-message
     `120s` alternating ping-pong breaker (`blocked_ping_pong`), sliding-window
-    rate caps (`6/60s` per target, `20/60s` per project -> `rate_limited`),
-    250ms burst coalescing per target, fail-closed token ceilings (`--max-tokens`
-    / router `--max-project-tokens` -> `blocked_spend_limit` when delta reaches
-    the ceiling or baseline/live counter is unreadable), and a 3-failure
+    rate caps (`6/60s` per target, `20/60s` per project -> `rate_limited`)
+    using atomically reserved submission timestamps. Retries and coalesced
+    submissions use the same guard. The router coalesces bursts per target
+    over 250ms, enforces fail-closed token ceilings (`--max-tokens` / router
+    `--max-project-tokens` -> `blocked_spend_limit` when delta reaches the
+    ceiling or baseline/live counter is unreadable), and applies a 3-failure
     per-target circuit breaker (`circuit_open`).
   - **Optional relay daemon (`board router`)**: `board router start|status|stop|run-once`
     runs a dormant-by-default local relay (`router.json` `0600` with cross-OS

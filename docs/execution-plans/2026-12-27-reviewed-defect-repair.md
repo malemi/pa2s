@@ -80,6 +80,24 @@ Owner: `env-migrate.py`, `install.sh`, `release.sh`,
   wrong commit and unrelated existing release. No external publication in
   tests.
 
+## Verified results
+
+- D1/D2: the combined isolated board, transport, dashboard and path
+  migration suite passes 29 checks, including old passive entries, sticky
+  selection, actual waiter filter/cursor and failed/partial/interrupted
+  stdout handoff, v1/v2 receipt preservation and migration, dead/zombie
+  owner recovery, and concurrent/delayed rate reservations. The HTTP
+  listener fixture proves zero redirected credential requests; actual
+  controlled transport subprocess failures, output decoding and presence
+  expiry/prune races pass. Native external sends remain unverified.
+- D3: the actual Bash indexed and compound-array profile cases refuse
+  before any selected file changes, while canonical/ordinary cases work.
+  Isolated install/delete/reinstall/uninstall restores both the file and
+  directory backups. The actual release command with disposable remote
+  and controlled GitHub CLI verifies interrupted creation/upload/edit,
+  exact tag and asset checks, successful retries and conflict refusal.
+  Read-only publication status also verifies the real v9.27.0 release.
+
 ## Integration, verification and rollback
 
 Review each workstream and the combined source before documentation closure.
