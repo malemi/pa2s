@@ -97,6 +97,11 @@ highest-intelligence reachable candidate at or below $6.
 
 ## M2 — Daily refresh
 
+The installed-directory migration is verified and installed before M2. Isolated
+M2 source work may proceed during its release CI; merge, installation and live
+activation follow the published migration version. Budget refresh uses the
+new PA²S roots.
+
 **Commands**, all in `shared/scripts/ai-budget.py`:
 
 - `ai-budget refresh`: choose again now and apply.
