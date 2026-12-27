@@ -158,7 +158,10 @@ class ClaudeBoardTransport:
         except Exception as exc:
             raise TransportError(
                 str(exc),
-                uncertain=bool(getattr(exc, 'uncertain', False)),
+                # Native DeliveryError distinguishes proved preflight failures.
+                # An unclassified exception after entering native.send cannot
+                # prove that the recipient never received the frame.
+                uncertain=bool(getattr(exc, 'uncertain', True)),
                 sandbox_blocked=is_sandbox_error(exc),
             ) from None
         return {

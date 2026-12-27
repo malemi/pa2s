@@ -16,7 +16,8 @@ import uuid
 
 from .store import BoardError, RUNTIMES, default_board_home, validate_session_id
 
-ROUTER_SCHEMA_VERSION = 1
+ROUTER_SCHEMA_VERSION = 2
+RECLAIMABLE_STATES = ('pending_relay', 'deferred_waiting', 'rate_limited', 'circuit_open')
 _UNSET = object()
 _SECRET_ENDPOINT_KEYS = frozenset({'csrf_token', 'password', 'token', 'peer_token', 'auth', 'secret'})
 
@@ -91,6 +92,7 @@ class RouterStore:
         self.path = self.root / 'router.sqlite3'
         self.read_only = bool(read_only)
         self.conn = None
+        self.version = ROUTER_SCHEMA_VERSION
 
         for part in [self.root, *self.root.parents]:
             if part.is_symlink():
@@ -112,10 +114,11 @@ class RouterStore:
                 self.conn.row_factory = sqlite3.Row
                 self.conn.execute('PRAGMA busy_timeout=1000')
                 version = self.conn.execute('PRAGMA user_version').fetchone()[0]
-                if version != ROUTER_SCHEMA_VERSION:
+                if version not in (1, ROUTER_SCHEMA_VERSION):
                     raise BoardError(
-                        f'unsupported router schema version {version}; expected {ROUTER_SCHEMA_VERSION}'
+                        f'unsupported router schema version {version}; expected 1 or {ROUTER_SCHEMA_VERSION}'
                     )
+                self.version = version
             except BoardError:
                 self.close()
                 raise
@@ -254,6 +257,8 @@ class RouterStore:
             'project_root TEXT, '
             'since_seq INTEGER NOT NULL, '
             'expires_at REAL NOT NULL, '
+            'kind TEXT, '
+            'lease_id TEXT, '
             'PRIMARY KEY (runtime, session_id))',
             'CREATE TABLE deliveries ('
             'delivery_id TEXT PRIMARY KEY, '
@@ -273,6 +278,9 @@ class RouterStore:
             'next_retry_at REAL, '
             'created_at REAL NOT NULL, '
             'updated_at REAL NOT NULL, '
+            'claim_pid INTEGER, '
+            'claim_start_ticks TEXT, '
+            'submission_id TEXT, '
             'UNIQUE(entry_id, target_runtime, target_session_id))',
             'CREATE INDEX deliveries_state_retry ON deliveries(state, next_retry_at)',
             'CREATE INDEX deliveries_target_time ON deliveries(target_runtime, target_session_id, created_at)',
@@ -289,6 +297,34 @@ class RouterStore:
         ]
         for stmt in statements:
             conn.execute(stmt)
+        RouterStore._submission_schema(conn)
+
+    @staticmethod
+    def _submission_schema(conn):
+        conn.execute(
+            'CREATE TABLE submission_attempts ('
+            'attempt_id TEXT PRIMARY KEY, '
+            'project_root TEXT NOT NULL, target_runtime TEXT NOT NULL, '
+            'target_session_id TEXT NOT NULL, submitted_at REAL NOT NULL)'
+        )
+        conn.execute(
+            'CREATE INDEX submission_target_time ON submission_attempts'
+            '(target_runtime, target_session_id, submitted_at)'
+        )
+        conn.execute(
+            'CREATE INDEX submission_project_time ON submission_attempts(project_root, submitted_at)'
+        )
+        # A v1 process carrying an already-open connection must not start any
+        # new native submission after the upgrade, even if it missed the
+        # schema-version check performed by a fresh RouterStore.
+        for operation in ('INSERT', 'UPDATE'):
+            conn.execute(
+                f'CREATE TRIGGER deliveries_claim_owner_{operation.lower()} '
+                f'BEFORE {operation} ON deliveries '
+                "WHEN NEW.state='claimed' AND "
+                '(NEW.claim_pid IS NULL OR NEW.claim_start_ticks IS NULL) '
+                "BEGIN SELECT RAISE(ABORT, 'delivery claim requires a process identity'); END"
+            )
 
     def _schema(self):
         version = self.conn.execute('PRAGMA user_version').fetchone()[0]
@@ -296,10 +332,71 @@ class RouterStore:
             raise BoardError(f'newer router schema {version}; supported {ROUTER_SCHEMA_VERSION}')
         if version == ROUTER_SCHEMA_VERSION:
             return
+        if version == 1:
+            self._migrate_v1()
+            return
         tables = self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         if tables:
             raise BoardError('unversioned populated router database refused')
         self._apply_schema_statements(self.conn)
+
+    def _migrate_v1(self):
+        # Long-lived v1 routers and waiters must stop before upgrading the
+        # shared store since loaded code cannot honour the new arbitration.
+        info_path = self.root / 'router.json'
+        if info_path.exists() or info_path.is_symlink():
+            self._private(info_path)
+            try:
+                info = json.loads(info_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError) as error:
+                raise BoardError(f'unreadable router.json: {error}') from None
+            if not isinstance(info, dict):
+                raise BoardError('invalid router.json; stop the old board router before upgrading')
+            if is_same_process(info.get('pid'), info.get('start_id')):
+                raise BoardError('stop the running board router before upgrading router schema')
+        for row in self.conn.execute('SELECT * FROM wait_leases').fetchall():
+            if self._lease_live(row):
+                raise BoardError('stop running board wait commands before upgrading router schema')
+
+        self.conn.execute('ALTER TABLE wait_leases ADD COLUMN kind TEXT')
+        self.conn.execute('ALTER TABLE wait_leases ADD COLUMN lease_id TEXT')
+        self.conn.execute('ALTER TABLE deliveries ADD COLUMN claim_pid INTEGER')
+        self.conn.execute('ALTER TABLE deliveries ADD COLUMN claim_start_ticks TEXT')
+        self.conn.execute('ALTER TABLE deliveries ADD COLUMN submission_id TEXT')
+        # Old claims cannot prove whether native submission occurred. Keep
+        # their receipts and never blindly retry them. Existing known event
+        # identifiers remain available for reconciliation.
+        self.conn.execute(
+            "UPDATE deliveries SET state=CASE WHEN native_msg_id IS NULL THEN 'unresolved' ELSE 'uncertain' END, "
+            "last_error='legacy claim has no proven submission outcome' WHERE state='claimed'"
+        )
+        self.conn.execute(
+            "UPDATE deliveries SET state='unresolved', last_error='legacy uncertainty has no submission identifier' "
+            "WHERE state='uncertain' AND native_msg_id IS NULL"
+        )
+        for row in self.conn.execute(
+            "SELECT delivery_id, native_msg_id FROM deliveries WHERE state='uncertain'"
+        ).fetchall():
+            event_id = row['native_msg_id']
+            if event_id.startswith('msg_'):
+                try:
+                    event_id = str(uuid.UUID(event_id[4:]))
+                except ValueError:
+                    pass
+            self.conn.execute('UPDATE deliveries SET submission_id=? WHERE delivery_id=?',
+                              (event_id, row['delivery_id']))
+        self._submission_schema(self.conn)
+        # v1 did not record individual attempt times. Seed a conservative
+        # count from each known/latest receipt, coalescing shared native IDs.
+        self.conn.execute(
+            "INSERT INTO submission_attempts "
+            "SELECT 'legacy:' || MIN(delivery_id), project_root, target_runtime, target_session_id, MAX(updated_at) "
+            "FROM deliveries WHERE via IN ('inline','router') "
+            "AND state IN ('delivered','uncertain','unresolved','failed','pending_relay','circuit_open') "
+            "AND COALESCE(last_error,'') NOT IN ('deferred_to_wait_lease','queued_for_router') "
+            "GROUP BY project_root, target_runtime, target_session_id, COALESCE(native_msg_id,delivery_id)"
+        )
+        self.conn.execute(f'PRAGMA user_version={ROUTER_SCHEMA_VERSION}')
 
     @contextlib.contextmanager
     def _transaction(self):
@@ -429,57 +526,88 @@ class RouterStore:
             out.append(item)
         return out
 
-    def remove_presence(self, runtime, session_id):
+    def remove_presence(self, runtime, session_id, *, last_seen_at=None):
+        query = 'DELETE FROM presence WHERE runtime=? AND session_id=?'
+        params = (runtime, session_id)
+        if last_seen_at is not None:
+            query += ' AND last_seen_at=?'
+            params += (last_seen_at,)
         with self._transaction():
-            cur = self.conn.execute(
-                'DELETE FROM presence WHERE runtime=? AND session_id=?',
-                (runtime, session_id),
-            )
+            cur = self.conn.execute(query, params)
             return cur.rowcount
 
     # ---- Wait Leases ----
 
     def register_wait_lease(self, runtime, session_id, project_root, since_seq, ttl_seconds=3600.0,
-                            pid=None, start_id=None):
+                            pid=None, start_id=None, *, kind=None):
         if runtime not in RUNTIMES:
             raise BoardError(f'runtime must be one of {RUNTIMES}; got {runtime!r}')
         session_id = validate_session_id(session_id, 'session_id')
         waiter_pid = os.getpid() if pid is None else int(pid)
         waiter_start = proc_start_id(waiter_pid) if start_id is None else start_id
+        if not waiter_start:
+            raise BoardError('cannot establish board waiter process identity')
+        lease_id = str(uuid.uuid4())
         expires_at = time.time() + float(ttl_seconds)
         with self._transaction():
+            previous = self.conn.execute(
+                'SELECT * FROM wait_leases WHERE runtime=? AND session_id=?',
+                (runtime, session_id),
+            ).fetchone()
+            if previous is not None and self._lease_live(previous):
+                raise BoardError('another board waiter already owns this session')
             self.conn.execute(
                 'INSERT OR REPLACE INTO wait_leases('
-                'runtime, session_id, waiter_pid, waiter_start_ticks, project_root, since_seq, expires_at'
-                ') VALUES(?,?,?,?,?,?,?)',
-                (runtime, session_id, waiter_pid, waiter_start, project_root, int(since_seq), expires_at),
+                'runtime, session_id, waiter_pid, waiter_start_ticks, project_root, since_seq, expires_at, kind, lease_id'
+                ') VALUES(?,?,?,?,?,?,?,?,?)',
+                (runtime, session_id, waiter_pid, waiter_start, project_root, int(since_seq), expires_at,
+                 kind, lease_id),
             )
-        return {'runtime': runtime, 'session_id': session_id, 'pid': waiter_pid, 'start_id': waiter_start}
+        return {'runtime': runtime, 'session_id': session_id, 'pid': waiter_pid,
+                'start_id': waiter_start, 'lease_id': lease_id}
 
-    def release_wait_lease(self, runtime, session_id, pid=None):
+    def advance_wait_lease(self, runtime, session_id, lease_id, since_seq, ttl_seconds=3600.0):
+        with self._transaction():
+            cur = self.conn.execute(
+                'UPDATE wait_leases SET since_seq=MAX(since_seq,?), expires_at=? '
+                'WHERE runtime=? AND session_id=? AND lease_id=? AND waiter_pid=?',
+                (int(since_seq), time.time() + float(ttl_seconds), runtime, session_id, lease_id, os.getpid()),
+            )
+            if not cur.rowcount:
+                raise BoardError('board wait lease is no longer owned')
+
+    def release_wait_lease(self, runtime, session_id, pid=None, *, lease_id=None):
         waiter_pid = os.getpid() if pid is None else int(pid)
         with self._transaction():
+            where = 'runtime=? AND session_id=? AND waiter_pid=?'
+            params = [runtime, session_id, waiter_pid]
+            if lease_id is not None:
+                where += ' AND lease_id=?'
+                params.append(lease_id)
             self.conn.execute(
-                'DELETE FROM wait_leases WHERE runtime=? AND session_id=? AND waiter_pid=?',
-                (runtime, session_id, waiter_pid),
+                f'DELETE FROM wait_leases WHERE {where}', params,
             )
 
+    @staticmethod
+    def _lease_live(row):
+        if row['expires_at'] <= time.time():
+            return False
+        if not isinstance(row['waiter_pid'], int) or row['waiter_pid'] <= 0:
+            return False
+        if row['waiter_start_ticks']:
+            return is_same_process(row['waiter_pid'], row['waiter_start_ticks'])
+        try:
+            os.kill(row['waiter_pid'], 0)
+        except OSError:
+            return False
+        return True
+
     def prune_stale_wait_leases(self):
-        now = time.time()
         removed = 0
         with self._transaction():
             rows = self.conn.execute('SELECT runtime, session_id, waiter_pid, waiter_start_ticks, expires_at FROM wait_leases').fetchall()
             for row in rows:
-                dead = row['expires_at'] < now
-                if not dead:
-                    if row['waiter_start_ticks']:
-                        dead = not is_same_process(row['waiter_pid'], row['waiter_start_ticks'])
-                    else:
-                        try:
-                            os.kill(row['waiter_pid'], 0)
-                        except OSError:
-                            dead = True
-                if dead:
+                if not self._lease_live(row):
                     self.conn.execute(
                         'DELETE FROM wait_leases WHERE runtime=? AND session_id=?',
                         (row['runtime'], row['session_id']),
@@ -487,57 +615,240 @@ class RouterStore:
                     removed += 1
         return removed
 
-    def has_live_wait_lease(self, runtime, session_id, project_root=None):
+    def _wait_lease(self, runtime, session_id):
         if self.conn is None:
-            return False
-        now = time.time()
-        rows = self.conn.execute(
+            return None
+        return self.conn.execute(
             'SELECT * FROM wait_leases WHERE runtime=? AND session_id=?',
             (runtime, session_id),
-        ).fetchall()
-        for row in rows:
-            if row['expires_at'] < now:
-                continue
-            if project_root is not None and row['project_root'] is not None and row['project_root'] != project_root:
-                continue
-            if row['waiter_start_ticks']:
-                if is_same_process(row['waiter_pid'], row['waiter_start_ticks']):
-                    return True
-            else:
-                try:
-                    os.kill(row['waiter_pid'], 0)
-                    return True
-                except OSError:
-                    continue
-        return False
+        ).fetchone()
+
+    def _lease_matches(self, row, project_root, sequence=None, kind=None):
+        if row is None or not self._lease_live(row):
+            return False
+        if project_root is not None and row['project_root'] not in (None, project_root):
+            return False
+        if sequence is not None:
+            if self.version == 1 or not row['lease_id']:
+                return False
+            if int(sequence) <= row['since_seq'] or row['kind'] not in (None, kind):
+                return False
+        return True
+
+    def has_live_wait_lease(self, runtime, session_id, project_root=None, *, sequence=None, kind=None):
+        return self._lease_matches(self._wait_lease(runtime, session_id), project_root, sequence, kind)
+
+    def matching_waiters(self, project_root, sequence, kind, *, runtime=None, session_id=None):
+        if self.conn is None or self.version == 1:
+            return []
+        rows = self.conn.execute('SELECT * FROM wait_leases').fetchall()
+        return [
+            (row['runtime'], row['session_id']) for row in rows
+            if (runtime is None or row['runtime'] == runtime)
+            and (session_id is None or row['session_id'] == session_id)
+            and self._lease_matches(row, project_root, sequence, kind)
+        ]
 
     # ---- Deliveries ----
 
     def claim_delivery(self, entry_id, sequence, project_root, from_runtime, from_session_id,
                        target_runtime, target_session_id, *, via='inline', state='claimed',
-                       coalesced_entries=None):
-        """Atomically claim (entry_id, target_runtime, target_session_id); returns delivery dict or None if already claimed."""
+                       coalesced_entries=None, single_target=True):
+        """Claim an entry once (manual passive retrieval may claim separately for each actor)."""
+        with self._transaction():
+            rows = self._entry_receipts(entry_id)
+            if rows and (single_target or any(
+                (row['target_runtime'], row['target_session_id']) == (target_runtime, target_session_id)
+                for row in rows
+            )):
+                return None
+            return self._insert_delivery(entry_id, sequence, project_root, from_runtime, from_session_id,
+                                         target_runtime, target_session_id, via=via, state=state,
+                                         coalesced_entries=coalesced_entries)
+
+    def _entry_receipts(self, entry_id):
+        return self.conn.execute(
+            'SELECT * FROM deliveries WHERE entry_id=?', (entry_id,)
+        ).fetchall()
+
+    def entry_deliveries(self, entry_id):
+        return [self._delivery_row(row) for row in self._entry_receipts(entry_id)] if self.conn is not None else []
+
+    @staticmethod
+    def _claim_owner():
+        pid = os.getpid()
+        start = proc_start_id(pid)
+        if not start:
+            raise BoardError('cannot establish board delivery owner process identity')
+        return pid, start
+
+    def _insert_delivery(self, entry_id, sequence, project_root, from_runtime, from_session_id,
+                         target_runtime, target_session_id, *, via, state,
+                         coalesced_entries=None, last_error=None):
         delivery_id = str(uuid.uuid4())
         now = time.time()
         coalesced_json = json.dumps(list(coalesced_entries or [entry_id]))
+        pid, start = self._claim_owner() if state == 'claimed' else (None, None)
+        self.conn.execute(
+            'INSERT INTO deliveries('
+            'delivery_id, entry_id, sequence, project_root, from_runtime, from_session_id, '
+            'target_runtime, target_session_id, state, via, attempts, native_msg_id, '
+            'coalesced_entries_json, last_error, next_retry_at, created_at, updated_at, claim_pid, claim_start_ticks'
+            ') VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            (
+                delivery_id, entry_id, int(sequence), project_root, from_runtime, from_session_id,
+                target_runtime, target_session_id, state, via, 1, None,
+                coalesced_json, last_error, None, now, now, pid, start,
+            ),
+        )
+        return self._delivery_row(self.conn.execute(
+            'SELECT * FROM deliveries WHERE delivery_id=?', (delivery_id,)
+        ).fetchone())
+
+    def claim_for_push(self, entry, target_runtime, target_session_id, *, via,
+                       existing_delivery_id=None, queue_router=False):
+        """Arbitrate native submission, matching wait lease, and sticky target under one writer lock."""
         with self._transaction():
-            try:
-                self.conn.execute(
-                    'INSERT INTO deliveries('
-                    'delivery_id, entry_id, sequence, project_root, from_runtime, from_session_id, '
-                    'target_runtime, target_session_id, state, via, attempts, native_msg_id, '
-                    'coalesced_entries_json, last_error, next_retry_at, created_at, updated_at'
-                    ') VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                    (
-                        delivery_id, entry_id, int(sequence), project_root, from_runtime, from_session_id,
-                        target_runtime, target_session_id, state, via, 1, None,
-                        coalesced_json, None, None, now, now,
-                    ),
+            rows = self._entry_receipts(entry['id'])
+            if len(rows) > 1:
+                return None, None
+            previous = rows[0] if rows else None
+            if previous is not None:
+                if (previous['target_runtime'], previous['target_session_id']) != (target_runtime, target_session_id):
+                    return None, None
+                if previous['state'] not in RECLAIMABLE_STATES:
+                    return None, None
+                if existing_delivery_id != previous['delivery_id']:
+                    return None, None
+                if previous['next_retry_at'] is not None and previous['next_retry_at'] > time.time():
+                    return None, None
+            elif existing_delivery_id is not None:
+                return None, None
+
+            wait = self._lease_matches(
+                self._wait_lease(target_runtime, target_session_id),
+                entry['project_root'], entry['sequence'], entry['kind'],
+            )
+            queue = 'wait' if wait else ('router' if queue_router else None)
+            if queue:
+                reason = 'deferred_to_wait_lease' if wait else 'queued_for_router'
+                if previous is not None:
+                    return self._delivery_row(previous), queue
+                row = self._insert_delivery(
+                    entry['id'], entry['sequence'], entry['project_root'], entry['runtime'], entry['session_id'],
+                    target_runtime, target_session_id, via=via, state='pending_relay', last_error=reason,
                 )
-            except sqlite3.IntegrityError:
-                return None
-            row = self.conn.execute('SELECT * FROM deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
-            return self._delivery_row(row)
+                return row, queue
+            if previous is None:
+                return self._insert_delivery(
+                    entry['id'], entry['sequence'], entry['project_root'], entry['runtime'], entry['session_id'],
+                    target_runtime, target_session_id, via=via, state='claimed',
+                ), None
+            pid, start = self._claim_owner()
+            self.conn.execute(
+                "UPDATE deliveries SET state='claimed', via=?, attempts=attempts+1, native_msg_id=NULL, "
+                'submission_id=NULL, claim_pid=?, claim_start_ticks=?, updated_at=? WHERE delivery_id=?',
+                (via, pid, start, time.time(), previous['delivery_id']),
+            )
+            return self._delivery_row(self.conn.execute(
+                'SELECT * FROM deliveries WHERE delivery_id=?', (previous['delivery_id'],)
+            ).fetchone()), None
+
+    def claim_wait(self, entry, runtime, session_id, lease_id):
+        """Claim an eligible receipt for a waiter before exposing its contents."""
+        meta = entry.get('metadata') or {}
+        if ((entry['runtime'], entry['session_id']) == (runtime, session_id)
+                or not (meta.get('to_runtime') or meta.get('to_session'))
+                or meta.get('to_runtime') not in (None, runtime)
+                or meta.get('to_session') not in (None, session_id)):
+            return False
+        with self._transaction():
+            lease = self._wait_lease(runtime, session_id)
+            if not self._lease_matches(lease, entry['project_root'], entry['sequence'], entry['kind']):
+                return False
+            if lease['lease_id'] != lease_id or lease['waiter_pid'] != os.getpid():
+                return False
+            rows = self._entry_receipts(entry['id'])
+            own = [row for row in rows
+                   if (row['target_runtime'], row['target_session_id']) == (runtime, session_id)]
+            automatic = meta.get('deliver') == 'auto'
+            # A terminal wildcard receipt records an unresolved address,
+            # never a chosen native destination. Preserve its identity when
+            # an eligible waiter manually resolves and consumes the entry.
+            unresolved = (
+                rows[0] if len(rows) == 1
+                and rows[0]['state'] in ('pull_only', 'unreachable', 'ambiguous_target')
+                and '*' in (rows[0]['target_runtime'], rows[0]['target_session_id'])
+                and rows[0]['target_runtime'] in ('*', runtime)
+                and rows[0]['target_session_id'] in ('*', session_id)
+                else None
+            )
+            if automatic:
+                if len(rows) != len(own) and unresolved is None:
+                    return False
+                if (not rows or unresolved is not None) and not (meta.get('to_runtime') and meta.get('to_session')):
+                    waiters = self.matching_waiters(
+                        entry['project_root'], entry['sequence'], entry['kind'],
+                        runtime=meta.get('to_runtime'), session_id=meta.get('to_session'),
+                    )
+                    waiters = [actor for actor in waiters if actor != (entry['runtime'], entry['session_id'])]
+                    if len(waiters) != 1:
+                        return False
+            if unresolved is not None:
+                own = [unresolved]
+            if not own:
+                return self._insert_delivery(
+                    entry['id'], entry['sequence'], entry['project_root'], entry['runtime'], entry['session_id'],
+                    runtime, session_id, via='wait', state='claimed',
+                )
+            if len(own) != 1 or (unresolved is None and own[0]['state'] not in RECLAIMABLE_STATES):
+                return False
+            pid, start = self._claim_owner()
+            self.conn.execute(
+                "UPDATE deliveries SET state='claimed', via='wait', updated_at=?, last_error=NULL, "
+                'next_retry_at=NULL, claim_pid=?, claim_start_ticks=?, native_msg_id=NULL, '
+                'submission_id=NULL, coalesced_entries_json=?, target_runtime=?, target_session_id=? WHERE delivery_id=?',
+                (time.time(), pid, start, json.dumps([entry['id']]), runtime, session_id, own[0]['delivery_id']),
+            )
+            return self._delivery_row(self.conn.execute(
+                'SELECT * FROM deliveries WHERE delivery_id=?', (own[0]['delivery_id'],)
+            ).fetchone())
+
+    def consume_wait(self, entry, runtime, session_id, lease_id):
+        """Consume an eligible receipt directly for in-process callers."""
+        with self.delivery_claim_scope() as claimed:
+            row = self.claim_wait(entry, runtime, session_id, lease_id)
+            if not row:
+                return False
+            claimed.append(row)
+            self.finish_wait_claims([row['delivery_id']], 'delivered')
+            return True
+
+    def _wait_claim_update(self, delivery_ids, assignments, values):
+        pid, start = self._claim_owner()
+        placeholders = ','.join('?' for _ in delivery_ids)
+        with self._transaction():
+            cur = self.conn.execute(
+                f"UPDATE deliveries SET {assignments} WHERE state='claimed' AND via='wait' "
+                f'AND claim_pid=? AND claim_start_ticks=? AND delivery_id IN ({placeholders})',
+                (*values, pid, start, *delivery_ids),
+            )
+            if cur.rowcount != len(delivery_ids):
+                raise BoardError('wait output no longer owns every delivery claim')
+
+    def reserve_wait_output(self, delivery_ids):
+        """Persist the identity of a potentially visible output before writing it."""
+        self._wait_claim_update(delivery_ids, 'submission_id=?, updated_at=?',
+                                (str(uuid.uuid4()), time.time()))
+
+    def finish_wait_claims(self, delivery_ids, state, *, error=None):
+        """Finalize all receipts in an output together, retaining any ambiguous output identity."""
+        self._wait_claim_update(
+            delivery_ids,
+            "state=?, updated_at=?, last_error=?, claim_pid=NULL, claim_start_ticks=NULL, "
+            "submission_id=CASE WHEN ?='unresolved' THEN submission_id ELSE NULL END",
+            (state, time.time(), error, state),
+        )
 
     def update_delivery(self, delivery_id, *, state=None, via=None, native_msg_id=_UNSET,
                         last_error=_UNSET, next_retry_at=_UNSET, increment_attempts=False,
@@ -548,6 +859,8 @@ class RouterStore:
         if state is not None:
             sets.append('state=?')
             params.append(state)
+            if state != 'claimed':
+                sets.extend(('claim_pid=NULL', 'claim_start_ticks=NULL'))
         if via is not None:
             sets.append('via=?')
             params.append(via)
@@ -614,48 +927,149 @@ class RouterStore:
         ).fetchall()
         return [self._delivery_row(r) for r in rows]
 
-    def recent_push_counts(self, project_root, target_runtime, target_session_id, window_seconds=60.0,
-                           exclude_delivery_id=None, exclude_delivery_ids=None):
+    def recent_push_counts(self, project_root, target_runtime, target_session_id, window_seconds=60.0):
         if self.conn is None:
             return 0, 0
         since = time.time() - float(window_seconds)
-        push_states = ('delivered', 'uncertain', 'queued', 'claimed')
-        ph = ','.join('?' for _ in push_states)
-        excluded = []
-        if exclude_delivery_id is not None:
-            excluded.append(exclude_delivery_id)
-        if exclude_delivery_ids:
-            for item in exclude_delivery_ids:
-                if item is not None and item not in excluded:
-                    excluded.append(item)
-        if excluded:
-            excl_ph = ','.join('?' for _ in excluded)
-            excl_sql = f' AND delivery_id NOT IN ({excl_ph})'
-            excl_args = tuple(excluded)
+        # A previous attempt for the same delivery counts against the window.
+        if self.version == 1:  # Existing v1 read-only stores remain inspectable.
+            counts_sql = (
+                'SELECT COUNT(DISTINCT COALESCE(native_msg_id,delivery_id)) FROM deliveries '
+                "WHERE via IN ('inline','router') AND state IN ('delivered','uncertain','claimed') "
+                'AND updated_at>=? AND '
+            )
         else:
-            excl_sql = ''
-            excl_args = ()
+            counts_sql = 'SELECT COUNT(*) FROM submission_attempts WHERE submitted_at>=? AND '
         target_cnt = self.conn.execute(
-            f"SELECT COUNT(DISTINCT COALESCE(native_msg_id, delivery_id)) FROM deliveries "
-            f"WHERE target_runtime=? AND target_session_id=? "
-            f"AND via IN ('inline','router') AND state IN ({ph}) AND created_at>=?{excl_sql}",
-            (target_runtime, target_session_id, *push_states, since, *excl_args),
+            counts_sql + 'target_runtime=? AND target_session_id=?',
+            (since, target_runtime, target_session_id),
         ).fetchone()[0]
-        project_cnt = self.conn.execute(
-            f"SELECT COUNT(DISTINCT COALESCE(native_msg_id, delivery_id)) FROM deliveries "
-            f"WHERE project_root=? "
-            f"AND via IN ('inline','router') AND state IN ({ph}) AND created_at>=?{excl_sql}",
-            (project_root, *push_states, since, *excl_args),
-        ).fetchone()[0]
+        project_cnt = self.conn.execute(counts_sql + 'project_root=?', (since, project_root)).fetchone()[0]
         return int(target_cnt), int(project_cnt)
+
+    def reserve_submission(self, delivery_ids, event_id, project_root, target_runtime, target_session_id,
+                           *, target_limit, project_limit, window_seconds):
+        """Atomically reserve one native attempt and persist its reconciliation UUID before send."""
+        ids = tuple(dict.fromkeys(delivery_ids))
+        if not ids:
+            raise BoardError('submission requires at least one delivery claim')
+        pid, start = self._claim_owner()
+        placeholders = ','.join('?' for _ in ids)
+        with self._transaction():
+            rows = self.conn.execute(
+                f'SELECT * FROM deliveries WHERE delivery_id IN ({placeholders})', ids
+            ).fetchall()
+            if len(rows) != len(ids) or any(
+                row['state'] != 'claimed' or row['claim_pid'] != pid
+                or row['claim_start_ticks'] != start or row['submission_id'] is not None
+                or (row['project_root'], row['target_runtime'], row['target_session_id'])
+                != (project_root, target_runtime, target_session_id)
+                for row in rows
+            ):
+                raise BoardError('native submission does not own every delivery claim')
+            target_count, project_count = self.recent_push_counts(
+                project_root, target_runtime, target_session_id, window_seconds=window_seconds
+            )
+            if target_count >= target_limit or project_count >= project_limit:
+                return False, target_count, project_count
+            now = time.time()
+            self.conn.execute(
+                'INSERT INTO submission_attempts VALUES(?,?,?,?,?)',
+                (event_id, project_root, target_runtime, target_session_id, now),
+            )
+            self.conn.execute(
+                f'UPDATE deliveries SET submission_id=?, updated_at=?, coalesced_entries_json=? '
+                f'WHERE delivery_id IN ({placeholders})',
+                (event_id, now, json.dumps([row['entry_id'] for row in sorted(rows, key=lambda row: row['sequence'])]), *ids),
+            )
+            return True, target_count, project_count
+
+    @staticmethod
+    def _claim_owner_live(row):
+        pid = row['claim_pid']
+        expected = row['claim_start_ticks']
+        if not pid or not expected:
+            return False
+        actual = proc_start_id(pid)
+        if actual is not None:
+            return actual == expected
+        # A zombie has exited even though kill(pid, 0) continues to succeed
+        # until its parent reaps it. Treat only a proven zombie as dead here.
+        if sys.platform == 'linux':
+            try:
+                raw = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8', errors='replace')
+                if raw[raw.rfind(')') + 1:].split()[0] in ('Z', 'X'):
+                    return False
+            except (OSError, IndexError):
+                pass
+        # A transient inability to identify a live process is not proof that
+        # its claim is abandoned. Wait for death or a different start identity.
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass
+        return True
+
+    @contextlib.contextmanager
+    def delivery_claim_scope(self):
+        """Track this invocation's claims and release any unfinished claims when it raises."""
+        claimed = []
+        try:
+            yield claimed
+        except BaseException:
+            self.recover_abandoned_claims(owned_delivery_ids=[row['delivery_id'] for row in claimed])
+            raise
+
+    def recover_abandoned_claims(self, *, owned_delivery_ids=None):
+        """Make interrupted work explicit without stealing live ownership or resending unknown outcomes."""
+        recovered = []
+        query = "SELECT * FROM deliveries WHERE state='claimed'"
+        params = ()
+        if owned_delivery_ids is not None:
+            if not owned_delivery_ids:
+                return recovered
+            placeholders = ','.join('?' for _ in owned_delivery_ids)
+            query += f' AND delivery_id IN ({placeholders}) AND claim_pid=? AND claim_start_ticks=?'
+            params = (*owned_delivery_ids, *self._claim_owner())
+        with self._transaction():
+            rows = self.conn.execute(query, params).fetchall()
+            for row in rows:
+                if owned_delivery_ids is None and self._claim_owner_live(row):
+                    continue
+                reason = 'delivery invocation interrupted' if owned_delivery_ids is not None else 'delivery owner exited'
+                if row['submission_id'] and row['via'] == 'wait':
+                    state = 'unresolved'
+                    error = f'{reason} during wait output; output may have been visible'
+                elif row['submission_id']:
+                    state = 'uncertain'
+                    error = f'{reason} after reserving submission; reconcile before retry'
+                elif row['claim_pid'] and row['claim_start_ticks']:
+                    state = 'pending_relay'
+                    error = f'{reason} before submission reservation'
+                else:
+                    state = 'unresolved'
+                    error = 'delivery claim lacks a proven owner or submission outcome'
+                self.conn.execute(
+                    'UPDATE deliveries SET state=?, last_error=?, next_retry_at=NULL, updated_at=?, '
+                    'claim_pid=NULL, claim_start_ticks=NULL WHERE delivery_id=?',
+                    (state, error, time.time(), row['delivery_id']),
+                )
+                recovered.append(self._delivery_row(self.conn.execute(
+                    'SELECT * FROM deliveries WHERE delivery_id=?', (row['delivery_id'],)
+                ).fetchone()))
+        return recovered
 
     def list_due_retries(self, now=None, limit=100):
         if self.conn is None:
             return []
         ts = time.time() if now is None else float(now)
         rows = self.conn.execute(
-            "SELECT * FROM deliveries WHERE state IN ('pending_relay', 'rate_limited', 'circuit_open') "
-            "AND (next_retry_at IS NULL OR next_retry_at <= ?) ORDER BY sequence ASC LIMIT ?",
+            "SELECT d.* FROM deliveries AS d WHERE state IN ('pending_relay', 'deferred_waiting', 'rate_limited', 'circuit_open') "
+            "AND (next_retry_at IS NULL OR next_retry_at <= ?) "
+            "AND NOT EXISTS (SELECT 1 FROM deliveries AS other WHERE other.entry_id=d.entry_id "
+            "AND other.delivery_id!=d.delivery_id) ORDER BY sequence ASC LIMIT ?",
             (ts, int(limit)),
         ).fetchall()
         return [self._delivery_row(r) for r in rows]

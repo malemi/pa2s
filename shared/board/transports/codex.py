@@ -260,7 +260,10 @@ class CodexBoardTransport:
         except Exception as exc:
             raise TransportError(
                 str(exc),
-                uncertain=bool(getattr(exc, 'uncertain', False)),
+                # A malformed acknowledgement or connection cleanup can fail
+                # after queue/add. Preserve explicit native DeliveryError
+                # classification; otherwise the submission is unknown.
+                uncertain=bool(getattr(exc, 'uncertain', True)),
                 sandbox_blocked=is_sandbox_error(exc),
             ) from None
         return {

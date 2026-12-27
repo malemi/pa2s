@@ -472,8 +472,8 @@ def _read_board_router(base, project=None, delivery_limit=50):
         if conn is None:
             raise DashboardError(f'unreadable router store: {router_db}')
         version = conn.execute('PRAGMA user_version').fetchone()[0]
-        if version != 1:
-            raise DashboardError(f'unsupported router schema version {version}; expected 1')
+        if version not in (1, 2):
+            raise DashboardError(f'unsupported router schema version {version}; expected 1 or 2')
         tables = _existing_tables(conn)
         cursor_seq = 0
         if 'router_cursor' in tables:

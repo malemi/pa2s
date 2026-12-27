@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,6 +15,18 @@ import uuid
 from ..router_store import proc_start_id
 from ..store import canonical_project
 from . import LOOPBACK_OPENER, TransportError, is_sandbox_error
+
+
+REGISTRATION_TTL_SECONDS = 300
+
+
+def has_fresh_registration(row, *, now=None):
+    """Without native activity, only a recent active registration is eligible."""
+    seen = row.get('last_seen_at')
+    if row.get('state') != 'active' or not isinstance(seen, (float, int)):
+        return False
+    age = (time.time() if now is None else now) - seen
+    return 0 <= age < REGISTRATION_TTL_SECONDS
 
 
 def _service_json_path(env=None):
@@ -93,9 +106,12 @@ class OpenCodeBoardTransport:
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
             # Never include Authorization or password text in errors.
+            detail = ' (redirect refused)' if 300 <= exc.code < 400 else ''
+            # The service has received the request. An HTTP error does not
+            # prove that a synthetic submission was never accepted.
             raise TransportError(
-                f'OpenCode HTTP {exc.code} on {method} {path}',
-                uncertain=False,
+                f'OpenCode HTTP {exc.code} on {method} {path}{detail}',
+                uncertain=bool(mutation),
             ) from None
         except Exception as exc:
             sb = is_sandbox_error(exc)
@@ -139,8 +155,10 @@ class OpenCodeBoardTransport:
         reg = set(registered_ids or ())
         if self.router_store is not None:
             try:
+                now = time.time()
                 for row in self.router_store.list_presence(project_root=project_root, runtime='opencode'):
-                    reg.add(row['session_id'])
+                    if has_fresh_registration(row, now=now):
+                        reg.add(row['session_id'])
             except Exception:
                 pass
         eligible = active | reg
@@ -206,6 +224,7 @@ class OpenCodeBoardTransport:
             'cwd': cwd,
             'project_root': canonical_project(cwd) if cwd else None,
             'status': status,
+            'native_active': session_id in active,
             'can_accept_input': status in ('idle', 'active'),
             'tokens': info.get('tokens'),
         }

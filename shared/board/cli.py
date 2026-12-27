@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 
@@ -24,7 +25,7 @@ from .store import (
     canonical_project,
     detect_actor,
 )
-from .watch import wait_for_entries
+from .watch import WaitOutputError, wait_for_entries
 
 _INSTALL_ROOT = None
 _ENTRY_PATH = None
@@ -250,6 +251,26 @@ def _print_result(result, as_json, command, extra=None):
         print(_format_entry(result))
 
 
+def _publish_wait_result(result, as_json):
+    """Write all wait output, distinguishing a proven zero-byte error from partial output."""
+    sent = 0
+    try:
+        text = (json.dumps({'ok': True, 'result': result}, allow_nan=False) if as_json
+                else '\n'.join(_format_entry(item) for item in result['entries']))
+        payload = memoryview((text + '\n').encode(sys.stdout.encoding or 'utf-8', sys.stdout.errors or 'strict'))
+        sys.stdout.flush()
+        fd = sys.stdout.fileno()
+        while sent < len(payload):
+            written = os.write(fd, payload[sent:sent + 4096])
+            if written <= 0:
+                raise OSError('stdout made no write progress')
+            sent += written
+        sys.stdout.flush()
+    except (OSError, ValueError) as error:
+        detail = 'partial wait output; inspect board history' if sent else 'wait output failed before writing any bytes; retry'
+        raise WaitOutputError(f'{detail}: {error}', partial=bool(sent)) from error
+
+
 def _maybe_touch_read_caller(board_home, args, project):
     """Refresh caller presence only when router.sqlite3 already exists (never creates files)."""
     if project is None:
@@ -377,7 +398,10 @@ def main(argv=None):
                 session_id=session_id,
                 kind=args.kind,
                 timeout=args.timeout,
+                publish=(lambda result: _publish_wait_result(result, args.json)) if args.for_me else None,
             )
+            if args.for_me and not result['timed_out']:
+                return 0
         elif is_read:
             with BoardStore(args.board_home, read_only=True) as store:
                 if args.command == 'feed':
@@ -479,6 +503,9 @@ def main(argv=None):
 
         _print_result(result, args.json, args.command)
         return 0
+    except WaitOutputError as error:
+        print(f'board: {error}', file=sys.stderr)
+        return 1
     except (BoardError, sqlite3.Error, OSError, ValueError) as error:
         if args.json:
             print(json.dumps({'ok': False, 'error': str(error)}))

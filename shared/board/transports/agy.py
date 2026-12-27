@@ -212,7 +212,8 @@ class AgyBoardTransport:
                 raw = resp.read().decode('utf-8', errors='replace')
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
-            raise TransportError(f'Antigravity ConversationService HTTP {exc.code}') from None
+            detail = ' (redirect refused)' if 300 <= exc.code < 400 else ''
+            raise TransportError(f'Antigravity ConversationService HTTP {exc.code}{detail}') from None
         except Exception as exc:
             raise TransportError(
                 f'Antigravity ConversationService error: {type(exc).__name__}',
@@ -344,7 +345,9 @@ class AgyBoardTransport:
         try:
             res = subprocess.run(
                 [exe, 'agentapi', 'send-message', '--title=PA2S board message', session_id, text],
-                capture_output=True, text=True, timeout=self.timeout, env=child_env,
+                # Do not let decoding incidental output hide the child's actual
+                # return code after a possible native submission.
+                capture_output=True, timeout=self.timeout, env=child_env,
             )
         except subprocess.TimeoutExpired:
             raise TransportError('agy agentapi send-message timed out', uncertain=True) from None
@@ -354,11 +357,13 @@ class AgyBoardTransport:
                 sandbox_blocked=is_sandbox_error(exc),
             ) from None
         if res.returncode != 0:
-            err_line = (res.stderr or res.stdout or '').strip().splitlines()[:1]
+            err_line = (res.stderr or res.stdout or b'').decode('utf-8', errors='replace').strip().splitlines()[:1]
             detail = err_line[0] if err_line else f'exit {res.returncode}'
             # Redact CSRF token if any downstream output echoed it.
             detail = detail.replace(csrf, '[REDACTED]')
-            raise TransportError(f'agy agentapi send-message refused: {detail}', uncertain=False)
+            # A nonzero process exit does not prove that the native service
+            # rejected the submission before accepting the message.
+            raise TransportError(f'agy agentapi send-message failed: {detail}', uncertain=True)
         return {'status': 'delivered', 'event_id': str(event_id), 'native_msg_id': str(event_id)}
 
     def _transcript_path(self, session_id):

@@ -377,8 +377,15 @@ def entry_matches_recipient(entry, runtime, session_id):
     return True
 
 
+class WaitOutputError(BoardError):
+    def __init__(self, message, *, partial):
+        super().__init__(message)
+        self.partial = partial
+
+
 def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=False,
-                     runtime=None, session_id=None, kind=None, timeout=None, env=None):
+                     runtime=None, session_id=None, kind=None, timeout=None, env=None,
+                     publish=None):
     """Wait at zero tokens until matching board entries appear after since_seq."""
     if for_me and (not runtime or not session_id):
         raise BoardError('--for-me requires an identifiable actor (env or --runtime/--session-id)')
@@ -387,20 +394,19 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
 
     with BoardCursorWatcher(board_home=board_home, env=env, ensure_dir=True) as watcher:
         deadline = None if timeout is None else (time.monotonic() + float(timeout))
-        lease_active = False
+        lease_id = None
+        # Snapshot before making the lease visible. A sender in this interval
+        # competes through the same receipt claim as the waiter, so it cannot
+        # be suppressed by a lease whose eventual cursor may discard the entry.
+        cursor = watcher.current_max_sequence() if since_seq is None else int(since_seq)
 
         if for_me:
             ttl = max(60.0, float(timeout) + 60.0) if timeout is not None else 3600.0
-            initial_since = 0 if since_seq is None else int(since_seq)
             with RouterStore(watcher.root, read_only=False, env=env) as rstore:
-                rstore.register_wait_lease(runtime, session_id, project, initial_since, ttl_seconds=ttl)
-            lease_active = True
-
-        cursor = watcher.current_max_sequence() if since_seq is None else int(since_seq)
-        if for_me and since_seq is None:
-            ttl = max(60.0, float(timeout) + 60.0) if timeout is not None else 3600.0
-            with RouterStore(watcher.root, read_only=False, env=env) as rstore:
-                rstore.register_wait_lease(runtime, session_id, project, cursor, ttl_seconds=ttl)
+                rstore.recover_abandoned_claims()
+                lease = rstore.register_wait_lease(runtime, session_id, project, cursor,
+                                                   ttl_seconds=ttl, kind=kind)
+                lease_id = lease['lease_id']
 
         try:
             page_limit = 200
@@ -409,47 +415,44 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
                 if entries:
                     cursor = max(cursor, entries[-1]['sequence'])
                     matched = [e for e in entries if entry_matches_recipient(e, runtime, session_id)] if for_me else entries
-                    if matched:
-                        if for_me:
-                            deliverable = []
-                            with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                    if for_me:
+                        with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                            with rstore.delivery_claim_scope() as claimed:
+                                deliverable = []
                                 for item in matched:
-                                    claimed = rstore.claim_delivery(
-                                        item['id'], item['sequence'], item['project_root'],
-                                        item['runtime'], item['session_id'],
-                                        runtime, session_id,
-                                        via='wait', state='delivered',
-                                    )
-                                    if claimed is not None:
+                                    row = rstore.claim_wait(item, runtime, session_id, lease_id)
+                                    if row:
+                                        claimed.append(row)
                                         deliverable.append(item)
-                                        continue
-                                    existing = rstore.get_delivery_for(item['id'], runtime, session_id)
-                                    if existing and existing['state'] in (
-                                        'pending_relay', 'deferred_waiting', 'rate_limited', 'circuit_open'
-                                    ):
-                                        updated = rstore.update_delivery(
-                                            existing['delivery_id'],
-                                            state='delivered',
-                                            via='wait',
-                                            last_error=None,
-                                            expected_states=('pending_relay', 'deferred_waiting', 'rate_limited', 'circuit_open'),
-                                        )
-                                        if updated is not None:
-                                            deliverable.append(item)
-                            if not deliverable:
-                                if len(entries) >= page_limit:
-                                    continue
-                                # All matched entries were already delivered/terminal; continue waiting.
-                                matched = []
-                            else:
-                                matched = deliverable
-                        if matched:
-                            return {
-                                'timed_out': False,
-                                'backend': watcher.backend,
-                                'last_sequence': cursor,
-                                'entries': matched,
-                            }
+                                if deliverable:
+                                    result = {
+                                        'timed_out': False,
+                                        'backend': watcher.backend,
+                                        'last_sequence': cursor,
+                                        'entries': deliverable,
+                                    }
+                                    ids = [row['delivery_id'] for row in claimed]
+                                    if publish is not None:
+                                        rstore.reserve_wait_output(ids)
+                                        try:
+                                            publish(result)
+                                        except WaitOutputError as error:
+                                            state = 'unresolved' if error.partial else 'pending_relay'
+                                            rstore.finish_wait_claims(ids, state, error=str(error))
+                                            raise
+                                    rstore.finish_wait_claims(ids, 'delivered')
+                                    return result
+                                # Scanned entries not consumed by this waiter
+                                # must no longer be deferred to its lease.
+                                rstore.advance_wait_lease(runtime, session_id, lease_id, cursor, ttl)
+                            matched = []
+                    if matched:
+                        return {
+                            'timed_out': False,
+                            'backend': watcher.backend,
+                            'last_sequence': cursor,
+                            'entries': matched,
+                        }
                     if len(entries) >= page_limit:
                         continue
                 if deadline is not None:
@@ -467,11 +470,11 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
                 watcher.wait_for_change(timeout=wait_slice)
                 if for_me and deadline is None:
                     with RouterStore(watcher.root, read_only=False, env=env) as rstore:
-                        rstore.register_wait_lease(runtime, session_id, project, cursor, ttl_seconds=3600.0)
+                        rstore.advance_wait_lease(runtime, session_id, lease_id, cursor, ttl)
         finally:
-            if lease_active:
+            if lease_id is not None:
                 try:
                     with RouterStore(watcher.root, read_only=False, env=env) as rstore:
-                        rstore.release_wait_lease(runtime, session_id)
+                        rstore.release_wait_lease(runtime, session_id, lease_id=lease_id)
                 except (BoardError, OSError, sqlite3.Error):
                     pass

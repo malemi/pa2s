@@ -15,6 +15,7 @@ import path_migration_state as migration
 import goal_acceptance
 from goal_store import GoalStore
 from shared.board.store import BoardStore
+from shared.board.router_store import RouterStore
 from shared.dashboard import data as dashboard
 from shared.memory import store as memory_store
 from shared.supervision.ledger import Ledger
@@ -168,6 +169,14 @@ def test_catalog_ledger_external_root_goal_and_recovery(roots, monkeypatch):
     home, old, new, config = roots
     outside = home / 'outside'
     catalog, project, project_path, pending, ledger = fixture_databases(old, outside)
+    with RouterStore(old / 'board') as router:
+        router_project = str(old / 'fixture-project')
+        claim = router.claim_delivery('fixture-entry', 1, router_project, 'claude', 'sender', 'codex', 'receiver')
+        assert router.reserve_submission(
+            [claim['delivery_id']], 'fixture-attempt', router_project, 'codex', 'receiver',
+            target_limit=6, project_limit=20, window_seconds=60,
+        )[0]
+        router.update_delivery(claim['delivery_id'], state='delivered')
     goal_path, goal = fixture_goal(old)
     journal = apply_fixture(home, old, new, config, forward=False)
     assert not old.exists()
@@ -176,6 +185,7 @@ def test_catalog_ledger_external_root_goal_and_recovery(roots, monkeypatch):
     data = dashboard.read_recall(env={'MRCALL_KIT_MEMORY_HOME': str(new / 'memory')})
     assert project in [item['project_root'] for item in data['projects']]
     assert sqlite_value(new / 'ledger/ledger.sqlite3', 'SELECT state_root FROM claims') == [(str(new / 'supervision'),)]
+    assert sqlite_value(new / 'board/router.sqlite3', 'SELECT project_root FROM submission_attempts') == [(str(new / 'fixture-project'),)]
     assert set(sqlite_value(new / 'ledger/ledger.sqlite3', 'SELECT state_root FROM messages')) == {(str(new / 'supervision'),), (str(outside),)}
     assert sqlite_value(outside / 'state.sqlite3', "SELECT value FROM meta WHERE key='ledger_path'") == [(str(new / ledger.relative_to(old)),)]
     actual_goal = json.loads(sqlite_value(new / goal_path.relative_to(old), 'SELECT document FROM goals')[0][0])
@@ -187,6 +197,7 @@ def test_catalog_ledger_external_root_goal_and_recovery(roots, monkeypatch):
     journal.rollback()
     assert old.exists() and not new.exists()
     assert sqlite_value(catalog, 'SELECT db_path FROM projects WHERE root=?', (project,)) == [(str(project_path),)]
+    assert sqlite_value(old / 'board/router.sqlite3', 'SELECT project_root FROM submission_attempts') == [(router_project,)]
     assert sqlite_value(goal_path, 'SELECT document FROM goals') == [(json.dumps(goal),)]
     assert sqlite_value(goal_path, 'SELECT event FROM audit') == []
     apply_fixture(home, old, new, config)

@@ -11,7 +11,9 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 
@@ -25,6 +27,7 @@ from shared.board.router_store import (
     proc_start_id,
     redact_endpoint,
 )
+from shared.board.router import deliver_batch, deliver_entry_inline, run_router_once
 from shared.board.store import (
     BOARD_SCHEMA_VERSION,
     BoardError,
@@ -38,6 +41,31 @@ from shared.board.watch import BoardCursorWatcher, wait_for_entries
 from shared.dashboard import data as dash_data
 
 CLI = ROOT / 'shared/scripts/board.py'
+
+def _released_module(tag, path):
+    source = subprocess.check_output(['git', 'show', f'{tag}:{path}'], cwd=ROOT, text=True)
+    module = types.ModuleType('shared.board._released_fixture')
+    module.__file__ = str(ROOT / path)
+    exec(compile(source, module.__file__, 'exec'), module.__dict__)
+    return module
+
+
+class _ControlledTransport:
+    def __init__(self, target='receiver'):
+        self.target = target
+        self.sent = []
+        self.reconciled = []
+
+    def discover(self, project_root=None):
+        return [{'session_id': self.target, 'status': 'idle', 'can_accept_input': True}]
+
+    def send(self, session_id, event_id, text, allow_busy=True):
+        self.sent.append((session_id, event_id, text))
+        return {'status': 'delivered', 'native_msg_id': event_id}
+
+    def reconcile(self, session_id, event_id):
+        self.reconciled.append((session_id, event_id))
+        return {'status': 'delivered', 'event_id': event_id, 'native_msg_id': event_id}
 
 
 def _clean_env(base_env, **overrides):
@@ -316,6 +344,8 @@ class BoardMessagingM1Tests(unittest.TestCase):
             self.assertEqual(deliv['state'], 'delivered')
 
     def test_launcher_symlink_preserves_logical_entry_and_install_root(self):
+        source_cache = ROOT / 'shared/board/__pycache__'
+        before = {path.name: path.stat().st_mtime_ns for path in source_cache.glob('*.pyc')}
         fake_kit = self.tmp / 'fake-kit'
         fake_kit.mkdir()
         (fake_kit / 'board').symlink_to(CLI)
@@ -333,7 +363,7 @@ class BoardMessagingM1Tests(unittest.TestCase):
         lines = res.stdout.strip().splitlines()
         self.assertEqual(lines[0], str(fake_kit / 'board'))
         self.assertEqual(lines[1], str(fake_kit))
-        self.assertFalse((ROOT / 'shared/board/__pycache__').exists())
+        self.assertEqual({path.name: path.stat().st_mtime_ns for path in source_cache.glob('*.pyc')}, before)
 
     def test_fresh_board_wait_before_first_post_survives_init_race(self):
         proj = str(self.repo.resolve())
@@ -413,6 +443,484 @@ class BoardMessagingM1Tests(unittest.TestCase):
         self.assertFalse(res['timed_out'])
         self.assertEqual(res['last_sequence'], target['sequence'])
         self.assertEqual([e['id'] for e in res['entries']], [target['id']])
+
+    def test_legacy_passive_history_and_runtime_only_sticky_resolution(self):
+        proj = str(self.repo.resolve())
+        old = _released_module('v9.26.0', 'shared/board/store.py')
+        with old.BoardStore(self.board_home, read_only=False) as store:
+            passive = store.handoff(proj, 'claude', 'sender', 'Historical handoff',
+                                    target_runtime='codex', target_session_id='receiver')
+        self.assertNotIn('deliver', passive['metadata'])
+        transport = _ControlledTransport('first')
+        with BoardStore(self.board_home, read_only=False) as store:
+            entry = store.post(proj, 'claude', 'sender', 'Automatic entry', target_runtime='codex')
+        result = deliver_entry_inline(self.board_home, entry, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual(result['state'], 'delivered')
+        self.assertEqual(transport.sent[0][0], 'first')
+        # A restarted router discovering a different root cannot retarget.
+        transport.target = 'second'
+        run_router_once(self.board_home, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual(len(transport.sent), 1)
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertEqual(rs.entry_deliveries(passive['id']), [])
+            self.assertEqual([r['target_session_id'] for r in rs.entry_deliveries(entry['id'])], ['first'])
+        with BoardStore(self.board_home, read_only=True) as store:
+            self.assertEqual(store.entry_by_id(passive['id'])['body'], 'Historical handoff')
+
+        # Competing discovery results are arbitrated by the same durable receipt.
+        with BoardStore(self.board_home, read_only=False) as store:
+            competing = store.post(proj, 'claude', 'sender', 'Racing resolution', target_runtime='codex')
+        gate = threading.Barrier(2)
+        errors = []
+        transports = [_ControlledTransport('race-one'), _ControlledTransport('race-two')]
+
+        def race(transport):
+            discover = transport.discover
+
+            def synchronized(project_root=None):
+                gate.wait(5)
+                return discover(project_root)
+
+            transport.discover = synchronized
+            try:
+                deliver_entry_inline(self.board_home, competing, env=self.env, transport_for=lambda _: transport)
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=race, args=(transport,)) for transport in transports]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(sum(len(transport.sent) for transport in transports), 1)
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertEqual(len(rs.entry_deliveries(competing['id'])), 1)
+
+    def test_wait_filter_and_default_cursor_arbitration(self):
+        proj = str(self.repo.resolve())
+        target = 'fixture-codex-waiter'
+        # This is the review's real CLI mismatch. A missing isolated runtime
+        # prevents any native service call, even on a developer machine.
+        env = dict(self.env, CODEX_HOME=str(self.home / 'codex'),
+                   MRCALL_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
+        waiter = subprocess.Popen(
+            [sys.executable, str(CLI), '--runtime', 'codex', '--session-id', target,
+             '--json', 'wait', '--for-me', '--since', '0', '--kind', 'question', '--timeout', '1.5'],
+            cwd=self.repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                with RouterStore(self.board_home, read_only=True) as rs:
+                    if rs.has_live_wait_lease('codex', target, proj):
+                        break
+                time.sleep(0.01)
+            else:
+                self.fail('question waiter did not register its lease')
+            post = json.loads(self.run_cli(
+                ['--runtime', 'operator', '--session-id', 'operator-fixture', '--json', 'post',
+                 '--to-runtime', 'codex', '--to-session', target, 'Not a question'],
+                env=env,
+            ).stdout)['result']
+            out, err = waiter.communicate(timeout=5)
+        finally:
+            if waiter.poll() is None:
+                waiter.kill()
+                waiter.wait()
+        self.assertEqual(waiter.returncode, 0, out + err)
+        self.assertTrue(json.loads(out)['result']['timed_out'])
+        self.assertNotEqual(post['delivery']['state'], 'queued_for_waiter')
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertIsNotNone(rs.get_delivery_for(post['id'], 'codex', target))
+
+        # Force the exact interleaving: the sender commits between lease
+        # registration and the waiter's first scan of the board.
+        registered = RouterStore.register_wait_lease
+        transport = _ControlledTransport(target)
+        queued = []
+
+        def insert_after_registration(rs, *args, **kwargs):
+            lease = registered(rs, *args, **kwargs)
+            with BoardStore(self.board_home, read_only=False) as store:
+                entry = store.question(proj, 'claude', 'sender', 'Question at registration',
+                                       target_runtime='codex', target_session_id=target)
+            result = deliver_entry_inline(self.board_home, entry, env=self.env, transport_for=lambda _: transport)
+            self.assertEqual(result['state'], 'queued_for_waiter')
+            self.assertEqual(rs.get_delivery_for(entry['id'], 'codex', target)['state'], 'pending_relay')
+            queued.append(entry)
+            return lease
+
+        with patch.object(RouterStore, 'register_wait_lease', insert_after_registration):
+            result = wait_for_entries(self.board_home, project=proj, for_me=True,
+                                      runtime='codex', session_id=target, kind='question',
+                                      timeout=0.5, env=self.env)
+        self.assertFalse(result['timed_out'])
+        self.assertEqual([e['id'] for e in result['entries']], [queued[0]['id']])
+        self.assertEqual(transport.sent, [])
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertEqual(rs.get_delivery_for(queued[0]['id'], 'codex', target)['state'], 'delivered')
+
+        # A leased message that was never consumed remains retryable after
+        # the lease disappears, even when no router was running at post time.
+        with RouterStore(self.board_home, read_only=False) as rs:
+            rs.register_wait_lease('codex', 'departed-waiter', proj, 0, kind='message')
+        with BoardStore(self.board_home, read_only=False) as store:
+            pending = store.post(proj, 'claude', 'sender', 'Pending for vanished waiter',
+                                 target_runtime='codex', target_session_id='departed-waiter')
+        inline = deliver_entry_inline(self.board_home, pending, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual(inline['state'], 'queued_for_waiter')
+        with RouterStore(self.board_home, read_only=False) as rs:
+            self.assertEqual(rs.get_delivery_for(pending['id'], 'codex', 'departed-waiter')['state'], 'pending_relay')
+            rs.release_wait_lease('codex', 'departed-waiter')
+        run_router_once(self.board_home, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual(sum('Pending for vanished waiter' in text for _, _, text in transport.sent), 1)
+
+        # A runtime-only message can target an eligible all-project waiter
+        # without requiring a native discovery result or presence registration.
+        with RouterStore(self.board_home, read_only=False) as rs:
+            lease = rs.register_wait_lease('opencode', 'all-projects', None, 0)
+        with BoardStore(self.board_home, read_only=False) as store:
+            eligible = store.post(proj, 'claude', 'sender', 'All-project waiting target',
+                                  target_runtime='opencode')
+        transport = _ControlledTransport()
+        transport.discover = lambda project_root=None: []
+        queued = deliver_entry_inline(self.board_home, eligible, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual(queued['state'], 'queued_for_waiter')
+        self.assertEqual(queued['target_session_id'], 'all-projects')
+        with RouterStore(self.board_home, read_only=False) as rs:
+            self.assertTrue(rs.consume_wait(eligible, 'opencode', 'all-projects', lease['lease_id']))
+            self.assertEqual(rs.entry_deliveries(eligible['id'])[0]['state'], 'delivered')
+            rs.release_wait_lease('opencode', 'all-projects', lease_id=lease['lease_id'])
+        self.assertEqual(transport.sent, [])
+
+        # A pull-only runtime wildcard is not a selected native recipient.
+        with BoardStore(self.board_home, read_only=False) as store:
+            pull = store.post(proj, 'claude', 'sender', 'Pull only', target_runtime='muse')
+        initial = deliver_entry_inline(self.board_home, pull, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual(initial['state'], 'pull_only')
+        result = wait_for_entries(self.board_home, project=proj, since_seq=pull['sequence'] - 1, for_me=True,
+                                  runtime='muse', session_id='pull-reader', timeout=0.5, env=self.env)
+        self.assertEqual([entry['id'] for entry in result['entries']], [pull['id']])
+        with RouterStore(self.board_home, read_only=True) as rs:
+            receipt = rs.entry_deliveries(pull['id'])[0]
+            self.assertEqual(receipt['delivery_id'], initial['delivery_id'])
+            self.assertEqual(receipt['target_session_id'], 'pull-reader')
+        self.assertEqual(transport.sent, [])
+
+    def test_wait_stdout_failure_and_recovery(self):
+        proj = str(self.repo.resolve())
+        target = 'stdout-fixture'
+        env = dict(self.env, CODEX_HOME=str(self.home / 'codex'),
+                   MRCALL_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
+        args = ['--runtime', 'codex', '--session-id', target, '--json',
+                'wait', '--for-me', '--since', '0', '--timeout', '0.5']
+        command = [sys.executable, str(CLI), *args]
+        with BoardStore(self.board_home, read_only=False) as store:
+            entry = store.post(proj, 'claude', 'sender', 'Retry zero-byte output',
+                               target_runtime='codex', target_session_id=target)
+            passive = store.post(proj, 'claude', 'sender', 'Manual-only retry',
+                                 target_runtime='codex', target_session_id=target, deliver='none')
+        # /dev/full reproduces the reported Linux failure. A closed pipe
+        # supplies the same zero-byte write failure on macOS.
+        if Path('/dev/full').exists():
+            sink = os.open('/dev/full', os.O_WRONLY)
+        else:
+            reader, sink = os.pipe()
+            os.close(reader)
+        try:
+            failed = subprocess.run(command, cwd=self.repo, env=env, stdout=sink,
+                                    stderr=subprocess.PIPE, text=True, timeout=5)
+        finally:
+            os.close(sink)
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn('before writing any bytes', failed.stderr)
+        with RouterStore(self.board_home, read_only=True) as rs:
+            for item in (entry, passive):
+                receipt = rs.entry_deliveries(item['id'])[0]
+                self.assertEqual(receipt['state'], 'pending_relay')
+                self.assertIsNone(receipt['claim_pid'])
+                self.assertIsNone(receipt['submission_id'])
+        # The next ordinary invocation, rather than a special recovery API,
+        # successfully returns both messages and commits their receipts.
+        result = json.loads(self.run_cli(args, env=env).stdout)['result']
+        self.assertEqual([item['id'] for item in result['entries']], [entry['id'], passive['id']])
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertTrue(all(rs.entry_deliveries(item['id'])[0]['state'] == 'delivered'
+                                for item in (entry, passive)))
+        # Close a real pipe after observing bytes of an oversized result.
+        with BoardStore(self.board_home, read_only=False) as store:
+            partial = store.post(proj, 'claude', 'sender', 'p' * (1024 * 1024),
+                                 target_runtime='codex', target_session_id=target)
+        proc = subprocess.Popen(command, cwd=self.repo, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        try:
+            self.assertTrue(proc.stdout.read(1))
+            proc.stdout.close()
+            self.assertEqual(proc.wait(timeout=5), 1)
+            self.assertIn(b'partial wait output', proc.stderr.read())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+            proc.stderr.close()
+        with RouterStore(self.board_home, read_only=True) as rs:
+            receipt = rs.entry_deliveries(partial['id'])[0]
+            self.assertEqual(receipt['state'], 'unresolved')
+            self.assertTrue(receipt['submission_id'])
+        transport = _ControlledTransport(target)
+        run_router_once(self.board_home, env=env, transport_for=lambda _: transport)
+        self.assertEqual(transport.sent, [])
+        self.assertTrue(json.loads(self.run_cli(args, env=env).stdout)['result']['timed_out'])
+        with BoardStore(self.board_home, read_only=True) as store:
+            self.assertEqual(store.entry_by_id(partial['id'])['body'], partial['body'])
+
+        # Kill a waiter during actual output, without giving its Python
+        # exception handler a chance to release ownership.
+        with BoardStore(self.board_home, read_only=False) as store:
+            interrupted = store.post(proj, 'claude', 'sender', 'i' * (1024 * 1024),
+                                     target_runtime='codex', target_session_id=target)
+        proc = subprocess.Popen(command, cwd=self.repo, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        try:
+            self.assertTrue(proc.stdout.read(1))
+            with RouterStore(self.board_home, read_only=True) as rs:
+                claimed = rs.entry_deliveries(interrupted['id'])[0]
+                self.assertEqual(claimed['state'], 'claimed')
+                self.assertTrue(claimed['submission_id'])
+            proc.kill()
+            proc.wait(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+            proc.stderr.close()
+        # With no router daemon, a new wait recovers the abandoned output
+        # claim and refuses to repeat an already potentially visible result.
+        self.assertTrue(json.loads(self.run_cli(args, env=env).stdout)['result']['timed_out'])
+        with RouterStore(self.board_home, read_only=True) as rs:
+            recovered = rs.entry_deliveries(interrupted['id'])[0]
+            self.assertEqual(recovered['state'], 'unresolved')
+            self.assertEqual(recovered['submission_id'], claimed['submission_id'])
+        run_router_once(self.board_home, env=env, transport_for=lambda _: transport)
+        self.assertEqual(transport.sent, [])
+
+    @unittest.skipUnless(sys.platform == 'linux', 'requires Linux unreaped process identity')
+    def test_zombie_submission_owner_recovered_before_reap(self):
+        proj = str(self.repo.resolve())
+        with BoardStore(self.board_home, read_only=False) as store:
+            entry = store.post(proj, 'claude', 'sender', 'Zombie claim',
+                               target_runtime='codex', target_session_id='zombie-root')
+        code = '''
+import os, sys
+from shared.board.store import BoardStore
+from shared.board.router_store import RouterStore
+home, entry_id = sys.argv[1:]
+with BoardStore(home, read_only=True) as store:
+    entry = store.entry_by_id(entry_id)
+with RouterStore(home) as rs:
+    rs.claim_for_push(entry, 'codex', 'zombie-root', via='inline')
+os._exit(73)
+'''
+        proc = subprocess.Popen([sys.executable, '-B', '-c', code, str(self.board_home), entry['id']],
+                                cwd=ROOT, env=self.env)
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                raw = Path(f'/proc/{proc.pid}/stat').read_text()
+                if raw[raw.rfind(')') + 1:].split()[0] == 'Z':
+                    break
+                time.sleep(0.01)
+            else:
+                self.fail('child did not exit and become a zombie')
+            os.kill(proc.pid, 0)
+            self.assertIsNone(proc_start_id(proc.pid))
+            transport = _ControlledTransport('zombie-root')
+            summary = run_router_once(self.board_home, env=self.env, transport_for=lambda _: transport)
+            self.assertEqual([row['state'] for row in summary['recovered']], ['pending_relay'])
+            self.assertEqual(len(transport.sent), 1)
+        finally:
+            try:
+                self.assertEqual(proc.wait(timeout=5), 73)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
+
+    def test_dead_submission_owner_recovery_and_live_claim_protection(self):
+        proj = str(self.repo.resolve())
+        with BoardStore(self.board_home, read_only=False) as store:
+            before = store.post(proj, 'claude', 'sender', 'Proven unsent',
+                                target_runtime='codex', target_session_id='first')
+            during = store.post(proj, 'claude', 'sender', 'Possible native submission',
+                                target_runtime='codex', target_session_id='second')
+        # Real child process exits inside send after its database reservation.
+        code = '''
+import os, sys
+from shared.board.store import BoardStore
+from shared.board.router_store import RouterStore
+from shared.board.router import deliver_entry_inline
+home, before_id, during_id = sys.argv[1:]
+with BoardStore(home, read_only=True) as store:
+    before = store.entry_by_id(before_id)
+    during = store.entry_by_id(during_id)
+with RouterStore(home) as rs:
+    rs.claim_for_push(before, 'codex', 'first', via='inline')
+class Interrupted:
+    def send(self, *args, **kwargs):
+        os._exit(73)
+deliver_entry_inline(home, during, transport_for=lambda _: Interrupted())
+'''
+        run = subprocess.run([sys.executable, '-B', '-c', code, str(self.board_home), before['id'], during['id']],
+                             cwd=ROOT, env=self.env, timeout=10)
+        self.assertEqual(run.returncode, 73)
+        with RouterStore(self.board_home, read_only=True) as rs:
+            row_before = rs.get_delivery_for(before['id'], 'codex', 'first')
+            row_during = rs.get_delivery_for(during['id'], 'codex', 'second')
+            self.assertEqual(row_before['state'], 'claimed')
+            self.assertIsNone(row_before['submission_id'])
+            self.assertEqual(row_during['state'], 'claimed')
+            self.assertTrue(row_during['submission_id'])
+        # A living claim must not be stolen by another router pass.
+        with BoardStore(self.board_home, read_only=False) as store:
+            live = store.post(proj, 'claude', 'sender', 'Living claim',
+                              target_runtime='codex', target_session_id='third')
+        with RouterStore(self.board_home, read_only=False) as rs:
+            rs.claim_for_push(live, 'codex', 'third', via='inline')
+        transport = _ControlledTransport()
+        summary = run_router_once(self.board_home, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual({row['state'] for row in summary['recovered']}, {'pending_relay', 'uncertain'})
+        self.assertEqual(transport.reconciled, [('second', row_during['submission_id'])])
+        self.assertEqual([sid for sid, _, _ in transport.sent], ['first'])
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertEqual(rs.get_delivery_for(before['id'], 'codex', 'first')['state'], 'delivered')
+            self.assertEqual(rs.get_delivery_for(during['id'], 'codex', 'second')['state'], 'delivered')
+            self.assertEqual(rs.get_delivery_for(live['id'], 'codex', 'third')['state'], 'claimed')
+        # A daemon can survive a batch exception. Its own proven-unsent
+        # claim must become retryable without waiting for daemon death.
+        with BoardStore(self.board_home, read_only=False) as store:
+            interrupted = store.post(proj, 'claude', 'sender', 'Interrupted invocation',
+                                     target_runtime='codex', target_session_id='fourth')
+        with patch('shared.board.router._evaluate_guardrails', side_effect=RuntimeError('test interruption')):
+            with self.assertRaisesRegex(RuntimeError, 'test interruption'):
+                deliver_entry_inline(self.board_home, interrupted, env=self.env, transport_for=lambda _: transport)
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertEqual(rs.entry_deliveries(interrupted['id'])[0]['state'], 'pending_relay')
+            self.assertEqual(rs.entry_deliveries(live['id'])[0]['state'], 'claimed')
+        run_router_once(self.board_home, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual([sid for sid, _, _ in transport.sent], ['first', 'fourth'])
+
+    def test_attempt_rate_reservation_counts_delayed_retries_and_concurrent_senders(self):
+        proj = str(self.repo.resolve())
+        transport = _ControlledTransport()
+        with BoardStore(self.board_home, read_only=False) as store:
+            delayed = [
+                store.post(proj, 'claude', 'sender', f'Delayed {i}',
+                           target_runtime='codex', target_session_id='delayed-target')
+                for i in range(7)
+            ]
+            racing = [
+                store.post(proj, 'claude', 'sender', f'Race {i}',
+                           target_runtime='codex', target_session_id='race-target')
+                for i in range(7)
+            ]
+        with RouterStore(self.board_home, read_only=False) as rs:
+            rows = [
+                rs.claim_delivery(e['id'], e['sequence'], proj, 'claude', 'sender',
+                                  'codex', 'delayed-target', state='pending_relay')
+                for e in delayed
+            ]
+            rs.conn.execute('UPDATE deliveries SET created_at=?', (time.time() - 120,))
+            for entry, row in zip(delayed[:6], rows[:6]):
+                result = deliver_batch(self.board_home, rs, [entry], 'codex', 'delayed-target',
+                                       existing_delivery_ids={entry['id']: row['delivery_id']},
+                                       env=self.env, transport_for=lambda _: transport)
+                self.assertEqual(result['state'], 'delivered')
+            result = deliver_batch(self.board_home, rs, [delayed[6]], 'codex', 'delayed-target',
+                                   existing_delivery_ids={delayed[6]['id']: rows[6]['delivery_id']},
+                                   env=self.env, transport_for=lambda _: transport)
+            self.assertEqual(result['state'], 'rate_limited')
+            self.assertEqual(rs.recent_push_counts(proj, 'codex', 'delayed-target'), (6, 6))
+        self.assertEqual(len(transport.sent), 6)
+
+        barrier = threading.Barrier(len(racing))
+        results, errors = [], []
+
+        def send(entry):
+            try:
+                barrier.wait(5)
+                results.append(deliver_entry_inline(
+                    self.board_home, entry, env=self.env, transport_for=lambda _: transport,
+                )['state'])
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=send, args=(entry,)) for entry in racing]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(15)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(results), ['delivered'] * 6 + ['rate_limited'])
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertEqual(rs.recent_push_counts(proj, 'codex', 'race-target'), (6, 12))
+
+        with BoardStore(self.board_home, read_only=False) as store:
+            project_race = [
+                store.post(proj, 'claude', 'sender', f'Project race {i}',
+                           target_runtime='codex', target_session_id=f'project-target-{i}')
+                for i in range(9)
+            ]
+        barrier = threading.Barrier(len(project_race))
+        results.clear()
+        threads = [threading.Thread(target=send, args=(entry,)) for entry in project_race]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(15)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(results), ['delivered'] * 8 + ['rate_limited'])
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertEqual(rs.recent_push_counts(proj, 'codex', 'race-target'), (6, 20))
+
+    def test_v1_router_upgrade_preserves_receipts_and_refuses_old_writer(self):
+        proj = str(self.repo.resolve())
+        old = _released_module('v9.27.0', 'shared/board/router_store.py')
+        with old.RouterStore(self.board_home) as previous:
+            claim = previous.claim_delivery('old-claim', 1, proj, 'claude', 'a', 'codex', 'b')
+            delivered = previous.claim_delivery('old-delivered', 2, proj, 'claude', 'a', 'codex', 'b')
+            previous.update_delivery(delivered['delivery_id'], state='delivered')
+            for target in ('b', 'c'):
+                previous.claim_delivery('old-ambiguous', 3, proj, 'claude', 'a', 'codex', target,
+                                        state='pending_relay')
+            previous.register_wait_lease('codex', 'old-waiter', proj, 0)
+            with RouterStore(self.board_home, read_only=True) as reader:
+                self.assertEqual(reader.version, 1)
+                self.assertEqual(reader.get_delivery_for('old-claim', 'codex', 'b')['state'], 'claimed')
+            self.assertTrue(dash_data.read_board(board_home=self.board_home, project=proj)['router_exists'])
+            with self.assertRaisesRegex(BoardError, 'stop running board wait'):
+                RouterStore(self.board_home)
+            previous.release_wait_lease('codex', 'old-waiter')
+            with RouterStore(self.board_home) as updated:
+                self.assertEqual(updated.conn.execute('PRAGMA user_version').fetchone()[0], 2)
+                self.assertEqual(updated.get_delivery_for('old-claim', 'codex', 'b')['delivery_id'], claim['delivery_id'])
+                self.assertEqual(updated.get_delivery_for('old-claim', 'codex', 'b')['state'], 'unresolved')
+                self.assertEqual(updated.get_delivery_for('old-delivered', 'codex', 'b')['state'], 'delivered')
+                self.assertEqual(len(updated.entry_deliveries('old-ambiguous')), 2)
+                self.assertEqual(updated.list_due_retries(), [])
+                self.assertIsNone(updated.claim_delivery('old-delivered', 2, proj, 'claude', 'a', 'codex', 'c'))
+                # The old process's connection can still see the DB, but its
+                # old unowned claim SQL cannot reserve a new native send.
+                self.assertIsNone(previous.claim_delivery('old-process', 4, proj, 'claude', 'a', 'codex', 'b'))
+            with RouterStore(self.board_home) as reopened:
+                self.assertEqual(len(reopened.list_deliveries()), 4)
+            with self.assertRaisesRegex(old.BoardError, 'newer router schema'):
+                old.RouterStore(self.board_home)
 
 
 if __name__ == '__main__':

@@ -18,7 +18,7 @@ import uuid
 
 from .envelope import render_peer_envelope
 from .presence import PUSH_RUNTIMES
-from .router_store import RouterStore, is_same_process, proc_start_id
+from .router_store import RECLAIMABLE_STATES, RouterStore, is_same_process, proc_start_id
 from .store import AGENT_RUNTIMES, BoardError, BoardStore, default_board_home
 from .transports import TransportError, get_transport, is_sandbox_error, kit_roots
 from .watch import BoardCursorWatcher
@@ -218,8 +218,8 @@ def _get_transport(runtime, *, install_root=None, env=None, router_store=None, t
 def resolve_target(entry, board_home, rstore, *, install_root=None, env=None, transport_for=None):
     """Resolve an addressed board entry to a target (runtime, session_id) or terminal reason."""
     meta = entry.get('metadata') or {}
-    if meta.get('deliver') == 'none':
-        return {'action': 'skip', 'reason': 'deliver_none'}
+    if meta.get('deliver') != 'auto':
+        return {'action': 'skip', 'reason': 'passive_entry'}
     to_rt = meta.get('to_runtime')
     to_sid = meta.get('to_session')
     if not to_rt and not to_sid:
@@ -228,6 +228,20 @@ def resolve_target(entry, board_home, rstore, *, install_root=None, env=None, tr
         return {'action': 'skip', 'reason': 'self_addressed'}
     if to_rt in ('dashboard', 'operator'):
         return {'action': 'skip', 'reason': 'non_agent_target'}
+    receipts = rstore.entry_deliveries(entry['id'])
+    if len(receipts) > 1:
+        return {'action': 'skip', 'reason': 'conflicting_historical_receipts'}
+    if receipts:
+        receipt = receipts[0]
+        if (receipt['state'] in RECLAIMABLE_STATES
+                and (receipt['next_retry_at'] is None or receipt['next_retry_at'] <= time.time())):
+            return {
+                'action': 'deliver',
+                'target_runtime': receipt['target_runtime'],
+                'target_session_id': receipt['target_session_id'],
+                'delivery_id': receipt['delivery_id'],
+            }
+        return {'action': 'skip', 'reason': 'existing_receipt'}
     if to_rt == 'muse':
         return {'action': 'pull_only', 'target_runtime': 'muse', 'target_session_id': to_sid or '*'}
 
@@ -235,12 +249,17 @@ def resolve_target(entry, board_home, rstore, *, install_root=None, env=None, tr
         return {'action': 'deliver', 'target_runtime': to_rt, 'target_session_id': to_sid}
 
     if to_sid and not to_rt:
-        matches = [
-            row for row in rstore.list_presence(project_root=entry['project_root'])
+        matches = {
+            row['runtime'] for row in rstore.list_presence(project_root=entry['project_root'])
             if row['session_id'] == to_sid and (row['runtime'], row['session_id']) != (entry['runtime'], entry['session_id'])
-        ]
+        }
+        matches.update(
+            rt for rt, sid in rstore.matching_waiters(entry['project_root'], entry['sequence'], entry['kind'],
+                                                    session_id=to_sid)
+            if (rt, sid) != (entry['runtime'], entry['session_id'])
+        )
         if len(matches) == 1:
-            rt = matches[0]['runtime']
+            rt = next(iter(matches))
             if rt == 'muse':
                 return {'action': 'pull_only', 'target_runtime': 'muse', 'target_session_id': to_sid}
             return {'action': 'deliver', 'target_runtime': rt, 'target_session_id': to_sid}
@@ -251,7 +270,13 @@ def resolve_target(entry, board_home, rstore, *, install_root=None, env=None, tr
                 'error': f'no registered runtime found for session_id {to_sid}'}
 
     # to_rt set without to_sid: require a unique live root session on entry['project_root'].
-    candidates = []
+    # A matching lease is direct evidence of a live waiter, independent of
+    # whether touch_caller registered native presence (e.g. --all-projects).
+    candidates = [
+        sid for rt, sid in rstore.matching_waiters(
+            entry['project_root'], entry['sequence'], entry['kind'], runtime=to_rt,
+        ) if (rt, sid) != (entry['runtime'], entry['session_id'])
+    ]
     if to_rt in PUSH_RUNTIMES:
         try:
             transport = _get_transport(
@@ -259,7 +284,7 @@ def resolve_target(entry, board_home, rstore, *, install_root=None, env=None, tr
             )
             discovered = transport.discover(project_root=entry['project_root']) or []
         except Exception as exc:
-            if is_sandbox_error(exc):
+            if is_sandbox_error(exc) and not candidates:
                 return {
                     'action': 'defer_sandbox',
                     'target_runtime': to_rt,
@@ -277,15 +302,6 @@ def resolve_target(entry, board_home, rstore, *, install_root=None, env=None, tr
                 continue
             candidates.append(sid)
     candidates = list(dict.fromkeys(candidates))
-    if not candidates:
-        # Check live wait leases for registered sessions of that runtime on the same project.
-        for row in rstore.list_presence(project_root=entry['project_root'], runtime=to_rt):
-            sid = row['session_id']
-            if (to_rt, sid) == (entry['runtime'], entry['session_id']):
-                continue
-            if rstore.has_live_wait_lease(to_rt, sid, project_root=entry['project_root']):
-                candidates.append(sid)
-        candidates = list(dict.fromkeys(candidates))
     if len(candidates) == 1:
         return {'action': 'deliver', 'target_runtime': to_rt, 'target_session_id': candidates[0]}
     if len(candidates) > 1:
@@ -378,7 +394,7 @@ def _check_spend_limit(rstore, target_rt, target_sid, transport, limit_tokens, u
 
 
 def _evaluate_guardrails(board_home, rstore, entries, target_rt, target_sid, transport, *,
-                         delivery_ids=None, max_project_tokens=None, env=None):
+                         max_project_tokens=None, env=None):
     """Evaluate per-entry and batch-level safety guards without cross-entry poisoning.
 
     Returns (per_entry_blocks, batch_block):
@@ -445,161 +461,167 @@ def _evaluate_guardrails(board_home, rstore, entries, target_rt, target_sid, tra
             brk['open_until'],
         )
 
-    # 4. Sliding-window rate limits (6/60s target, 20/60s project).
-    target_cnt, project_cnt = rstore.recent_push_counts(
-        project_root, target_rt, target_sid,
-        window_seconds=RATE_WINDOW_SECONDS,
-        exclude_delivery_ids=delivery_ids,
-    )
-    if target_cnt >= TARGET_RATE_LIMIT:
-        return per_entry_blocks, (
-            'rate_limited',
-            f'target rate limit reached ({target_cnt}/{TARGET_RATE_LIMIT} in {int(RATE_WINDOW_SECONDS)}s)',
-            time.time() + 10.0,
-        )
-    if project_cnt >= PROJECT_RATE_LIMIT:
-        return per_entry_blocks, (
-            'rate_limited',
-            f'project rate limit reached ({project_cnt}/{PROJECT_RATE_LIMIT} in {int(RATE_WINDOW_SECONDS)}s)',
-            time.time() + 10.0,
-        )
-
     return per_entry_blocks, None
 
 
 def deliver_batch(board_home, rstore, entries, target_rt, target_sid, *, via='router',
                   existing_delivery_ids=None, max_project_tokens=None,
-                  install_root=None, env=None, transport_for=None):
+                  install_root=None, env=None, transport_for=None, queue_router=False):
     """Deliver one or more coalesced entries to (target_rt, target_sid) with exact-once claiming."""
     if not entries:
         return None
-    entry_ids = [e['id'] for e in entries]
-    claimed_rows = []
-    reused = dict(existing_delivery_ids or {})
-    reclaimable_states = ('pending_relay', 'rate_limited', 'circuit_open')
+    with rstore.delivery_claim_scope() as claimed_rows:
+        reused = dict(existing_delivery_ids or {})
+        last_queued = None
 
-    for item in entries:
-        if item['id'] in reused:
-            row = rstore.update_delivery(
-                reused[item['id']],
-                state='claimed',
-                via=via,
-                increment_attempts=True,
-                coalesced_entries=entry_ids,
-                expected_states=reclaimable_states,
+        for item in entries:
+            if (item.get('metadata') or {}).get('deliver') != 'auto':
+                continue
+            row, queue = rstore.claim_for_push(
+                item, target_rt, target_sid, via=via,
+                existing_delivery_id=reused.get(item['id']), queue_router=queue_router,
             )
-            if row is not None:
-                claimed_rows.append(row)
-        else:
-            row = rstore.claim_delivery(
-                item['id'], item['sequence'], item['project_root'],
-                item['runtime'], item['session_id'],
-                target_rt, target_sid,
-                via=via, state='claimed', coalesced_entries=entry_ids,
-            )
-            if row is not None:
+            if queue:
+                last_queued = dict(row, state='queued_for_waiter' if queue == 'wait' else 'queued_for_router', via=queue)
+            elif row is not None:
                 claimed_rows.append(row)
 
-    if not claimed_rows:
-        return {'status': 'already_claimed', 'target_runtime': target_rt, 'target_session_id': target_sid}
+        if not claimed_rows:
+            return last_queued or {'status': 'already_claimed', 'target_runtime': target_rt, 'target_session_id': target_sid}
 
-    claimed_by_entry = {r['entry_id']: r for r in claimed_rows}
-    active_entries = [e for e in entries if e['id'] in claimed_by_entry]
+        claimed_by_entry = {r['entry_id']: r for r in claimed_rows}
+        active_entries = [e for e in entries if e['id'] in claimed_by_entry]
 
-    def _finish_rows(rows_to_update, state, *, native_msg_id=None, last_error=None, next_retry_at=None, batch_ids=None):
-        final = None
-        c_ids = batch_ids if batch_ids is not None else [r['entry_id'] for r in rows_to_update]
-        for row in rows_to_update:
-            final = rstore.update_delivery(
+        def _finish_rows(rows_to_update, state, *, native_msg_id=None, last_error=None, next_retry_at=None, batch_ids=None):
+            final = None
+            c_ids = batch_ids if batch_ids is not None else [r['entry_id'] for r in rows_to_update]
+            for row in rows_to_update:
+                final = rstore.update_delivery(
+                    row['delivery_id'],
+                    state=state,
+                    via=via,
+                    native_msg_id=native_msg_id,
+                    last_error=last_error,
+                    next_retry_at=next_retry_at,
+                    coalesced_entries=c_ids,
+                    expected_states=('claimed',),
+                )
+            return final
+
+        try:
+            transport = _get_transport(
+                target_rt, install_root=install_root, env=env, router_store=rstore, transport_for=transport_for
+            )
+        except Exception as exc:
+            brk = rstore.breaker_record_failure(target_rt, target_sid, str(exc), threshold=BREAKER_THRESHOLD)
+            state = 'circuit_open' if brk['open_until'] else 'pending_relay'
+            return _finish_rows(claimed_rows, state, last_error=str(exc), next_retry_at=brk['open_until'] or (time.time() + 5.0))
+
+        per_entry_blocks, batch_block = _evaluate_guardrails(
+            board_home, rstore, active_entries, target_rt, target_sid, transport,
+            max_project_tokens=max_project_tokens,
+            env=env,
+        )
+
+        last_blocked = None
+        for eid, (b_state, b_err, b_retry) in per_entry_blocks.items():
+            row = claimed_by_entry[eid]
+            last_blocked = rstore.update_delivery(
                 row['delivery_id'],
-                state=state,
+                state=b_state,
                 via=via,
-                native_msg_id=native_msg_id,
-                last_error=last_error,
-                next_retry_at=next_retry_at,
-                coalesced_entries=c_ids,
+                last_error=b_err,
+                next_retry_at=b_retry,
+                coalesced_entries=[eid],
+                expected_states=('claimed',),
             )
-        return final
 
-    try:
-        transport = _get_transport(
-            target_rt, install_root=install_root, env=env, router_store=rstore, transport_for=transport_for
+        surviving_entries = [e for e in active_entries if e['id'] not in per_entry_blocks]
+        surviving_rows = [claimed_by_entry[e['id']] for e in surviving_entries]
+        if not surviving_entries:
+            return last_blocked
+
+        if batch_block is not None:
+            b_state, b_err, b_retry = batch_block
+            return _finish_rows(surviving_rows, b_state, last_error=b_err, next_retry_at=b_retry)
+
+        primary_entry = surviving_entries[-1]
+        event_id = str(uuid.uuid4())
+        envelope = render_peer_envelope(surviving_entries, event_id, primary_entry['project_root'])
+
+        def rate_limited(target_count, project_count):
+            scope, count, limit = (
+                ('target', target_count, TARGET_RATE_LIMIT) if target_count >= TARGET_RATE_LIMIT
+                else ('project', project_count, PROJECT_RATE_LIMIT)
+            )
+            return _finish_rows(
+                surviving_rows, 'rate_limited',
+                last_error=f'{scope} rate limit reached ({count}/{limit} in {int(RATE_WINDOW_SECONDS)}s)',
+                next_retry_at=time.time() + 10.0,
+            )
+
+        # Avoid recording ledger events for already-blocked work. The definitive
+        # capacity check is still a shared atomic reservation immediately before
+        # transport invocation, even if the ledger write took time.
+        target_count, project_count = rstore.recent_push_counts(
+            primary_entry['project_root'], target_rt, target_sid, window_seconds=RATE_WINDOW_SECONDS
         )
-    except Exception as exc:
-        brk = rstore.breaker_record_failure(target_rt, target_sid, str(exc), threshold=BREAKER_THRESHOLD)
-        state = 'circuit_open' if brk['open_until'] else 'pending_relay'
-        return _finish_rows(claimed_rows, state, last_error=str(exc), next_retry_at=brk['open_until'] or (time.time() + 5.0))
+        if target_count >= TARGET_RATE_LIMIT or project_count >= PROJECT_RATE_LIMIT:
+            return rate_limited(target_count, project_count)
 
-    per_entry_blocks, batch_block = _evaluate_guardrails(
-        board_home, rstore, active_entries, target_rt, target_sid, transport,
-        delivery_ids=[r['delivery_id'] for r in claimed_rows],
-        max_project_tokens=max_project_tokens,
-        env=env,
-    )
+        try:
+            record_board_ledger(
+                event_id, target_sid, board_home, primary_entry['id'],
+                install_root=install_root, env=env,
+            )
+        except Exception as exc:
+            return _finish_rows(surviving_rows, 'failed', last_error=f'ledger error: {exc}')
 
-    last_blocked = None
-    for eid, (b_state, b_err, b_retry) in per_entry_blocks.items():
-        row = claimed_by_entry[eid]
-        last_blocked = rstore.update_delivery(
-            row['delivery_id'],
-            state=b_state,
-            via=via,
-            last_error=b_err,
-            next_retry_at=b_retry,
-            coalesced_entries=[eid],
+        # Reserve one actual attempt for this coalesced batch, shared across every
+        # sender. The same transaction persists the UUID for crash reconciliation.
+        reserved, target_count, project_count = rstore.reserve_submission(
+            [row['delivery_id'] for row in surviving_rows], event_id,
+            primary_entry['project_root'], target_rt, target_sid,
+            target_limit=TARGET_RATE_LIMIT, project_limit=PROJECT_RATE_LIMIT,
+            window_seconds=RATE_WINDOW_SECONDS,
         )
+        if not reserved:
+            return rate_limited(target_count, project_count)
 
-    surviving_entries = [e for e in active_entries if e['id'] not in per_entry_blocks]
-    surviving_rows = [claimed_by_entry[e['id']] for e in surviving_entries]
-    if not surviving_entries:
-        return last_blocked
-
-    if batch_block is not None:
-        b_state, b_err, b_retry = batch_block
-        return _finish_rows(surviving_rows, b_state, last_error=b_err, next_retry_at=b_retry)
-
-    primary_entry = surviving_entries[-1]
-    event_id = str(uuid.uuid4())
-    envelope = render_peer_envelope(surviving_entries, event_id, primary_entry['project_root'])
-
-    try:
-        record_board_ledger(
-            event_id, target_sid, board_home, primary_entry['id'],
-            install_root=install_root, env=env,
-        )
-    except Exception as exc:
-        return _finish_rows(surviving_rows, 'failed', last_error=f'ledger error: {exc}')
-
-    try:
-        res = transport.send(target_sid, event_id, envelope, allow_busy=True)
-    except TransportError as exc:
-        if exc.uncertain:
+        try:
+            res = transport.send(target_sid, event_id, envelope, allow_busy=True)
+        except TransportError as exc:
+            if exc.uncertain:
+                return _finish_rows(surviving_rows, 'uncertain', native_msg_id=event_id, last_error=str(exc))
+            if exc.deferred == 'waiting':
+                return _finish_rows(surviving_rows, 'pending_relay', last_error=f'waiting: {exc}', next_retry_at=time.time() + 5.0)
+            if exc.sandbox_blocked:
+                return _finish_rows(surviving_rows, 'pending_relay', last_error=f'sandbox_blocked: {exc}', next_retry_at=time.time() + 2.0)
+            brk = rstore.breaker_record_failure(target_rt, target_sid, str(exc), threshold=BREAKER_THRESHOLD)
+            state = 'circuit_open' if brk['open_until'] else 'pending_relay'
+            return _finish_rows(surviving_rows, state, last_error=str(exc), next_retry_at=brk['open_until'] or (time.time() + 5.0))
+        except Exception as exc:
+            # Unlike a transport's explicit known-unsent refusal, an unexpected
+            # exception after invoking send is an unknown submission outcome.
+            if not is_sandbox_error(exc):
+                rstore.breaker_record_failure(target_rt, target_sid, str(exc), threshold=BREAKER_THRESHOLD)
             return _finish_rows(surviving_rows, 'uncertain', native_msg_id=event_id, last_error=str(exc))
-        if exc.deferred == 'waiting':
-            return _finish_rows(surviving_rows, 'pending_relay', last_error=f'waiting: {exc}', next_retry_at=time.time() + 5.0)
-        if exc.sandbox_blocked:
-            return _finish_rows(surviving_rows, 'pending_relay', last_error=f'sandbox_blocked: {exc}', next_retry_at=time.time() + 2.0)
-        brk = rstore.breaker_record_failure(target_rt, target_sid, str(exc), threshold=BREAKER_THRESHOLD)
-        state = 'circuit_open' if brk['open_until'] else 'pending_relay'
-        return _finish_rows(surviving_rows, state, last_error=str(exc), next_retry_at=brk['open_until'] or (time.time() + 5.0))
-    except Exception as exc:
-        if is_sandbox_error(exc):
-            return _finish_rows(surviving_rows, 'pending_relay', last_error=f'sandbox_blocked: {exc}', next_retry_at=time.time() + 2.0)
-        brk = rstore.breaker_record_failure(target_rt, target_sid, str(exc), threshold=BREAKER_THRESHOLD)
-        state = 'circuit_open' if brk['open_until'] else 'pending_relay'
-        return _finish_rows(surviving_rows, state, last_error=str(exc), next_retry_at=brk['open_until'] or (time.time() + 5.0))
+        except BaseException:
+            _finish_rows(surviving_rows, 'uncertain', native_msg_id=event_id,
+                         last_error='interrupted during submission; reconcile before retry')
+            raise
 
-    status = (res or {}).get('status') or 'uncertain'
-    native_id = (res or {}).get('native_msg_id') or event_id
-    if status == 'delivered':
-        rstore.breaker_reset(target_rt, target_sid)
-        return _finish_rows(surviving_rows, 'delivered', native_msg_id=native_id, last_error=None)
-    return _finish_rows(
-        surviving_rows,
-        'uncertain',
-        native_msg_id=native_id,
-        last_error='unacknowledged delivery; reconcile before concluding',
-    )
+        status = (res or {}).get('status') or 'uncertain'
+        native_id = (res or {}).get('native_msg_id') or event_id
+        if status == 'delivered':
+            rstore.breaker_reset(target_rt, target_sid)
+            return _finish_rows(surviving_rows, 'delivered', native_msg_id=native_id, last_error=None)
+        return _finish_rows(
+            surviving_rows,
+            'uncertain',
+            native_msg_id=native_id,
+            last_error='unacknowledged delivery; reconcile before concluding',
+        )
 
 
 def deliver_entry_inline(board_home, entry, *, ensure_router=False, max_project_tokens=None,
@@ -610,7 +632,7 @@ def deliver_entry_inline(board_home, entry, *, ensure_router=False, max_project_
     never fails the committed board entry if the target is offline, waiting, or blocked by a sandbox.
     """
     meta = entry.get('metadata') or {}
-    if meta.get('deliver') == 'none' or (not meta.get('to_runtime') and not meta.get('to_session')):
+    if meta.get('deliver') != 'auto' or (not meta.get('to_runtime') and not meta.get('to_session')):
         return None
     root = Path(board_home or default_board_home(env)).expanduser().absolute()
     if ensure_router and not router_is_running(root, env=env):
@@ -630,17 +652,9 @@ def deliver_entry_inline(board_home, entry, *, ensure_router=False, max_project_
     if to_rt in ('dashboard', 'operator'):
         return None
 
-    # Fast-path handoff BEFORE probing native transports (avoids sandbox discovery failures when router/wait owns delivery).
-    if to_rt and to_sid and to_rt != 'muse':
-        with RouterStore(root, read_only=False, env=env) as rstore:
-            if rstore.has_live_wait_lease(to_rt, to_sid, project_root=entry['project_root']):
-                return {
-                    'state': 'queued_for_waiter',
-                    'via': 'wait',
-                    'target_runtime': to_rt,
-                    'target_session_id': to_sid,
-                }
-    if to_rt != 'muse' and router_is_running(root, env=env):
+    # Leave undiscovered targets to the daemon without probing inaccessible
+    # native transports. Known explicit targets are queued durably below.
+    if to_rt != 'muse' and not (to_rt and to_sid) and router_is_running(root, env=env):
         return {
             'state': 'queued_for_router',
             'via': 'router',
@@ -685,27 +699,16 @@ def deliver_entry_inline(board_home, entry, *, ensure_router=False, max_project_
 
         target_rt = resolved['target_runtime']
         target_sid = resolved['target_session_id']
-        if rstore.has_live_wait_lease(target_rt, target_sid, project_root=entry['project_root']):
-            return {
-                'state': 'queued_for_waiter',
-                'via': 'wait',
-                'target_runtime': target_rt,
-                'target_session_id': target_sid,
-            }
-        if router_is_running(root, env=env):
-            return {
-                'state': 'queued_for_router',
-                'via': 'router',
-                'target_runtime': target_rt,
-                'target_session_id': target_sid,
-            }
+        reused = {entry['id']: resolved['delivery_id']} if resolved.get('delivery_id') else None
         return deliver_batch(
             root, rstore, [entry], target_rt, target_sid,
             via='inline',
+            existing_delivery_ids=reused,
             max_project_tokens=max_project_tokens,
             install_root=install_root,
             env=env,
             transport_for=transport_for,
+            queue_router=router_is_running(root, env=env),
         )
 
 
@@ -719,7 +722,7 @@ def reconcile_uncertain(board_home, rstore, *, unresolved_grace_seconds=DEFAULT_
     for row in uncertain_rows:
         target_rt = row['target_runtime']
         target_sid = row['target_session_id']
-        event_id = row.get('native_msg_id')
+        event_id = row.get('submission_id') or row.get('native_msg_id')
         if not event_id or target_rt not in PUSH_RUNTIMES:
             continue
         cache_key = (target_rt, target_sid, event_id)
@@ -737,7 +740,8 @@ def reconcile_uncertain(board_home, rstore, *, unresolved_grace_seconds=DEFAULT_
         status = (rec or {}).get('status')
         if status == 'delivered':
             updated = rstore.update_delivery(
-                row['delivery_id'], state='delivered', last_error=None, expected_states=('uncertain',)
+                row['delivery_id'], state='delivered', last_error=None, expected_states=('uncertain',),
+                native_msg_id=rec.get('native_msg_id') or rec.get('native_submission_id') or row.get('native_msg_id') or event_id,
             )
             if updated is not None:
                 results.append(updated)
@@ -758,9 +762,10 @@ def run_router_once(board_home=None, *, max_project_tokens=None,
                     install_root=None, env=None, transport_for=None):
     """Single deterministic router pass: reconcile uncertain, process new entries (coalesced), and retry due."""
     root = Path(board_home or default_board_home(env)).expanduser().absolute()
-    summary = {'processed_entries': 0, 'deliveries': [], 'reconciled': [], 'last_sequence': 0}
+    summary = {'processed_entries': 0, 'deliveries': [], 'reconciled': [], 'recovered': [], 'last_sequence': 0}
 
     with RouterStore(root, read_only=False, env=env) as rstore:
+        summary['recovered'] = rstore.recover_abandoned_claims()
         summary['reconciled'] = reconcile_uncertain(
             root, rstore,
             unresolved_grace_seconds=unresolved_grace_seconds,
@@ -793,6 +798,7 @@ def run_router_once(board_home=None, *, max_project_tokens=None,
 
         # Group new addressed entries per (project_root, target_runtime, target_session_id) for coalescing.
         grouped = {}
+        group_reuse = {}
         group_order = []
         safe_cursor = rstore.get_cursor()
         sandbox_halted = False
@@ -836,29 +842,14 @@ def run_router_once(board_home=None, *, max_project_tokens=None,
                 continue
             target_rt = resolved['target_runtime']
             target_sid = resolved['target_session_id']
-            if rstore.has_live_wait_lease(target_rt, target_sid, project_root=entry['project_root']):
-                # Keep a pending_relay receipt so if the wait lease drops/expires before consuming, retry delivers it.
-                row = rstore.claim_delivery(
-                    entry['id'], entry['sequence'], entry['project_root'],
-                    entry['runtime'], entry['session_id'],
-                    target_rt, target_sid,
-                    via='router', state='pending_relay',
-                )
-                if row:
-                    row = rstore.update_delivery(
-                        row['delivery_id'],
-                        last_error='deferred_to_wait_lease',
-                        next_retry_at=time.time() + 2.0,
-                    )
-                    summary['deliveries'].append(row)
-                if not sandbox_halted:
-                    safe_cursor = max(safe_cursor, entry['sequence'])
-                continue
             key = (entry['project_root'], target_rt, target_sid)
             if key not in grouped:
                 grouped[key] = []
+                group_reuse[key] = {}
                 group_order.append(key)
             grouped[key].append(entry)
+            if resolved.get('delivery_id'):
+                group_reuse[key][entry['id']] = resolved['delivery_id']
             if not sandbox_halted:
                 safe_cursor = max(safe_cursor, entry['sequence'])
 
@@ -867,6 +858,7 @@ def run_router_once(board_home=None, *, max_project_tokens=None,
             res = deliver_batch(
                 root, rstore, grouped[key], target_rt, target_sid,
                 via='router',
+                existing_delivery_ids=group_reuse[key],
                 max_project_tokens=max_project_tokens,
                 install_root=install_root,
                 env=env,
@@ -887,10 +879,22 @@ def run_router_once(board_home=None, *, max_project_tokens=None,
             retry_ids = {}
             with BoardStore(root, read_only=True, env=env) as bstore:
                 for drow in due:
-                    if rstore.has_live_wait_lease(drow['target_runtime'], drow['target_session_id'], project_root=drow['project_root']):
-                        continue
                     ent = bstore.entry_by_id(drow['entry_id'])
-                    if ent is None:
+                    if ent is None or (ent.get('metadata') or {}).get('deliver') != 'auto':
+                        if ent is not None and drow['via'] == 'wait':
+                            # A failed zero-byte manual read remains available
+                            # for a future waiter without authorizing a push.
+                            continue
+                        rstore.update_delivery(
+                            drow['delivery_id'], state='unresolved',
+                            last_error='entry missing or passive; automatic submission refused',
+                            expected_states=RECLAIMABLE_STATES,
+                        )
+                        continue
+                    if rstore.has_live_wait_lease(
+                        drow['target_runtime'], drow['target_session_id'], project_root=drow['project_root'],
+                        sequence=ent['sequence'], kind=ent['kind'],
+                    ):
                         continue
                     key = (drow['project_root'], drow['target_runtime'], drow['target_session_id'])
                     retry_groups.setdefault(key, []).append(ent)

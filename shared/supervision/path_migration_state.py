@@ -823,6 +823,7 @@ def collect_state(home, moves, states):
                 rows += row_edits(db, 'presence', 'rowid', ['project_root', 'cwd'], moves)
                 rows += row_edits(db, 'wait_leases', 'rowid', ['project_root'], moves)
                 rows += row_edits(db, 'deliveries', 'delivery_id', ['project_root'], moves)
+                rows += row_edits(db, 'submission_attempts', 'attempt_id', ['project_root'], moves)
             entry['edits'] = rows
     return {'databases': databases, 'files': files, 'state_roots': [str(path) for path in state_roots],
             'states': sorted({str(Path(entry['old']).parent) for entry in databases if entry['role'] == 'supervision'}),

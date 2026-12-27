@@ -7,7 +7,15 @@ from pathlib import Path
 import urllib.error
 import urllib.request
 
-LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # The adapter validates and authenticates a specific loopback endpoint.
+        # Even another loopback port belongs to a different trust boundary.
+        # Returning None lets urllib raise HTTPError for the original response.
+        return None
+
+
+LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
 class TransportError(RuntimeError):

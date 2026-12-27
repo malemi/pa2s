@@ -9,6 +9,7 @@ from .router_store import RouterStore, proc_start_id, redact_endpoint
 from .store import AGENT_RUNTIMES, BoardError, default_board_home
 from .transports import TransportError, get_transport
 from .transports.agy import _assert_loopback_address
+from .transports.opencode import has_fresh_registration
 
 PUSH_RUNTIMES = ('claude', 'codex', 'opencode', 'agy')
 
@@ -143,7 +144,9 @@ def discover_all(board_home=None, project_root=None, *, runtime=None, env=None,
                 if not sid:
                     continue
                 proj = entry.get('project_root') or project_root
-                if persist and proj:
+                # An idle OpenCode candidate is eligible only because of a recent
+                # registration. Listing it must not renew this evidence forever.
+                if persist and proj and (rt != 'opencode' or entry.get('status') == 'active'):
                     existing = rstore.get_presence_private(rt, sid)
                     baseline = None
                     if not existing or existing.get('spend_baseline') is None:
@@ -209,9 +212,13 @@ def prune_stale(board_home=None, *, env=None, install_root=None, transport_for=N
                 info = transport.inspect(sid)
                 status = (info or {}).get('status')
             except Exception:
+                info = {}
                 status = 'unreachable'
-            if status in ('unreachable', 'notLoaded'):
-                rstore.remove_presence(rt, sid)
-                removed_presence.append({'runtime': rt, 'session_id': sid, 'reason': status})
+            reason = status if status in ('unreachable', 'notLoaded') else None
+            if (rt == 'opencode' and (info or {}).get('native_active') is False
+                    and not has_fresh_registration(row)):
+                reason = 'expired_registration'
+            if reason and rstore.remove_presence(rt, sid, last_seen_at=row['last_seen_at']):
+                removed_presence.append({'runtime': rt, 'session_id': sid, 'reason': reason})
         removed_leases = rstore.prune_stale_wait_leases()
     return {'removed_presence': removed_presence, 'removed_leases': removed_leases}

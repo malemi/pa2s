@@ -38,7 +38,7 @@ from shared.board.store import BoardStore
 from shared.board.transports import TransportError
 from shared.board.transports.agy import AgyBoardTransport, is_presence_locked
 from shared.board.transports.claude import ClaudeBoardTransport
-from shared.board.transports.codex import CodexBoardTransport
+from shared.board.transports.codex import CodexBoardTransport, _load_codex_transport_module
 from shared.board.transports.opencode import OpenCodeBoardTransport
 from shared.memory import origin as memory_origin
 from shared.supervision import authority as sup_authority
@@ -181,6 +181,7 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
 
         sock_path = sessions_dir / f'{pid}.sock'
         received_frames = []
+        frame_received = threading.Event()
         srv_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv_sock.bind(str(sock_path))
         os.chmod(sock_path, 0o600)
@@ -204,6 +205,7 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
                             break
                         data += chunk
                     received_frames.append(data.decode('utf-8'))
+                    frame_received.set()
 
         t = threading.Thread(target=_accept_loop, daemon=True)
         t.start()
@@ -309,6 +311,31 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
             self.assertEqual(len(summary2['reconciled']), 1)
             self.assertEqual(summary2['reconciled'][0]['state'], 'delivered')
             self.assertEqual(len(received_frames), 1)
+
+            # The real native method recognizes invalid text before any write.
+            with self.assertRaises(TransportError) as preflight:
+                ct.send(sid, str(uuid.uuid4()), '')
+            self.assertFalse(preflight.exception.uncertain)
+            self.assertEqual(len(received_frames), 1)
+
+            # An unclassified failure after the actual simulated socket write
+            # is ambiguous. It must not be reclassified as safe to resend.
+            native = ct._get_native()
+            send_frame = native.send
+            event = str(uuid.uuid4())
+            frame_received.clear()
+
+            def send_then_fail(*args, **kwargs):
+                send_frame(*args, **kwargs)
+                raise RuntimeError('fixture failure after socket submission')
+
+            native.send = send_then_fail
+            with self.assertRaises(TransportError) as ambiguous:
+                ct.send(sid, event, 'ambiguous submission')
+            self.assertTrue(ambiguous.exception.uncertain)
+            self.assertTrue(frame_received.wait(timeout=2))
+            self.assertEqual(len(received_frames), 2)
+            self.assertEqual(json.loads(received_frames[-1].strip().splitlines()[-1])['msg_id'], event)
         finally:
             stop_srv.set()
             srv_sock.close()
@@ -407,6 +434,53 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
         self.assertEqual(res['status'], 'delivered')
         self.assertEqual(codex_t.reconcile(live_sid, eid)['status'], 'delivered')
         self.assertEqual(codex_t.read_usage(live_sid), 4200)
+
+    def test_codex_malformed_submission_acknowledgement_is_uncertain(self):
+        module = _load_codex_transport_module(env=self.env)
+        native = module.NativeTransport()
+        sid = str(uuid.uuid4())
+        submitted = []
+        outcome = {'reject': False}
+
+        class _WS:
+            def close(self):
+                pass
+
+        native._session = lambda: (_WS(), time.monotonic() + 10)
+
+        def rpc(_ws, _deadline, method, params, mutation=False):
+            if method == 'thread/loaded/list':
+                return {'data': [sid], 'nextCursor': None}
+            if method == 'thread/read':
+                return {'thread': {'id': sid, 'cwd': self.repo, 'parentThreadId': None,
+                                   'canAcceptDirectInput': True, 'status': {'type': 'idle'}}}
+            if method == 'thread/queue/add':
+                self.assertTrue(mutation)
+                if outcome['reject']:
+                    raise module.DeliveryError('fixture explicit native rejection', uncertain=False)
+                # The native send receives a malformed result after submission.
+                submitted.append(params['clientUserMessageId'])
+                return None
+            raise AssertionError(f'unexpected RPC {method}')
+
+        native._rpc = rpc
+        transport = CodexBoardTransport(env=self.env, native=native)
+        event = str(uuid.uuid4())
+        with self.assertRaises(TransportError) as ambiguous:
+            transport.send(sid, event, 'message')
+        self.assertTrue(ambiguous.exception.uncertain)
+        self.assertEqual(submitted, [event])
+
+        # Explicit native rejection and preflight validation retain the
+        # original known-unsent classification.
+        outcome['reject'] = True
+        with self.assertRaises(TransportError) as rejected:
+            transport.send(sid, str(uuid.uuid4()), 'rejected')
+        self.assertFalse(rejected.exception.uncertain)
+        with self.assertRaises(TransportError) as preflight:
+            transport.send(sid, str(uuid.uuid4()), '')
+        self.assertFalse(preflight.exception.uncertain)
+        self.assertEqual(submitted, [event])
 
     # ---- 4. Simulated OpenCode 2.5.x Transport (service.json Basic Auth, ^msg_ regex, gating) ----
 
@@ -508,7 +582,7 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
             os.chmod(svc_path, 0o600)
 
             octr = OpenCodeBoardTransport(env=self.env)
-            # Closed historical session is NOT discovered unless registered in presence
+            # A historical session without a fresh active registration is not discovered.
             disc = octr.discover(project_root=self.repo)
             self.assertEqual({d['session_id'] for d in disc}, {active_sid, waiting_sid})
 
@@ -531,10 +605,172 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
             self.assertEqual(octr.read_usage(active_sid), 500)
             # Password never leaked into any result string
             self.assertNotIn(secret_pw, json.dumps(res))
+
+            # Stale presence is not evidence that an historical root is live.
+            # A stale registration for a natively active session remains eligible.
+            state_box['active'] = {active_sid: {'startedAt': 1}}
+            with RouterStore(self.board_home, read_only=False, env=self.env) as rstore:
+                for sid in (active_sid, historical_sid):
+                    rstore.upsert_presence('opencode', sid, self.repo)
+                with rstore._transaction():
+                    rstore.conn.execute('UPDATE presence SET last_seen_at=1')
+                registered_transport = OpenCodeBoardTransport(env=self.env, router_store=rstore)
+                self.assertEqual(
+                    [d['session_id'] for d in registered_transport.discover(project_root=self.repo)],
+                    [active_sid],
+                )
+
+            def board(*args):
+                proc = subprocess.run(
+                    [sys.executable, '-B', str(BOARD_SCRIPT), '--project', self.repo,
+                     '--runtime', 'operator', '--session-id', 'operator-1', '--json', *args],
+                    capture_output=True, text=True, env=self.env, check=True,
+                )
+                return json.loads(proc.stdout)['result']
+
+            # Actual runtime-only routing must choose the live session, then prune
+            # removes the stale historical registration without removing the active one.
+            delivery = board('post', '--to-runtime', 'opencode', 'Runtime-only message')
+            self.assertEqual(delivery['delivery']['state'], 'delivered')
+            self.assertEqual(state_box['posted'][-1][0], active_sid)
+            removed = board('presence', 'prune')['removed_presence']
+            self.assertEqual(removed, [{
+                'runtime': 'opencode', 'session_id': historical_sid, 'reason': 'expired_registration',
+            }])
+            # Explicit targeting still works for an inactive, unarchived root.
+            explicit = board('post', '--to-runtime', 'opencode', '--to-session', historical_sid,
+                             'Explicit session message')
+            self.assertEqual(explicit['delivery']['state'], 'delivered')
+            self.assertEqual(state_box['posted'][-1][0], historical_sid)
+
+            # Listing with --persist must not renew an idle registration that
+            # was admitted solely because of its recent last_seen_at.
+            state_box['active'] = {}
+            with RouterStore(self.board_home, read_only=False, env=self.env) as rstore:
+                seen = time.time() - 30
+                with rstore._transaction():
+                    rstore.conn.execute(
+                        'UPDATE presence SET last_seen_at=? WHERE runtime=? AND session_id=?',
+                        (seen, 'opencode', active_sid),
+                    )
+            listed = board('presence', 'list', '--runtime-filter', 'opencode', '--persist')
+            self.assertEqual([x['session_id'] for x in listed if x['can_accept_input']], [active_sid])
+            with RouterStore(self.board_home, read_only=False, env=self.env) as rstore:
+                row = rstore.get_presence_private('opencode', active_sid)
+                self.assertEqual(row['last_seen_at'], seen)
+                self.assertEqual(row['state'], 'active')
+                with rstore._transaction():
+                    rstore.conn.execute(
+                        'UPDATE presence SET last_seen_at=1 WHERE runtime=? AND session_id=?',
+                        ('opencode', active_sid),
+                    )
+            listed = board('presence', 'list', '--runtime-filter', 'opencode', '--persist')
+            self.assertFalse(any(x['can_accept_input'] for x in listed))
         finally:
             srv.shutdown()
             srv.server_close()
             t.join(timeout=2)
+
+    def test_prune_does_not_remove_registration_refreshed_during_probe(self):
+        sid = 'ses_concurrent_register'
+        with RouterStore(self.board_home, read_only=False, env=self.env) as rstore:
+            rstore.upsert_presence('opencode', sid, self.repo)
+            with rstore._transaction():
+                rstore.conn.execute('UPDATE presence SET last_seen_at=1')
+
+        def inspect(session_id):
+            # A real caller can register while the HTTP inspection is in flight.
+            touch_caller(self.board_home, 'opencode', session_id, self.repo,
+                         create_if_missing=True, env=self.env)
+            return {'status': 'idle', 'native_active': False}
+
+        transport = _FakeTransport('opencode')
+        transport.inspect = inspect
+        pruned = prune_stale(self.board_home, env=self.env, transport_for=lambda rt: transport)
+        self.assertEqual(pruned['removed_presence'], [])
+        with RouterStore(self.board_home, read_only=True, env=self.env) as rstore:
+            self.assertGreater(rstore.get_presence_private('opencode', sid)['last_seen_at'], 1)
+
+    def test_http_transports_refuse_redirects_before_forwarding_credentials(self):
+        received = []
+        pw = 'synthetic-opencode-secret'
+        csrf = 'synthetic-agy-secret'
+        expected_auth = 'Basic ' + base64.b64encode(f'opencode:{pw}'.encode()).decode('ascii')
+
+        class _Destination(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):
+                received.append(self.requestline)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{}')
+
+            do_POST = do_GET
+
+        sink = ThreadingHTTPServer(('127.0.0.1', 0), _Destination)
+        location = f'http://127.0.0.1:{sink.server_address[1]}/different-endpoint'
+        redirects = {'code': 302}
+        original_requests = []
+
+        class _Redirect(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):
+                original_requests.append(self.headers.get('Authorization') == expected_auth
+                                         or self.headers.get('x-antigravity-csrf-token') == csrf)
+                self.send_response(redirects['code'])
+                self.send_header('Location', location)
+                self.end_headers()
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length', '0')))
+                self.do_GET()
+
+        source = ThreadingHTTPServer(('127.0.0.1', 0), _Redirect)
+        threads = [threading.Thread(target=server.serve_forever, daemon=True)
+                   for server in (source, sink)]
+        for thread in threads:
+            thread.start()
+        try:
+            oc_dir = Path(self.env['XDG_STATE_HOME']) / 'opencode'
+            oc_dir.mkdir(parents=True, mode=0o700)
+            svc_path = oc_dir / 'service.json'
+            svc_path.write_text(json.dumps({
+                'url': f'http://127.0.0.1:{source.server_address[1]}',
+                'password': pw, 'pid': os.getpid(),
+            }), encoding='utf-8')
+            os.chmod(svc_path, 0o600)
+            octr = OpenCodeBoardTransport(env=self.env)
+            agyt = AgyBoardTransport(env=self.env)
+            ep = {'ls_address': f'127.0.0.1:{source.server_address[1]}', 'csrf_token': csrf}
+
+            for code in (301, 302, 303, 307, 308):
+                redirects['code'] = code
+                with self.subTest(code=code):
+                    with self.assertRaises(TransportError) as oc_read:
+                        octr._active_ids()
+                    self.assertFalse(oc_read.exception.uncertain)
+                    with self.assertRaises(TransportError) as oc_write:
+                        octr._request('POST', '/api/session/test/synthetic', body={}, mutation=True)
+                    self.assertTrue(oc_write.exception.uncertain)
+                    with self.assertRaises(TransportError) as agy_read:
+                        agyt._get_conversation('test', ep)
+                    for error in (oc_read.exception, oc_write.exception, agy_read.exception):
+                        self.assertIn('redirect refused', str(error))
+                        self.assertNotIn(pw, str(error))
+                        self.assertNotIn(expected_auth, str(error))
+                        self.assertNotIn(csrf, str(error))
+            self.assertEqual(original_requests, [True] * 15)
+            self.assertEqual(received, [])
+        finally:
+            for server in (source, sink):
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join(timeout=2)
 
     # ---- 5. Simulated Antigravity CLI (agy 1.6.x) Transport ----
 
@@ -600,12 +836,14 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
         fake_agy.write_text(
             f"#!{sys.executable}\n"
             f"import json, os, sys\n"
-            f"if os.environ.get('FAIL_ECHO_SECRET') == '1':\n"
-            f"    sys.stderr.write('boom token=' + os.environ.get('ANTIGRAVITY_CSRF_TOKEN', '') + '\\n')\n"
-            f"    sys.exit(2)\n"
             f"with open({str(capture_file)!r}, 'w', encoding='utf-8') as fh:\n"
             f"    json.dump({{'argv': sys.argv[1:], 'ls': os.environ.get('ANTIGRAVITY_LS_ADDRESS'), "
             f"'csrf': os.environ.get('ANTIGRAVITY_CSRF_TOKEN')}}, fh)\n"
+            f"if os.environ.get('FAIL_ECHO_SECRET') == '1':\n"
+            f"    sys.stderr.buffer.write(bytes([255]) + b'boom token=' + os.environ.get('ANTIGRAVITY_CSRF_TOKEN', '').encode() + b'\\n')\n"
+            f"    sys.exit(2)\n"
+            f"if os.environ.get('INVALID_STDOUT') == '1':\n"
+            f"    sys.stdout.buffer.write(bytes([255]))\n"
             f"sys.exit(0)\n",
             encoding='utf-8',
         )
@@ -654,14 +892,38 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
                 self.assertEqual(captured['csrf'], csrf_secret)
                 self.assertNotIn(csrf_secret, ' '.join(captured['argv']))
 
+                # The child has accepted the message and exits successfully
+                # even if its incidental stdout is not valid UTF-8.
+                agyt_invalid_output = AgyBoardTransport(
+                    agy_path=str(fake_agy), env=dict(self.env, INVALID_STDOUT='1'), router_store=rstore
+                )
+                res_invalid_output = agyt_invalid_output.send(
+                    root_cid, str(uuid.uuid4()), 'accepted before malformed stdout'
+                )
+                self.assertEqual(res_invalid_output['status'], 'delivered')
+                captured = json.loads(capture_file.read_text(encoding='utf-8'))
+                self.assertEqual(captured['argv'][-1], 'accepted before malformed stdout')
+
                 # Error redacts CSRF token if echoed by downstream CLI
                 agyt_err = AgyBoardTransport(
                     agy_path=str(fake_agy), env=dict(self.env, FAIL_ECHO_SECRET='1'), router_store=rstore
                 )
                 with self.assertRaises(TransportError) as cm_err:
-                    agyt_err.send(root_cid, str(uuid.uuid4()), 'hello')
+                    agyt_err.send(root_cid, str(uuid.uuid4()), 'accepted before process error')
+                self.assertTrue(cm_err.exception.uncertain)
+                captured = json.loads(capture_file.read_text(encoding='utf-8'))
+                self.assertEqual(captured['argv'][-1], 'accepted before process error')
                 self.assertNotIn(csrf_secret, str(cm_err.exception))
                 self.assertIn('[REDACTED]', str(cm_err.exception))
+
+                # A missing executable never starts a child and remains known-unsent.
+                agyt_missing = AgyBoardTransport(
+                    agy_path=str(self.root / 'missing-agy'), env=self.env, router_store=rstore
+                )
+                with self.assertRaises(TransportError) as cm_missing:
+                    agyt_missing.send(root_cid, str(uuid.uuid4()), 'not spawned')
+                self.assertFalse(cm_missing.exception.uncertain)
+                self.assertEqual(json.loads(capture_file.read_text(encoding='utf-8')), captured)
 
                 # Reconcile finds SYSTEM_MESSAGE in transcript_full.jsonl and read_usage sums PLANNER_RESPONSE
                 self.assertEqual(agyt.reconcile(root_cid, eid)['status'], 'absent')
