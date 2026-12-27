@@ -222,6 +222,13 @@ focused tests. No worker starts modifying the real installation.
   unexplained active DB sidecars encountered inside the move and refuse rather
   than renaming them blindly. Dry-run only inspects; these checks that can
   checkpoint or change journal mode run only after confirmation and the fence.
+  Owned historical SQLite evidence under the reviews tree with a zero-length
+  WAL and its paired SHM may move as an opaque, byte-preserved group after
+  immutable integrity verification and exclusive nonblocking POSIX locking
+  across the database and sidecars. Keep the locks through relocation and the
+  forward boundary. Unknown archive sidecars and nonempty opaque WAL files
+  are refused rather than altering historical evidence. State roots discovered
+  through live ledger references still use the live drain procedure.
 - Relocate memory's project databases and board data unchanged. Memory's
   `catalog.sqlite` stores absolute paths in `projects.db_path` (used by
   `shared/dashboard/data.py:read_recall` and by memory store enumeration) and
