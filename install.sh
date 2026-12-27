@@ -70,7 +70,7 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
                     [--mode symlink|copy] [--on-exist skip|overwrite|backup]
                     [--activate-scope-guard RUNTIMES|all]
                     [--activate-verification-warnings RUNTIMES|all]
-                    [--yes] [--dry-run] [--help]
+                    [--yes] [--dry-run] [--path-inventory] [--print-kit-home] [--help]
 
   --environment: which AI tools to install for. claude, codex, opencode, agy, a
               comma-separated combination (e.g. claude,agy), or a shorthand:
@@ -119,6 +119,8 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
               Doc-harness retires owned automatic-av registrations.
               Manual av remains available through the shortcuts feature.
   --dry-run:  print exactly what would be written, and write nothing.
+  --path-inventory: print the source and destination inventory used by directory
+              migration in tab-separated rows, and exit without writes.
   --print-kit-home: report the default install root and exit without writes.
   --help:     this text.
 
@@ -129,7 +131,7 @@ EOF
   echo "     commands:   $(list_entries "$SCRIPT_DIR/shared/commands")"
   echo "     skills:     ai-update-features, doc-critic, kit-role-rules, pa2s-tutorial, test-prune (Codex omits kit-role-rules)"
   echo "     scripts:    doc-check.py + doc-compat.py + doc-evidence.py + doc-keywords.py + doc-migrate.py + skill-path.py + AGENTS.block.md + legacy/ + doc-end/, and ai-help, ai-tutorial and"
-  echo "                 ai-budget  (-> ~/.config/pa2s/)"
+  echo "                 ai-budget and its model resolver (-> ~/.config/pa2s/); automatic refresh is opt-in."
   echo "     agents:     $(list_entries "$SCRIPT_DIR/claude/agents/medium")  [Claude Code only — the role"
   echo "                 agents the doc-* commands delegate to; installed with doc-harness]"
   echo "     Codex:      debugger, execute, plan, reviewer, verify custom agents (-> ~/.codex/agents/)"
@@ -587,6 +589,12 @@ if $DO_DOC; then
   # /ai-budget switches the installed agents between the renderings installed
   # beside the kit, so it needs neither the checkout nor a network.
   add_one "$SCRIPT_DIR/shared/scripts/ai-budget.py" "$KIT_GLOBAL/ai-budget.py"
+  add_one "$SCRIPT_DIR/shared/scripts/resolve-models.py" "$KIT_GLOBAL/resolve-models.py"
+  add_one "$SCRIPT_DIR/shared/roles/requirements.json" "$KIT_GLOBAL/requirements.json"
+  add_one "$SCRIPT_DIR/shared/roles/agents.json" "$KIT_GLOBAL/agents.json"
+  add_one "$SCRIPT_DIR/shared/roles/models.json" "$KIT_GLOBAL/shipped-models.json"
+  add_one "$SCRIPT_DIR/shared/scripts/budget_cron.py" "$KIT_GLOBAL/budget_cron.py"
+  add_one "$SCRIPT_DIR/shared/supervision/cron_lock.py" "$KIT_GLOBAL/cron_lock.py"
   # The doc-* commands delegate to the role agents, so those agents are part of
   # doc-harness rather than an opt-out: without them the delegation dies.
   if $WANT_CC; then
@@ -734,7 +742,7 @@ else
   done
 fi
 if $DO_SUPERVISION; then
-  for asset in __init__.py __main__.py cli.py store.py scheduler.py cron.py harness.py control.py runtime.py ledger.py observe.py authority.py review.py requirements.txt POLICY.md COMMANDS.md goal_acceptance.py goal_child.py goal_client.py goal_driver.py goal_native.py goal_service.py goal_setup.py goal_store.py goal.service; do
+  for asset in __init__.py __main__.py cli.py store.py scheduler.py cron.py cron_lock.py harness.py control.py runtime.py ledger.py observe.py authority.py review.py requirements.txt POLICY.md COMMANDS.md goal_acceptance.py goal_child.py goal_client.py goal_driver.py goal_native.py goal_service.py goal_setup.py goal_store.py goal.service; do
     add_one "$SCRIPT_DIR/shared/supervision/$asset" "$KIT_GLOBAL/supervision/$asset"
   done
   add_one "$SCRIPT_DIR/codex/supervision/transport.py" "$KIT_GLOBAL/supervision/codex_transport.py"
@@ -1082,6 +1090,18 @@ fi
 if $MIGRATION_NEEDED; then
   if $DRY_RUN; then echo "Dry-run leaves the existing installation untouched; owned assets will be refreshed as part of the migration."; exit 0; fi
   continue_after_migration
+fi
+
+if ! $DRY_RUN && { $DO_DOC || [[ -e "$KIT_GLOBAL/budget_cron.py" || -L "$KIT_GLOBAL/budget_cron.py" ]]; }; then
+  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/budget_cron.py" prepare-lock "$KIT_GLOBAL"
+  exec 9<> "$KIT_GLOBAL/.ai-budget.lock"
+  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/budget_cron.py" verify-lock "$KIT_GLOBAL" 9
+  current_budget=medium
+  if [[ -f "$BUDGET_FILE" ]]; then current_budget="$(tr -d '[:space:]' < "$BUDGET_FILE")"; fi
+  if [[ "$current_budget" != "$BUDGET" ]]; then
+    echo "Budget changed during install planning; retry the installer." >&2
+    exit 1
+  fi
 fi
 
 # ── Execute ────────────────────────────────────────────────────────────────

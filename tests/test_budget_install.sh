@@ -4,12 +4,31 @@
 # where the runtime reads agents. The budget is ~/.config/pa2s/budget,
 # and medium when that file is absent.
 set -euo pipefail
+unset MRCALL_KIT_HOME
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 BUDGETS=(low medium high)
+
+mkdir -p "$TEST_ROOT/bin"
+export CRONTAB_FIXTURE_FILE="$TEST_ROOT/crontab"
+export PATH="$TEST_ROOT/bin:$TEST_ROOT/bin:$PATH"
+cat > "$TEST_ROOT/bin/crontab" <<'CRONTAB'
+#!/bin/sh
+case "$1" in
+  -l)
+    if [ -e "$CRONTAB_FIXTURE_FILE.read-error" ]; then echo "cannot open fixture" >&2; exit 2; fi
+    if [ -f "$CRONTAB_FIXTURE_FILE" ]; then cat "$CRONTAB_FIXTURE_FILE"
+    else echo "no crontab for fixture" >&2; exit 1; fi ;;
+  -)
+    if [ -e "$CRONTAB_FIXTURE_FILE.write-error" ]; then echo "cannot write fixture" >&2; exit 2; fi
+    cat > "$CRONTAB_FIXTURE_FILE" ;;
+  *) exit 9 ;;
+esac
+CRONTAB
+chmod 700 "$TEST_ROOT/bin/crontab"
 
 install_kit() { # $1=home $2=mode
   HOME="$1" "$KIT_DIR/install.sh" --environment both \
@@ -56,6 +75,15 @@ for mode in copy symlink; do
   home="$TEST_ROOT/$mode-default" ; mkdir -p "$home"
   install_kit "$home" "$mode" > "$TEST_ROOT/out" || fail "$mode: install failed"
   check_home "$home" "$mode" medium
+  kit="$home/.config/pa2s"
+  placed_as "$kit/resolve-models.py" "$KIT_DIR/shared/scripts/resolve-models.py" "$mode"
+  placed_as "$kit/requirements.json" "$KIT_DIR/shared/roles/requirements.json" "$mode"
+  placed_as "$kit/agents.json" "$KIT_DIR/shared/roles/agents.json" "$mode"
+  placed_as "$kit/shipped-models.json" "$KIT_DIR/shared/roles/models.json" "$mode"
+  placed_as "$kit/budget_cron.py" "$KIT_DIR/shared/scripts/budget_cron.py" "$mode"
+  placed_as "$kit/cron_lock.py" "$KIT_DIR/shared/supervision/cron_lock.py" "$mode"
+  [[ ! -e "$kit/models.json" && ! -e "$kit/ai-budget.log" && ! -e "$CRONTAB_FIXTURE_FILE" ]] \
+    || fail "$mode: fresh install enabled the refresh or wrote runtime selection"
   grep -q "read the medium budget's renderings (the default" "$TEST_ROOT/out" \
     || fail "$mode: the install does not say which budget the runtimes read"
 
@@ -178,3 +206,104 @@ HOME="$home" "$KIT_DIR/uninstall.sh" --yes --restore-backups > /dev/null
 [[ "$(cat "$critic/SKILL.md")" == 'Original critic.' ]] || fail "initial skill backup was not restored"
 [[ ! -e "$execute" && "$(cat "$execute.bak")" == 'Unrecorded backup.' ]] || fail "unrecorded backup was adopted"
 echo "copy updates preserve recorded backups, preserve unrecorded backups, and restore operator edits: PASS"
+
+
+home="$TEST_ROOT/cron copy%percent" ; mkdir -p "$home"
+install_kit "$home" copy > /dev/null
+kit="$home/.config/pa2s"
+manifest="$kit/installed.tsv"
+budget() { HOME="$home" python3 "$kit/ai-budget.py" "$@"; }
+printf 'MAILTO=fixture@example.org\r\n17 * * * * /foreign/job\n' > "$CRONTAB_FIXTURE_FILE"
+cp "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/foreign-crontab"
+budget auto on > "$TEST_ROOT/out"
+cp "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/registered-crontab"
+budget auto on > "$TEST_ROOT/out"
+cmp -s "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/registered-crontab" || fail "repeated auto on changed the schedule"
+HOME="$home" python3 - "$kit" "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/foreign-crontab" <<'CRON_STATE'
+import os, shlex, sys
+from pathlib import Path
+kit, table, foreign = map(Path, sys.argv[1:])
+sys.path.insert(0, str(kit))
+import budget_cron
+raw = table.read_bytes()
+assert raw.startswith(foreign.read_bytes())
+prefix, block, suffix, minute = budget_cron.locate(raw.decode(), kit)
+assert block and minute is not None and not suffix
+assert budget_cron.auto_status(kit)
+command = block.splitlines()[1].split(maxsplit=5)[5]
+expected_path = os.pathsep.join(dict.fromkeys(os.environ['PATH'].split(os.pathsep)))
+assert shlex.split(command.replace('\\%', '%'))[3] == 'PATH=' + expected_path
+CRON_STATE
+budget auto off > "$TEST_ROOT/out"
+cmp -s "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/foreign-crontab" || fail "auto off changed foreign crontab"
+
+cat "$TEST_ROOT/registered-crontab" "$TEST_ROOT/registered-crontab" > "$CRONTAB_FIXTURE_FILE"
+cp "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/malformed-crontab"
+if budget auto off > "$TEST_ROOT/out" 2>&1; then fail "duplicate cron block accepted"; fi
+cmp -s "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/malformed-crontab" || fail "malformed cron modified"
+cp "$TEST_ROOT/foreign-crontab" "$CRONTAB_FIXTURE_FILE"
+touch "$CRONTAB_FIXTURE_FILE.read-error"
+if budget auto on > "$TEST_ROOT/out" 2>&1; then fail "crontab read error accepted"; fi
+rm "$CRONTAB_FIXTURE_FILE.read-error"
+touch "$CRONTAB_FIXTURE_FILE.write-error"
+if budget auto on > "$TEST_ROOT/out" 2>&1; then fail "crontab write error accepted"; fi
+rm "$CRONTAB_FIXTURE_FILE.write-error"
+cmp -s "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/foreign-crontab" || fail "cron error changed foreign crontab"
+python="$(command -v python3)"
+if HOME="$home" PATH= "$python" "$kit/ai-budget.py" auto on > "$TEST_ROOT/out" 2>&1; then fail "missing crontab accepted"; fi
+grep -qi 'crontab' "$TEST_ROOT/out" || fail "missing crontab lacked diagnostic"
+
+(cd "$KIT_DIR" && HOME="$home" python3 - "$kit" "$CRONTAB_FIXTURE_FILE" <<'CRON_LOCK'
+import os, subprocess, sys
+from pathlib import Path
+from shared.supervision.cron import mutation_lock
+kit, table = map(Path, sys.argv[1:])
+before = table.read_bytes()
+with mutation_lock():
+    result = subprocess.run([sys.executable, str(kit / 'ai-budget.py'), 'auto', 'on'],
+                            capture_output=True, text=True)
+assert result.returncode != 0 and 'in progress' in result.stdout + result.stderr
+assert table.read_bytes() == before
+CRON_LOCK
+) || fail "budget cron and supervision did not share the per-user lock"
+
+budget auto on > "$TEST_ROOT/out"
+cp "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/registered-crontab"
+cp "$kit/shipped-models.json" "$kit/models.json"
+cp "$kit/models.json" "$TEST_ROOT/cache-before"
+printf 'Existing budget refresh log.\n' > "$kit/ai-budget.log"
+cp "$kit/ai-budget.log" "$TEST_ROOT/log-before"
+HOME="$home" "$KIT_DIR/install.sh" --environment both --features doc-harness,orchestration,workers \
+  --mode copy --on-exist backup --yes > /dev/null
+cmp -s "$kit/models.json" "$TEST_ROOT/cache-before" || fail "update replaced machine selection"
+cmp -s "$kit/ai-budget.log" "$TEST_ROOT/log-before" || fail "update replaced refresh log"
+cmp -s "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/registered-crontab" || fail "update changed cron activation"
+[[ ! -e "$kit/ai-budget.py.bak" && ! -e "$kit/shipped-models.json.bak" ]] || fail "update added owned backup"
+
+(cd "$KIT_DIR" && HOME="$home" python3 - "$kit" "$CRONTAB_FIXTURE_FILE" "$KIT_DIR" <<'BUDGET_LOCK'
+import subprocess, sys
+from pathlib import Path
+kit, table, source = map(Path, sys.argv[1:])
+sys.path.insert(0, str(kit))
+from budget_cron import budget_lock
+manifest = kit / 'installed.tsv'
+before = (manifest.read_bytes(), table.read_bytes())
+with budget_lock(kit):
+    for args in ([str(source / 'install.sh'), '--environment', 'both', '--features', 'doc-harness',
+                  '--mode', 'copy', '--on-exist', 'backup', '--yes'],
+                 [str(source / 'uninstall.sh'), '--yes']):
+        result = subprocess.run(args, capture_output=True, text=True)
+        assert result.returncode != 0 and 'in progress' in result.stdout + result.stderr
+        assert (manifest.read_bytes(), table.read_bytes()) == before
+BUDGET_LOCK
+) || fail "installer/uninstaller did not respect budget refresh lock"
+
+HOME="$home" "$KIT_DIR/uninstall.sh" --dry-run > /dev/null
+cmp -s "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/registered-crontab" || fail "dry-run removed cron"
+cmp -s "$kit/models.json" "$TEST_ROOT/cache-before" || fail "dry-run removed cache"
+HOME="$home" bash -s -- --yes < "$KIT_DIR/uninstall.sh" > /dev/null
+cmp -s "$CRONTAB_FIXTURE_FILE" "$TEST_ROOT/foreign-crontab" || fail "uninstall modified foreign cron or left refresh scheduled"
+for name in models.json ai-budget.log .ai-budget.lock cron_lock.py budget_cron.py; do
+  [[ ! -e "$kit/$name" && ! -L "$kit/$name" ]] || fail "uninstall left $name"
+done
+echo "automatic refresh cron activation, shared locks, cache and uninstall cleanup: PASS"

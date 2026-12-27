@@ -42,10 +42,13 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
+import http.client
 import json
 import math
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -54,8 +57,11 @@ import urllib.error
 import urllib.request
 from decimal import Decimal, InvalidOperation
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-ROLES = ROOT / "shared" / "roles"
+SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+CHECKOUT = (SCRIPT_DIR.name == "scripts" and SCRIPT_DIR.parent.name == "shared"
+            and not (SCRIPT_DIR / "requirements.json").is_file())
+ROOT = SCRIPT_DIR.parents[1] if CHECKOUT else SCRIPT_DIR
+ROLES = ROOT / "shared" / "roles" if CHECKOUT else ROOT
 REQUIREMENTS = ROLES / "requirements.json"
 MANIFEST = ROLES / "agents.json"
 MODELS = ROLES / "models.json"
@@ -148,7 +154,8 @@ def load_agents(req: dict, path: pathlib.Path = MANIFEST) -> list[dict]:
 def current_model(entry: dict, budget: str) -> str | None:
     """The model an agent's rendering for a budget names now: what that
     budget runs today."""
-    path = ROOT / entry["src"].format(budget=budget)
+    path = (ROOT / entry["src"].format(budget=budget) if CHECKOUT else
+            ROOT / "agents" / entry["runtime"] / budget / f"{entry['name']}.md")
     if not path.is_file():
         return None
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -175,7 +182,7 @@ def fetch(url: str) -> bytes:
             return response.read()
     except urllib.error.HTTPError as err:
         raise Refused(f"cannot read {url}: HTTP {err.code}") from None
-    except (urllib.error.URLError, OSError) as err:
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as err:
         raise Refused(f"cannot read {url}: {getattr(err, 'reason', err)}") from None
 
 
@@ -211,8 +218,7 @@ def opencode_models() -> bytes | None:
     except (OSError, subprocess.TimeoutExpired) as err:
         raise Refused(f"cannot run `opencode models`: {err}") from None
     if run.returncode != 0:
-        tail = run.stderr.decode("utf-8", "replace").strip()[-300:]
-        raise Refused(f"`opencode models` exited {run.returncode}: {tail}")
+        raise Refused(f"`opencode models` exited {run.returncode}")
     return run.stdout
 
 
@@ -282,13 +288,40 @@ def score(value: object) -> int | float | None:
     return value
 
 
+ID_COMPONENT = r"[A-Za-z0-9][A-Za-z0-9._+@~-]*"
+CATALOGUE_ID = re.compile(rf"{ID_COMPONENT}/{ID_COMPONENT}(?::{ID_COMPONENT})*")
+CLAUDE_ID = re.compile(rf"[A-Za-z][A-Za-z0-9._+@~-]*(?::{ID_COMPONENT})*")
+YAML_RESERVED = {"null", "true", "false", "yes", "no", "on", "off", "y", "n"}
+
+
+def model_token(value: object, runtime: str | None = None) -> bool:
+    if not isinstance(value, str):
+        return False
+    if runtime == "claude":
+        return CLAUDE_ID.fullmatch(value) is not None and value.lower() not in YAML_RESERVED
+    if runtime == "opencode":
+        prefix = "openrouter/"
+        return value.startswith(prefix) and CATALOGUE_ID.fullmatch(value[len(prefix):]) is not None
+    return runtime is None and CATALOGUE_ID.fullmatch(value) is not None
+
+
+def catalogue_id(entry: dict) -> str | None:
+    model = entry.get("id")
+    if not model_token(model):
+        return None
+    provider, separator, name = model.partition("/")
+    return model if provider and separator and name else None
+
+
 def candidates(catalogue: list, common: dict) -> list[dict]:
     """Catalogue entries that meet what every role requires."""
     out = []
     for entry in catalogue:
         if not isinstance(entry, dict):
             continue
-        model = entry.get("id") or ""
+        model = catalogue_id(entry)
+        if model is None:
+            raise Refused("catalogue contains an invalid model id")
         if any(model.endswith(variant) for variant in common["excluded_variants"]):
             continue
         benchmarks = entry.get("benchmarks")
@@ -296,17 +329,22 @@ def candidates(catalogue: list, common: dict) -> list[dict]:
         if not isinstance(analysis, dict):
             continue
         scores = {name: score(analysis.get(field)) for name, field in INDEX_FIELDS.items()}
-        if common["tools"] and "tools" not in (entry.get("supported_parameters") or []):
+        params = entry.get("supported_parameters")
+        if common["tools"] and (not isinstance(params, list) or "tools" not in params):
             continue
         context = score(entry.get("context_length"))
         if context is None or context < common["min_context"]:
             continue
-        pricing = entry.get("pricing") or {}
+        pricing = entry.get("pricing")
+        if not isinstance(pricing, dict):
+            continue
         price = per_million(pricing.get("completion"))
         if price is None:
             continue
         if any(scores[name] is None for name in common["required_scores"]):
             continue
+        if model.startswith("anthropic/") and not model_token(model_id("claude", model), "claude"):
+            raise Refused("catalogue contains an invalid Claude model id")
         out.append({
             "id": model,
             "price": price,
@@ -399,7 +437,7 @@ def resolve_runtime(runtime: str, spec: dict, pool: list[dict]) -> dict:
     return budgets
 
 
-def resolve(req: dict, raw: dict) -> dict:
+def resolve(req: dict, raw: dict, runtimes: set[str] | None = None) -> dict:
     catalogue, cat_doc = payload_list(raw["catalogue"], "catalogue")
     complete_catalogue(cat_doc, catalogue)
     reachable = reachable_ids(raw["reachable"])
@@ -413,6 +451,7 @@ def resolve(req: dict, raw: dict) -> dict:
         "runtimes": {
             runtime: resolve_runtime(runtime, spec, runtime_pool(runtime, pool, reachable))
             for runtime, spec in req["runtimes"].items()
+            if runtimes is None or runtime in runtimes
         },
     }
 
@@ -432,6 +471,10 @@ def dollars(value: Decimal | int | float | None) -> str:
         return "$?"
     text = format(Decimal(str(value)).normalize(), "f")
     return f"${text}"
+
+
+def requirements_digest(req: dict) -> str:
+    return hashlib.sha256(json.dumps(req, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def document(req: dict, result: dict) -> dict:
@@ -463,11 +506,111 @@ def document(req: dict, result: dict) -> dict:
                 "raised_to": number(outcome["raised_to"]),
                 "roles": roles,
             }
+    digest = requirements_digest(req)
     return {
-        "as_of": {"catalogue": result["read_at"]},
+        "as_of": {"catalogue": result["read_at"],
+                  **{runtime: result["read_at"] for runtime in runtimes}},
+        "requirements_sha256": {runtime: digest for runtime in runtimes},
         "opencode_models_checked": result["reachable"] is not None,
         "runtimes": runtimes,
     }
+
+
+def selection_date(selection: dict, runtime: str) -> str | None:
+    """The date of this runtime's choice, including the original M1 document."""
+    if runtime not in selection.get("runtimes", {}):
+        return None
+    dates = selection.get("as_of", {})
+    if not isinstance(dates, dict):
+        return None
+    date = dates.get(runtime)
+    if runtime not in dates and "requirements_sha256" not in selection:
+        date = dates.get("catalogue")
+    return date if isinstance(date, str) else None
+
+
+def validate_saved_selection(selection: dict) -> None:
+    if not isinstance(selection, dict) or not isinstance(selection.get("runtimes"), dict):
+        raise Refused("saved selection has no runtimes mapping")
+    for field in ("as_of", "requirements_sha256"):
+        if field in selection and not isinstance(selection[field], dict):
+            raise Refused(f"saved selection has invalid {field} metadata")
+    for runtime, budgets in selection["runtimes"].items():
+        if not isinstance(budgets, dict):
+            raise Refused(f"saved selection has invalid budgets for {runtime}")
+        for budget, outcome in budgets.items():
+            roles = outcome.get("roles") if isinstance(outcome, dict) else None
+            if not isinstance(roles, dict):
+                raise Refused(f"saved selection has invalid roles for {runtime}/{budget}")
+            if any(not isinstance(pick, dict) or not model_token(pick.get("model"), runtime)
+                   for pick in roles.values()):
+                raise Refused(f"saved selection has invalid model for {runtime}/{budget}")
+
+
+def fresh(selection: dict, runtime: str, spec: dict, digest: str,
+          now: datetime.datetime) -> bool:
+    if selection.get("requirements_sha256", {}).get(runtime) != digest:
+        return False
+    if runtime == "opencode" and selection.get("opencode_models_checked") is not True:
+        return False
+    budgets = selection.get("runtimes", {}).get(runtime, {})
+    for budget in spec["ceilings"]:
+        roles = budgets.get(budget, {}).get("roles", {})
+        if not set(spec["roles"]).issubset(roles):
+            return False
+    date = selection_date(selection, runtime)
+    if date is None:
+        return False
+    try:
+        age = now - datetime.datetime.fromisoformat(date.replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return False
+    return datetime.timedelta(0) <= age < datetime.timedelta(hours=24)
+
+
+def refresh_selection(previous: dict | None, if_stale: bool = False) -> tuple[dict, list[str]]:
+    """Refresh a machine's selection without writing it or any agent files."""
+    req = load_requirements()
+    load_agents(req)
+    digest = requirements_digest(req)
+    old = previous if previous is not None else {"as_of": {}, "runtimes": {}}
+    validate_saved_selection(old)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    stale = {runtime for runtime, spec in req["runtimes"].items()
+             if not if_stale or not fresh(old, runtime, spec, digest, now)}
+    if not stale:
+        return old, []
+
+    warnings = []
+    reachable = None
+    if "opencode" in stale:
+        try:
+            reachable = opencode_models()
+            if reachable is None:
+                raise Refused("opencode is not on the PATH")
+            reachable_ids(reachable)
+        except Refused as err:
+            reachable = None
+            stale.remove("opencode")
+            kept = ("keeping previous selection" if "opencode" in old["runtimes"] else
+                    "no previous selection")
+            warnings.append(f"opencode: {kept} ({err})")
+    if not stale:
+        return old, warnings
+
+    api = os.environ.get(API_ENV, DEFAULT_API).rstrip("/")
+    raw = {"catalogue": fetch(f"{api}/models"), "reachable": reachable,
+           "unchecked_because": "opencode was not refreshed", "read_at": now_utc()}
+    resolved = document(req, resolve(req, raw, stale))
+    old_dates = {runtime: selection_date(old, runtime) for runtime in old["runtimes"]}
+    return {
+        "as_of": {**old_dates, **resolved["as_of"]},
+        "requirements_sha256": {**old.get("requirements_sha256", {}),
+                                **resolved["requirements_sha256"]},
+        "opencode_models_checked": (resolved["opencode_models_checked"] if "opencode" in stale
+                                    else old.get("opencode_models_checked", False)),
+        "runtimes": {**old["runtimes"], **resolved["runtimes"]},
+    }, warnings
 
 
 def old_price(runtime: str, model: str | None, catalogue: list) -> Decimal | None:
@@ -480,12 +623,15 @@ def old_price(runtime: str, model: str | None, catalogue: list) -> Decimal | Non
     for entry in catalogue:
         if not isinstance(entry, dict):
             continue
-        cid = entry.get("id") or ""
+        cid = catalogue_id(entry)
+        pricing = entry.get("pricing")
+        if cid is None or not isinstance(pricing, dict):
+            continue
         if runtime == "claude":
             if cid.startswith("anthropic/") and ":" not in cid and model_id("claude", cid) == model:
-                return per_million((entry.get("pricing") or {}).get("completion"))
+                return per_million(pricing.get("completion"))
         elif model == f"openrouter/{cid}":
-            return per_million((entry.get("pricing") or {}).get("completion"))
+            return per_million(pricing.get("completion"))
     return None
 
 
@@ -562,14 +708,18 @@ def write_atomically(path: pathlib.Path, text: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Resolve each role's model per runtime and budget, print the change, "
-                    "and write shared/roles/models.json only with --apply.")
+                    "and write shared/roles/models.json in a checkout only with --apply.")
     ap.add_argument("--apply", action="store_true",
-                    help="write shared/roles/models.json")
+                    help="write shared/roles/models.json in a checkout; installed refresh uses ai-budget")
     ap.add_argument("--fixture", type=pathlib.Path, metavar="DIR",
                     help="read saved payloads from DIR instead of the network")
     ap.add_argument("--save", type=pathlib.Path, metavar="DIR",
                     help="save the payloads this run read into DIR, in the layout --fixture reads")
     args = ap.parse_args(argv)
+
+    if not CHECKOUT and args.apply:
+        print("resolve-models: use ai-budget refresh to apply installed selections.", file=sys.stderr)
+        return 2
 
     try:
         req = load_requirements()

@@ -1,121 +1,138 @@
 #!/usr/bin/env python3
-"""Show or switch this machine's budget for the kit's agents: low, medium, high.
+"""Show or switch the machine's agent budget, refresh models, or set auto refresh.
 
-The kit renders every agent once per budget, and an install puts every budget's
-rendering of each agent it installs in `~/.config/pa2s/agents/`, with
-the machine's budget at the runtime's own path. The budget lives in
-`~/.config/pa2s/budget`; without that file the machine runs medium.
+Copy installations keep every budget's rendering in the kit's home. A switch
+uses those files offline; a refresh uses the free catalogue and changes only
+the model lines of owned files. Symlink installations can switch budgets and
+refresh their source checkout with resolve-models.py --apply.
 
-With a level, this script records it and moves each runtime agent file the
-install log records to that level's installed rendering: it re-points a link in
-symlink mode, and re-copies the installed rendering in copy mode, so a copy
-install never reads the checkout. Each move replaces the file in one step and
-is logged with the backup the install recorded for that path, so
-`uninstall.sh` still removes exactly what is there and `--restore-backups` still
-puts back what an `--on-exist backup` install moved aside. Without a level it
-prints the budget and each installed agent's model. An unknown level, or a
-rendering that is missing, changes nothing.
-
-It never resolves a model and never needs a network, a key or the checkout's
-sources: the models were chosen when the kit's maintainer refreshed them.
-
-`--report`, which `/ai-budget` passes, prints every outcome on stdout and exits
-0, a refusal included: OpenCode hands a command only the stdout of its shell
-line and ignores the exit status, so a message on stderr would never reach the
-reader. Run directly, the script keeps stderr and its exit status (2 for a bad
-argument, 1 for a refusal).
+`--report`, which /ai-budget passes, prints refusals on stdout and exits 0,
+because OpenCode ignores the shell command's stderr and exit status.
 """
 from __future__ import annotations
 
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
 import stat
 import sys
 import tempfile
+from typing import Callable, NamedTuple
+
+from budget_cron import BudgetBusy, CronError, auto_status, budget_lock, set_auto
 
 BUDGETS = ("low", "medium", "high")
 DEFAULT = "medium"
 HOME = pathlib.Path.home()
-KIT = HOME / ".config" / "pa2s"
+KIT = pathlib.Path(os.environ.get("MRCALL_KIT_HOME", str(HOME / ".config" / "pa2s")))
 BUDGET_FILE = KIT / "budget"
 MANIFEST = KIT / "installed.tsv"
 RENDERINGS = KIT / "agents"
+MODELS = KIT / "models.json"
+SHIPPED_MODELS = KIT / "shipped-models.json"
+PENDING = KIT / ".ai-budget-pending.json"
+LOG_FILE = KIT / "ai-budget.log"
 CODEX_AGENTS = HOME / ".codex" / "agents"
 AGY_AGENTS = HOME / ".gemini" / "config" / "agents"
-RUNTIMES = {  # runtime → where it reads agents, and its name in the output
+RUNTIMES = {
     "claude": (HOME / ".claude" / "agents", "Claude Code"),
     "opencode": (HOME / ".config" / "opencode" / "agents", "OpenCode"),
 }
-# When a switch reaches a runtime, as measured on Claude Code 2.1.280 and
-# OpenCode 1.17.18 (docs/known-issues-and-solutions.md). OpenCode reads its
-# agents when its process starts, so a new session in a running OpenCode keeps
-# the models that process started with.
 TAKES_EFFECT = {
     "claude": "the next delegation runs on these models, in sessions already open too.",
     "opencode": "an OpenCode started from now on runs on these models; one already running "
                 "keeps its old models, in new sessions too, until it is restarted.",
 }
+SYMLINK_REFRESH = ("cannot refresh a symlink installation; run resolve-models.py --apply "
+                   "in the source checkout, then build-agents.py to regenerate its agents.")
 
 
 class Refused(Exception):
-    """The switch cannot be made; nothing was changed."""
+    """The operation cannot be made safely."""
 
 
-def installed() -> dict[pathlib.Path, tuple[str, str, str]]:
-    """The install log's last line for each path: its mode, source and backup."""
-    latest: dict[pathlib.Path, tuple[str, str, str]] = {}
-    if not MANIFEST.is_file():
+class Entry(NamedTuple):
+    mode: str
+    source: str
+    backup: str
+    digest: str
+
+
+class Move(NamedTuple):
+    path: pathlib.Path
+    old: Entry
+    new: Entry
+    data: bytes | None
+    permissions: int | None
+
+
+def installed() -> dict[pathlib.Path, Entry]:
+    latest = {}
+    if MANIFEST.is_symlink() or (MANIFEST.exists() and not MANIFEST.is_file()):
+        raise Refused(f"{MANIFEST} is not a regular file")
+    if not MANIFEST.exists():
         return latest
     for line in MANIFEST.read_text(encoding="utf-8").splitlines():
         fields = line.split("\t")
         if len(fields) >= 4 and fields[2]:
             backup = fields[4] if len(fields) > 4 else ""
-            latest[pathlib.Path(fields[2])] = (fields[1], fields[3], backup)
+            digest = fields[5] if len(fields) > 5 else ""
+            latest[pathlib.Path(fields[2])] = Entry(fields[1], fields[3], backup, digest)
     return latest
 
 
-def model_of(path: pathlib.Path) -> str:
+def copy_digest(data: bytes, permissions: int) -> str:
+    records = [[".", stat.S_IFREG, permissions, hashlib.sha256(data).hexdigest()]]
+    return hashlib.sha256(json.dumps(records, ensure_ascii=True,
+                                   separators=(",", ":")).encode()).hexdigest()
+
+
+def copy_snapshot(path: pathlib.Path) -> tuple[bytes, int] | None:
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            return handle.read(), stat.S_IMODE(info.st_mode)
+    except (FileNotFoundError, IsADirectoryError):
+        return None
     except OSError:
-        return "(unreadable)"
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        if line.startswith("model:"):
-            return line.split(":", 1)[1].strip()
-    return "(no model)"
+        if path.is_symlink():
+            return None
+        raise
 
 
-def still_the_kits(dest: pathlib.Path, mode: str, src: str) -> bool:
-    """The file at a recorded path is still what the install put there."""
-    if mode == "symlink":
-        return dest.is_symlink() and os.readlink(dest) == src
-    return dest.is_file() and not dest.is_symlink()
+def owned_copy(path: pathlib.Path, entry: Entry) -> tuple[bytes, int] | None:
+    snapshot = copy_snapshot(path)
+    return snapshot if snapshot is not None and copy_digest(*snapshot) == entry.digest else None
+
+
+def still_the_kits(dest: pathlib.Path, entry: Entry) -> bool:
+    if entry.mode == "symlink":
+        return dest.is_symlink() and os.readlink(dest) == entry.source
+    return entry.mode == "copy" and owned_copy(dest, entry) is not None
 
 
 def agents(log: dict) -> list[dict]:
-    """Each runtime agent file the install log records, with the renderings the
-    install put in the kit's home for it."""
     found = []
-    for dest, (mode, src, backup) in sorted(log.items()):
-        if mode not in ("symlink", "copy") or dest.suffix != ".md":
+    for dest, entry in sorted(log.items()):
+        if entry.mode not in ("symlink", "copy") or dest.suffix != ".md":
             continue
         runtime = next((rt for rt, (where, _) in RUNTIMES.items() if dest.parent == where), None)
         if runtime is None:
             continue
         renderings = {}
-        for budget in BUDGETS:
-            path = RENDERINGS / runtime / budget / dest.name
-            entry = log.get(path)
-            if entry and entry[0] in ("symlink", "copy") and (path.exists() or path.is_symlink()):
-                renderings[budget] = (path, entry[1])
-        found.append({"runtime": runtime, "name": dest.stem, "dest": dest, "mode": mode,
-                      "src": src, "backup": backup, "renderings": renderings,
-                      "kits": still_the_kits(dest, mode, src)})
+        for level in BUDGETS:
+            path = RENDERINGS / runtime / level / dest.name
+            item = log.get(path)
+            if item and item.mode in ("symlink", "copy") and (path.exists() or path.is_symlink()):
+                renderings[level] = (path, item)
+        found.append({"runtime": runtime, "name": dest.stem, "dest": dest, "entry": entry,
+                      "renderings": renderings, "kits": still_the_kits(dest, entry)})
     return found
 
 
@@ -125,83 +142,202 @@ def session_model_role_notes(log: dict) -> list[str]:
         ("Codex", CODEX_AGENTS, ".toml"),
         ("Antigravity CLI", AGY_AGENTS, ".md"),
     ):
-        roles = sorted(path.stem for path, (mode, src, _) in log.items()
+        roles = sorted(path.stem for path, entry in log.items()
                        if path.parent == directory and path.suffix == suffix
-                       and mode in ("symlink", "copy") and still_the_kits(path, mode, src))
+                       and still_the_kits(path, entry))
         if roles:
             notes.append(f"{label}: {', '.join(roles)} inherit the session model; /ai-budget does not switch {label} models.")
     return notes
 
 
 def current_budget() -> tuple[str, str]:
-    """The machine's budget, and where it comes from."""
     if not BUDGET_FILE.is_file():
         return DEFAULT, f"the default: {BUDGET_FILE} is absent"
-    value = BUDGET_FILE.read_text(encoding="utf-8").strip()
-    return value, str(BUDGET_FILE)
+    return BUDGET_FILE.read_text(encoding="utf-8").strip(), str(BUDGET_FILE)
 
 
-def write_atomically(path: pathlib.Path, data: bytes) -> None:
+def write_atomically(path: pathlib.Path, data: bytes, permissions: int | None = None,
+                     before_replace: Callable[[], bool] | None = None) -> bool:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise Refused(f"{path} is not a regular file")
+    if permissions is None:
+        if path.exists():
+            permissions = stat.S_IMODE(path.stat().st_mode)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            permissions = 0o666 & ~umask
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        umask = os.umask(0)
-        os.umask(umask)
-        os.chmod(tmp, 0o666 & ~umask)
+            handle.flush()
+            os.fchmod(handle.fileno(), permissions)
+            os.fsync(handle.fileno())
+        if before_replace is not None and not before_replace():
+            return False
         os.replace(tmp, path)
-    except BaseException:
+        return True
+    finally:
         pathlib.Path(tmp).unlink(missing_ok=True)
-        raise
 
 
-def link_atomically(path: pathlib.Path, target: str) -> None:
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.link")
-    tmp.unlink(missing_ok=True)
-    os.symlink(target, tmp)
-    os.replace(tmp, path)
+def link_atomically(path: pathlib.Path, target: str,
+                    before_replace: Callable[[], bool]) -> bool:
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}.") as directory:
+        tmp = pathlib.Path(directory) / "link"
+        os.symlink(target, tmp)
+        if not before_replace():
+            return False
+        os.replace(tmp, path)
+        return True
 
 
-def log_line(mode: str, dest: pathlib.Path, src: str, backup: str) -> str:
-    """A line in install.sh's format. The backup is the one the install recorded:
-    a switch replaces the kit's file, never the operator's, so what an
-    `--on-exist backup` install moved aside stays the file to restore."""
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    content_hash = ""
-    if mode == "copy":
-        records = [[".", stat.S_IFREG, stat.S_IMODE(dest.stat().st_mode),
-                    hashlib.sha256(dest.read_bytes()).hexdigest()]]
-        content_hash = hashlib.sha256(json.dumps(records, ensure_ascii=True,
-                                               separators=(",", ":")).encode()).hexdigest()
-    return f"{stamp}\t{mode}\t{dest}\t{src}\t{backup}\t{content_hash}\n"
+def utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def plan(level: str, found: list[dict]) -> list[tuple[dict, str, bytes | None]]:
-    """What each agent becomes, checked in full before anything is written:
-    (agent, the source to record, the bytes to copy or None for a link)."""
+def append_manifest(path: pathlib.Path, entry: Entry) -> None:
+    content = MANIFEST.read_bytes() if MANIFEST.exists() else b""
+    if content and not content.endswith(b"\n"):
+        raise Refused(f"{MANIFEST} has an incomplete last line")
+    mode, source, backup, digest = entry
+    line = f"{utc_now()}\t{mode}\t{path}\t{source}\t{backup}\t{digest}\n"
+    write_atomically(MANIFEST, content + line.encode("utf-8"))
+
+
+def rendering_parts(path: pathlib.Path) -> tuple[str, str, str] | None:
+    if path.suffix != ".md":
+        return None
+    parts = path.parts
+    if path.parent.parent.parent == RENDERINGS and parts[-3] in RUNTIMES and parts[-2] in BUDGETS:
+        return parts[-3], parts[-2], path.stem
+    return None
+
+
+def live_runtime(path: pathlib.Path) -> str | None:
+    if path.suffix != ".md":
+        return None
+    return next((rt for rt, (where, _) in RUNTIMES.items() if path.parent == where), None)
+
+
+def recover_pending() -> list[str]:
+    if not (PENDING.exists() or PENDING.is_symlink()):
+        return []
+    if PENDING.is_symlink() or not PENDING.is_file():
+        raise Refused(f"{PENDING} is not a regular file")
+    try:
+        intent = json.loads(PENDING.read_text(encoding="utf-8"))
+        path = pathlib.Path(intent["path"])
+        old, new = Entry(*intent["old"]), Entry(*intent["new"])
+    except (ValueError, KeyError, TypeError) as err:
+        raise Refused(f"invalid pending budget update: {err}") from err
+    if (not (rendering_parts(path) or live_runtime(path)) or old.mode not in ("copy", "symlink")
+            or new.mode != old.mode or new.backup != old.backup):
+        raise Refused(f"invalid pending budget update for {path}")
+    record = installed().get(path)
+    notes = []
+    if record != new:
+        if record != old:
+            raise Refused(f"{path}: install record changed during a pending budget update; review {PENDING}")
+        if still_the_kits(path, new):
+            append_manifest(path, new)
+        elif not still_the_kits(path, old):
+            notes.append(f"{path}: changed during a pending budget update; left alone")
+    PENDING.unlink()
+    return notes
+
+
+def copy_move(path: pathlib.Path, old: Entry, data: bytes, permissions: int,
+              source: str) -> Move:
+    return Move(path, old, Entry("copy", source, old.backup, copy_digest(data, permissions)),
+                data, permissions)
+
+
+def apply_moves(moves: list[Move]) -> tuple[int, list[str]]:
+    changed = 0
+    skipped = []
+    for move in moves:
+        path, old, new, data, permissions = move
+
+        def still_owned() -> bool:
+            return installed().get(path) == old and still_the_kits(path, old)
+
+        if not still_owned():
+            skipped.append(f"{path}: changed since installation; left alone")
+            continue
+        if still_the_kits(path, new):
+            continue
+        if MANIFEST.exists() and not MANIFEST.read_bytes().endswith(b"\n"):
+            raise Refused(f"{MANIFEST} has an incomplete last line")
+        write_atomically(PENDING, json.dumps({"path": str(path), "old": old, "new": new}).encode(), 0o600)
+        if not still_owned():
+            replaced = False
+        elif data is None:
+            replaced = link_atomically(path, new.source, still_owned)
+        else:
+            replaced = write_atomically(path, data, permissions, still_owned)
+        if not replaced:
+            PENDING.unlink()
+            skipped.append(f"{path}: changed since installation; left alone")
+            continue
+        append_manifest(path, new)
+        PENDING.unlink()
+        changed += 1
+    return changed, skipped
+
+
+def switch_plan(level: str, found: list[dict]) -> list[Move]:
     moves, problems = [], []
     for agent in found:
         if not agent["kits"]:
-            continue    # the operator's file now; left alone and listed
+            continue
+        dest, entry = agent["dest"], agent["entry"]
         rendering = agent["renderings"].get(level)
         if rendering is None:
-            problems.append(f"{agent['dest']}: no {level} rendering in {RENDERINGS}")
+            problems.append(f"{dest}: no {level} rendering in {RENDERINGS}")
             continue
-        path, checkout_source = rendering
-        if agent["mode"] == "symlink":
-            if not os.path.exists(checkout_source):
-                problems.append(f"{agent['dest']}: its {level} rendering links to "
-                                f"{checkout_source}, which is gone")
+        path, item = rendering
+        if not still_the_kits(path, item):
+            problems.append(f"{dest}: its {level} rendering {path} changed since installation")
+            continue
+        if entry.mode == "symlink":
+            if not os.path.exists(item.source):
+                problems.append(f"{dest}: its {level} rendering links to {item.source}, which is gone")
                 continue
-            moves.append((agent, checkout_source, None))
+            moves.append(Move(dest, entry, Entry("symlink", item.source, entry.backup, ""), None, None))
         else:
-            moves.append((agent, str(path), path.read_bytes()))
+            if not path.exists():
+                problems.append(f"{dest}: its {level} rendering {path} is gone")
+                continue
+            snapshot = owned_copy(dest, entry)
+            if snapshot is None:
+                continue
+            selected = owned_copy(path, item) if item.mode == "copy" else None
+            if item.mode == "copy" and selected is None:
+                problems.append(f"{dest}: its {level} rendering {path} changed since installation")
+                continue
+            data = selected[0] if selected is not None else path.read_bytes()
+            moves.append(copy_move(dest, entry, data, snapshot[1], str(path)))
     if problems:
         raise Refused("cannot switch every agent, so none was switched:\n  "
                       + "\n  ".join(problems)
                       + "\nReinstall from the kit with ./install.sh --on-exist overwrite (or backup) to put "
                         "every budget's rendering in place; --on-exist skip leaves these files as they are.")
     return moves
+
+
+def model_of(path: pathlib.Path) -> str:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return "(unreadable)"
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if line.startswith("model:"):
+            return line.split(":", 1)[1].strip()
+    return "(no model)"
 
 
 def show(found: list[dict], budget: str) -> list[str]:
@@ -234,6 +370,210 @@ def show(found: list[dict], budget: str) -> list[str]:
     return lines
 
 
+def show_agents(log: dict, level: str) -> None:
+    role_notes = session_model_role_notes(log)
+    lines = show(agents(log), level)
+    print("\n".join(lines) if lines else
+          ("No budget-switched kit agents are installed." if role_notes else
+           "No kit agents are installed; the next install places this budget's renderings."))
+    for note in role_notes:
+        print(note)
+
+
+def load_json(path: pathlib.Path) -> dict:
+    if not path.is_file() or path.is_symlink() and path == MODELS:
+        raise Refused(f"{path} is not a readable regular file")
+    result = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(result, dict):
+        raise Refused(f"{path} does not contain a JSON object")
+    return result
+
+
+def saved_selection() -> dict | None:
+    for path in (MODELS, SHIPPED_MODELS):
+        if path.exists() or path.is_symlink():
+            return load_json(path)
+    return None
+
+
+def selection_lines(selection: dict | None) -> list[str]:
+    dates = (selection or {}).get("as_of", {})
+    if not isinstance(dates, dict):
+        raise Refused("selection has invalid date information")
+    lines = []
+    now = datetime.datetime.now(datetime.timezone.utc)
+    runtimes = (selection or {}).get("runtimes", {})
+    if not isinstance(runtimes, dict):
+        raise Refused("selection has invalid runtimes")
+    for runtime, (_, label) in RUNTIMES.items():
+        date = dates.get(runtime) if runtime in runtimes else None
+        if runtime in runtimes and runtime not in dates and "requirements_sha256" not in selection:
+            date = dates.get("catalogue")
+        if not date:
+            lines.append(f"{label} selection: unknown date")
+            continue
+        try:
+            read_at = datetime.datetime.fromisoformat(date.replace("Z", "+00:00"))
+            if read_at.tzinfo is None:
+                raise ValueError("without timezone")
+            age = max(0, (now - read_at).total_seconds() / 3600)
+        except (AttributeError, ValueError, TypeError) as err:
+            raise Refused(f"selection has invalid {label} date: {date}") from err
+        lines.append(f"{label} selection: {date} ({age:.1f} hours old)")
+    return lines
+
+
+def check_refresh_installation(log: dict) -> None:
+    assets = (KIT / "resolve-models.py", KIT / "requirements.json", KIT / "agents.json", SHIPPED_MODELS)
+    if any(path.is_symlink() for path in assets) or any(entry.mode == "symlink" for path, entry in log.items()
+           if rendering_parts(path) or live_runtime(path) or path in assets):
+        raise Refused(SYMLINK_REFRESH)
+    if not all(path.is_file() for path in assets):
+        raise Refused("refresh requires the installed resolver and model data; update PA²S first")
+
+
+def load_resolver():
+    spec = importlib.util.spec_from_file_location("pa2s_model_resolver", KIT / "resolve-models.py")
+    if spec is None or spec.loader is None:
+        raise Refused("cannot load installed model resolver")
+    resolver = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = resolver
+    try:
+        spec.loader.exec_module(resolver)
+    except ImportError as err:
+        raise Refused(f"cannot load installed model resolver: {err}") from err
+    return resolver
+
+
+def replace_model(path: pathlib.Path, data: bytes, model: str) -> bytes:
+    lines = data.splitlines(keepends=True)
+    if not lines or lines[0].rstrip(b"\r\n") != b"---":
+        raise Refused(f"{path}: missing agent frontmatter")
+    closing = next((i for i in range(1, len(lines)) if lines[i].rstrip(b"\r\n") == b"---"), None)
+    if closing is None:
+        raise Refused(f"{path}: unterminated agent frontmatter")
+    indices = [i for i in range(1, closing) if lines[i].startswith(b"model:")]
+    if len(indices) != 1:
+        raise Refused(f"{path}: expected exactly one model line")
+    index = indices[0]
+    line = lines[index]
+    value = line.rstrip(b"\r\n")
+    if value.split(b":", 1)[1].strip() == model.encode("utf-8"):
+        return data
+    lines[index] = b"model: " + model.encode("utf-8") + line[len(value):]
+    return b"".join(lines)
+
+
+def refresh_plan(selection: dict, log: dict, budget: str,
+                 partial_opencode: bool) -> tuple[list[Move], list[str]]:
+    mapping = {(entry["runtime"], entry["name"]): entry["role"]
+               for entry in load_json(KIT / "agents.json").values()}
+    candidates = []
+    skipped = []
+    for path, entry in sorted(log.items()):
+        parts = rendering_parts(path)
+        if parts is None:
+            runtime = live_runtime(path)
+            parts = (runtime, budget, path.stem) if runtime else None
+        if parts is None or entry.mode != "copy":
+            continue
+        snapshot = owned_copy(path, entry)
+        if snapshot is None:
+            skipped.append(f"{path}: changed since installation; left alone")
+            continue
+        candidates.append((path, entry, parts, snapshot))
+    models = {}
+    incomplete_opencode = False
+    for path, _, parts, _ in candidates:
+        runtime, level, name = parts
+        try:
+            role = mapping[runtime, name]
+            model = selection["runtimes"][runtime][level]["roles"][role]["model"]
+        except (KeyError, TypeError) as err:
+            if runtime == "opencode" and partial_opencode:
+                incomplete_opencode = True
+                continue
+            raise Refused(f"{path}: no selected model for {runtime}/{level}/{name}") from err
+        models[parts] = model
+    moves = []
+    if incomplete_opencode:
+        skipped.append("OpenCode: saved selection is incomplete for the installed roles; left all OpenCode files alone")
+    for path, entry, parts, (data, permissions) in candidates:
+        if incomplete_opencode and parts[0] == "opencode":
+            continue
+        moves.append(copy_move(path, entry, replace_model(path, data, models[parts]), permissions, entry.source))
+    return moves, skipped
+
+
+def log_refresh(message: str, *, create: bool) -> None:
+    flags = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(LOG_FILE, flags | (os.O_CREAT if create else 0), 0o600)
+    except FileNotFoundError:
+        if not create:
+            return
+        raise
+    with os.fdopen(fd, "ab") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise Refused(f"{LOG_FILE} is not an owned regular file")
+        handle.write((utc_now() + " " + message + "\n").encode("utf-8"))
+
+
+def refresh(if_stale: bool) -> list[str]:
+    recovered = recover_pending()
+    log = installed()
+    check_refresh_installation(log)
+    budget, _ = current_budget()
+    if budget not in BUDGETS:
+        raise Refused(f"invalid current budget '{budget}'; choose one of {', '.join(BUDGETS)} first")
+    resolver = load_resolver()
+    previous = saved_selection()
+    try:
+        selection, warnings = resolver.refresh_selection(previous, if_stale=if_stale)
+        resolver.validate_saved_selection(selection)
+    except (resolver.Refused, resolver.ConfigError) as err:
+        raise Refused(str(err)) from err
+    moves, skipped = refresh_plan(selection, log, budget, bool(warnings))
+    dates = selection_lines(selection)
+    data = (json.dumps(selection, indent=2) + "\n").encode("utf-8")
+    if not MODELS.exists() or MODELS.read_bytes() != data:
+        write_atomically(MODELS, data)
+    changed, late = apply_moves(moves)
+    return [f"Refresh: {'saved selection' if selection == previous else 'new selection'}; {changed} model files changed.",
+            *dates, *warnings, *recovered, *skipped, *late]
+
+
+def report_refresh(lines: list[str], code: int, errors, *, create_log: bool) -> int:
+    print("\n".join(lines), file=errors if code else sys.stdout)
+    try:
+        log_refresh("\n".join(lines), create=create_log)
+    except (OSError, Refused) as err:
+        print(f"ai-budget: cannot log refresh: {err}", file=errors)
+        return 1
+    return code
+
+
+def run_refresh(if_stale: bool, errors) -> int:
+    script = KIT / "ai-budget.py"
+    if not script.is_file():
+        print("ai-budget: refresh requires an installed PA²S budget command", file=errors)
+        return 1
+    try:
+        with budget_lock(KIT):
+            try:
+                lines = refresh(if_stale)
+                code = 0
+            except (Refused, CronError, OSError, ValueError, KeyError, TypeError) as err:
+                lines = [f"ai-budget: refresh failed: {err}"]
+                code = 1
+            return report_refresh(lines, code, errors, create_log=script.is_file())
+    except BudgetBusy as err:
+        return report_refresh([f"ai-budget: {err}"], 0 if if_stale else 1, errors, create_log=False)
+    except (CronError, OSError) as err:
+        return report_refresh([f"ai-budget: refresh failed: {err}"], 1, errors, create_log=False)
+
+
 def main(argv: list[str]) -> int:
     report = bool(argv) and argv[0] == "--report"
     if report:
@@ -243,61 +583,64 @@ def main(argv: list[str]) -> int:
     def failed(code: int) -> int:
         return 0 if report else code
 
-    if len(argv) > 1:
-        print("usage: ai-budget [low|medium|high]", file=errors)
-        return failed(2)
-    log = installed()
-    found = agents(log)
-    role_notes = session_model_role_notes(log)
-    budget, source = current_budget()
-
-    if not argv:
-        valid = budget in BUDGETS
-        print(f"Budget: {budget} ({source})" if valid
-              else f"Budget: {source} says '{budget}', which is not one of {', '.join(BUDGETS)}")
-        lines = show(found, budget if valid else DEFAULT)
-        print("\n".join(lines) if lines else
-              ("No budget-switched kit agents are installed." if role_notes else
-               "No kit agents are installed; the next install places this budget's renderings."))
-        for note in role_notes:
-            print(note)
-        return 0 if valid else failed(1)
-
-    level = argv[0]
-    if level not in BUDGETS:
-        print(f"ai-budget: '{level}' is not a budget; use one of {', '.join(BUDGETS)}. "
-              "Nothing was changed.", file=errors)
-        return failed(2)
+    if argv in (["refresh"], ["refresh", "--if-stale"]):
+        return failed(run_refresh("--if-stale" in argv, errors))
     try:
-        moves = plan(level, found)
-    except Refused as err:
+        if argv in (["auto", "on"], ["auto", "off"]):
+            enabled = argv[1] == "on"
+            with budget_lock(KIT):
+                recovered = recover_pending()
+                if enabled:
+                    check_refresh_installation(installed())
+                set_auto(KIT, enabled)
+            print(f"Daily refresh: {'on' if enabled else 'off'}")
+            for note in recovered:
+                print(note)
+            return 0
+        if len(argv) > 1:
+            print("usage: ai-budget [low|medium|high|refresh [--if-stale]|auto on|off]", file=errors)
+            return failed(2)
+        if not argv:
+            budget, source = current_budget()
+            valid = budget in BUDGETS
+            print(f"Budget: {budget} ({source})" if valid
+                  else f"Budget: {source} says '{budget}', which is not one of {', '.join(BUDGETS)}")
+            show_agents(installed(), budget if valid else DEFAULT)
+            print("\n".join(selection_lines(saved_selection())))
+            try:
+                print(f"Daily refresh: {'on' if auto_status(KIT) else 'off'}")
+            except CronError as err:
+                print(f"Daily refresh: unknown ({err})", file=errors)
+                return failed(1)
+            return 0 if valid else failed(1)
+        level = argv[0]
+        if level not in BUDGETS:
+            print(f"ai-budget: '{level}' is not a budget; use one of {', '.join(BUDGETS)}. "
+                  "Nothing was changed.", file=errors)
+            return failed(2)
+        with budget_lock(KIT):
+            recovered = recover_pending()
+            log = installed()
+            found = agents(log)
+            budget, _ = current_budget()
+            if BUDGET_FILE.is_symlink() or (BUDGET_FILE.exists() and not BUDGET_FILE.is_file()):
+                raise Refused(f"{BUDGET_FILE} is not a regular file")
+            moves = switch_plan(level, found)
+            _, skipped = apply_moves(moves)
+            if budget != level or not BUDGET_FILE.exists():
+                write_atomically(BUDGET_FILE, f"{level}\n".encode())
+            was = budget if budget in BUDGETS else f"'{budget}'"
+            print(f"Budget: {level}" + (" (unchanged)" if budget == level else f" (was {was})"))
+            show_agents(installed(), level)
+            for note in recovered + skipped:
+                print(note)
+            for runtime, (_, label) in RUNTIMES.items():
+                if any(a["runtime"] == runtime for a in found):
+                    print(f"{label}: {TAKES_EFFECT[runtime]}")
+        return 0
+    except (Refused, CronError, OSError, ValueError, KeyError, TypeError) as err:
         print(f"ai-budget: {err}", file=errors)
         return failed(1)
-
-    KIT.mkdir(parents=True, exist_ok=True)
-    with MANIFEST.open("a", encoding="utf-8") as log:
-        for agent, source_path, data in moves:
-            if data is None:
-                link_atomically(agent["dest"], source_path)
-            else:
-                write_atomically(agent["dest"], data)
-            log.write(log_line(agent["mode"], agent["dest"], source_path, agent["backup"]))
-            log.flush()
-            agent["src"], agent["kits"] = source_path, True
-    write_atomically(BUDGET_FILE, f"{level}\n".encode())
-
-    was = budget if budget in BUDGETS else f"'{budget}'"
-    print(f"Budget: {level}" + (" (unchanged)" if budget == level else f" (was {was})"))
-    lines = show(found, level)
-    print("\n".join(lines) if lines else
-          ("No budget-switched kit agents are installed." if role_notes else
-           "No kit agents are installed; the next install places this budget's renderings."))
-    for note in role_notes:
-        print(note)
-    for runtime, (_, label) in RUNTIMES.items():
-        if any(a["runtime"] == runtime for a in found):
-            print(f"{label}: {TAKES_EFFECT[runtime]}")
-    return 0
 
 
 if __name__ == "__main__":

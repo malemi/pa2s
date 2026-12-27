@@ -59,12 +59,16 @@ index_of() {
   done
   return 1
 }
-while IFS= read -r line || [[ -n "${line:-}" ]]; do
-  IFS=$'\x1f' read -r ts mode dest src bak content_hash <<< "${line//$'\t'/$'\x1f'}"
-  [[ -n "${dest:-}" ]] || continue
-  i="$(index_of "$dest")" || { i=${#order[@]}; order+=("$dest"); }
-  MODE_AT[$i]="$mode" ; SRC_AT[$i]="$src" ; BAK_AT[$i]="${bak:-}" ; HASH_AT[$i]="${content_hash:-}"
-done < "$MANIFEST"
+read_manifest() {
+  order=() ; MODE_AT=() ; SRC_AT=() ; BAK_AT=() ; HASH_AT=()
+  while IFS= read -r line || [[ -n "${line:-}" ]]; do
+    IFS=$'\x1f' read -r ts mode dest src bak content_hash <<< "${line//$'\t'/$'\x1f'}"
+    [[ -n "${dest:-}" ]] || continue
+    i="$(index_of "$dest")" || { i=${#order[@]}; order+=("$dest"); }
+    MODE_AT[$i]="$mode" ; SRC_AT[$i]="$src" ; BAK_AT[$i]="${bak:-}" ; HASH_AT[$i]="${content_hash:-}"
+  done < "$MANIFEST"
+}
+read_manifest
 
 [[ ${#order[@]} -gt 0 ]] || { echo "Manifest is empty — nothing to uninstall."; exit 0; }
 
@@ -158,6 +162,30 @@ if $DRY_RUN; then RM="would remove"; RS="would restore"; else RM="removed"; RS="
 # Registrations live in runtime-owned settings/plugin locations and therefore
 # are not manifest artifacts. Remove only entries identified by the shared
 # structural helper before that helper itself is uninstalled.
+BUDGET_HELPER="$KIT_GLOBAL/budget_cron.py"
+BUDGET_CRON_LOCK="$KIT_GLOBAL/cron_lock.py"
+BUDGET_LOCKED=false
+if records "$BUDGET_HELPER"; then
+  if [[ ! -f "$BUDGET_HELPER" || ! -f "$BUDGET_CRON_LOCK" ]] || ! records "$BUDGET_CRON_LOCK" \
+     || ! owned_item "$BUDGET_HELPER" || ! owned_item "$BUDGET_CRON_LOCK"; then
+    echo "Cannot disable budget refresh safely: missing or modified owned helper. No assets were removed." >&2
+    exit 1
+  fi
+  if $DRY_RUN; then
+    PYTHONDONTWRITEBYTECODE=1 python3 "$BUDGET_HELPER" cleanup "$KIT_GLOBAL" --dry-run
+  else
+    PYTHONDONTWRITEBYTECODE=1 python3 "$BUDGET_HELPER" prepare-lock "$KIT_GLOBAL"
+    exec 9<> "$KIT_GLOBAL/.ai-budget.lock"
+    PYTHONDONTWRITEBYTECODE=1 python3 "$BUDGET_HELPER" verify-lock "$KIT_GLOBAL" 9
+    BUDGET_LOCKED=true
+    read_manifest
+    if ! owned_item "$BUDGET_HELPER" || ! owned_item "$BUDGET_CRON_LOCK"; then
+      echo "Budget helper changed during uninstall planning; retry uninstall." >&2
+      exit 1
+    fi
+    PYTHONDONTWRITEBYTECODE=1 python3 "$BUDGET_HELPER" cleanup "$KIT_GLOBAL"
+  fi
+fi
 DASHBOARD_ENTRY="$KIT_GLOBAL/dashboard"
 DASHBOARD_APP="$KIT_GLOBAL/dashboard_app"
 if records "$DASHBOARD_ENTRY" || records "$DASHBOARD_APP"; then
@@ -175,7 +203,9 @@ if records "$DASHBOARD_ENTRY" || records "$DASHBOARD_APP"; then
 fi
 SUPERVISION_CLI="$KIT_GLOBAL/supervision/cli.py"
 if records "$SUPERVISION_CLI"; then
-  for module in cli.py store.py scheduler.py cron.py harness.py control.py ledger.py observe.py authority.py review.py; do
+  supervision_modules="cli.py store.py scheduler.py cron.py harness.py control.py ledger.py observe.py authority.py review.py"
+  if records "$KIT_GLOBAL/supervision/cron_lock.py"; then supervision_modules="$supervision_modules cron_lock.py"; fi
+  for module in $supervision_modules; do
     asset="$KIT_GLOBAL/supervision/$module"
     if [[ ! -f "$asset" ]] || ! records "$asset" || ! owned_item "$asset"; then
       echo "Cannot disable supervision safely: missing or modified owned helper $asset. No supervision assets were removed." >&2
@@ -357,6 +387,10 @@ if ! $DRY_RUN; then
     fi
   done
   mv "$remaining" "$MANIFEST"
+  if $BUDGET_LOCKED; then
+    rm -f "$KIT_GLOBAL/.ai-budget.lock"
+    exec 9>&-
+  fi
 fi
 echo
 echo "Done. $removed item(s) removed.$($DRY_RUN && echo ' (dry-run — nothing changed)' || true)"

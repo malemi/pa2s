@@ -373,6 +373,15 @@ class Degrades(ResolverCase):
                 (fixture / "models.json").write_text(json.dumps(catalogue_doc), encoding="utf-8")
                 self.assert_refused(kit.run("--fixture", str(fixture), "--apply"), kit, says)
 
+    def test_a_malformed_id_does_not_replace_the_selection(self) -> None:
+        kit = self.kit()
+        for invalid in ("anthropic/#invalid", "anthropic/true", "anthropic/null",
+                        "anthropic/123", "vendor/bad/name", "vendor/bad:"):
+            with self.subTest(model=invalid):
+                fixture = write_fixture(self.base / "fx", world() + [entry(invalid, 2)])
+                self.assert_refused(kit.run("--fixture", str(fixture), "--apply"), kit,
+                                    "invalid")
+
     def test_a_role_with_no_candidate_at_any_price(self) -> None:
         kit = self.kit()
         rows = [(m, p, i, None) for m, p, i, _ in BASE]
@@ -408,6 +417,14 @@ class Ids(ResolverCase):
         self.assertEqual(claude["model"], "claude-big-3-1")
         opencode = sel["runtimes"]["opencode"]["medium"]["roles"]["verify"]
         self.assertEqual(opencode["model"], "openrouter/anthropic/claude-big-3.1")
+
+    def test_openrouter_variant_syntax_remains_eligible(self) -> None:
+        variant = "vendor/model-2.1:thinking"
+        run, sel = self.resolve(BASE + [(variant, 2, 99, 99)],
+                                reachable=[f"openrouter/{row[0]}" for row in BASE]
+                                + [f"openrouter/{variant}"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(picks(sel, "opencode", "verify")["medium"], variant)
 
     def test_claude_code_is_offered_only_claude_models(self) -> None:
         run, sel = self.resolve(BASE + [("vendor/genius", 1, 99, 99)])
@@ -470,6 +487,149 @@ class LiveWithoutOpencode(ResolverCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("not checked, opencode is not on the PATH", run.stdout)
         self.assertFalse(kit.selection()["opencode_models_checked"])
+
+
+class InstalledRefresh(ResolverCase):
+    DRIVER = """
+import importlib.util
+import json
+import sys
+
+spec = importlib.util.spec_from_file_location('resolver', sys.argv[1])
+resolver = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(resolver)
+try:
+    selection, warnings = resolver.refresh_selection(json.load(sys.stdin), sys.argv[2] == '1')
+except resolver.Refused as err:
+    print(err, file=sys.stderr)
+    sys.exit(1)
+print(json.dumps({'selection': selection, 'warnings': warnings}))
+"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.installed = self.base / "pa2s"
+        self.installed.mkdir()
+        self.script = self.installed / "resolve-models.py"
+        shutil.copy(RESOLVER, self.script)
+        (self.installed / "requirements.json").write_text(json.dumps(REQUIREMENTS), encoding="utf-8")
+        (self.installed / "agents.json").write_text(json.dumps(AGENTS), encoding="utf-8")
+        self.listed = [f"openrouter/{row[0]}" for row in BASE]
+        self.bin = fake_opencode(self.base / "opencode-bin", listing=self.listed)
+
+    def machine(self, previous, server: Server, *, path: Path | None = None,
+                if_stale: bool = False) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in os.environ.items() if k != "OPENROUTER_API_KEY"}
+        return subprocess.run([sys.executable, "-B", "-c", self.DRIVER, str(self.script),
+                               str(int(if_stale))], input=json.dumps(previous),
+                              capture_output=True, text=True, timeout=120,
+                              env=env | {"MRCALL_AI_KIT_OPENROUTER_API": server.api,
+                                         "PATH": str(path or self.bin)})
+
+    def initial(self) -> dict:
+        with Server({"/api/v1/models": (200, {"data": world()})}) as server:
+            run = self.machine(None, server)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(server.auth, {"/api/v1/models": None})
+        return json.loads(run.stdout)["selection"]
+
+    def test_installed_refresh_keeps_opencode_choice_when_listing_is_unavailable(self) -> None:
+        old = self.initial()
+        old["as_of"]["opencode"] = "2000-01-01T00:00:00Z"
+        catalogue = world(BASE + [("anthropic/claude-new-5", 10, 99, 99)])
+        failure = fake_opencode(self.base / "failing", exit_code=3)
+        empty = fake_opencode(self.base / "empty")
+        for path, reason in ((self.base, "not on the PATH"), (failure, "exited 3"),
+                             (empty, "listed no model")):
+            with self.subTest(reason=reason), Server({"/api/v1/models": (200, {"data": catalogue})}) as server:
+                run = self.machine(old, server, path=path)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                result = json.loads(run.stdout)
+                now = result["selection"]
+                self.assertIn(reason, result["warnings"][0])
+                self.assertEqual(now["runtimes"]["opencode"], old["runtimes"]["opencode"])
+                self.assertEqual(now["as_of"]["opencode"], old["as_of"]["opencode"])
+                self.assertEqual(now["requirements_sha256"]["opencode"], old["requirements_sha256"]["opencode"])
+                self.assertEqual(picks(now, "claude", "verify")["medium"], "anthropic/claude-new-5")
+        self.assertFalse((self.installed / "models.json").exists())
+
+    def test_fresh_runtimes_do_not_download_or_resolve_again(self) -> None:
+        old = self.initial()
+        with Server({}) as server:
+            run = self.machine(old, server, path=self.base, if_stale=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(server.auth, {})
+        self.assertEqual(json.loads(run.stdout), {"selection": old, "warnings": []})
+
+    def test_stale_opencode_is_retried_without_rechoosing_fresh_claude(self) -> None:
+        old = self.initial()
+        old["as_of"]["opencode"] = "2000-01-01T00:00:00Z"
+        with Server({}) as server:
+            missing = self.machine(old, server, path=self.base, if_stale=True)
+        self.assertEqual(missing.returncode, 0, missing.stderr)
+        self.assertEqual(server.auth, {})
+        self.assertEqual(json.loads(missing.stdout)["selection"], old)
+
+        catalogue = world(BASE + [("anthropic/claude-new-5", 10, 99, 99), ("vendor/new", 2, 98, 99)])
+        routes = fake_opencode(self.base / "new-list", listing=self.listed + ["openrouter/vendor/new"])
+        with Server({"/api/v1/models": (200, {"data": catalogue})}) as server:
+            run = self.machine(old, server, path=routes, if_stale=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        now = json.loads(run.stdout)["selection"]
+        self.assertEqual(picks(now, "opencode", "verify")["medium"], "vendor/new")
+        self.assertNotEqual(now["as_of"]["opencode"], old["as_of"]["opencode"])
+        self.assertEqual(now["runtimes"]["claude"], old["runtimes"]["claude"])
+        self.assertEqual(now["as_of"]["claude"], old["as_of"]["claude"])
+
+    def test_requirements_change_invalidates_each_runtime_independently(self) -> None:
+        old = self.initial()
+        req = copy.deepcopy(REQUIREMENTS)
+        req["runtimes"]["claude"]["ceilings"]["medium"] = 10
+        (self.installed / "requirements.json").write_text(json.dumps(req), encoding="utf-8")
+        with Server({"/api/v1/models": (200, {"data": world()})}) as server:
+            run = self.machine(old, server, path=self.base, if_stale=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        now = json.loads(run.stdout)["selection"]
+        self.assertEqual(picks(now, "claude", "verify")["medium"], "anthropic/claude-mid-2")
+        self.assertNotEqual(now["requirements_sha256"]["claude"], old["requirements_sha256"]["claude"])
+        self.assertEqual(now["requirements_sha256"]["opencode"], old["requirements_sha256"]["opencode"])
+
+    def test_failed_catalogue_or_empty_role_does_not_return_a_selection(self) -> None:
+        old = self.initial()
+        rows = [(m, p, i, c) for m, p, i, c in BASE if p > 6]
+        cases = [(500, {"error": "failed"}, "HTTP 500"),
+                 (200, {"data": []}, "missing or empty"),
+                 (200, {"data": world() + [entry("anthropic/#invalid", 2)]}, "invalid model id"),
+                 (200, {"data": world() + [entry("anthropic/null", 2)]}, "invalid Claude model id"),
+                 (200, {"data": world(rows)}, "no candidate under role ceiling $6")]
+        for status, body, message in cases:
+            with self.subTest(message=message), Server({"/api/v1/models": (status, body)}) as server:
+                run = self.machine(old, server)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(message, run.stderr)
+                self.assertEqual(run.stdout, "")
+        self.assertFalse((self.installed / "models.json").exists())
+
+    def test_malformed_cached_runtime_id_is_refused_before_any_refresh(self) -> None:
+        old = self.initial()
+        for runtime, invalid in (("claude", "#invalid"), ("claude", "null"), ("claude", "True"),
+                                 ("claude", "123"), ("opencode", "openrouter/vendor/#invalid"),
+                                 ("opencode", "vendor/model")):
+            with self.subTest(runtime=runtime, model=invalid), Server({}) as server:
+                broken = copy.deepcopy(old)
+                broken["runtimes"][runtime]["medium"]["roles"]["verify"]["model"] = invalid
+                run = self.machine(broken, server, if_stale=True)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn("saved selection has invalid model", run.stderr)
+                self.assertEqual(server.auth, {})
+                self.assertEqual(run.stdout, "")
+
+    def test_installed_apply_cannot_bypass_budget_refresh(self) -> None:
+        run = subprocess.run([sys.executable, str(self.script), "--apply"],
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("use ai-budget refresh", run.stderr)
+        self.assertFalse((self.installed / "models.json").exists())
 
 
 class Written(ResolverCase):

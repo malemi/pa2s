@@ -69,11 +69,21 @@ the rules choose, and both prices. With `--apply` it writes `models.json`; then
 `execute` role ranks on the coding-agent index with a floor of 55. The other
 roles rank on intelligence. OpenCode's medium `plan` and `orchestrate` roles
 have a hard ceiling of $6 per million output tokens. If no eligible model meets
-that ceiling, the refresh refuses to write a selection. The refresh never runs
-at install or at delegation: an install places the rendering for the machine's budget, read
-from `~/.config/pa2s/budget` (medium when absent), and every budget's
-rendering in `~/.config/pa2s/agents/`. Codex and Antigravity CLI
-agents inherit the session model and are outside this resolver.
+that ceiling, the refresh refuses to write a selection. The installed
+`ai-budget refresh` imports the same resolver and uses the installed
+`requirements.json` and `agents.json`. A refreshed OpenCode choice requires
+the routes listed by `opencode models`; if the listing is unavailable, the
+machine retains its previous OpenCode choice and can refresh Claude Code.
+The machine's `models.json` stores each client's date of choice and SHA-256
+of the parsed requirements. With `--if-stale`, the resolver reuses a choice
+younger than 24 hours made with the current requirements and fetches the
+catalogue only when a client needs a new choice and can be resolved.
+
+Refresh runs through a manual command or an explicitly enabled hourly job.
+An install places the rendering for the machine's budget, read from
+`~/.config/pa2s/budget` (medium when absent), and every budget's rendering in
+`~/.config/pa2s/agents/`. Codex and Antigravity CLI agents inherit the session
+model and are outside this resolver.
 
 `debugger` shares the intelligence-maximising `requirements.json` rules with `verify`;
 `resolve-models.py` selects models for both on Claude Code and OpenCode under

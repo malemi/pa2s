@@ -1,5 +1,5 @@
 ---
-description: Set how much this machine's kit agents may cost — low, medium or high — or, with no argument, show the budget and each installed agent's model.
+description: Set the machine budget to low, medium or high, refresh model choices, manage hourly refresh, or show the budget and installed models with their selection dates.
 allowed-tools: Bash(python3 *)
 ---
 
@@ -8,16 +8,18 @@ re-describe a model, do not add a summary, a recommendation, or a closing line.
 The script has already done the work; relaying what it printed is the whole
 job.
 
-Argument: `$ARGUMENTS` — `low`, `medium` or `high` to switch this machine's
-budget, empty to show it.
+Argument: `$ARGUMENTS` — `low`, `medium` or `high` switches this machine's
+budget without network access; `refresh` chooses again now; `auto on` or
+`auto off` enables or disables hourly refresh. With no argument, show the
+current budget, models, selection dates and refresh status.
 
 !`python3 "$HOME/.config/pa2s/ai-budget.py" --report $ARGUMENTS`
 
-The script prints something for every outcome, a refusal included, and a
-refusal says that nothing was changed. If the block above is empty or reports a
-missing script, the script did not run: the kit is not installed for this
-runtime, so point at `./install.sh` in the PA²S repository and say nothing
-else.
+The script prints something for every outcome, a refusal included. If the block
+above is empty or reports a missing script, the script did not run: the kit is
+not installed for this runtime, so point at `./install.sh` in the PA²S
+repository and say nothing else.
 
-The budget is the only knob. Never choose a level for the user, and never name
-a model to use instead: the kit chose each role's model for each budget.
+Never choose a budget level for the user or name a model to use instead.
+The kit chooses each role's model for each budget. Automatic refresh is off
+until the user enables it and does not apply to a symlink installation.

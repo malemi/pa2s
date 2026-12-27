@@ -3,11 +3,24 @@
 # beside the kit: it records the level, re-points each link or re-copies each
 # copy, and logs every move. A copy install switches with the checkout gone.
 set -euo pipefail
+unset MRCALL_KIT_HOME
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+mkdir -p "$TEST_ROOT/bin"
+cat > "$TEST_ROOT/bin/crontab" <<'CRON'
+#!/bin/sh
+case "$1" in
+  -l) if [ -f "$HOME/.test-crontab" ]; then cat "$HOME/.test-crontab"; else echo "no crontab for fixture" >&2; exit 1; fi ;;
+  -) cat > "$HOME/.test-crontab" ;;
+  *) exit 2 ;;
+esac
+CRON
+chmod +x "$TEST_ROOT/bin/crontab"
+export PATH="$TEST_ROOT/bin:$PATH"
 
 install_kit() { # $1=home $2=mode $3=the kit to install from
   HOME="$1" "$3/install.sh" --environment both \
@@ -48,8 +61,8 @@ check_level() { # $1=home $2=mode $3=level $4=the kit the links point into
           || fail "symlink: the install log does not record $f as it now is"
       else
         [[ ! -L "$f" ]] || fail "copy: $f became a link"
-        [[ "$(last_log "$1" "$f")" == "copy"$'\t'"$rendering" ]] \
-          || fail "copy: the install log does not record $f as a copy of its $3 rendering"
+        [[ "$(last_log "$1" "$f")" == "copy"$'\t'* ]] \
+          || fail "copy: the install log does not record $f as a copy"
       fi
     done
   done
@@ -65,6 +78,9 @@ for level in low high medium; do
   ai_budget "$home" "$level" > "$TEST_ROOT/out" || fail "copy: switching to $level failed with the checkout gone"
   check_level "$home" copy "$level" ""
 done
+before="$(state "$home")"
+ai_budget "$home" medium >/dev/null
+[[ "$(state "$home")" == "$before" ]] || fail "unchanged switch added to the manifest"
 echo "copy mode switches between installed renderings with the checkout gone: PASS"
 
 python3 - "$home/.config/pa2s/installed.tsv" <<'CHECK'
@@ -83,6 +99,57 @@ for name,fields in latest.items():
 print('budget switch retains exact copied-agent ownership digest: PASS')
 CHECK
 
+# Emulate an operator edit while the replacement file is being staged by the
+# real installed command. The exact final pre-replace ownership check must fail.
+python3 - "$home" "$TEST_ROOT" <<'STAGING'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+home, base = map(Path, sys.argv[1:])
+target = home / ".config/opencode/agents/reviewer.md"
+manifest = home / ".config/pa2s/installed.tsv"
+old = target.read_bytes()
+assert old != (home / ".config/pa2s/agents/opencode/low/reviewer.md").read_bytes()
+
+def record():
+    return [line for line in manifest.read_text().splitlines() if line.split("\t")[2] == str(target)][-1]
+
+before = record()
+module = base / "edit-during-staging"
+module.mkdir()
+(module / "sitecustomize.py").write_text("""
+import os
+from pathlib import Path
+import tempfile
+
+target = Path(os.environ['BUDGET_EDIT_TARGET'])
+original_mkstemp, original_fsync = tempfile.mkstemp, os.fsync
+staged = set()
+def mkstemp(*args, **kwargs):
+    fd, path = original_mkstemp(*args, **kwargs)
+    if Path(path).parent == target.parent and Path(path).name.startswith('.' + target.name + '.'):
+        staged.add(fd)
+    return fd, path
+def fsync(fd):
+    original_fsync(fd)
+    if fd in staged:
+        staged.remove(fd)
+        target.write_bytes(target.read_bytes() + b'\\noperator edit during staging\\n')
+tempfile.mkstemp, os.fsync = mkstemp, fsync
+""")
+env = dict(os.environ, HOME=str(home), PYTHONPATH=str(module), BUDGET_EDIT_TARGET=str(target))
+p = subprocess.run([sys.executable, str(home / ".config/pa2s/ai-budget.py"), "low"],
+                   text=True, capture_output=True, env=env, timeout=30)
+assert p.returncode == 0, (p.stdout, p.stderr)
+assert "changed since installation; left alone" in p.stdout, p.stdout
+assert target.read_bytes() == old + b"\noperator edit during staging\n"
+assert record() == before
+assert not (home / ".config/pa2s/.ai-budget-pending.json").exists()
+assert (home / ".config/pa2s/budget").read_text().strip() == "low"
+print("installed switch preserves an edit made during atomic staging: PASS")
+STAGING
 
 # ── symlink mode: a switch re-points each link into the checkout ──────────
 home="$TEST_ROOT/symlink-home" ; mkdir -p "$home"
@@ -109,7 +176,13 @@ if command -v opencode >/dev/null 2>&1 &&
 else
   echo "SKIP: OpenCode 1 debug agent probe is unavailable for this client; installed model checks still run"
 fi
-echo "symlink mode re-points each agent and logs it: PASS"
+before="$(state "$home")"
+source_before="$(cksum < "$KIT_DIR/claude/agents/high/reviewer.md")"
+if ai_budget "$home" refresh > "$TEST_ROOT/out" 2>&1; then fail "symlink refresh went ahead"; fi
+grep -q 'cannot refresh a symlink installation' "$TEST_ROOT/out" || fail "symlink refresh refusal missing"
+[[ "$(state "$home")" == "$before" && "$(cksum < "$KIT_DIR/claude/agents/high/reviewer.md")" == "$source_before" ]] \
+  || fail "symlink refresh changed files or manifest"
+echo "symlink mode re-points each agent and logs it; refresh refuses: PASS"
 
 # ── an unknown level, or a missing rendering, changes nothing ─────────────
 before="$(state "$home")"
@@ -212,3 +285,270 @@ ai_budget "$home" > "$TEST_ROOT/out"
 grep -q "^Budget: low ($home/.config/pa2s/budget)\$" "$TEST_ROOT/out" || fail "status: the switched budget is not shown"
 grep -qE "^  verify +$(selected opencode low verify)\$" "$TEST_ROOT/out" || fail "status: OpenCode's verify does not show its low model"
 echo "the status shows the budget and each agent's model: PASS"
+
+# ── installed refresh: local catalogue, offline cache, edited files ─────────
+python3 - "$KIT_DIR" "$TEST_ROOT" <<'PY'
+import datetime
+import fcntl
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+
+kit_source, base = map(Path, sys.argv[1:])
+home = base / "refresh-home"
+home.mkdir()
+kit = home / ".config/pa2s"
+manifest = kit / "installed.tsv"
+models = kit / "models.json"
+foreign = home / ".claude/agents/reviewer.md"
+foreign.parent.mkdir(parents=True)
+original = b"---\nname: reviewer\nmodel: operator-model\n---\noriginal body\n"
+foreign.write_bytes(original)
+env = dict(os.environ, HOME=str(home), OPENROUTER_API_KEY="")
+env.pop("OPENROUTER_API_KEY")
+
+def run(args, *, success=True, changes=None):
+    p = subprocess.run(list(map(str, args)), env=env | (changes or {}), text=True, capture_output=True, timeout=120)
+    assert (p.returncode == 0) == success, (args, p.returncode, p.stdout, p.stderr)
+    return p.stdout + p.stderr
+
+install = [kit_source / "install.sh", "--environment", "both", "--features", "doc-harness,orchestration,workers",
+           "--mode", "copy", "--on-exist", "backup", "--yes"]
+run(install)
+budget = [sys.executable, kit / "ai-budget.py"]
+route_file = base / "model-routes"
+opencode = base / "bin/opencode"
+opencode.write_text('#!/bin/sh\n[ "$1" = models ] || exit 2\ncat "$BUDGET_ROUTES"\n')
+opencode.chmod(0o755)
+env["BUDGET_ROUTES"] = str(route_file)
+
+def world(version):
+    entries = []
+    for name, price, intellect, coding in ((f"anthropic/claude-local-low-{version}", 4, 45, 56),
+                                             (f"anthropic/claude-local-high-{version}", 18, 88, 60),
+                                             (f"vendor/local-plan-{version}", 2, 65, 58)):
+        entries.append({"id": name, "context_length": 200000, "supported_parameters": ["tools"],
+                        "pricing": {"prompt": str(price / 5 / 1000000), "completion": str(price / 1000000)},
+                        "benchmarks": {"artificial_analysis": {"intelligence_index": intellect, "coding_agent_index": coding}}})
+    route_file.write_text("\n".join("openrouter/" + entry["id"] for entry in entries) + "\n")
+    return json.dumps({"data": entries}).encode()
+
+class Catalogue(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.requests += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(self.server.catalogue)
+    def log_message(self, *args):
+        pass
+
+class Server:
+    def __init__(self, data):
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Catalogue)
+        self.httpd.catalogue = data
+        self.httpd.requests = 0
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        env["MRCALL_AI_KIT_OPENROUTER_API"] = f"http://127.0.0.1:{self.httpd.server_port}/api/v1"
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join()
+
+def files():
+    return sorted(list((kit / "agents").glob("*/*/*.md")) + list((home / ".claude/agents").glob("*.md"))
+                  + list((home / ".config/opencode/agents").glob("*.md")))
+
+def snapshot():
+    return {p: p.read_bytes() for p in files()}
+
+def record_state():
+    return snapshot(), manifest.read_bytes(), models.read_bytes(), (kit / "budget").read_bytes() if (kit / "budget").exists() else None
+
+def current(path):
+    return next(line.split(b":", 1)[1].strip().decode() for line in path.read_bytes().splitlines() if line.startswith(b"model:"))
+
+def selection():
+    return json.loads(models.read_text())
+
+def digest(path):
+    return hashlib.sha256(json.dumps([[".", stat.S_IFREG, stat.S_IMODE(path.stat().st_mode),
+             hashlib.sha256(path.read_bytes()).hexdigest()]], ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+
+def entries():
+    result = {}
+    for line in manifest.read_text().splitlines():
+        fields = line.split("\t")
+        result[Path(fields[2])] = fields
+    return result
+
+def check_owned(exclude=()):
+    records = entries()
+    for path in files():
+        if path not in exclude:
+            assert records[path][5] == digest(path), path
+
+def check_budget(level, exclude=()):
+    for runtime, directory in (("claude", home / ".claude/agents"), ("opencode", home / ".config/opencode/agents")):
+        for path in directory.glob("*.md"):
+            if path not in exclude:
+                assert path.read_bytes() == (kit / "agents" / runtime / level / path.name).read_bytes(), path
+
+before = snapshot()
+# A scheduled refresh while another mutation holds the lock may report busy,
+# but must not recreate a removed log or alter any agent file.
+before_log = manifest.read_bytes()
+with (kit / ".ai-budget.lock").open("a+b") as lock:
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    unreachable = {"MRCALL_AI_KIT_OPENROUTER_API": "http://127.0.0.1:1/api/v1"}
+    out = run(budget + ["refresh", "--if-stale"], changes=unreachable)
+    assert "in progress" in out
+    assert not (kit / "ai-budget.log").exists()
+    (kit / "ai-budget.log").write_text("previous log\n")
+    out = run(budget + ["refresh"], success=False, changes=unreachable)
+    assert "in progress" in out and "in progress" in (kit / "ai-budget.log").read_text()
+assert snapshot() == before and manifest.read_bytes() == before_log
+
+server = Server(world(1))
+try:
+    run(budget + ["refresh"])
+    assert server.httpd.requests == 1
+    assert current(foreign) == "claude-local-high-1"
+    assert current(home / ".config/opencode/agents/plan.md") == "openrouter/vendor/local-plan-1"
+    for path, data in before.items():
+        def without_model(value):
+            return [line for line in value.splitlines(keepends=True) if not line.startswith(b"model:")]
+        assert without_model(path.read_bytes()) == without_model(data), path
+    check_owned()
+    previous = record_state()
+    run(budget + ["refresh", "--if-stale"])
+    assert server.httpd.requests == 1 and record_state() == previous
+    for runtime, invalid_id in (("claude", "#invalid"), ("opencode", "openrouter/vendor/#invalid")):
+        invalid = selection()
+        invalid["runtimes"][runtime]["medium"]["roles"]["review"]["model"] = invalid_id
+        models.write_text(json.dumps(invalid) + "\n")
+        unchanged = record_state()
+        out = run(budget + ["refresh", "--if-stale"], success=False)
+        assert "saved selection has invalid model" in out
+        assert server.httpd.requests == 1 and record_state() == unchanged
+        models.write_bytes(previous[2])
+    invalid_catalogue = json.loads(server.httpd.catalogue)
+    invalid_catalogue["data"][1]["id"] = "anthropic/#invalid"
+    server.httpd.catalogue = json.dumps(invalid_catalogue).encode()
+    out = run(budget + ["refresh"], success=False)
+    assert "invalid model id" in out and record_state() == previous
+    server.httpd.catalogue = b'{"data":['
+    run(budget + ["refresh"], success=False)
+    assert record_state() == previous
+    server.httpd.catalogue = b'{"data":[]}'
+    run(budget + ["refresh"], success=False)
+    assert record_state() == previous
+finally:
+    server.close()
+
+run(budget + ["refresh"], success=False)
+assert record_state() == previous
+run(install)
+assert models.read_bytes() == previous[2]
+assert current(foreign) != "claude-local-high-1"
+run(budget + ["refresh", "--if-stale"])
+assert snapshot() == previous[0]
+assert not list(foreign.parent.glob("reviewer.md.bak.*"))
+assert foreign.with_suffix(".md.bak").read_bytes() == original
+check_owned()
+for level in ("low", "high", "medium"):
+    run(budget + [level])
+    check_budget(level)
+    check_owned()
+
+edited = home / ".claude/agents/debugger.md"
+edited.write_bytes(edited.read_bytes() + b"\noperator edit\n")
+edit = edited.read_bytes()
+run(budget + ["refresh", "--if-stale"])
+run(budget + ["high"])
+assert edited.read_bytes() == edit
+check_budget("high", (edited,))
+rendering = kit / "agents/claude/low/execute.md"
+rendered = rendering.read_bytes()
+rendering.write_bytes(rendered + b"\noperator rendering edit\n")
+run(budget + ["refresh", "--if-stale"])
+assert rendering.read_bytes().endswith(b"operator rendering edit\n")
+prior = record_state()
+run(budget + ["low"], success=False)
+assert record_state() == prior
+rendering.write_bytes(rendered)
+
+old = selection()
+old["as_of"]["opencode"] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+models.write_text(json.dumps(old) + "\n")
+old_opencode = {p: p.read_bytes() for p in files() if "opencode" in p.parts}
+server = Server(world(2))
+try:
+    stub_path = base / "no-opencode"
+    stub_path.mkdir()
+    shutil.copy(base / "bin/crontab", stub_path / "crontab")
+    no_opencode = {"PATH": str(stub_path)}
+    out = run(budget + ["refresh"], changes=no_opencode)
+    assert "keeping previous selection" in out
+    refreshed = selection()
+    assert refreshed["runtimes"]["opencode"] == old["runtimes"]["opencode"]
+    assert refreshed["as_of"]["opencode"] == old["as_of"]["opencode"]
+    assert {p: p.read_bytes() for p in old_opencode} == old_opencode
+    assert current(foreign) == "claude-local-high-2"
+    assert edited.read_bytes() == edit
+    requests = server.httpd.requests
+    out = run(budget + ["refresh", "--if-stale"], changes=no_opencode)
+    assert "keeping previous selection" in out and server.httpd.requests == requests
+    assert old["as_of"]["opencode"] in run(budget)
+    run(budget + ["refresh", "--if-stale"])
+    assert server.httpd.requests == requests + 1
+    assert selection()["as_of"]["claude"] == refreshed["as_of"]["claude"]
+    assert selection()["as_of"]["opencode"] != old["as_of"]["opencode"]
+    assert current(home / ".config/opencode/agents/verify.md") == "openrouter/anthropic/claude-local-high-2"
+finally:
+    server.close()
+
+# Simulate interruption after one atomic file replacement but before its manifest append.
+path = home / ".claude/agents/execute.md"
+record = entries()[path][1:2] + entries()[path][3:6]
+new_bytes = path.read_bytes().replace(b"model: claude-local-low-2", b"model: claude-pending")
+assert new_bytes != path.read_bytes()
+path.write_bytes(new_bytes)
+new_record = record[:3] + [digest(path)]
+(kit / ".ai-budget-pending.json").write_text(json.dumps({"path": str(path), "old": record, "new": new_record}))
+run(budget + ["refresh", "--if-stale"])
+assert not (kit / ".ai-budget-pending.json").exists()
+assert current(path) == "claude-local-low-2"
+check_owned((edited,))
+assert edited.read_bytes() == edit
+
+# A user may edit the file after the interrupted replacement. Keep those bytes
+# and its old ownership record rather than claiming the content on retry.
+record = entries()[path][1:2] + entries()[path][3:6]
+new_bytes = path.read_bytes().replace(b"model: claude-local-low-2", b"model: claude-pending-again")
+path.write_bytes(new_bytes)
+new_record = record[:3] + [digest(path)]
+(kit / ".ai-budget-pending.json").write_text(json.dumps({"path": str(path), "old": record, "new": new_record}))
+user_content = new_bytes + b"\noperator edit after interruption\n"
+path.write_bytes(user_content)
+out = run(budget + ["low"])
+assert "changed during a pending budget update; left alone" in out
+assert not (kit / ".ai-budget-pending.json").exists()
+assert path.read_bytes() == user_content
+assert entries()[path][1:2] + entries()[path][3:6] == record
+check_budget("low", (edited, path))
+check_owned((edited, path))
+assert "refresh failed" in (kit / "ai-budget.log").read_text()
+run([kit_source / "uninstall.sh", "--yes", "--restore-backups"])
+assert foreign.read_bytes() == original
+assert edited.read_bytes() == edit and path.read_bytes() == user_content
+print("installed refresh, cache/reapply, offline switch, failure and edit preservation, partial retry and ownership recovery: PASS")
+PY
