@@ -48,6 +48,172 @@ def owned_file(path):
     return info
 
 
+def archived_path(home, path, moves):
+    data_base = Path(os.environ.get('XDG_DATA_HOME') or str(home / '.local/share')) / 'mrcall-ai-kit'
+    for old, _ in moves:
+        root = Path(old)
+        relative = Path(path).relative_to(root) if Path(path).is_relative_to(root) else None
+        if relative is not None and relative.parts:
+            return root == data_base or relative.parts[0] in ('reviews', 'archives', 'evidence', 'backups')
+    return False
+
+
+def archive_digest(fd):
+    result = hashlib.sha256()
+    offset = 0
+    while True:
+        data = os.pread(fd, 1024 * 1024, offset)
+        if not data:
+            return result.hexdigest()
+        result.update(data)
+        offset += len(data)
+
+
+def archive_record(path):
+    before = owned_file(path)
+    if stat.S_IMODE(before.st_mode) & 0o077:
+        raise ValueError(f'archived SQLite group is not owner-private: {path}')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        digest = archive_digest(fd)
+        after = os.fstat(fd)
+        if (not os.path.samestat(info, before) or stat.S_IMODE(info.st_mode) != stat.S_IMODE(before.st_mode)
+                or (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+            raise ValueError(f'archived SQLite bytes changed during inspection: {path}')
+        return {'path': str(path), 'identity': [info.st_dev, info.st_ino], 'mode': stat.S_IMODE(info.st_mode),
+                'size': info.st_size, 'digest': digest}
+    finally:
+        os.close(fd)
+
+
+def opaque_archive_plan(home, moves, live):
+    groups = set()
+    live = {Path(entry['old']) for entry in live}
+    for old, _ in moves:
+        for suffix in ('-wal', '-shm', '-journal'):
+            for sidecar in Path(old).rglob('*' + suffix):
+                database = Path(str(sidecar)[:-len(suffix)])
+                if database.resolve() in live:
+                    continue
+                if not archived_path(home, database, moves):
+                    raise ValueError(f'unexplained SQLite sidecar in moved root: {sidecar}')
+                groups.add(database)
+    result = []
+    for database in sorted(groups):
+        wal = Path(str(database) + '-wal')
+        shm = Path(str(database) + '-shm')
+        if not all(os.path.lexists(path) for path in (database, wal, shm)) or os.path.lexists(str(database) + '-journal'):
+            raise ValueError(f'archived SQLite WAL group is incomplete or has a rollback journal: {database}')
+        if owned_file(wal).st_size != 0:
+            raise ValueError(f'opaque archived SQLite WAL is nonempty; preserving evidence prevents checkpoint verification: {wal}')
+        files = [archive_record(path) for path in (database, wal, shm)]
+        if files[1]['size'] != 0:
+            raise ValueError(f'archived SQLite WAL changed during inspection: {wal}')
+        if not files[2]['size'] or files[2]['size'] % 32768:
+            raise ValueError(f'invalid archived SQLite shared-memory length: {shm}')
+        with database.open('rb') as stream:
+            header = stream.read(20)
+        if not header.startswith(b'SQLite format 3\0') or header[18:20] != b'\x02\x02':
+            raise ValueError(f'archived SQLite base does not have a WAL database header: {database}')
+        result.append({'database': str(database), 'files': files})
+    return result
+
+
+def archive_open_processes(identities):
+    active = set()
+    if sys.platform.startswith('linux') and Path('/proc').is_dir():
+        for proc in Path('/proc').iterdir():
+            if not proc.name.isdecimal() or int(proc.name) == os.getpid():
+                continue
+            try:
+                if proc.stat().st_uid != os.getuid():
+                    continue
+                for descriptor in (proc / 'fd').iterdir():
+                    try:
+                        info = descriptor.stat()
+                    except (FileNotFoundError, ProcessLookupError, PermissionError):
+                        continue
+                    if (info.st_dev, info.st_ino) in identities:
+                        active.add(proc.name)
+                        break
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                continue
+    return sorted(active)
+
+
+_ARCHIVE_LOCKS = {}
+
+
+def verify_archive_fd(fd, entry):
+    info = os.fstat(fd)
+    if ([info.st_dev, info.st_ino] != entry['identity'] or stat.S_IMODE(info.st_mode) != entry['mode']
+            or info.st_size != entry['size'] or archive_digest(fd) != entry['digest']):
+        raise ValueError(f'archived SQLite bytes changed after preflight: {entry["path"]}')
+
+
+@contextlib.contextmanager
+def archive_fence(plan):
+    if not plan['opaque_archives']:
+        yield
+        return
+    handles = {}
+    with contextlib.ExitStack() as stack:
+        for group in plan['opaque_archives']:
+            for entry in group['files']:
+                fd = os.open(entry['path'], os.O_RDWR | os.O_NOFOLLOW)
+                stack.callback(os.close, fd)
+                try:
+                    fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 0, 0, os.SEEK_SET)
+                except OSError as error:
+                    if error.errno in (errno.EACCES, errno.EAGAIN):
+                        raise ValueError(f'archived SQLite group is busy: {entry["path"]}') from None
+                    raise
+                verify_archive_fd(fd, entry)
+                handles[entry['path']] = fd
+        active = archive_open_processes({tuple(entry['identity']) for group in plan['opaque_archives'] for entry in group['files']})
+        if active:
+            raise ValueError('archived SQLite group still has open descriptors: ' + ', '.join(active))
+        _ARCHIVE_LOCKS[id(plan)] = handles
+        try:
+            yield
+        finally:
+            _ARCHIVE_LOCKS.pop(id(plan), None)
+
+
+def verify_moved_archives(plan, fenced_config):
+    if not plan['opaque_archives']:
+        return
+    handles = _ARCHIVE_LOCKS.get(id(plan), {})
+    for group in plan['opaque_archives']:
+        for entry in group['files']:
+            original = Path(entry['path'])
+            if fenced_config is not None and original.is_relative_to(Path(plan['config'])):
+                target = Path(fenced_config) / original.relative_to(Path(plan['config']))
+            else:
+                target = Path(mapped(str(original), plan['moves']))
+            info = owned_file(target)
+            fd = handles.get(entry['path'])
+            if fd is None or not os.path.samestat(info, os.fstat(fd)):
+                raise ValueError(f'archived SQLite group was replaced during relocation: {target}')
+            verify_archive_fd(fd, entry)
+        original = Path(group['database'])
+        if fenced_config is not None and original.is_relative_to(Path(plan['config'])):
+            database = Path(fenced_config) / original.relative_to(Path(plan['config']))
+        else:
+            database = Path(mapped(str(original), plan['moves']))
+        # A separate immutable reader leaves WAL/SHM bytes untouched and does
+        # not close any descriptor in the process holding the POSIX locks.
+        command = [sys.executable, '-B', '-c',
+                   'import sqlite3,sys; from pathlib import Path; db=sqlite3.connect(Path(sys.argv[1]).as_uri()+"?mode=ro&immutable=1", uri=True); ok=db.execute("PRAGMA integrity_check").fetchall()==[("ok",)]; db.close(); sys.exit(0 if ok else 1)', str(database)]
+        result = subprocess.run(command, capture_output=True, timeout=60)
+        if result.returncode:
+            raise ValueError(f'archived SQLite integrity check failed: {database}')
+    active = archive_open_processes({tuple(entry['identity']) for group in plan['opaque_archives'] for entry in group['files']})
+    if active:
+        raise ValueError('archived SQLite group still has open descriptors: ' + ', '.join(active))
+
+
 def goal_socket_identity(path):
     info = path.lstat()
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
@@ -565,8 +731,8 @@ def collect_state(home, moves, states):
                 for table in ('messages', 'claims'):
                     if 'state_root' in columns(db, table):
                         states.update(Path(row[0]) for row in db.execute(f'SELECT DISTINCT state_root FROM {table}') if Path(row[0]).is_absolute())
-        states.update(path.parent for path in state.rglob('state.sqlite3'))
-        states.update(child for child in state.iterdir() if child.is_symlink() and (child / 'state.sqlite3').is_file())
+        states.update(path.parent for path in state.rglob('state.sqlite3') if not archived_path(home, path, moves))
+        states.update(child for child in state.iterdir() if child.is_symlink() and not archived_path(home, child, moves) and (child / 'state.sqlite3').is_file())
         goal = state / 'goals'
         if (goal / 'config.json').exists():
             goal_roots.append(goal)
@@ -617,12 +783,13 @@ def preflight(home, moves):
     cron_roots = set()
     cron = cron_plan(cron_read(), moves, config / 'supervision/cli.py', cron_roots)
     persistent = collect_state(home, moves, cron_roots)
+    archives = opaque_archive_plan(home, moves, persistent['databases'])
     units = unit_plan(home, [Path(path) for path in persistent['goals']], moves)
     return {**persistent, 'home': str(home), 'moves': moves, 'config': str(config),
             'sources': owned_launcher_sources(config), 'cron_roots': sorted(map(str, cron_roots)),
             'cron': cron, 'dashboards': dashboard_plan([Path(path) for path in persistent['state_roots']], config / 'dashboard', moves),
             'units': units, 'unit_links': unit_link_plan(home, units, moves),
-            'goal_sockets': goal_socket_plan(persistent['goals'])}
+            'goal_sockets': goal_socket_plan(persistent['goals']), 'opaque_archives': archives}
 
 
 def change_cron(before, after):
@@ -714,6 +881,7 @@ def suspend(plan, journal):
 @contextlib.contextmanager
 def tick_fence(plan):
     with contextlib.ExitStack() as stack:
+        stack.enter_context(archive_fence(plan))
         seen = set()
         for root in plan['states']:
             path = Path(root).resolve() / 'tick.lock'
@@ -883,13 +1051,14 @@ def quiesce(plan, journal):
         journal.step('state-mode', {'path': entry['old'], 'before': entry['mode'], 'after': 'delete'},
                      lambda: drain(entry))
     tracked = {Path(item['old']) for item in plan['databases']}
+    opaque = {Path(entry['path']) for group in plan['opaque_archives'] for entry in group['files']}
     for root, _ in plan['moves']:
         if not Path(root).exists():
             continue
         for suffix in ('-wal', '-shm', '-journal'):
             for sidecar in Path(root).rglob('*' + suffix):
                 database = Path(str(sidecar)[:-len(suffix)]).resolve()
-                if database not in tracked:
+                if database not in tracked and sidecar not in opaque:
                     raise ValueError(f'unexplained SQLite sidecar in moved root: {sidecar}')
     verify_frozen_state(plan)
     verify_goal_sockets(plan)
@@ -964,6 +1133,7 @@ def apply(plan, journal):
 
 
 def prepare(plan, journal, fenced_config=None):
+    verify_moved_archives(plan, fenced_config)
     for path in plan['runtimes']:
         runtime.python_interpreter(Path(mapped(path, plan['moves'])))
     fenced = [(mapped(plan['config'], plan['moves']), str(fenced_config))] if fenced_config is not None else None

@@ -522,3 +522,115 @@ def test_external_systemd_alias_into_moved_goal_is_refused_before_mutation(roots
         migration.preflight(home, [(config, config.with_name('pa2s')), (old, new)])
     assert unit.resolve() == target and outside.resolve() == target
     assert old.exists() and config.exists() and not new.exists()
+
+
+def archived_sqlite(old, *, checkpoint=True, relative='reviews/historical/native/memory-store/catalog.sqlite'):
+    path = old / relative
+    path.parent.mkdir(parents=True, mode=0o700)
+    script = """import os,sqlite3,sys
+os.umask(0o077)
+db=sqlite3.connect(sys.argv[1])
+db.execute('PRAGMA journal_mode=WAL')
+db.execute('PRAGMA wal_autocheckpoint=0')
+db.execute('CREATE TABLE evidence(value INTEGER)')
+db.execute('INSERT INTO evidence VALUES(42)')
+db.commit()
+if sys.argv[2] == 'yes':
+    assert db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone() == (0,0,0)
+os._exit(0)
+"""
+    subprocess.run([sys.executable, '-c', script, str(path), 'yes' if checkpoint else 'no'], check=True)
+    return path
+
+
+def archive_group_bytes(path):
+    return [(entry.stat().st_ino, entry.read_bytes()) for entry in
+            (path, Path(str(path) + '-wal'), Path(str(path) + '-shm'))]
+
+
+def test_opaque_archived_sqlite_bytes_and_inodes_preserved(roots):
+    home, old, new, config = roots
+    database = archived_sqlite(old)
+    original = archive_group_bytes(database)
+    journal = apply_fixture(home, old, new, config, forward=False)
+    moved = new / database.relative_to(old)
+    assert archive_group_bytes(moved) == original
+    journal.rollback()
+    assert archive_group_bytes(database) == original
+    apply_fixture(home, old, new, config)
+    assert archive_group_bytes(moved) == original
+    db = sqlite3.connect(moved.as_uri() + '?mode=ro&immutable=1', uri=True)
+    try:
+        assert db.execute('SELECT value FROM evidence').fetchall() == [(42,)]
+    finally:
+        db.close()
+    assert archive_group_bytes(moved) == original
+
+
+@pytest.mark.parametrize('kind', ['reader', 'writer'])
+def test_opaque_archive_busy_reader_writer_refuses_before_mutation(roots, kind):
+    home, old, new, config = roots
+    database = archived_sqlite(old)
+    script = """import os,sqlite3,sys
+db=sqlite3.connect(sys.argv[1])
+if sys.argv[2]=='reader':
+    db.execute('BEGIN')
+    db.execute('SELECT * FROM evidence').fetchall()
+else:
+    db.execute('BEGIN IMMEDIATE')
+    db.execute('UPDATE evidence SET value=9')
+print('ready',flush=True)
+sys.stdin.read(1)
+db.rollback()
+os._exit(0)
+"""
+    worker = subprocess.Popen([sys.executable, '-c', script, str(database), kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert worker.stdout.readline().strip() == 'ready'
+        plan = migration.preflight(home, [(config, config.with_name('pa2s')), (old, new)])
+        original = archive_group_bytes(database)
+        with pytest.raises(ValueError, match='archived SQLite group is busy|still has open descriptors'):
+            with migration.tick_fence(plan):
+                pytest.fail('active archived connection escaped the fence')
+        assert archive_group_bytes(database) == original
+        assert old.exists() and not new.exists() and config.exists()
+    finally:
+        worker.stdin.write('x')
+        worker.stdin.flush()
+        assert worker.wait(timeout=10) == 0
+    original = archive_group_bytes(database)
+    apply_fixture(home, old, new, config)
+    assert archive_group_bytes(new / database.relative_to(old)) == original
+
+
+def test_nonempty_opaque_wal_refuses_without_modifying_evidence(roots):
+    home, old, new, config = roots
+    database = archived_sqlite(old, checkpoint=False)
+    original = archive_group_bytes(database)
+    with pytest.raises(ValueError, match='opaque archived SQLite WAL is nonempty'):
+        migration.preflight(home, [(config, config.with_name('pa2s')), (old, new)])
+    assert archive_group_bytes(database) == original
+    assert old.exists() and not new.exists() and config.exists()
+
+
+def test_unknown_sqlite_group_outside_archive_refuses(roots):
+    home, old, new, config = roots
+    database = archived_sqlite(old, relative='unrecognized/current.sqlite')
+    original = archive_group_bytes(database)
+    with pytest.raises(ValueError, match='unexplained SQLite sidecar'):
+        migration.preflight(home, [(config, config.with_name('pa2s')), (old, new)])
+    assert archive_group_bytes(database) == original
+    assert old.exists() and not new.exists() and config.exists()
+
+
+def test_explicit_supervision_root_under_reviews_remains_live(roots):
+    home, old, new, config = roots
+    ledger_path = old / 'ledger/ledger.sqlite3'
+    ledger = Ledger(ledger_path)
+    state = old / 'reviews/live-supervision'
+    Store(state, ledger_path=ledger_path).close()
+    ledger.conn.execute('INSERT INTO messages VALUES(?,?,?,?,?,?)', ('live', 's', 'wake', str(state), 't', 1))
+    ledger.close()
+    apply_fixture(home, old, new, config)
+    relocated = new / state.relative_to(old) / 'state.sqlite3'
+    assert sqlite_value(relocated, "SELECT value FROM meta WHERE key='ledger_path'") == [(str(new / ledger_path.relative_to(old)),)]
