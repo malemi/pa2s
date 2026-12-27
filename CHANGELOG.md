@@ -8,6 +8,9 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **Update legacy symlink installations through the copy bootstrap.** Verified owned source-backed assets and new dependencies become standalone copies in the recoverable path migration, even for omitted retained features. The previous checkout and recorded backups are preserved.
+- **Actionable session setup diagnostics.** Missing or incompatible kit helpers and newer documentation profiles show the published update command, while project migration remains explicit.
+
 ## v9.25.0 — 2026-12-27
 
 - **Keep Claude Code and OpenCode role models current automatically.** `/ai-budget refresh` selects current models for all three budgets from the free OpenRouter catalogue. `/ai-budget auto on` enables an hourly freshness check, off by default. Offline budget switches use the cached selection, existing edited role files and backups are preserved, and status reports model selection dates per client.

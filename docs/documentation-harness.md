@@ -306,9 +306,16 @@ Commands require a matching version before ordinary work. v6, v7, and v8
 profiles migrate explicitly through `doc-create`; a profile without
 `harness_version`, v1–v5 profiles, and ambiguous layouts are unsupported and the
 helper refuses them. A repository with no profile is a fresh bootstrap. A newer repository
-requires upgrading the kit installation. Neither startup nor closure performs
-an implicit migration or downgrade. Codex wrappers use their installed shared
-WORKFLOW version.
+requires upgrading the kit installation. Missing kit helpers and newer-profile
+diagnostics supply the released update command:
+
+```sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
+```
+
+Select the required feature and restart the client before retrying. Startup and
+closure never perform an implicit project migration or downgrade. Codex wrappers
+use their installed shared WORKFLOW version.
 
 Migration uses the deterministic `doc-migrate.py` helper, with inspection,
 dry-run, apply, and exact rollback. It validates ownership, scopes, symlinks,

@@ -312,11 +312,17 @@ These two features solve different problems on different clients:
   migration rolls back before the durable publication boundary or resumes
   forward afterward. The old roots are removed on success, without
   compatibility symlinks.
-  Upgrade a symlink-mode installation from a persistent, updated Git checkout
-  using `./install.sh --mode symlink` and the desired client and feature choices.
-  The downloaded bootstrap refuses an upgrade that would make existing symlinks
-  depend on its temporary source directory. The current bootstrap refuses
-  legacy-layout refs while the PA²S installation is present.
+  The downloaded copy-mode bootstrap also upgrades legacy symlink installations:
+  verified source-backed kit assets become standalone copies, including those
+  of retained features omitted from the update selection. Their source checkout
+  is preserved. To retain symlink-mode assets instead, update a persistent Git
+  checkout and run `./install.sh --mode symlink` with the desired client and
+  feature choices. The bootstrap refuses legacy-layout refs while the PA²S
+  installation is present.
+  Session workflows report the same update command when a kit helper is missing
+  or too old. Select the needed feature, restart the client and retry. A
+  repository with an older supported documentation profile still requires an
+  explicit `doc-create` upgrade.
   Repositories still carrying the old v9 managed block can be upgraded with the
   [document migration helper](documentation-harness.md#profile-and-version-handshake).
 - **Check memory health:** inside any Git repository, run:

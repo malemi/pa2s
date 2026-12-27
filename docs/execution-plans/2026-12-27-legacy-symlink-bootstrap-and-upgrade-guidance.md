@@ -71,6 +71,27 @@ gate. The lead integrates and reviews both before closure and release.
   shared/native workflow copies and real installed delivery. Do not add a
   duplicate recovery path to unrelated business/validation errors.
 
+### Verified results
+
+- The migration transaction suite passes all 20 tests. Three real previous-
+  release integrations pass, including the downloaded archive converting an
+  old symlink installation with omitted features. Tests cover prior checkout
+  identity/content, old symlink rollback and retry, ownership digests,
+  backup restoration, archive cleanup, state and registration preservation,
+  retained commands and repeated update/uninstall. The macOS CI job exercises
+  the archive conversion with its system Bash and Python; its native result
+  is pending release CI.
+- The focused installed command regressions verify newer-profile and
+  missing/incompatible helper failures, missing declared skill guidance,
+  older profile decisions, and memory startup/finalization failure handling.
+  All 32 installed workflow and skill files carry the exact update command
+  and match their sources. A mixed-version rollback restores the original
+  tree while inspect refuses an incompatible checker, with the update command
+  and original transaction semantics.
+- Both milestone integration reviews are approved. The operator's specific
+  Mac checkout has not been inspected; the matching isolated archive
+  reproduction verifies the failure mechanism and repair.
+
 ### Integration, documentation and rollback
 
 - Update the user guide's upgrade contract, relevant command/harness docs,
