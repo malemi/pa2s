@@ -206,8 +206,9 @@ One knob for Claude Code and OpenCode on this machine: `low`, `medium` or
 `high`. For every role and budget on those runtimes, the kit has chosen a model
 under the budget's price ceiling when possible. A role can be marked below
 its score floor when no qualifying candidate is available; `/ai-budget low` switches the installed
-agents to the low choices, and so on. With no argument it shows the budget and
-each agent's model. A machine that never runs it runs medium.
+agents to the low choices offline, and so on. With no argument it shows the
+budget and each agent's model, the selection dates and automatic refresh
+status. A machine that never runs it runs medium.
 
 `high` sets no ceiling. Roles with a `maximise` rule take the highest-scoring
 candidate; roles with a `satisfice` rule take the cheapest qualifying candidate.
@@ -216,6 +217,18 @@ Reach for it when the bill matters more than the last point of capability, or
 the other way round. Never to pick a model: there is none to pick. When a chosen
 model disappoints, the recourse is the budget, or a change to the role's
 requirements in the kit.
+
+On a copy installation, `/ai-budget refresh` chooses again for every tier using
+the free catalogue without an API key. If the catalogue fails, the installed
+models stay in place. If `opencode models` fails or is unavailable, the previous
+OpenCode choice is retained while Claude Code can refresh. Locally edited role
+files are left alone.
+
+`/ai-budget auto on` enables one hourly cron entry, checking each client's
+selection age and requirements before fetching new choices. It is off by
+default. `/ai-budget auto off` removes the entry. On a symlink installation,
+refresh the source checkout with `python3 shared/scripts/resolve-models.py --apply`
+and regenerate its agents with `python3 shared/scripts/build-agents.py`.
 
 Claude Code uses the new models from its next delegation, in sessions already
 open too. OpenCode reads its agents when it starts, so a running OpenCode keeps

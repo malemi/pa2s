@@ -104,7 +104,13 @@ Before writing a line of code for a substantial change, an independent
 **reviewer** checks the brief and plan for hidden gaps. During implementation,
 **debugger**, **execute**, and **verify** keep diagnosis separate from fixes.
 
-Claude Code and OpenCode use pre-rendered role models selected by `/ai-budget`. Codex and Antigravity (`agy`) roles inherit the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. Meanwhile, the harness-style docs loop — a thin `AGENTS.md`
+Claude Code and OpenCode use role models selected by `/ai-budget`. Switch tiers
+offline, refresh model choices from the free catalogue with `/ai-budget refresh`,
+or opt into automatic refresh with `/ai-budget auto on` on a copy installation.
+Codex and Antigravity (`agy`) roles inherit the session model. On OpenCode,
+`doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and
+`orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. Meanwhile, the
+harness-style docs loop — a thin `AGENTS.md`
 index plus a living `docs/active-context.md` snapshot — keeps every fresh session
 grounded. When work wraps up, `doc-end` runs a script that checks links, metadata
 and structure, and `doc-critic`, a model that compares the documents affected by

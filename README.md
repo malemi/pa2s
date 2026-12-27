@@ -22,6 +22,9 @@ In Codex, type `$` in place of `/`.
 The rest is optional:
 
 - **Memory hooks** record each turn as it ends and restore context after a compaction.
+- **Automatic role model refresh** keeps Claude Code and OpenCode budget choices
+  current using the free catalogue, enabled with `/ai-budget auto on` on copy
+  installations with cron.
 - **A local board and a dashboard** let sessions in different clients leave each other updates and claims, and show them in your browser. The dashboard needs Linux.
 - **Supervision** (experimental, Linux) watches Claude Code and Codex sessions that are already running.
 - **More workflows**, such as `/orchestrator` for OpenCode, are in the [command reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md).
@@ -41,7 +44,8 @@ The rest is optional:
 
 The installer shows the clients it found and asks whether to turn on the memory hooks. Enter accepts the clients and leaves the hooks off. It backs up replaced foreign or locally edited files and retains recorded backups on update. When it ends, restart your open clients so that they load the new commands.
 
-Handoffs, `recall` and the document workflow do not need the hooks, and nothing runs in the background. To turn the hooks on later:
+Handoffs, `recall` and the document workflow do not need the hooks. Background
+jobs require explicit activation. To turn the hooks on later:
 
 ```bash
 python3 ~/.config/pa2s/recall on         # Claude Code, OpenCode and agy
@@ -161,7 +165,7 @@ See [`docs/board-and-dashboard.md`](https://github.com/malemi/pa2s/blob/main/doc
 | **Continuity & memory** | `ai-new`, `ai-resume`, `recall` | Save a handoff, resume the latest session or one you name, search the project's history. |
 | **Tutorial & discovery** | `pa2s-tutorial`, `ai-help`, `ai-tutorial` | Walk through the kit, list what is installed, explain it. |
 | **Project documents** | `doc-create`, `doc-start`, `doc-end`, `doc-critic` | Set up `docs/`, read the current state, close the work, compare documents with code. |
-| **Roles & budgets** | `execute`, `debugger`, `verify`, `plan`, `reviewer`, `/ai-budget` | Specialized agents. `/ai-budget low\|medium\|high` picks their models on Claude Code and OpenCode. On Codex and `agy` they use the session's model. |
+| **Roles & budgets** | `execute`, `debugger`, `verify`, `plan`, `reviewer`, `/ai-budget` | Specialized agents. `/ai-budget low\|medium\|high` switches tiers offline on Claude Code and OpenCode. `/ai-budget refresh` updates model choices without an API key. On Codex and `agy` they use the session's model. |
 | **Coordination** *(optional)* | `board`, dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Share claims between sessions, watch them in a browser, supervise them, lead a team of agents inside one OpenCode session. |
 | **Extras** | `ai-update-features`, `test-prune` | Build a feature catalog from Git, prune redundant tests. |
 | **More extras** *(optional)* | `nr`, `av`, `sc`, `/router`, `scope-guard`, `verification-warnings`, `/lead-reminder`, `/migrate-check` | Quick answers, re-read passes, model routing, edit guards, a reminder to use documents and workers, migration to OpenCode. |

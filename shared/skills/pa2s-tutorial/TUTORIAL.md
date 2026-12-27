@@ -10,7 +10,7 @@ one real workflow inside the user's active coding agent.
 - **Lesson 2 — Switch coding clients mid-task**: close Codex and pick up in `agy`, Claude Code, or OpenCode.
 - **Lesson 3 — Ask about past decisions (`recall`)**: search your local project history in plain language.
 - **Lesson 4 — Harness-style docs & team memory (`doc-*`)**: `doc-create`, `doc-start`, fast path vs. reviewed plans, `doc-end` + `doc-critic`.
-- **Lesson 5 — Dedicated roles & `/ai-budget`**: `execute`, `debugger`, `verify`, `plan`, `reviewer`, offline budget switching vs. session-model inheritance.
+- **Lesson 5 — Dedicated roles & `/ai-budget`**: `execute`, `debugger`, `verify`, `plan`, `reviewer`, offline budget switching, model refresh and session-model inheritance.
 - **Lesson 6 — Cross-runtime supervision, shared board & local dashboard**: one PM coordinating specialist harnesses (`board`, `dashboard`, `supervisor`, `/orchestrator`).
 
 ---
@@ -122,10 +122,11 @@ Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-ha
 - `reviewer` — judges briefs, plans, milestones, and final delivery.
 
 **Try it now:**
-- On **Claude Code** or **OpenCode**, run `/ai-budget` (or `python3 ~/.config/pa2s/ai-budget.py`) to inspect the active budget (`low`, `medium` default, or `high`) and switch tiers offline (`/ai-budget low|medium|high`).
+- On **Claude Code** or **OpenCode**, run `/ai-budget` (or `python3 ~/.config/pa2s/ai-budget.py`) to inspect the active budget (`low`, `medium` default, or `high`), each client's selection date and automatic refresh status. Switch tiers offline with `/ai-budget low|medium|high`.
+- On a copy installation, `/ai-budget refresh` selects current models using the free catalogue without an API key. Use `/ai-budget auto on` if you want hourly freshness checks via cron, or `/ai-budget auto off` to disable them. They are off by default.
 - **Codex** and **Antigravity (`agy`)** role agents inherit your active session model and are not switched by `/ai-budget`.
 
-Restart OpenCode after changing tiers.
+Restart OpenCode after changing tiers or refreshing models.
 
 *Reply `next` for Lesson 6.*
 

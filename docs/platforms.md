@@ -22,6 +22,12 @@ rather than assumed uniform.
 
 On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
+Claude Code and OpenCode share the offline budget switch and keyless model
+refresh command. Automatic refresh is opt-in and requires a copy installation
+and `crontab`. A new OpenCode selection requires a successful `opencode models`
+listing. Restart OpenCode to load updated agent files. See
+the [user guide](user-guide.md#refresh-model-selections).
+
 ## Measured boundaries
 
 - **No cross-client hook parity**: Claude Code supports pre-delivery stop

@@ -1,7 +1,7 @@
 # PA²S User Guide
 
 <!-- doc-scope:start -->
-Scope: End-to-end user guide for installing PA²S, running the interactive tutorial, switching clients across sessions, managing offline role budgets, using the shared board, local dashboard, cross-runtime supervision, and OpenCode orchestration, and troubleshooting or uninstalling.
+Scope: End-to-end user guide for installing PA²S, running the interactive tutorial, switching clients across sessions, managing and refreshing role budgets, using the shared board, local dashboard, cross-runtime supervision, and OpenCode orchestration, and troubleshooting or uninstalling.
 <!-- doc-scope:end -->
 
 pa2s (Persistent Agents Across Sessions). This guide
@@ -193,23 +193,59 @@ Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-ha
 
 ### Offline budget tiers & session-model inheritance
 
-One canonical role policy (`shared/roles/requirements.json`) renders static role
-files for three budget tiers (`low`, `medium` default, `high`) under
-`~/.config/pa2s/agents/` from pre-resolved OpenRouter model choices
-(`shared/roles/models.json`) for **Claude Code** and **OpenCode**, while
+One canonical role policy (`shared/roles/requirements.json`) governs model
+choices for **Claude Code** and **OpenCode** across three budget tiers
+(`low`, `medium` default, `high`). Each tier's role files are installed under
+`~/.config/pa2s/agents/` with the release's pre-resolved model choices
+(`shared/roles/models.json`).
 **Codex** (`~/.codex/agents/*.toml`) and **Antigravity (`agy`)**
 (`~/.gemini/config/agents/*.md`) roles inherit your active session model:
 
 - Run **`/ai-budget`** on **Claude Code** or **OpenCode** (or
   `python3 ~/.config/pa2s/ai-budget.py`) to inspect the active budget
-  and each installed role's model.
+  and each installed role's model, the selection date and age for each
+  budgeted client, and automatic refresh status.
 - Switch Claude Code and OpenCode role tiers offline anytime with
   `/ai-budget low|medium|high` (`~/.config/pa2s/budget`; works without
   a checkout in `copy` mode, while `symlink`-mode installs resolve against
   the source checkout).
 - High-stakes roles (`reviewer`, `verify`, `debugger`; plus `plan` and
   `orchestrator` on OpenCode when `--features orchestration` is installed) on
-  Claude Code and OpenCode use their pre-resolved models under the active budget. Restart OpenCode after changing tiers.
+  Claude Code and OpenCode use their selected models under the active budget.
+  Restart OpenCode after changing tiers or refreshing models.
+
+### Refresh model selections
+
+On a copy installation, `/ai-budget refresh` selects models for all three tiers
+from OpenRouter's free catalogue using the installed role requirements. It needs
+network access and makes no model calls. No API key is needed. It saves the choices in
+`~/.config/pa2s/models.json` and updates the model line in installed budget
+renderings and active agent files. Run the same command from a shell with
+`python3 ~/.config/pa2s/ai-budget.py refresh`.
+
+- `/ai-budget refresh --if-stale` reuses a complete client selection made with the current
+  requirements less than 24 hours ago and applies it to the installed files.
+  This also restores cached choices after a kit update installs shipped
+  renderings. Otherwise it attempts to refresh that client.
+- If `opencode models` is unavailable or fails, the previous OpenCode selection
+  and its date are retained while Claude Code can refresh. A failed catalogue
+  download, malformed answer or missing eligible model refuses the new
+  selection before changing agent files. Tier switches work offline.
+- Refresh and tier switches check file digests against the installation manifest
+  and leave locally edited role files alone. Updated owned files retain their
+  recorded backup references. A tier switch refuses to proceed if an owned
+  agent's required rendering is missing or has been edited.
+- Symlink installations refuse installed refresh and automatic refresh. From
+  their source checkout, run `python3 shared/scripts/resolve-models.py --apply`
+  and `python3 shared/scripts/build-agents.py` to regenerate the source agents.
+
+To keep models current automatically, explicitly run `/ai-budget auto on`.
+This installs one owned hourly cron entry running `refresh --if-stale`, with its
+first scheduled minute two minutes ahead of the current minute. It captures the
+current `PATH` with exact repeated components removed, so OpenCode can be
+found. It requires `crontab`; manual refresh works without it. Use
+`/ai-budget auto off` to remove that entry. Automatic refresh is off by default,
+and refresh results and failures are recorded in `~/.config/pa2s/ai-budget.log`.
 
 ---
 

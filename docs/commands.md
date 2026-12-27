@@ -53,15 +53,15 @@ Only `ai-new` requests a handoff. The kit does not read Muse sessions, so a hand
 
 ---
 
-## 4. Dedicated role agents & offline `/ai-budget`
+## 4. Dedicated role agents & `/ai-budget`
 
 Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-harness`. Codex and Antigravity CLI (`agy`) also include `plan` and inherit the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
 PA²S separates implementation, debugging, verification, planning, and adversarial
 review into dedicated role agents driven by one canonical policy
-(`shared/roles/requirements.json`) and pre-resolved offline budget tiers (`low`,
-`medium` default, `high`, stored under `~/.config/pa2s/agents/` from
-`shared/roles/models.json`) for **Claude Code** and **OpenCode**. **Codex**
+(`shared/roles/requirements.json`) and three budget tiers (`low`, `medium`
+default, `high`, with offline renderings stored under
+`~/.config/pa2s/agents/`) for **Claude Code** and **OpenCode**. **Codex**
 (`~/.codex/agents/*.toml`) and **Antigravity (`agy`)**
 (`~/.gemini/config/agents/*.md`) roles inherit the active session model instead
 of pinning per-budget models.
@@ -73,7 +73,10 @@ of pinning per-budget models.
 | **`verify`** | Independently checks runtime behavior and truth claims. | `maximise` on Claude Code & OpenCode; inherits session model on Codex & `agy`. | Claude Code, Codex, `agy`, OpenCode | `doc-harness` or OpenCode `workers` |
 | **`plan`** | Produces milestone plans from an approved brief (read-only). | `maximise` on OpenCode (`orchestration`); inherits session model on Codex & `agy`. | Codex, `agy`, OpenCode (`orchestration`) | `doc-harness` (Codex, `agy`); `orchestration` (OpenCode) |
 | **`reviewer`** | Judges briefs, plans, milestones, and final delivery (`APPROVED` / `REVISE`). | `maximise` on Claude Code & OpenCode (`orchestration`); inherits session model on Codex & `agy`. | Claude Code, Codex, `agy`, OpenCode (`orchestration`) | `doc-harness` (Claude Code, Codex, `agy`); `orchestration` (OpenCode) |
-| **`ai-budget`** | `/ai-budget [low\|medium\|high]` (Claude Code, OpenCode) or `python3 ~/.config/pa2s/ai-budget.py`. | Offline switcher inspecting or switching pre-rendered Claude Code and OpenCode role files; reports session-model inheritance note on Codex & `agy`. | Claude Code, OpenCode | `doc-harness` *(default)* |
+| **`ai-budget`** | `/ai-budget [low\|medium\|high\|refresh\|auto on\|auto off]` (Claude Code, OpenCode) or `python3 ~/.config/pa2s/ai-budget.py` with the same arguments. | Inspect models and selection dates, switch tiers offline, refresh from the free catalogue without an API key, or enable/disable hourly refresh (off by default). | Claude Code, OpenCode | `doc-harness` *(default)* |
+
+Refresh applies to copy installations. See the [user guide](user-guide.md#refresh-model-selections)
+for cache behavior, automatic scheduling and symlink checkouts.
 
 ---
 
