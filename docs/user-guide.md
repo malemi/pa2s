@@ -340,7 +340,8 @@ These two features solve different problems on different clients:
   ```
 
   Pass explicit shell file paths to select other profiles. The utility reports
-  name conflicts before writes and never displays values. The cron option
+  name conflicts or ambiguous dynamic shell references before writes and never
+  displays values. Review a refused profile manually. The cron option
   covers verified kit-owned commands, preserving their schedule and other
   lines. The shell command retains the legacy HOME alias for custom kit roots;
   file migration leaves legacy HOME definitions by default. Update old
