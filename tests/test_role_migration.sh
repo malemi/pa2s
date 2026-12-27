@@ -285,17 +285,28 @@ echo "a copy the install log records is the kit's, edited or not: PASS"
 # A link to a directory is a directory to a runtime's scan, so its backup
 # leaves the scan paths too. Uninstall never puts a backup back onto a link the
 # operator has re-pointed.
-home="$TEST_ROOT/symlink" ; mkdir -p "$home"
+home="$TEST_ROOT/symlink"
+cmd="$home/.claude/commands/doc-start.md"
+unchanged_cmd="$home/.claude/commands/doc-end.md"
+foreign_skill="$TEST_ROOT/foreign-skill"
+foreign_cmd="$TEST_ROOT/foreign-command.md"
+mkdir -p "$(dirname "$home/$SKILL")" "$(dirname "$cmd")" "$foreign_skill"
+printf 'An operator skill.\n' > "$foreign_skill/SKILL.md"
+printf 'An operator command.\n' > "$foreign_cmd"
+ln -s "$foreign_skill" "$home/$SKILL"
+ln -s "$foreign_cmd" "$cmd"
 for on_exist in skip backup; do
   HOME="$home" "$KIT_DIR/install.sh" --environment both --features doc-harness,orchestration,workers \
     --mode symlink --on-exist "$on_exist" --yes >/dev/null 2>&1 || fail "symlink install --on-exist $on_exist failed"
 done
 no_dir_bak_in_scan_paths "$home"
 moved="$home/.config/mrcall-ai-kit/backups/$SKILL"
-[[ -L "$moved" && "$(readlink "$moved")" == "$KIT_DIR/opencode/skills/orchestrator" ]] \
+[[ -L "$moved" && "$(readlink "$moved")" == "$foreign_skill" ]] \
   || fail "symlink backup: the skill's link is not at $moved"
-cmd="$home/.claude/commands/doc-start.md"
-[[ -L "$cmd.bak" ]] || fail "symlink backup: a command's link did not move to $cmd.bak"
+[[ -L "$cmd.bak" && "$(readlink "$cmd.bak")" == "$foreign_cmd" ]] \
+  || fail "symlink backup: a command's link did not move to $cmd.bak"
+[[ -L "$unchanged_cmd" && ! -e "$unchanged_cmd.bak" && ! -L "$unchanged_cmd.bak" ]] \
+  || fail "symlink backup: an unchanged manifest-owned link gained a backup"
 printf 'A command the operator wrote.\n' > "$home/mine.md"
 ln -sfn "$home/mine.md" "$cmd"
 out="$(printf 'y\n' | HOME="$home" "$KIT_DIR/uninstall.sh" --restore-backups)"
@@ -303,8 +314,10 @@ out="$(printf 'y\n' | HOME="$home" "$KIT_DIR/uninstall.sh" --restore-backups)"
 [[ -L "$cmd.bak" ]] || fail "uninstall lost the backup it could not restore"
 has "$out" "backup stays at $cmd.bak: $cmd holds a file the kit did not put there" "uninstall preview"
 has "$out" "KEPT backup  $cmd.bak" uninstall
-[[ -L "$home/$SKILL" && "$(readlink "$home/$SKILL")" == "$KIT_DIR/opencode/skills/orchestrator" ]] \
+[[ -L "$home/$SKILL" && "$(readlink "$home/$SKILL")" == "$foreign_skill" ]] \
   || fail "uninstall did not restore the skill's link from $moved"
+[[ ! -e "$unchanged_cmd" && ! -L "$unchanged_cmd" ]] \
+  || fail "uninstall left an unchanged manifest-owned link"
 echo "symlink mode backs directory links up out of reach, and uninstall spares a re-pointed link: PASS"
 
 # ── a run for one runtime leaves the other runtime's files alone ───────────
