@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **PA²S environment names.** Existing kit overrides are also available as `PA2S_*`, with the new names taking precedence and legacy aliases remaining compatible. The installed `env-migrate.py` utility previews or renames shell profile variables and verified kit cron assignments; current shell values can be migrated without exposing them.
+
 ## v9.25.1 — 2026-12-27
 
 - **Update legacy symlink installations through the copy bootstrap.** Verified owned source-backed assets and new dependencies become standalone copies in the recoverable path migration, even for omitted retained features. The previous checkout and recorded backups are preserved.

@@ -91,7 +91,7 @@ open a fresh context, and resume:
 ### Switch clients
 
 PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) in a repository into **one
-shared per-project store on your machine** (`~/.local/state/pa2s/memory/` by default, overridable via `XDG_STATE_HOME` / `MRCALL_KIT_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported client stores within the import budget even when automatic hooks are off, while `recall show` reads already-indexed records).
+shared per-project store on your machine** (`~/.local/state/pa2s/memory/` by default, overridable via `XDG_STATE_HOME` / `PA2S_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported client stores within the import budget even when automatic hooks are off, while `recall show` reads already-indexed records).
 You are never locked into the client you started with:
 
 1. In **Codex**, save your work with `$ai-new` and close Codex. If you say which client comes next,
@@ -130,7 +130,7 @@ and handoffs for that project (and inspect files or commands from matching turns
 
 - **Private on your machine:** session transcripts, the `recall` SQLite store,
   and the local `board` stay outside the repository by default (`~/.local/state/pa2s/`;
-  explicit overrides such as `MRCALL_KIT_MEMORY_HOME` or `MRCALL_KIT_BOARD_HOME`
+  explicit overrides such as `PA2S_MEMORY_HOME` or `PA2S_BOARD_HOME`
   change those paths) and are never committed or pushed. What your agent reads
   from them goes to its model, like the rest of the session. A key pasted into a
   session is stored with it ([limits](https://github.com/malemi/pa2s/blob/main/docs/memory.md#limits)).
@@ -262,7 +262,7 @@ Working in **Codex** and want an **Anthropic Claude** session to perform an inde
 Install with `--features doc-harness,memory,board,dashboard` to add:
 
 - **Shared local message board (`board` skill & CLI):** an owner-only SQLite
-  blackboard defaulting to `~/.local/state/pa2s/board/` (`XDG_STATE_HOME` / `MRCALL_KIT_BOARD_HOME`, `0700`/`0600`). Any
+  blackboard defaulting to `~/.local/state/pa2s/board/` (`XDG_STATE_HOME` / `PA2S_BOARD_HOME`, `0700`/`0600`). Any
   client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed
   notes, record scope claims, link handoffs, and raise or
   lift `HOLD` / `VETO` coordination markers.
@@ -325,6 +325,27 @@ These two features solve different problems on different clients:
   explicit `doc-create` upgrade.
   Repositories still carrying the old v9 managed block can be upgraded with the
   [document migration helper](documentation-harness.md#profile-and-version-handshake).
+- **Rename environment overrides:** the active names are `PA2S_HOME`,
+  `PA2S_DIR`, `PA2S_MEMORY_HOME`, `PA2S_BOARD_HOME`,
+  `PA2S_DASHBOARD_HOME`, `PA2S_MEMORY_SLICE_TIMEOUT`,
+  `PA2S_OPENCODE_RUN_TIMEOUT_MS` and `PA2S_SESSION_MEMORY`.
+  A nonempty canonical value has precedence; the corresponding
+  `MRCALL_KIT_*` values continue to work. Preview and migrate your shell
+  profiles using the installed utility:
+
+  ```sh
+  python3 ~/.config/pa2s/env-migrate.py --cron
+  python3 ~/.config/pa2s/env-migrate.py --apply --cron
+  eval "$(python3 ~/.config/pa2s/env-migrate.py --shell)"
+  ```
+
+  Pass explicit shell file paths to select other profiles. The utility reports
+  name conflicts before writes and never displays values. The cron option
+  covers verified kit-owned commands, preserving their schedule and other
+  lines. The shell command retains the legacy HOME alias for custom kit roots;
+  file migration leaves legacy HOME definitions by default. Update old
+  repository-managed instructions using the document migration helper, then
+  add `--include-home` to migrate those definitions and remove the shell alias.
 - **Check memory health:** inside any Git repository, run:
 
 ```bash

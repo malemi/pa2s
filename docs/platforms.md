@@ -60,8 +60,8 @@ the [user guide](user-guide.md#refresh-model-selections).
   web services hosted on another port of `127.0.0.1`. See [Shared board and local operator dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
 - **Private machine record vs. shared repo**: `recall` and `board` data stay
   privately on your machine under `~/.local/state/pa2s/` by default
-  (respecting `XDG_STATE_HOME`, `MRCALL_KIT_MEMORY_HOME`, and
-  `MRCALL_KIT_BOARD_HOME`). A teammate who
+  (respecting `XDG_STATE_HOME`, `PA2S_MEMORY_HOME`, and
+  `PA2S_BOARD_HOME`). A teammate who
   pulls your Git repository gets committed briefs, plans, and decisions under
   `docs/` and `AGENTS.md`, never your local session store.
 - **macOS**: [GitHub runs](https://github.com/malemi/pa2s/actions/workflows/tests.yml)
