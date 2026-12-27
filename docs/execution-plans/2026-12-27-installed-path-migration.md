@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Move PA²S's installed directories to the product name
 
