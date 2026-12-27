@@ -296,8 +296,8 @@ environment and absolute paths (`--codex-path`, `--claude-path`, and when set
 tick dispatches at most ten. Overlapping ticks skip the held lock. Task edits,
 pause, cancellation and detachment invalidate old executions and pending
 convergence reviews. A verdict for a removed target is never redirected.
-Dashboard launches and kit cron changes share a per-user lock. A competing
-operation fails immediately. Retry after the first finishes. Check
+Dashboard launches and kit cron changes, including role-model refresh scheduling,
+share a per-user lock. A competing operation fails immediately. Retry after the first finishes. Check
 `ledger_problems` on activation and deactivation results for committed
 binding changes with incomplete ledger cleanup. External crontab writers
 do not share the lock. An uncertain send is

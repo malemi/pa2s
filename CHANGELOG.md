@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **Keep Claude Code and OpenCode role models current automatically.** `/ai-budget refresh` selects current models for all three budgets from the free OpenRouter catalogue. `/ai-budget auto on` enables an hourly freshness check, off by default. Offline budget switches use the cached selection, existing edited role files and backups are preserved, and status reports model selection dates per client.
+
 ## v9.24.0 — 2026-12-27
 
 - **The installed directories use the PA²S name.** Updating a former default installation relocates its configuration, local state and kit-owned data to `pa2s`, preserving recorded backups, settings, hook registrations and local databases. The migration uses a recoverable transaction, and existing repository v9 managed blocks can be upgraded with `doc-migrate.py`.

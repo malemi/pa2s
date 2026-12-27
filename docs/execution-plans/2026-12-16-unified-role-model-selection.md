@@ -182,6 +182,29 @@ new PA²S roots.
 - on the maintainer's machine the job is switched on, and one real hourly run
   shows in the log.
 
+**M2 results**
+
+- The installed resolver and budget CLI use per-client selection dates and
+  requirements hashes, cached reapplication after upgrade, manifest-bound
+  model updates and interrupted-update recovery. The resolver suite passes
+  47 tests, including malformed identifiers and valid provider aliases. The
+  actual isolated budget and installation suites verify keyless refresh,
+  offline switches, cache reapplication, edited-file preservation, invalid
+  data refusal, missing OpenCode fallback, and cron/uninstall handling. The
+  supervision cron and install compatibility suite passes all 26 tests.
+- The maintainer's real installation updates all four clients, retaining all
+  91 existing backup references and the medium budget. The keyless manual
+  refresh at 2026-12-27T02:37:26Z sets both client dates and selects Opus 5.6
+  for medium review, Sonnet 5.6 for execution and GPT-6.1 Terra for OpenCode
+  planning/leads. Native OpenCode standalone agent resolution returns the
+  expected reviewer route without a model call.
+- `auto on` registers one hourly entry with the activating PATH deduplicated
+  by exact component. The scheduled job actually runs at 02:39:03Z and logs
+  `Refresh: saved selection; 0 model files changed.` Both selection dates,
+  cache, manifest and unrelated crontab lines remain unchanged across that
+  real scheduled execution. Installed status reports `Daily refresh: on`.
+  M2's live acceptance passes.
+
 ## M3 — Codex (uses the operator's Codex allowance)
 
 1. **Probe first**, in an isolated home with the operator's login. An agent file

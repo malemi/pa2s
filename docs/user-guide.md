@@ -241,7 +241,9 @@ renderings and active agent files. Run the same command from a shell with
 
 To keep models current automatically, explicitly run `/ai-budget auto on`.
 This installs one owned hourly cron entry running `refresh --if-stale`, with its
-first scheduled minute two minutes ahead of the current minute. It captures the
+first scheduled minute two minutes ahead of the current minute. With working
+network access and client model discovery, the hourly check refreshes choices
+no later than 25 hours after their selection while the machine runs. It captures the
 current `PATH` with exact repeated components removed, so OpenCode can be
 found. It requires `crontab`; manual refresh works without it. Use
 `/ai-budget auto off` to remove that entry. Automatic refresh is off by default,
