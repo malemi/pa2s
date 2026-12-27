@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Upgrade a legacy symlink installation through the copy bootstrap
 
