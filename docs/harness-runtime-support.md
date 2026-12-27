@@ -98,10 +98,10 @@ What `doc-end` delivers to the model before it starts, workflow plus entry file,
 
 | Client | v9.21.1 | now |
 |---|---:|---:|
-| Claude Code | 38,018 | 9,618 |
-| OpenCode | 38,018 | 9,618 |
-| Codex | 39,002 | 10,173 |
-| Antigravity CLI | 39,012 | 10,183 |
+| Claude Code | 38,018 | 9,929 |
+| OpenCode | 38,018 | 9,929 |
+| Codex | 39,002 | 10,755 |
+| Antigravity CLI | 39,012 | 10,765 |
 
 `release.md` (5,753 bytes) and `oversized.md` (4,032 bytes) are read only when they apply.
 

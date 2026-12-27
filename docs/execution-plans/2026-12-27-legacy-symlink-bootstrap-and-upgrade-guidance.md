@@ -79,8 +79,8 @@ gate. The lead integrates and reviews both before closure and release.
   identity/content, old symlink rollback and retry, ownership digests,
   backup restoration, archive cleanup, state and registration preservation,
   retained commands and repeated update/uninstall. The macOS CI job exercises
-  the archive conversion with its system Bash and Python; its native result
-  is pending release CI.
+  the archive conversion with its system Bash and Python; publication requires
+  that job to pass.
 - The focused installed command regressions verify newer-profile and
   missing/incompatible helper failures, missing declared skill guidance,
   older profile decisions, and memory startup/finalization failure handling.
