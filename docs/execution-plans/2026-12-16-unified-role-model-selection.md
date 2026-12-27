@@ -229,6 +229,12 @@ the real budget and supervision entry points and uninstall. The budget status
 comparison keeps the exact previous roster and budget output and checks the
 new client selection dates and refresh status.
 
+The transaction suite passes all 18 tests, including foreign dependency
+refusal and interrupted installation recovery; the state suite passes 34.
+Both direct previous-release integration paths pass with only shortcuts
+selected. They verify the seven new dependency records and their copy/symlink
+modes, budget and supervision CLI status, repeat upgrade and uninstall.
+
 ## M3 — Codex (uses the operator's Codex allowance)
 
 1. **Probe first**, in an isolated home with the operator's login. An agent file

@@ -303,7 +303,9 @@ These two features solve different problems on different clients:
   root `${XDG_DATA_HOME:-$HOME/.local/share}/mrcall-ai-kit` to the corresponding
   `pa2s` directories. The migration retains installed features, client hooks
   and activation settings, budget, ownership records, backups and local data.
-  Explicit custom roots outside the moved trees retain their paths. Existing
+  It also installs new dependencies of retained model-budget and supervision
+  commands when those features are omitted from the update selection. Explicit
+  custom roots outside the moved trees retain their paths. Existing
   disjoint data-root entries merge. Conflicting roots, busy writers and
   unsupported archived sidecars produce a diagnostic and preserve the data;
   retry the installer after resolving the reported condition. An interrupted
