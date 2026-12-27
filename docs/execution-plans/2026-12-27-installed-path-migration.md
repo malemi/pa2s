@@ -86,6 +86,10 @@ actual commands. No legacy live install occurs in R1.
 
 ## R2 — Transactional installed upgrade
 
+The [copy conversion follow-up](2026-12-27-legacy-symlink-bootstrap-and-upgrade-guidance.md#m1--transactional-copy-conversion)
+supersedes the original mode-preserving rule when copy mode is requested: verified
+source-backed legacy symlink assets and their new dependencies use copy mode.
+
 Two independent owners share a path-map interface. Installer/registry owner
 implements `shared/scripts/path-migrate.py` (coordinator, file/manifest and
 registration changes) and integrates `install.sh`, `get.sh`, `uninstall.sh`.

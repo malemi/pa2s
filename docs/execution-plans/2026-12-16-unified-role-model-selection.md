@@ -218,8 +218,10 @@ new runtime dependencies of retained, verified installation records:
 - Retained `ai-budget.py` needs the adjacent budget cron and lock modules,
   resolver, role requirements, agent map and shipped selection.
 
-Use the current installer inventory and the retained caller's installation
-mode. Stage and journal absent dependencies under the existing transaction,
+Use the current installer inventory and the retained caller's effective
+installation mode. The [copy conversion follow-up](2026-12-27-legacy-symlink-bootstrap-and-upgrade-guidance.md#m1--transactional-copy-conversion)
+uses copy mode for verified legacy symlinks and their dependencies when copy
+mode is requested. Stage and journal absent dependencies under the existing transaction,
 verify ownership of existing dependencies, preserve existing backups, and
 refuse unowned conflicts before mutation. The existing rollback restores both
 moved roots and newly installed files. Symlink mode keeps the existing
