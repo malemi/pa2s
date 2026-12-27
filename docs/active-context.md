@@ -11,7 +11,7 @@ Scope: Volatile snapshot of current verified state, unresolved work, and immedia
 
 ## State now
 
-The kit uses the `pa2s` configuration, state and data roots ([upgrade contract](user-guide.md#8-commands-update-troubleshoot--uninstall)). A verified prior-installation upgrade preserves the local databases, ownership and backup records, settings and hook registrations. The old default roots are absent on the maintainer’s machine. Existing Codex hooks require the client’s normal re-trust flow for their changed commands.
+The kit uses the `pa2s` configuration, state and data roots ([upgrade contract](user-guide.md#8-commands-update-troubleshoot--uninstall)). A verified prior-installation upgrade preserves the local databases, ownership and backup records, settings and hook registrations. The old default roots are absent on the maintainer’s machine, and the 12 canonical downstream repositories use the new path ([results](execution-plans/2026-12-27-installed-path-migration.md#results)). Existing Codex hooks require the client’s normal re-trust flow for their changed commands.
 
 Claude Code and OpenCode role choices use the free OpenRouter catalogue with embedded Artificial Analysis scores ([role policy](../shared/roles/README.md)). A copy update replaces unchanged manifest-owned assets while retaining recorded backups. The installed medium budget selects Opus 5.6 for review and Sonnet 5.6 for execution on both clients; OpenCode planning and leads select GPT-6.1 Terra under their $6 output-price cap.
 
@@ -78,7 +78,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Next
 
-- The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) continues with automatic model refresh (op-51fa323b94). The [installed-directory migration](execution-plans/2026-12-27-installed-path-migration.md) is verified on the maintainer’s machine, including the canonical downstream repositories.
+- The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) continues with automatic model refresh (op-51fa323b94).
 
 - Before resuming supervision after upgrading from v9.16.0 or earlier, follow the recovery procedure in the supervision guide across every root sharing the ledger.
 - The [supervision backlog](https://github.com/malemi/pa2s/blob/main/docs/harness-backlog.md) covers an operator-session switch during observation and legacy allowance trackers with no reading time.

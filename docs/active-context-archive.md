@@ -5,6 +5,10 @@ Session recording and `recall` ([contract](memory.md)) are active on the maintai
 - Memory plan: finish M4 auto-continuity text/checks before remaining M4–M7 (M5 waits for operator spend limit).
 - Complete native verification for [supervisor token reminder](execution-plans/2026-10-27-supervisor-token-reminder.md); keep downstream profile orientation, migration, verification bindings, and model-resolution refreshes explicit.
 
+## 2026-12-27 — Installed-directory migration pending
+
+- The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) continues with automatic model refresh; the installed-directory migration precedes that work (op-51fa323b94, op-7904e604cd, op-5e7d7bb72d).
+
 ## 2026-12-27 — Superseded role selection limit
 
 - Deterministic runtime interception does not cover whole-lifecycle bypasses, `doc-critic` read boundaries, routed session-memory skips, or `nr` misuse; OpenCode plugin notifications (`2.5.0`) and OpenCode 1 remain unverified, and Claude `execute` at low/medium sits below its coding floor.
