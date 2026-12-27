@@ -228,10 +228,66 @@ def test_dynamic_variable_refusal_preflights_every_file(tmp_path):
     examples = ['name=MRCALL_KIT_DIR\nprintf "%s" "${!name}"\n',
                 'eval "export MRCALL_KIT_DIR=checkout"\n',
                 'let "MRCALL_KIT_MEMORY_SLICE_TIMEOUT++"\n',
-                'for MRCALL_KIT_DIR in checkout; do echo "$MRCALL_KIT_DIR"; done\n']
+                'for MRCALL_KIT_DIR in checkout; do echo "$MRCALL_KIT_DIR"; done\n',
+                'result="$(MRCALL_KIT_DIR=checkout env)"\n',
+                'result=`MRCALL_KIT_DIR=checkout env`\n',
+                'sh -c "export MRCALL_KIT_DIR=checkout"\n']
     for example in examples:
         second.write_text(example)
         result = invoke(tmp_path, '--apply')
         assert result.returncode == 1 and 'review this profile manually' in result.stderr
         assert first.read_text() == 'export MRCALL_KIT_DIR=checkout\n'
         assert second.read_text() == example
+
+
+
+def test_quoted_substitution_refuses_actual_behavior_change(tmp_path):
+    profile = tmp_path / 'fixture.sh'
+    original = """export MRCALL_KIT_DIR=outer
+result="$(MRCALL_KIT_DIR=inner bash -c 'printf "%s" "$MRCALL_KIT_DIR"')"
+printf '%s\\n' "$result"
+"""
+    profile.write_text(original)
+    env = environment(tmp_path)
+    before = subprocess.run(['bash', '-eu', str(profile)], env=env, text=True, capture_output=True, check=True)
+    result = invoke(tmp_path, '--apply', profile)
+    assert result.returncode == 1 and 'quoted command substitution' in result.stderr
+    assert profile.read_text() == original
+    after = subprocess.run(['bash', '-eu', str(profile)], env=env, text=True, capture_output=True, check=True)
+    assert before.stdout == after.stdout == 'inner\n'
+
+
+def test_unrelated_complex_arithmetic_preserved(tmp_path):
+    profile = tmp_path / 'fixture.sh'
+    original = """export MRCALL_KIT_DIR=checkout
+number=$(( $(printf 20) + 1 ))
+printf '%s\\n' "$number" "$MRCALL_KIT_DIR"
+"""
+    profile.write_text(original)
+    env = environment(tmp_path)
+    before = subprocess.run(['bash', '-eu', str(profile)], env=env, text=True, capture_output=True, check=True)
+    result = invoke(tmp_path, '--apply', profile)
+    assert result.returncode == 0, result.stderr
+    assert profile.read_text() == original.replace('MRCALL_KIT_DIR', 'PA2S_DIR')
+    after = subprocess.run(['bash', '-eu', str(profile)], env=env, text=True, capture_output=True, check=True)
+    assert before.stdout == after.stdout == '21\ncheckout\n'
+
+
+
+def test_dynamic_printf_target_refuses_actual_behavior_change(tmp_path):
+    profile = tmp_path / 'fixture.sh'
+    original = """export MRCALL_KIT_DIR=checkout
+stem=MRCALL_KIT
+suffix=DIR
+name="${stem}_${suffix}"
+printf -v "$name" new
+printf '%s\\n' "$MRCALL_KIT_DIR"
+"""
+    profile.write_text(original)
+    env = environment(tmp_path)
+    before = subprocess.run(['bash', '-eu', str(profile)], env=env, text=True, capture_output=True, check=True)
+    result = invoke(tmp_path, '--apply', profile)
+    assert result.returncode == 1 and 'dynamic variable-name argument' in result.stderr
+    assert profile.read_text() == original
+    after = subprocess.run(['bash', '-eu', str(profile)], env=env, text=True, capture_output=True, check=True)
+    assert before.stdout == after.stdout == 'new\n'

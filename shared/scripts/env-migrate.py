@@ -29,16 +29,32 @@ def arithmetic_identifiers(source, opening):
     found = []
     depth = 2
     pos = opening + 2
+    quote = None
+    complex_expression = False
     while pos < len(source):
         char = source[pos:pos + 1]
-        if char in (b"'", b'"', b'`', b'\\') or source[pos:pos + 2] == b'$(':
-            # Quoting or command substitution here needs a full shell parser.
-            raise ValueError('complex arithmetic expression; review this profile manually')
-        if char == b'(':
+        if quote is not None:
+            if char == quote:
+                quote = None
+            elif char == b'\\' and quote != b"'":
+                pos += 1
+        elif char in (b"'", b'"', b'`'):
+            complex_expression = True
+            quote = char
+        elif char == b'\\':
+            complex_expression = True
+            pos += 1
+        elif source[pos:pos + 2] == b'$(':
+            complex_expression = True
+        elif char == b'(':
             depth += 1
         elif char == b')':
             depth -= 1
             if depth == 0:
+                if complex_expression:
+                    if any(token[0].decode() in NAMES for token in IDENTIFIER.finditer(source, opening + 2, pos)):
+                        raise ValueError('complex arithmetic using a kit variable; review this profile manually')
+                    return pos + 1, []
                 return pos + 1, found
         elif (match := IDENTIFIER.match(source, pos)):
             if match[0] in KNOWN:
@@ -49,6 +65,37 @@ def arithmetic_identifiers(source, opening):
             continue
         pos += 1
     raise ValueError('unterminated arithmetic expression; review this profile manually')
+
+
+def substitution_end(source, pos, backticks):
+    """Skip a quoted command substitution; don't rewrite its nested shell code."""
+    start = pos + (1 if backticks else 2)
+    current = start
+    depth = 1
+    quote = None
+    while current < len(source):
+        char = source[current:current + 1]
+        if char == b'\\' and quote != b"'":
+            current += 2
+            continue
+        if backticks and char == b'`':
+            depth = 0
+        elif quote is not None:
+            if char == quote:
+                quote = None
+        elif char in (b"'", b'"'):
+            quote = char
+        elif not backticks:
+            if char == b'(':
+                depth += 1
+            elif char == b')':
+                depth -= 1
+        if depth == 0:
+            if any(token[0].decode() in NAMES for token in IDENTIFIER.finditer(source, start, current)):
+                raise ValueError('kit variable in a quoted command substitution; review this profile manually')
+            return current + 1
+        current += 1
+    raise ValueError('unterminated command substitution; review this profile manually')
 
 
 def shell_identifiers(source):
@@ -89,12 +136,18 @@ def shell_identifiers(source):
             found.extend(tokens)
             word_start = command_start = False
             continue
+        if char == b'`' or (quote == b'"' and source[pos:pos + 2] == b'$('):
+            pos = substitution_end(source, pos, char == b'`')
+            word_start = command_start = False
+            continue
         if quote is None and char in (b"'", b'"'):
             if word_start:
                 if not skip_word and (declaration or expect_name):
                     match = IDENTIFIER.match(source, pos + 1)
                     if match and match[0] in KNOWN and source[match.end():match.end() + 1] in (char, b'='):
                         found.append((match.start(), match.end(), match[0]))
+                    elif expect_name and source[pos + 1:pos + 2] in (b'$', b'`'):
+                        raise ValueError('dynamic variable-name argument; review this profile manually')
                 if not declaration:
                     command_start = False
                 expect_name = skip_word = False
@@ -103,6 +156,8 @@ def shell_identifiers(source):
             pos += 1
             continue
         if char == b'$':
+            if expect_name and word_start:
+                raise ValueError('dynamic variable-name argument; review this profile manually')
             end = pos + 1
             if source[end:end + 1] == b'{':
                 end += 1
