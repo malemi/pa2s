@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 ---
 # Move PA²S's installed directories to the product name
 
@@ -350,6 +350,41 @@ M2 only after this gate passes. Keep historical paths in historical receipts and
 logs interpretable by the documented root mapping; no alias on disk. A failure
 before migration commit uses the transaction's exact reverse operations; after
 commit repair forward/retry, never reinstall an old layout over new state.
+
+## Results
+
+- R1: the source gate and generation check pass; all 31 documentation migration
+  tests, the bootstrap suite, budget switching/install and memory install
+  suites pass. Fresh installs use the new roots. An exact older v9 managed
+  block updates with the profile and project-owned bytes preserved.
+- R2: the coordinator tests pass (16), the state tests pass (28 plus six
+  focused historical SQLite cases), and 47 existing Python checks plus four
+  shell suites pass. Actual M1 archive copy and symlink upgrades preserve
+  installed ownership, mixed hook activation, memory, board, explicit custom
+  roots, and backup restoration across repeat upgrade and uninstall.
+- R3: the first maintainer upgrade safely refuses an unclassified archival
+  SQLite sidecar; independent rollback verification finds zero unexpected
+  differences. The corrected upgrade exits 0. An independent before/after
+  comparison confirms all 32 live database identities, table counts and
+  integrity checks, 3,769 relocated structured path references, and the six
+  archived SQLite files with byte-identical hashes and inodes. The existing
+  goal audit gains one entry; its external executable bindings keep their
+  original hashes. Share entries, manifest backups, hook registrations,
+  activation flags and disabled goal service are retained. The three old roots
+  are absent and the new roots are physical directories. Installed recall,
+  board, budget, supervision status, documentation gate and OpenCode reviewer
+  resolution run successfully. Codex re-trust and client restart remain the
+  client’s ordinary user-controlled reload step.
+- The 12 canonical downstream repositories have updated managed instructions
+  and active path references, and pass their installed documentation gates. Ten
+  updates are pushed to their tracked branches; two remain committed locally
+  because one has no upstream and the other already contains an unpublished
+  change. The affected native pre-commit hook and three targeted capability
+  tests pass. Among 216 physical linked worktrees, 124 retain the former
+  managed default (90 clean and 34 dirty). No same-user process has its current
+  directory inside those worktrees. Their branch state is preserved; updating
+  their branches or running the explicit repository migration remains necessary
+  before use.
 
 ## Limits
 

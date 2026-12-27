@@ -180,7 +180,7 @@ it is created; the ledger is
 `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/ledger/ledger.sqlite3`.
 `ledger-backfill` adds the messages of earlier state roots and of the goal
 store. Tasks, executions, deliveries, registry, counts, parks, append-only audit
-and scoped memory survive restarts and a rotated or lost native history.
+and scoped memory survive restarts and a rotated or lost native history. The installed-directory migration updates structured ledger and state-root paths without resetting records or claims; local goal acceptance retains external executable bindings and their original hashes. The ordinary goal runner verifies those bindings before execution.
 
 ### Upgrade recovery through v9.16.0
 

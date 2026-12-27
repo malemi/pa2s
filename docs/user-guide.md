@@ -258,7 +258,18 @@ These two features solve different problems on different clients:
 - **Update:** re-run `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
   (existing hooks stay active and refresh in place; Codex users should check
   `/hooks` if hook definitions changed), then restart open clients.
-  The installer migrates a previous default installation to the PA²S directories.
+  An update moves a default legacy installation from `~/.config/mrcall-ai-kit`,
+  `${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit` and the kit-owned data
+  root `${XDG_DATA_HOME:-$HOME/.local/share}/mrcall-ai-kit` to the corresponding
+  `pa2s` directories. The migration retains installed features, client hooks
+  and activation settings, budget, ownership records, backups and local data.
+  Explicit custom roots outside the moved trees retain their paths. Existing
+  disjoint data-root entries merge. Conflicting roots, busy writers and
+  unsupported archived sidecars produce a diagnostic and preserve the data;
+  retry the installer after resolving the reported condition. An interrupted
+  migration rolls back before the durable publication boundary or resumes
+  forward afterward. The old roots are removed on success, without
+  compatibility symlinks.
   Upgrade a symlink-mode installation from a persistent, updated Git checkout
   using `./install.sh --mode symlink` and the desired client and feature choices.
   The downloaded bootstrap refuses an upgrade that would make existing symlinks

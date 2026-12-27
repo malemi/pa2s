@@ -50,7 +50,7 @@ python3 ~/.config/pa2s/recall on codex   # then trust them in Codex with /hooks
 
 In a repository that `/doc-create` has not set up, the hooks record only after your first `/ai-resume` or `recall status`.
 
-The kit installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. Existing `MRCALL_KIT_*` environment variables retain their meaning.
+The kit installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. Existing `MRCALL_KIT_*` environment variables retain their meaning. An update migrates the former default directories and preserves local state and settings ([upgrade details](docs/user-guide.md#8-commands-update-troubleshoot--uninstall)).
 
 <details>
 <summary><strong>Dry run, options, versions and uninstall</strong></summary>
