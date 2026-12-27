@@ -206,6 +206,29 @@ new PA²S roots.
   real scheduled execution. Installed status reports `Daily refresh: on`.
   M2's live acceptance passes.
 
+**Release compatibility correction**
+
+An upgrade directly from the pre-rename release can refresh a previously
+installed caller while the current feature selection omits its feature. The
+copy-mode integration test reaches the refreshed supervision CLI and exposes
+a missing shared lock import. The existing migration transaction must include
+new runtime dependencies of retained, verified installation records:
+
+- The retained supervision cron module needs its adjacent `cron_lock.py`.
+- Retained `ai-budget.py` needs the adjacent budget cron and lock modules,
+  resolver, role requirements, agent map and shipped selection.
+
+Use the current installer inventory and the retained caller's installation
+mode. Stage and journal absent dependencies under the existing transaction,
+verify ownership of existing dependencies, preserve existing backups, and
+refuse unowned conflicts before mutation. The existing rollback restores both
+moved roots and newly installed files. Symlink mode keeps the existing
+persistent-source validation. Exercise direct copy and symlink upgrades from
+the pre-rename release with omitted previously installed features, including
+the real budget and supervision entry points and uninstall. The budget status
+comparison keeps the exact previous roster and budget output and checks the
+new client selection dates and refresh status.
+
 ## M3 — Codex (uses the operator's Codex allowance)
 
 1. **Probe first**, in an isolated home with the operator's login. An agent file
