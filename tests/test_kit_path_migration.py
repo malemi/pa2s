@@ -1,6 +1,7 @@
 """Exercise the installer migration transaction in isolated home directories."""
 from pathlib import Path
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -55,6 +56,61 @@ def tree(root):
 def installer(env, *args):
     return subprocess.run(['bash', str(ROOT / 'install.sh'), '--environment', 'claude', '--features', 'shortcuts',
                            '--mode', 'copy', '--on-exist', 'backup', '--yes', *args], env=env, text=True, capture_output=True, timeout=60)
+
+
+def seed_budget_owner(root):
+    old = root / '.config/mrcall-ai-kit'
+    owner = old / 'ai-budget.py'
+    owner.write_text('print("legacy budget command")\n')
+    digest = hashlib.sha256(json.dumps(
+        [['.', stat.S_IFREG, stat.S_IMODE(owner.stat().st_mode), hashlib.sha256(owner.read_bytes()).hexdigest()]],
+        separators=(',', ':')).encode()).hexdigest()
+    (old / 'installed.tsv').write_text(
+        f'2026-12-26T23:00:00Z\tcopy\t{owner}\t{ROOT / "shared/scripts/ai-budget.py"}\t\t{digest}\n')
+    return old
+
+
+def test_new_dependency_collision_refuses_before_mutation(home):
+    root, env = home
+    old = seed_budget_owner(root)
+    (old / 'budget_cron.py').write_text('Foreign module.\n')
+    before = tree(root)
+    result = installer(env)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert f'new dependency has conflicting installed ownership: {old / "budget_cron.py"}' in result.stderr
+    assert tree(root) == before
+
+
+def test_new_dependencies_roll_back_and_retry_after_manifest_interruption(home):
+    root, env = home
+    old = seed_budget_owner(root)
+    new = root / '.config/pa2s'
+    original_owner = (old / 'ai-budget.py').read_bytes()
+    original_manifest = (old / 'installed.tsv').read_bytes()
+    interrupted = installer(dict(env, PA2S_MIGRATION_TEST_CRASH_AFTER='file'))
+    assert interrupted.returncode == 88, interrupted.stdout + interrupted.stderr
+    assert not old.exists() and not new.exists()
+    fenced = root / '.config/.pa2s-migration/fenced-config'
+    assert (fenced / 'budget_cron.py').is_file()
+    assert (fenced / 'shipped-models.json').is_file()
+    assert str(new / 'budget_cron.py') in (fenced / 'installed.tsv').read_text()
+    interrupted_retry = installer(dict(env, PA2S_MIGRATION_TEST_CRASH_AFTER=str(old)))
+    assert interrupted_retry.returncode == 88, interrupted_retry.stdout + interrupted_retry.stderr
+    assert (fenced / 'ai-budget.py').read_bytes() == original_owner
+    assert (fenced / 'installed.tsv').read_bytes() == original_manifest
+    assert not (fenced / 'budget_cron.py').exists() and not (fenced / 'shipped-models.json').exists()
+    retry = installer(env)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    assert not old.exists() and not fenced.exists()
+    rows = [line.split('\t') for line in (new / 'installed.tsv').read_text().splitlines()]
+    for name in ('budget_cron.py', 'cron_lock.py', 'resolve-models.py', 'requirements.json', 'agents.json', 'shipped-models.json'):
+        path = new / name
+        records = [row for row in rows if row[2] == str(path)]
+        assert len(records) == 1 and records[0][1] == 'copy' and records[0][4] == '' and records[0][5]
+        assert path.is_file() and not path.is_symlink()
+    result = subprocess.run([sys.executable, str(new / 'ai-budget.py')], env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Daily refresh: off' in result.stdout
 
 
 def test_dry_run_and_disjoint_data_merge(home):

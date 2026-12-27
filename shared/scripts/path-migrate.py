@@ -283,7 +283,7 @@ class Journal:
         mode = stat.S_IMODE(owned_path(path, directory=True).st_mode)
         self.step('empty-dir', {'path': str(path), 'mode': mode}, lambda: (path.rmdir(), sync_dir(path.parent)))
 
-    def replace_asset(self, path: Path, source: Path, mode: str) -> None:
+    def replace_asset(self, path: Path, source: Path, mode: str, *, create: bool = False) -> None:
         staged = self.path / ('asset-new-' + uuid.uuid4().hex)
         original = self.path / ('asset-old-' + uuid.uuid4().hex)
         if mode == 'symlink':
@@ -294,7 +294,8 @@ class Journal:
             shutil.copy2(source, staged)
         fsync_tree(staged)
         sync_dir(self.path)
-        self.rename(path, original)
+        if not create:
+            self.rename(path, original)
         self.rename(staged, path)
 
     def undo(self, kind: str, data: dict) -> None:
@@ -563,6 +564,39 @@ def asset_plan(moves, manifest, sources):
         if path.parent.stat().st_dev != JOURNAL_DIR.parent.stat().st_dev:
             raise Refusal(f'installed asset is on a different filesystem from its migration journal: {path}')
         refresh.append({'path': path, 'dest': dest, 'source': source, 'source_digest': item_digest(source), 'entry': entry})
+    dependencies = {
+        'supervision/cron.py': ('supervision/cron_lock.py',),
+        'ai-budget.py': ('budget_cron.py', 'cron_lock.py', 'resolve-models.py',
+                         'requirements.json', 'agents.json', 'shipped-models.json'),
+    }
+    for owner_name, names in dependencies.items():
+        owner = OLD_CONFIG / owner_name
+        if owner not in verified:
+            continue
+        owner_entry = latest[owner]
+        for name in names:
+            path = OLD_CONFIG / name
+            if path in verified:
+                continue
+            if exists(path) or path in latest:
+                raise Refusal(f'new dependency has conflicting installed ownership: {path}')
+            dest = move_map(path, moves)
+            source = sources.get(dest)
+            if source is None or not source.is_file():
+                raise Refusal(f'no current installer source for required dependency: {dest}')
+            if owner_entry[1] == 'symlink' and os.environ.get('PA2S_BOOTSTRAP_TEMP_SOURCE') == '1':
+                owner_source = sources[move_map(owner, moves)]
+                original = Path(owner_entry[3]).parent / os.path.relpath(source, owner_source.parent)
+                original = original.resolve()
+                if not original.is_file() or item_digest(original) != item_digest(source):
+                    raise Refusal('legacy symlink installation needs an upgrade from a persistent current checkout (install.sh), not a temporary download')
+                source = original
+            safe_parent(path)
+            if path.parent.stat().st_dev != JOURNAL_DIR.parent.stat().st_dev:
+                raise Refusal(f'new dependency is on a different filesystem from its migration journal: {path}')
+            entry = ['', owner_entry[1], str(path), str(source), '', '']
+            refresh.append({'path': path, 'dest': dest, 'source': source, 'source_digest': item_digest(source),
+                            'entry': entry, 'create': True})
     return rows, latest, verified, refresh
 
 
@@ -928,11 +962,14 @@ def apply_plan(plan, state, journal):
         state.apply(plan['state'], journal)
         for asset in plan['refresh']:
             target = physical(asset['path'], moves, fence)
-            if not unchanged(target, asset['entry']):
+            create = asset.get('create', False)
+            if create and exists(target):
+                raise Refusal(f'new dependency appeared after migration preflight: {asset["path"]}')
+            if not create and not unchanged(target, asset['entry']):
                 raise Refusal(f'installed asset changed after preflight: {asset["path"]}')
             if item_digest(asset['source']) != asset['source_digest']:
                 raise Refusal(f'installer source changed after migration preflight: {asset["source"]}')
-            journal.replace_asset(target, asset['source'], asset['entry'][1])
+            journal.replace_asset(target, asset['source'], asset['entry'][1], create=create)
         for path, before, data in [*plan['changes'], *([plan['digest_update']] if plan['digest_update'] else [])]:
             actual = physical(path, moves, fence)
             if file_state(actual) != before:
@@ -956,7 +993,8 @@ def describe(plan) -> None:
     print('PA²S installed-path migration:')
     for old, new in plan['moves']:
         print(f'  move {old} -> {new}')
-    print(f'  refresh {len(plan["refresh"])} verified owned assets; update {len(plan["changes"])} registration/global files and {len(plan["links"])} links')
+    created = sum(asset.get('create', False) for asset in plan['refresh'])
+    print(f'  refresh {len(plan["refresh"]) - created} verified owned assets; add {created} required dependencies; update {len(plan["changes"])} registration/global files and {len(plan["links"])} links')
 
 
 def main() -> int:

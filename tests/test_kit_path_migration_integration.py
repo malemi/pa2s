@@ -235,11 +235,11 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
 
     def upgrade(self, mode, dry_run=False):
         if mode == "copy":
-            command = ["sh", ROOT / "get.sh", "--clients", "claude", "--features", "doc-harness",
+            command = ["sh", ROOT / "get.sh", "--clients", "claude", "--features", "shortcuts",
                        "--no-activate-memory", "--yes"]
             env = dict(self.env, PA2S_SOURCE_DIR=str(ROOT))
         else:
-            command = ["bash", ROOT / "install.sh", "--environment", "claude", "--features", "doc-harness",
+            command = ["bash", ROOT / "install.sh", "--environment", "claude", "--features", "shortcuts",
                        "--mode", "symlink", "--on-exist", "skip", "--yes"]
             env = self.env
         if dry_run:
@@ -289,6 +289,20 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
             if mapped.is_symlink():
                 self.assertFalse(Path(os.readlink(mapped)).is_relative_to(self.previous_source), str(mapped))
         self.assertTrue((self.new / "supervision/runtime.py").is_file())
+        dependencies = {
+            "ai-budget.py": ("budget_cron.py", "cron_lock.py", "resolve-models.py",
+                             "requirements.json", "agents.json", "shipped-models.json"),
+            "supervision/cron.py": ("supervision/cron_lock.py",),
+        }
+        for owner, names in dependencies.items():
+            mode = self.before_manifests[str(self.old / owner)][1]
+            for name in names:
+                path = self.new / name
+                self.assertNotIn(str(self.old / name), self.before_manifests)
+                self.assertIn(str(path), later)
+                self.assertEqual(later[str(path)][1], mode, str(path))
+                self.assertTrue(path.is_file(), str(path))
+                self.assertEqual(path.is_symlink(), mode == "symlink", str(path))
         skill = self.home / ".agents/skills/recall/SKILL.md"
         self.assertIn(".config/pa2s", skill.read_text())
         self.assertEqual((self.new / "budget").read_text().strip(), "low")
@@ -343,8 +357,18 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         self.assertIn(MESSAGE, self.run_command(sys.executable, self.new / "recall", "session", SESSION))
         self.assertIn(BOARD_MESSAGE, self.run_command(sys.executable, self.new / "board", "feed"))
         self.assertIn("Entries: 1", self.run_command(sys.executable, self.new / "board", "status"))
-        self.assertEqual(self.run_command(sys.executable, self.new / "ai-budget.py"),
-                         self.budget_output.replace(str(self.old) + "/", str(self.new) + "/"))
+        budget_output = self.run_command(sys.executable, self.new / "ai-budget.py")
+        previous_output = self.budget_output.replace(str(self.old) + "/", str(self.new) + "/")
+        self.assertTrue(budget_output.startswith(previous_output), budget_output)
+        selection = json.loads((self.new / "shipped-models.json").read_text())
+        dates = selection["as_of"]
+        selection_lines = budget_output.removeprefix(previous_output).splitlines()
+        self.assertEqual(len(selection_lines), 3, selection_lines)
+        for line, runtime, label in zip(selection_lines[:2], ("claude", "opencode"), ("Claude Code", "OpenCode")):
+            date = dates.get(runtime, dates.get("catalogue"))
+            self.assertTrue(date, runtime)
+            self.assertRegex(line, rf"^{label} selection: {re.escape(date)} \(\d+\.\d hours old\)$")
+        self.assertEqual(selection_lines[2], "Daily refresh: off")
         self.run_command(sys.executable, self.new / "supervision/runtime.py", "run", "status")
         self.run_command(sys.executable, self.new / "doc-migrate.py", "apply", "--repo", self.project,
                          "--transaction", self.base / "doc-migration")
