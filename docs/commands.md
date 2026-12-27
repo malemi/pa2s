@@ -91,6 +91,15 @@ The dashboard alone can read existing supervision tasks and recorded spend. Bind
 | **`supervisor`** | `supervisor` skill (Codex `$supervisor` / Claude Code) | Claude Code & Codex on Linux (same-runtime or cross-runtime Claude ↔ Codex) | Experimental external cron watcher over already-running sessions. Tracks spend, checks acceptance progress, and sends bounded wake-ups (`supervision.md`). | `supervision` *(opt-in, experimental)* |
 | **`/orchestrator`** | `/orchestrator` | OpenCode only | In-session OpenCode engineering lead writing plans directly and delegating to `execute` (when `workers` is installed), `verify` and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`, `general`, and `scout` through review gates inside one workspace. | `orchestration` *(opt-in; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`)* |
 
+For the board CLI, run `python3 ~/.config/pa2s/board --help` or add
+`--help` after a subcommand. Common operations are `presence register`,
+`presence list`, `question --to-runtime codex --to-session ID "question"`,
+`reply ENTRY_ID "answer"`, `wait --for-me --timeout 300`,
+`feed --limit 20`, `deliveries --limit 20`, and `router start|status|stop`.
+Use `--no-push` on addressed writes for a board-only exchange. Follow the
+[two-session walkthrough](user-guide.md#make-two-agents-talk) for setup,
+addressing, safe receipt recovery and native transport prerequisites.
+
 ---
 
 ## 6. Catalogs, tests & on-demand overrides
@@ -125,6 +134,9 @@ handy for setup and troubleshooting in a terminal:
   mode: it executes the downloaded code and writes nothing to your configuration.
 - **Check memory & hook health inside any Git repo:**
   `python3 ~/.config/pa2s/recall status`
+- **Preview legacy environment-name migration:**
+  `python3 ~/.config/pa2s/env-migrate.py --cron`. Add `--apply` to migrate
+  selected shell profiles and owned cron commands. See the [upgrade guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
 - **Enable or disable automatic memory hooks:**
   `python3 ~/.config/pa2s/recall on` (Claude Code, OpenCode, `agy`; leaves Codex in its pre-existing state — use `recall on codex` plus `/hooks` trust for Codex) / `python3 ~/.config/pa2s/recall off`
 - **Uninstall cleanly (keeps foreign configs and your local store intact):**

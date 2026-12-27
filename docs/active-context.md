@@ -36,7 +36,10 @@ submission, and retains an unresolved receipt for ambiguous outcomes.
 `board wait` uses Linux `inotify` / macOS `kqueue`, and `board router`
 installs dormant with loop, rate, `veto`, and fail-closed token-spend guards.
 Stop previous-version board router/wait processes and finish in-flight
-pushes before a writer transactionally upgrades v1 router state.
+pushes before a writer transactionally upgrades v1 router state. The public README,
+site and [two-session walkthrough](user-guide.md#make-two-agents-talk)
+explain board-only dialogue, backed by an isolated installed CLI exchange with
+two delivery receipts.
 Standalone `--features board` installs ledger and native transport helpers
 without `supervision/store.py`, and dashboard `/api/board` projects redacted
 router/presence/delivery state strictly read-only. Dashboard supervision
@@ -92,8 +95,6 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 - Whether sessions follow the lead reminder is unmeasured; only use in real sessions can show it.
 
 ## Next
-
-- Operator follow-up `op-d32903dd47`: resume the pending documentation, README and website work after the reviewed-defect patch release.
 
 - The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) has M3 and M4 pending for the session-model roles on Codex and Antigravity CLI.
 

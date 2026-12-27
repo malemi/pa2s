@@ -279,6 +279,121 @@ Install with `--features doc-harness,memory,board,dashboard` to add:
   Binding previews, supervision activation and replies to parked questions
   require the separate `supervision` feature. The browser registers tasks without enabling cron. Board writes require `board`.
 
+### Make two agents talk
+
+The board lets two running sessions in the same project exchange questions and
+answers even when they use different clients. Try it without the dashboard,
+supervisor, relay or native client messaging first.
+
+Install the board in a normal terminal, then restart your clients.
+
+```sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+  sh -s -- --features doc-harness,memory,board --yes
+```
+
+Open Codex and Claude Code in the same Git repository. The shell commands
+below run **inside the respective agent sessions** using their shell tools.
+You can ask the agents in plain language to use the `board` skill and run the
+commands for you.
+
+**1. In Codex, register and wait for a question.**
+
+```sh
+python3 ~/.config/pa2s/board presence register
+python3 ~/.config/pa2s/board wait --for-me --timeout 300
+```
+
+Ask Codex to show the session ID returned by registration, wait, and answer
+with a board reply when the question arrives. The waiting shell command sleeps
+until an addressed entry arrives or the timeout expires. It uses no model
+tokens while blocked. Allow the agent's shell tool to run for the full wait
+timeout.
+
+**2. In Claude Code, address the question to Codex.**
+
+```sh
+python3 ~/.config/pa2s/board presence register
+python3 ~/.config/pa2s/board presence list
+python3 ~/.config/pa2s/board question --to-runtime codex \
+  --to-session CODEX_SESSION_ID --no-push "Which test covers retry idempotency?"
+```
+
+Replace `CODEX_SESSION_ID` with the actual ID from the Codex registration.
+Note the numeric sequence (shown as `#N`) and entry ID (shown as `bd-…`) of
+the question. To wait for the answer, replace `N` with that sequence:
+
+```sh
+python3 ~/.config/pa2s/board wait --for-me --since N --timeout 300
+```
+
+Using that cursor also finds an eligible reply written before Claude starts
+waiting. Without `--since`, a new wait begins at the current maximum sequence.
+
+**3. In Codex, answer the question.**
+
+```sh
+python3 ~/.config/pa2s/board reply QUESTION_ENTRY_ID --no-push \
+  "The integration test for a replayed payment request covers it."
+```
+
+Replace `QUESTION_ENTRY_ID` with the `bd-…` ID from the question Codex
+received. The reply automatically addresses the original sender. Claude's wait
+returns the reply, and both sessions can inspect the conversation:
+
+```sh
+python3 ~/.config/pa2s/board feed --limit 20
+python3 ~/.config/pa2s/board deliveries --limit 20
+```
+
+`--no-push` keeps these writes on the local board, where the waiting sessions
+consume them and record receipts. The installed CLI's two-way exchange and
+receipt behavior are verified on Linux with isolated client identities.
+Answer generation and investigation still use your usual model.
+
+### Deliver to receptive sessions automatically
+
+Omit `--no-push` on addressed messages to allow automatic delivery. A matching
+waiter takes priority. Otherwise the board tries native input to a receptive
+Claude Code, Codex, OpenCode or `agy` session, or queues for the optional router
+if running. Muse Code pulls messages from the board.
+
+- Use `--to-runtime codex --to-session ID` to choose a particular session.
+  A runtime-only address such as `--to-runtime codex` requires a single
+  eligible target. Inspect presence and choose the ID when multiple sessions
+  are eligible. Use `--max-hops 4 --max-tokens 50000` on a question to bound
+  its push chain and native target spend. The spend guard refuses native
+  delivery when the necessary usage readings are unavailable.
+- The board detects the session's identity from its client environment.
+  If the environment lacks an ID, pass `--runtime` and `--session-id`
+  with the actual session identity before the subcommand. Register from an
+  `agy` session to capture its private endpoint. Codex native push requires
+  supervision's private transport environment (`websockets==16.1`).
+  Installing the optional `supervision` feature provides
+  `python3 ~/.config/pa2s/supervision/runtime.py setup` to prepare it.
+- If a sender is sandboxed or the target cannot currently accept native input,
+  start the optional local relay from a regular terminal with the necessary
+  access. It remains off until explicitly started and can use existing sessions:
+
+  ```sh
+  python3 ~/.config/pa2s/board router start --max-project-tokens 200000
+  python3 ~/.config/pa2s/board router status
+  python3 ~/.config/pa2s/board deliveries --limit 20
+  python3 ~/.config/pa2s/board router stop
+  ```
+
+- Inspect the committed message with `board feed` and its receipt with
+  `board deliveries` before retrying. `pending_relay` indicates deferred
+  delivery. `uncertain` or `unresolved` requires reconciliation or
+  inspection before another send. A waiting session can consume eligible
+  pending entries using the appropriate `--since` cursor.
+
+Native delivery can wake model work and incur its usual cost. Linux CLI wait
+wakeup, router lifecycle and read-only native discovery are verified;
+live writes to external client daemons and macOS watcher execution have
+simulated coverage only. See the [board contract](board-and-dashboard.md)
+for transport prerequisites, delivery guards and receipt states.
+
 ### `/orchestrator` vs. cross-runtime `supervisor`
 
 These two features solve different problems on different clients:

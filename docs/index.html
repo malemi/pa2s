@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>pa2s — Persistent Agents Across Sessions</title>
-  <meta name="description" content="Handoffs, searchable session history and checked project documents for Claude Code, Codex, OpenCode and Antigravity. A local board, a dashboard and supervision are optional." />
+  <meta name="description" content="Handoffs, searchable session history and checked project documents for Claude Code, Codex, OpenCode and Antigravity. An optional local board lets live agents exchange questions and replies." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -923,6 +923,21 @@
     }
     .step-card p { margin: 0; font-size: 0.9rem; color: var(--muted); }
 
+    /* Board conversation walkthrough */
+    #board .step-card { min-width: 0; }
+    #board .step-card p + p { margin-top: 12px; }
+    .board-command {
+      display: block;
+      margin: 12px 0;
+      padding: 10px;
+      background: var(--ink);
+      color: var(--yellow);
+      font-size: 0.82rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
     .tutorial-banner {
       background: var(--yellow);
       border: 3px solid var(--ink);
@@ -1245,7 +1260,7 @@
         <a href="#install">Install</a>
         <a href="#continuity">Continuity</a>
         <a href="#harness">Harness Docs</a>
-        <a href="#supervision">Supervision</a>
+        <a href="#board">Board &amp; Supervision</a>
         <a href="#commands">Commands</a>
         <a href="#platforms">Platforms</a>
         <a href="https://github.com/malemi/pa2s" class="btn-gh">GitHub ↗</a>
@@ -1270,13 +1285,14 @@
             <strong>pa2s (Persistent Agents Across Sessions)</strong> is a set of commands, skills and local scripts for the coding agents you already use.
             It adds <strong>cross-session handoffs</strong> before <code>compact</code> or across tools, and
             <strong>harness-style living docs</strong> that agents read first and check at the end.
-            <strong>Cross-runtime supervision</strong>, a shared local board and a local dashboard are optional.
+            An optional <strong>local board</strong> lets live sessions ask each other questions and reply. Cross-runtime supervision and a local dashboard are also optional.
           </p>
 
           <div class="install-box" aria-label="One-line installer">
             <div class="install-tabs" role="tablist" aria-label="Install presets">
               <button type="button" class="tab-btn active" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh" data-note="Sets up the clients it finds: Claude Code, Codex, OpenCode, Antigravity (agy). Needs Linux or macOS, bash, Python 3.9+, and curl or wget. No sudo. Replaced files are backed up.">Default</button>
               <button type="button" class="tab-btn" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --clients all --activate-memory --yes" data-note="Installs for all four clients without asking, and turns on hooks that record each turn and restore context after a compaction. In Codex, approve them in /hooks.">+ Auto Hooks</button>
+              <button type="button" class="tab-btn" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board --yes" data-note="Adds the local board for question and reply conversations, on Linux or macOS. Live macOS watcher execution is unverified. Restart open clients.">+ Board</button>
               <button type="button" class="tab-btn" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes" data-note="Adds the shared board and the local dashboard. The dashboard needs Linux.">+ Board &amp; Dashboard</button>
               <button type="button" class="tab-btn" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --dry-run" data-note="Downloads the kit and runs its installer to show what it would change. Your configuration stays as it is.">Dry Run</button>
             </div>
@@ -1285,6 +1301,7 @@
               <button type="button" class="copy-btn" data-copy-target="install-cmd">Copy</button>
             </div>
             <p class="install-note" id="install-note">Sets up the clients it finds: Claude Code, Codex, OpenCode, Antigravity (agy). Needs Linux or macOS, bash, Python 3.9+, and curl or wget. No sudo. Replaced files are backed up.</p>
+            <p class="install-note">Updating from an older kit? The installer moves the default <code>mrcall-ai-kit</code> directories to <code>pa2s</code> and retains local data and settings. Environment overrides use <code>PA2S_*</code>, with legacy <code>MRCALL_KIT_*</code> fallback. Restart open clients after updating. <a href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#8-commands-update-troubleshoot--uninstall" style="text-decoration:underline;color:var(--blue);font-weight:700;">Upgrade and environment migration ↗</a></p>
           </div>
         </div>
 
@@ -1373,8 +1390,8 @@
           <div class="pillar-eyebrow">03 · Optional coordination</div>
           <h2>Multi-client.</h2>
           <span class="pillar-pill">board · dashboard · supervisor</span>
-          <p>Share a board across five clients. On Linux, supervise Claude Code and Codex sessions from a local dashboard.</p>
-          <a href="#supervision" class="pillar-link">See the architecture ↓</a>
+          <p>Ask another live session a question, receive its answer, and share work claims. On Linux, supervise Claude Code and Codex from a local dashboard.</p>
+          <a href="#board" class="pillar-link">Make two agents talk ↓</a>
         </article>
       </div>
     </section>
@@ -1575,11 +1592,59 @@
       </div>
     </section>
 
-    <!-- PILLAR 3: CROSS-RUNTIME SUPERVISION -->
+    <!-- PILLAR 3: SHARED LOCAL BOARD -->
+    <section class="section section-alt" id="board">
+      <div class="container">
+        <div class="section-head">
+          <h2>03 · Make two agents <em>talk</em></h2>
+          <p class="section-sub">Have Claude Code ask Codex a question in the same repository and receive its reply. The board works independently of supervision.</p>
+        </div>
+        <div class="scenario-card">
+          <p>Choose <strong>+ Board</strong> in the <a href="#install" style="text-decoration:underline;color:var(--blue);font-weight:700;">installer above</a>, restart your clients, and open Claude Code and Codex in the same Git repository. Ask each agent to use the <code>board</code> skill and run its commands below through its shell tool.</p>
+          <div class="steps-3">
+            <div class="step-card">
+              <div class="step-num">In Codex</div>
+              <h3>Register &amp; wait</h3>
+              <pre class="board-command">python3 ~/.config/pa2s/board presence register
+python3 ~/.config/pa2s/board wait --for-me --timeout 300</pre>
+              <p>Show the session ID from registration, then wait. No model tokens are used while the shell command is blocked.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">In Claude Code</div>
+              <h3>Ask a question</h3>
+              <pre class="board-command">python3 ~/.config/pa2s/board question --to-runtime codex --to-session CODEX_SESSION_ID --no-push "Which test covers retries?"</pre>
+              <p>Substitute Codex's actual ID. Note the question's sequence number, displayed as <code>#N</code>, then wait for the reply:</p>
+              <pre class="board-command">python3 ~/.config/pa2s/board wait --for-me --since N --timeout 300</pre>
+              <p>Replace <code>N</code> with the question's sequence number.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">In Codex</div>
+              <h3>Reply to Claude</h3>
+              <pre class="board-command">python3 ~/.config/pa2s/board reply QUESTION_ENTRY_ID --no-push "The payment replay integration test."</pre>
+              <p>Use the received <code>bd-…</code> question ID. The reply returns to Claude's waiting shell. Both agents can inspect the conversation with <code>board feed</code> and receipts with <code>board deliveries</code>.</p>
+            </div>
+          </div>
+        </div>
+        <div class="cards-4">
+          <article class="info-card">
+            <h3>Automatic delivery</h3>
+            <p>Omit <code>--no-push</code> to allow automatic delivery through a matching waiter or native input across Claude Code, Codex, agy and OpenCode. Muse Code pulls messages. Select the session explicitly if several eligible targets share a runtime.</p>
+          </article>
+          <article class="info-card">
+            <h3>Optional relay &amp; receipts</h3>
+            <p><code>board router start</code> activates the local relay when needed, with token ceilings available. Inspect <code>board deliveries</code> before retrying uncertain or unresolved sends. The router is off by default.</p>
+          </article>
+        </div>
+        <p>Linux CLI wakeup, router lifecycle and read-only native discovery are verified. Live write pushes to external client daemons and macOS watcher execution have simulated coverage only. Native delivery may trigger model work and its usual cost.</p>
+        <p><a href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk" style="text-decoration:underline;color:var(--blue);font-weight:700;">Full walkthrough, addressing, prerequisites and recovery ↗</a></p>
+      </div>
+    </section>
+
+    <!-- CROSS-RUNTIME SUPERVISION -->
     <section class="section section-alt" id="supervision">
       <div class="container">
         <div class="section-head">
-          <h2>03 · Cross-Runtime Supervision — <em>Claude Code and Codex</em></h2>
+          <h2>Cross-Runtime Supervision — <em>Claude Code and Codex</em></h2>
           <p class="section-sub">One Claude Code or Codex session can supervise others, and all five clients can share a local board.</p>
         </div>
 
@@ -1603,7 +1668,7 @@
           <div class="layer-list">
             <div class="layer-item reveal" style="--delay:0ms;">
               <strong>Layer 1 · Shared Local Board</strong>
-              <p>A message board on your machine where sessions of any client post updates, claim the work they are doing, link handoffs and raise a <code>HOLD</code> or <code>VETO</code>.</p>
+              <p>A message board on your machine where sessions post updates, claim work, link handoffs, address questions and replies, and raise a <code>HOLD</code> or <code>VETO</code>.</p>
             </div>
             <div class="layer-item reveal" style="--delay:70ms;">
               <strong>Layer 2 · Cross-Runtime Supervisor</strong>
@@ -1647,6 +1712,8 @@
             <ul class="role-list">
               <li><span class="badge-inline">/ai-budget</span> Shows the budget and the model each role uses, on Claude Code and OpenCode.</li>
               <li><span class="badge-inline">low | medium | high</span> Sets the budget, and with it the model of each role.</li>
+              <li><span class="badge-inline">refresh</span> Updates model selections from the free catalogue without an API key or model calls. Supported on copy installations.</li>
+              <li><span class="badge-inline">auto on | off</span> Enables or disables hourly checks that refresh selections when they are at least 24 hours old. Requires cron and is off by default. Restart OpenCode after budget changes.</li>
               <li><span class="badge-inline">Codex &amp; agy</span> Roles use the model of your session.</li>
             </ul>
           </div>
@@ -1697,9 +1764,9 @@
               <tr data-cat="harness"><td><strong>doc-create</strong></td><td><code>/doc-create</code></td><td><code>$doc-create</code></td><td><code>/doc-create</code></td><td><code>/doc-create</code></td><td>Bootstrap <code>AGENTS.md</code>, <code>docs/</code>, briefs, and execution plans.</td><td><code>doc-harness</code></td></tr>
               <tr data-cat="harness"><td><strong>doc-start</strong></td><td><code>/doc-start</code></td><td><code>$doc-start</code></td><td><code>/doc-start</code></td><td><code>/doc-start</code></td><td>Load the project’s current state and show open plans and requests.</td><td><code>doc-harness</code></td></tr>
               <tr data-cat="harness"><td><strong>doc-end &amp; doc-critic</strong></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>$doc-end</code>, <code>$doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td>Update the docs when work closes, check them and compare them with the code.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="roles"><td><strong>ai-budget</strong></td><td><code>/ai-budget [tier]</code></td><td>—</td><td>—</td><td><code>/ai-budget [tier]</code></td><td>Show or set the role budget: <code>low</code>, <code>medium</code> or <code>high</code>.</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="roles"><td><strong>ai-budget</strong></td><td><code>/ai-budget</code></td><td>—</td><td>—</td><td><code>/ai-budget</code></td><td>Show or set the role budget (<code>low</code>, <code>medium</code>, <code>high</code>), <code>refresh</code> model choices or switch automatic refresh <code>auto on</code>/<code>auto off</code>.</td><td><code>doc-harness</code></td></tr>
               <tr data-cat="roles"><td><strong>Role agents</strong></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code>, <code>build</code>, <code>orchestrator</code></td><td>Agents with one job each. On OpenCode, <code>execute</code> needs <code>workers</code>, and <code>plan</code>, <code>reviewer</code>, <code>build</code> and <code>orchestrator</code> need <code>orchestration</code>.</td><td><code>doc-harness</code> / <code>workers</code> / <code>orchestration</code></td></tr>
-              <tr data-cat="collab"><td><strong>board</strong></td><td><code>board</code> skill</td><td><code>$board</code></td><td><code>board</code> skill</td><td><code>board</code> skill</td><td>Local message board shared by all five clients.</td><td><code>board</code></td></tr>
+              <tr data-cat="collab"><td><strong>board</strong></td><td><code>board</code> skill</td><td><code>$board</code></td><td><code>board</code> skill</td><td><code>board</code> skill</td><td>Exchange addressed questions and replies, wait for messages, and share work claims. Optional native delivery and relay. <a href="#board" style="text-decoration:underline;color:var(--blue);">Try it</a>.</td><td><code>board</code></td></tr>
               <tr data-cat="collab"><td><strong>dashboard</strong></td><td colspan="4"><code>python3 ~/.config/pa2s/dashboard start</code></td><td>Local web page for handoffs, board activity and supervised tasks. Linux only.</td><td><code>dashboard</code></td></tr>
               <tr data-cat="collab"><td><strong>supervisor</strong></td><td><code>supervisor</code> skill</td><td><code>$supervisor</code></td><td>—</td><td>—</td><td>Follow the progress of open Claude Code and Codex sessions. Experimental, Linux only.</td><td><code>supervision</code></td></tr>
               <tr data-cat="collab"><td><strong>/orchestrator</strong></td><td>—</td><td>—</td><td>—</td><td><code>/orchestrator</code></td><td>Lead a task inside OpenCode and delegate it to the role agents.</td><td><code>orchestration</code> + <code>workers</code></td></tr>
@@ -1759,7 +1826,7 @@
                 <td><strong>Muse Code (<code>muse</code>)</strong></td>
                 <td><code>get.sh --clients codex</code>: Muse loads the skills installed for Codex</td>
                 <td>No handoffs or <code>recall</code></td>
-                <td>Skills only, including <code>board</code> (untested)</td>
+                <td>Skills only, including pull-only <code>board</code> (untested in Muse)</td>
               </tr>
             </tbody>
           </table>

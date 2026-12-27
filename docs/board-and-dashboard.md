@@ -17,6 +17,10 @@ creates no SQLite databases or background processes.
 
 ## Shared local coordination board (`board`)
 
+To try a real question and reply across two running agents without native client
+messaging, follow the [two-session walkthrough](user-guide.md#make-two-agents-talk).
+It also explains when to enable native delivery and the optional relay.
+
 ```sh
 ./install.sh --environment codex --features board --mode copy --on-exist backup --yes
 board_cli="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/board"

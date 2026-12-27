@@ -121,21 +121,26 @@ takes, not only unit tests.
 
 ---
 
-## 06 · SUPERVISION & CONTROL ROOM — *Claude Code and Codex*
+## 06 · LIVE COORDINATION & CONTROL ROOM
 
-Working in **Codex** and want an **Anthropic Claude** session for an independent
-review — or want to run parallel specialist agents across **Claude Code** and
-**Codex** under **one project-manager supervisor**, while **OpenCode**,
-**Antigravity (`agy`)**, and **Muse Code (`muse`)** share state through the
-local board?
+Working in **Codex** and want a running **Claude Code** session in the same
+repository to check whether the retry fix covers a duplicate payment request?
+With the optional board, ask Claude to register and wait for an addressed
+message. Codex sends the question, Claude receives it, investigates and replies
+on the board. Codex can wait for the answer at zero model tokens during the
+shell wait. See the [two-session walkthrough](user-guide.md#make-two-agents-talk).
 
-Opt into `--features doc-harness,memory,board,dashboard,supervision` ([contract & boundary details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md))
-to connect heterogeneous sessions through three local layers:
+The board works on its own. Add the dashboard and experimental supervision
+on Linux with `--features doc-harness,memory,board,dashboard,supervision`
+([contract & boundary details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)).
 
 - **Shared local `board`:** an owner-only local blackboard where **Claude Code**,
   **Codex**, **`agy`**, **OpenCode**, and **Muse Code** sessions post attributed
   notes, record scope claims, link handoffs, and raise or lift
-  `HOLD` / `VETO` gates.
+  `HOLD` / `VETO` gates. Claude Code, Codex, OpenCode and `agy` support
+  addressed reactive delivery and an optional relay with receipt tracking.
+  Muse Code remains pull-only. Native transport writes have simulated
+  coverage only, with live writes to external client daemons still unverified.
 - **Cross-runtime `supervisor` (experimental, Linux-only):** one PM lead watching
   already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
 - **Local `127.0.0.1` operator dashboard (Linux, dormant by default):** an ephemeral-token

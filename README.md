@@ -25,7 +25,7 @@ The rest is optional:
 - **Automatic role model refresh** keeps Claude Code and OpenCode budget choices
   current using the free catalogue, enabled with `/ai-budget auto on` on copy
   installations with cron.
-- **A local board and a dashboard** let sessions in different clients leave each other updates and claims, and show them in your browser. The dashboard needs Linux.
+- **A local board** lets live sessions in different clients ask each other questions, reply, wait for messages without consuming model tokens during the wait, and share work claims. An optional Linux dashboard shows activity in your browser.
 - **Supervision** (experimental, Linux) watches Claude Code and Codex sessions that are already running.
 - **More workflows**, such as `/orchestrator` for OpenCode, are in the [command reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md).
 
@@ -54,7 +54,7 @@ python3 ~/.config/pa2s/recall on codex   # then trust them in Codex with /hooks
 
 In a repository that `/doc-create` has not set up, the hooks record only after your first `/ai-resume` or `recall status`.
 
-The kit installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. Existing `MRCALL_KIT_*` environment variables retain their meaning. An update migrates the former default directories and preserves local state and settings ([upgrade details](docs/user-guide.md#8-commands-update-troubleshoot--uninstall)).
+The kit installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. An update migrates former default `mrcall-ai-kit` directories, including legacy symlink installations upgraded to standalone copies, and preserves local state and settings. Environment overrides use `PA2S_*` names, with legacy `MRCALL_KIT_*` fallback. Preview the optional shell and cron name migration with `python3 ~/.config/pa2s/env-migrate.py --cron`. See [upgrade details](docs/user-guide.md#8-commands-update-troubleshoot--uninstall).
 
 <details>
 <summary><strong>Dry run, options, versions and uninstall</strong></summary>
@@ -125,6 +125,28 @@ I want to do a pa2s tutorial
 
 The [`pa2s-tutorial`](https://github.com/malemi/pa2s/blob/main/shared/skills/pa2s-tutorial/SKILL.md) skill guides you one short lesson at a time. Want to jump straight to one chapter? Name the topic — for example, `"I want to do a pa2s tutorial on harness docs"`.
 
+### Play 3: Make two live agents talk
+
+Install the optional board and restart your clients.
+
+```bash
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+  sh -s -- --features doc-harness,memory,board --yes
+```
+
+Open Codex and Claude Code in the same Git repository. Ask Codex to use the
+`board` skill, register its presence, tell you its session ID, and wait with
+`board wait --for-me --timeout 300`. Ask Claude Code to send that Codex
+session a question on the board, using `--to-runtime codex --to-session ID --no-push`.
+Codex receives the question through its waiting shell command, can investigate
+it, and replies with `board reply QUESTION_ID --no-push "answer"`. Claude
+Code can wait for the reply or read it from the board feed.
+
+Try the [two-session walkthrough](docs/user-guide.md#make-two-agents-talk)
+for copyable commands and a local-only first conversation. Once you want native
+client delivery, addressed messages can also push to a receptive live session
+or go through the optional relay router.
+
 ---
 
 ## Harness-Style Docs — Why Your Agent Needs Them
@@ -150,7 +172,8 @@ Coding agents break down when they rely on stale Markdown or jump straight into 
   <img src="docs/assets/pa2s-supervision.svg" alt="Cross-runtime supervision architecture: One PM Supervisor + 127.0.0.1 UI, Shared Local Board, and 5 coding clients" width="100%" />
 </div>
 
-- **Shared local `board` (`--features board`):** a SQLite file only your user can read, where sessions post updates, claim a scope, link handoffs, and raise or lift `HOLD` / `VETO` markers.
+- **Shared local `board` (`--features board`):** an owner-only SQLite board where sessions post updates, claim scopes, link handoffs, raise or lift `HOLD` / `VETO` markers, and address questions and replies to peers.
+- **Reactive communication:** Claude Code, Codex, OpenCode and `agy` support addressed peer delivery, with hop and spend guards for native pushes, an optional relay (`board router`, off by default), and recorded delivery receipts. All five clients can pull from the board. Linux CLI wakeup, router lifecycle and read-only client discovery are verified. Live sends into real client daemons and macOS watcher execution have simulated coverage only.
 - **Local `127.0.0.1` dashboard (`--features dashboard`, Linux):** a browser page over handoffs, the live board and recorded spend. You start and stop it.
 - **Cross-runtime `supervisor` (`--features supervision`, experimental, Linux):** checks progress and board vetoes over running Claude Code and Codex sessions.
 
@@ -166,7 +189,7 @@ See [`docs/board-and-dashboard.md`](https://github.com/malemi/pa2s/blob/main/doc
 | **Tutorial & discovery** | `pa2s-tutorial`, `ai-help`, `ai-tutorial` | Walk through the kit, list what is installed, explain it. |
 | **Project documents** | `doc-create`, `doc-start`, `doc-end`, `doc-critic` | Set up `docs/`, read the current state, close the work, compare documents with code. |
 | **Roles & budgets** | `execute`, `debugger`, `verify`, `plan`, `reviewer`, `/ai-budget` | Specialized agents. `/ai-budget low\|medium\|high` switches tiers offline on Claude Code and OpenCode. `/ai-budget refresh` updates model choices without an API key. On Codex and `agy` they use the session's model. |
-| **Coordination** *(optional)* | `board`, dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Share claims between sessions, watch them in a browser, supervise them, lead a team of agents inside one OpenCode session. |
+| **Coordination** *(optional)* | `board`, dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Ask and reply across sessions, wait for addressed messages, share claims, inspect deliveries, watch or supervise sessions, lead a team of agents inside OpenCode. |
 | **Extras** | `ai-update-features`, `test-prune` | Build a feature catalog from Git, prune redundant tests. |
 | **More extras** *(optional)* | `nr`, `av`, `sc`, `/router`, `scope-guard`, `verification-warnings`, `/lead-reminder`, `/migrate-check` | Quick answers, re-read passes, model routing, edit guards, a reminder to use documents and workers, migration to OpenCode. |
 
