@@ -1,22 +1,22 @@
 """Installed upgrade from the previous PA²S release, with no model or network calls."""
 from contextlib import closing
 import copy
+import hashlib
 import importlib.metadata
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 import venv
-
-import websockets
-
 
 ROOT = Path(__file__).resolve().parents[1]
 # The M1 release commit, also usable while its publication is still in flight.
@@ -97,6 +97,27 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
             source.extractall(self.base)
         self.previous_source = self.base / "m1"
         return archive
+
+    def prepare_current_archive(self):
+        # CI archives the checked-out tracked source, including the candidate changes
+        # during development. Exercise the bootstrap's own extraction and cleanup.
+        self.current_archive = self.base / "current.tar.gz"
+        with tarfile.open(self.current_archive, "w:gz") as archive:
+            for name in self.git("ls-files", "-z", cwd=ROOT).split("\0"):
+                if name:
+                    archive.add(ROOT / name, arcname="pa2s/" + name, recursive=False)
+        self.downloads = self.base / "downloads"
+        self.downloads.mkdir()
+
+    @staticmethod
+    def source_snapshot(root):
+        records = {}
+        for path in root.rglob("*"):
+            info = path.lstat()
+            payload = os.readlink(path) if path.is_symlink() else (
+                hashlib.sha256(path.read_bytes()).hexdigest() if stat.S_ISREG(info.st_mode) else None)
+            records[path.relative_to(root)] = (info.st_dev, info.st_ino, info.st_mode, payload)
+        return records
 
     def seed_project(self):
         self.git("init", "-b", "main")
@@ -196,11 +217,15 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         self.write(self.external_evidence, "Outside the migrated roots.\n")
         (self.old_share / "session-close/external-link").symlink_to(self.external_evidence)
         (self.old_share / "session-close/internal-link").symlink_to(self.old_share / "session-close/retained.log")
-        self.prepare_runtime()
-        self.run_command(sys.executable, self.old / "supervision/runtime.py", "run", "status")
-        self.old_supervision_db = self.old_state / "supervision/state.sqlite3"
-        self.supervision_meta = self.query(self.old_supervision_db, "select key, value from meta order by key")
-        self.assertIn(("ledger_path", str(self.old_state / "ledger/ledger.sqlite3")), self.supervision_meta)
+        self.old_supervision_db = None
+        # The macOS CI path uses only Apple's Python, without the Linux-only
+        # supervision runtime dependency. Its retained assets still migrate.
+        if sys.platform != "darwin":
+            self.prepare_runtime()
+            self.run_command(sys.executable, self.old / "supervision/runtime.py", "run", "status")
+            self.old_supervision_db = self.old_state / "supervision/state.sqlite3"
+            self.supervision_meta = self.query(self.old_supervision_db, "select key, value from meta order by key")
+            self.assertIn(("ledger_path", str(self.old_state / "ledger/ledger.sqlite3")), self.supervision_meta)
 
     @staticmethod
     def query(path, sql, parameters=()):
@@ -208,6 +233,8 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
             return conn.execute(sql, parameters).fetchall()
 
     def prepare_runtime(self):
+        import websockets
+
         # Use the project's pinned dependency already installed by the test requirements.
         # The real runtime validates this private environment; setup need not contact PyPI.
         runtime = self.old_state / "supervision/runtime"
@@ -234,7 +261,13 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         return path
 
     def upgrade(self, mode, dry_run=False):
-        if mode == "copy":
+        input_text = None
+        if mode == "archive-copy":
+            command = ["sh", "-s", "--", "--clients", "claude", "--features", "shortcuts",
+                       "--no-activate-memory", "--yes"]
+            env = dict(self.env, PA2S_ARCHIVE_URL=self.current_archive.as_uri(), TMPDIR=str(self.downloads))
+            input_text = (ROOT / "get.sh").read_text()
+        elif mode == "copy":
             command = ["sh", ROOT / "get.sh", "--clients", "claude", "--features", "shortcuts",
                        "--no-activate-memory", "--yes"]
             env = dict(self.env, PA2S_SOURCE_DIR=str(ROOT))
@@ -244,7 +277,10 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
             env = self.env
         if dry_run:
             command.append("--dry-run")
-        self.run_command(*command, env=env)
+        output = self.run_command(*command, env=env, input_text=input_text)
+        if mode == "archive-copy":
+            self.assertEqual(list(self.downloads.iterdir()), [], "The downloaded source must be cleaned")
+        return output
 
     def assert_registrations(self):
         for path, before in self.before_settings.items():
@@ -272,22 +308,29 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         for path, before in self.before_global.items():
             self.assertEqual(path.read_bytes(), before)
 
-    def assert_assets(self):
+    def assert_assets(self, mode):
         later = self.manifest(self.new)
+        if mode == "archive-copy":
+            digest = runpy.run_path(str(ROOT / "shared/scripts/path-migrate.py"))["item_digest"]
         for destination, before in self.before_manifests.items():
             mapped = self.mapped(Path(destination))
             self.assertIn(str(mapped), later)
             after = later[str(mapped)]
-            self.assertEqual(after[1], before[1], str(mapped))
+            converted = mode == "archive-copy" and before[1] == "symlink"
+            expected_mode = "copy" if converted else before[1]
+            self.assertEqual(after[1], expected_mode, str(mapped))
             if before[4]:
                 self.assertEqual(after[4], str(self.mapped(Path(before[4]))))
                 self.assertTrue(Path(after[4]).exists() or Path(after[4]).is_symlink())
             if before[1] == "retired":
                 continue
             self.assertTrue(mapped.exists(), str(mapped))
-            self.assertEqual(mapped.is_symlink(), before[1] == "symlink", str(mapped))
+            self.assertEqual(mapped.is_symlink(), expected_mode == "symlink", str(mapped))
             if mapped.is_symlink():
                 self.assertFalse(Path(os.readlink(mapped)).is_relative_to(self.previous_source), str(mapped))
+            if converted:
+                self.assertFalse(Path(after[3]).exists(), "The former archive source has been removed")
+                self.assertEqual(after[5], digest(mapped), str(mapped))
         self.assertTrue((self.new / "supervision/runtime.py").is_file())
         dependencies = {
             "ai-budget.py": ("budget_cron.py", "cron_lock.py", "resolve-models.py",
@@ -295,14 +338,17 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
             "supervision/cron.py": ("supervision/cron_lock.py",),
         }
         for owner, names in dependencies.items():
-            mode = self.before_manifests[str(self.old / owner)][1]
+            expected_mode = "copy" if mode == "archive-copy" else self.before_manifests[str(self.old / owner)][1]
             for name in names:
                 path = self.new / name
                 self.assertNotIn(str(self.old / name), self.before_manifests)
                 self.assertIn(str(path), later)
-                self.assertEqual(later[str(path)][1], mode, str(path))
+                self.assertEqual(later[str(path)][1], expected_mode, str(path))
                 self.assertTrue(path.is_file(), str(path))
-                self.assertEqual(path.is_symlink(), mode == "symlink", str(path))
+                self.assertEqual(path.is_symlink(), expected_mode == "symlink", str(path))
+                if mode == "archive-copy":
+                    self.assertFalse(Path(later[str(path)][3]).exists(), str(path))
+                    self.assertEqual(later[str(path)][5], digest(path), str(path))
         skill = self.home / ".agents/skills/recall/SKILL.md"
         self.assertIn(".config/pa2s", skill.read_text())
         self.assertEqual((self.new / "budget").read_text().strip(), "low")
@@ -316,27 +362,35 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         catalog = self.new_state / "memory/catalog.sqlite"
         self.assertEqual(self.query(catalog, "select db_path from projects where root=?", (str(self.project),)),
                          [(str(self.mapped(self.old_memory_db)),)])
-        supervision = self.mapped(self.old_supervision_db)
-        expected_meta = [(key, str(self.mapped(Path(value))) if key == "ledger_path" else value)
-                         for key, value in self.supervision_meta]
-        self.assertEqual(self.query(supervision, "PRAGMA integrity_check"), [("ok",)])
-        self.assertEqual(self.query(supervision, "select key, value from meta order by key"), expected_meta)
+        if self.old_supervision_db is not None:
+            supervision = self.mapped(self.old_supervision_db)
+            expected_meta = [(key, str(self.mapped(Path(value))) if key == "ledger_path" else value)
+                             for key, value in self.supervision_meta]
+            self.assertEqual(self.query(supervision, "PRAGMA integrity_check"), [("ok",)])
+            self.assertEqual(self.query(supervision, "select key, value from meta order by key"), expected_meta)
         self.assertEqual((self.new_share / "session-close/retained.log").read_text(), "Historical evidence.\n")
         self.assertEqual((self.new_share / "releases/existing.txt").read_text(), "Pre-existing data.\n")
         self.assertEqual(Path(os.readlink(self.new_share / "session-close/external-link")), self.external_evidence)
         self.assertEqual(Path(os.readlink(self.new_share / "session-close/internal-link")), self.new_share / "session-close/retained.log")
 
-    def exercise(self, mode):
-        if mode == "symlink":
+    def exercise(self, mode, archive_upgrade=False):
+        if mode == "symlink" and not archive_upgrade:
             self.env["MRCALL_KIT_BOARD_HOME"] = str(self.home / "custom-board")
         archive = self.prepare_previous_release()
         self.seed_project()
         self.install_previous(mode, archive)
         self.seed_data()
+        upgrade_mode = "archive-copy" if archive_upgrade else mode
+        if archive_upgrade:
+            self.prepare_current_archive()
+            checkout_before = self.source_snapshot(self.previous_source)
         old_source = self.previous_source / "codex/skills/recall/SKILL.md"
         old_source_bytes = old_source.read_bytes()
         old_manifest_bytes = (self.old / "installed.tsv").read_bytes()
-        self.upgrade(mode, dry_run=True)
+        dry_run_output = self.upgrade(upgrade_mode, dry_run=True)
+        if archive_upgrade:
+            self.assertIn("source-backed symlink assets to standalone copies", dry_run_output)
+            self.assertEqual(self.source_snapshot(self.previous_source), checkout_before)
         self.assertEqual((self.old / "installed.tsv").read_bytes(), old_manifest_bytes)
         self.absent(self.new)
         self.absent(self.new_state)
@@ -344,10 +398,10 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), before)
         self.assertEqual(self.query(self.old_memory_db, "select * from messages order by client, session_id, msg_id"), self.memory_rows)
         self.assertEqual(self.query(self.old_board_db, "select * from entries order by sequence"), self.board_rows)
-        self.upgrade(mode)
+        self.upgrade(upgrade_mode)
         self.legacy_absent()
         self.assertEqual(old_source.read_bytes(), old_source_bytes)
-        self.assert_assets()
+        self.assert_assets(upgrade_mode)
         self.assert_registrations()
         self.assert_data()  # Compare raw database rows before a reader can re-import the fixture transcript.
         status = json.loads(self.run_command(sys.executable, self.new / "recall", "status", "--json"))
@@ -369,17 +423,18 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
             self.assertTrue(date, runtime)
             self.assertRegex(line, rf"^{label} selection: {re.escape(date)} \(\d+\.\d hours old\)$")
         self.assertEqual(selection_lines[2], "Daily refresh: off")
-        self.run_command(sys.executable, self.new / "supervision/runtime.py", "run", "status")
+        if self.old_supervision_db is not None:
+            self.run_command(sys.executable, self.new / "supervision/runtime.py", "run", "status")
         self.run_command(sys.executable, self.new / "doc-migrate.py", "apply", "--repo", self.project,
                          "--transaction", self.base / "doc-migration")
         self.run_command(sys.executable, self.new / "doc-check.py", "--repo", self.project)
-        self.upgrade(mode)
+        self.upgrade(upgrade_mode)
         self.legacy_absent()
-        self.assert_assets()
+        self.assert_assets(upgrade_mode)
         self.assert_registrations()
         self.assert_data()
         self.run_command("bash", ROOT / "uninstall.sh", "--dry-run")
-        self.assert_assets()
+        self.assert_assets(upgrade_mode)
         self.run_command("bash", ROOT / "uninstall.sh", "--yes", "--restore-backups")
         self.legacy_absent()
         self.assertEqual(self.foreign_command.read_text(), "Original operator command.\n")
@@ -388,12 +443,17 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         self.absent(self.home / ".config/opencode/plugins/mrcall-memory.ts")
         self.assertEqual(self.codex_trust.read_bytes(), self.trust_before)
         self.assertEqual(self.query(self.mapped(self.old_board_db), "select * from entries order by sequence"), self.board_rows)
+        if archive_upgrade:
+            self.assertEqual(self.source_snapshot(self.previous_source), checkout_before)
 
     def test_copy_bootstrap_upgrade_from_previous_release(self):
         self.exercise("copy")
 
     def test_symlink_upgrade_with_explicit_board_home(self):
         self.exercise("symlink")
+
+    def test_archived_bootstrap_copy_from_legacy_symlink(self):
+        self.exercise("symlink", archive_upgrade=True)
 
 
 if __name__ == "__main__":

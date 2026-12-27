@@ -530,7 +530,7 @@ def link_paths(root: Path):
                 yield path
 
 
-def asset_plan(moves, manifest, sources):
+def asset_plan(moves, manifest, sources, requested_mode):
     rows, latest = read_manifest(manifest)
     refresh = []
     verified = {path for path, entry in latest.items() if entry[1] != 'retired' and unchanged(path, entry)}
@@ -552,18 +552,20 @@ def asset_plan(moves, manifest, sources):
             if has_legacy_path(path, moves):
                 raise Refusal(f'no current installer source for old-path asset: {path}')
             continue
-        if entry[1] == 'symlink' and os.environ.get('PA2S_BOOTSTRAP_TEMP_SOURCE') == '1':
+        mode = 'copy' if requested_mode == 'copy' else entry[1]
+        if mode == 'symlink' and os.environ.get('PA2S_BOOTSTRAP_TEMP_SOURCE') == '1':
             original = Path(entry[3])
             if not original.exists() or item_digest(original) != item_digest(source):
                 raise Refusal('legacy symlink installation needs an upgrade from a persistent current checkout (install.sh), not a temporary download')
             source = original
         if entry[1] == 'copy' and item_digest(path) == item_digest(source):
             continue
-        if entry[1] == 'symlink' and os.readlink(path) == str(source):
+        if mode == 'symlink' and os.readlink(path) == str(source):
             continue
         if path.parent.stat().st_dev != JOURNAL_DIR.parent.stat().st_dev:
             raise Refusal(f'installed asset is on a different filesystem from its migration journal: {path}')
-        refresh.append({'path': path, 'dest': dest, 'source': source, 'source_digest': item_digest(source), 'entry': entry})
+        refresh.append({'path': path, 'dest': dest, 'source': source, 'source_digest': item_digest(source),
+                        'entry': entry, 'mode': mode})
     dependencies = {
         'supervision/cron.py': ('supervision/cron_lock.py',),
         'ai-budget.py': ('budget_cron.py', 'cron_lock.py', 'resolve-models.py',
@@ -574,6 +576,7 @@ def asset_plan(moves, manifest, sources):
         if owner not in verified:
             continue
         owner_entry = latest[owner]
+        mode = 'copy' if requested_mode == 'copy' else owner_entry[1]
         for name in names:
             path = OLD_CONFIG / name
             if path in verified:
@@ -584,7 +587,7 @@ def asset_plan(moves, manifest, sources):
             source = sources.get(dest)
             if source is None or not source.is_file():
                 raise Refusal(f'no current installer source for required dependency: {dest}')
-            if owner_entry[1] == 'symlink' and os.environ.get('PA2S_BOOTSTRAP_TEMP_SOURCE') == '1':
+            if mode == 'symlink' and os.environ.get('PA2S_BOOTSTRAP_TEMP_SOURCE') == '1':
                 owner_source = sources[move_map(owner, moves)]
                 original = Path(owner_entry[3]).parent / os.path.relpath(source, owner_source.parent)
                 original = original.resolve()
@@ -594,9 +597,9 @@ def asset_plan(moves, manifest, sources):
             safe_parent(path)
             if path.parent.stat().st_dev != JOURNAL_DIR.parent.stat().st_dev:
                 raise Refusal(f'new dependency is on a different filesystem from its migration journal: {path}')
-            entry = ['', owner_entry[1], str(path), str(source), '', '']
+            entry = ['', mode, str(path), str(source), '', '']
             refresh.append({'path': path, 'dest': dest, 'source': source, 'source_digest': item_digest(source),
-                            'entry': entry, 'create': True})
+                            'entry': entry, 'mode': mode, 'create': True})
     return rows, latest, verified, refresh
 
 
@@ -809,7 +812,7 @@ def validate_root_tree(root: Path, candidate: Path | None, expected_sockets=None
     return found
 
 
-def preflight(state):
+def preflight(state, requested_mode):
     all_moves = root_pairs()
     moves = [(old, new) for old, new in all_moves if exists(old)]
     if not moves:
@@ -849,7 +852,7 @@ def preflight(state):
         budget_file = OLD_CONFIG / 'budget'
         budget = budget_file.read_text().strip() if budget_file.is_file() else 'medium'
         sources = inventory(budget)
-        rows, latest, verified, refresh = asset_plan(moves, manifest, sources)
+        rows, latest, verified, refresh = asset_plan(moves, manifest, sources, requested_mode)
         changes, hook_links = registration_plan(moves, verified)
         globals_, digest_update, global_links = global_plan(verified, moves)
         changes.extend(globals_)
@@ -888,11 +891,11 @@ def manifest_bytes(plan, journal, fence):
     for asset in plan['refresh']:
         path, dest, entry = asset['path'], asset['dest'], asset['entry']
         source = str(asset['source'])
-        if entry[1] == 'symlink':
+        if asset['mode'] == 'symlink':
             digest = ''
         else:
             digest = item_digest(physical(path, moves, fence))
-        lines.append([timestamp, entry[1], str(dest), source, map_text(entry[4] if len(entry) > 4 else '', moves), digest])
+        lines.append([timestamp, asset['mode'], str(dest), source, map_text(entry[4] if len(entry) > 4 else '', moves), digest])
         refreshed.add(path)
     if plan['digest_update']:
         path, _, _ = plan['digest_update']
@@ -969,7 +972,7 @@ def apply_plan(plan, state, journal):
                 raise Refusal(f'installed asset changed after preflight: {asset["path"]}')
             if item_digest(asset['source']) != asset['source_digest']:
                 raise Refusal(f'installer source changed after migration preflight: {asset["source"]}')
-            journal.replace_asset(target, asset['source'], asset['entry'][1], create=create)
+            journal.replace_asset(target, asset['source'], asset['mode'], create=create)
         for path, before, data in [*plan['changes'], *([plan['digest_update']] if plan['digest_update'] else [])]:
             actual = physical(path, moves, fence)
             if file_state(actual) != before:
@@ -995,11 +998,15 @@ def describe(plan) -> None:
         print(f'  move {old} -> {new}')
     created = sum(asset.get('create', False) for asset in plan['refresh'])
     print(f'  refresh {len(plan["refresh"]) - created} verified owned assets; add {created} required dependencies; update {len(plan["changes"])} registration/global files and {len(plan["links"])} links')
+    converted = sum(asset['mode'] != asset['entry'][1] for asset in plan['refresh'])
+    if converted:
+        print(f'  convert {converted} source-backed symlink assets to standalone copies')
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('inspect', 'apply'))
+    parser.add_argument('--mode', choices=('copy', 'symlink'), required=True)
     args = parser.parse_args()
     try:
         if not exists(JOURNAL_DIR) and not any(exists(old) for old, _ in root_pairs()):
@@ -1010,7 +1017,7 @@ def main() -> int:
             if exists(JOURNAL_DIR):
                 print(f'PA²S migration recovery pending at {JOURNAL_DIR}; a confirmed install will recover and retry')
                 return 0
-            describe(preflight(state))
+            describe(preflight(state, args.mode))
             return 0
         with migration_lock(), state.mutation_lock():
             if exists(JOURNAL_DIR):
@@ -1029,7 +1036,7 @@ def main() -> int:
                 os.environ.pop('MRCALL_KIT_HOME', None)
             else:
                 os.environ['MRCALL_KIT_HOME'] = original_override
-            plan = preflight(state)
+            plan = preflight(state, args.mode)
             if not plan:
                 return 0
             describe(plan)

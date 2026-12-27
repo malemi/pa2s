@@ -111,6 +111,9 @@ jobs:
       - name: Installers and helpers on this bash
         run: bash tests/test_bash32_scripts.sh
 
+      - name: Convert a legacy symlink installation through the downloaded copy bootstrap
+        run: python3 tests/test_kit_path_migration_integration.py InstalledPathMigrationIntegration.test_archived_bootstrap_copy_from_legacy_symlink
+
       # From here on, what a person does, in the runner's own home directory. The checkout
       # stands in for the archive get.sh would download.
       - name: Install for every client with get.sh piped into sh, hooks on

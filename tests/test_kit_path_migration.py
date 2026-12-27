@@ -58,35 +58,51 @@ def installer(env, *args):
                            '--mode', 'copy', '--on-exist', 'backup', '--yes', *args], env=env, text=True, capture_output=True, timeout=60)
 
 
-def seed_budget_owner(root):
+def seed_budget_owner(root, mode):
     old = root / '.config/mrcall-ai-kit'
     owner = old / 'ai-budget.py'
-    owner.write_text('print("legacy budget command")\n')
-    digest = hashlib.sha256(json.dumps(
-        [['.', stat.S_IFREG, stat.S_IMODE(owner.stat().st_mode), hashlib.sha256(owner.read_bytes()).hexdigest()]],
-        separators=(',', ':')).encode()).hexdigest()
+    if mode == 'copy':
+        owner.write_text('print("legacy budget command")\n')
+        source = ROOT / 'shared/scripts/ai-budget.py'
+        digest = hashlib.sha256(json.dumps(
+            [['.', stat.S_IFREG, stat.S_IMODE(owner.stat().st_mode), hashlib.sha256(owner.read_bytes()).hexdigest()]],
+            separators=(',', ':')).encode()).hexdigest()
+    else:
+        source = root.parent / 'old-checkout/ai-budget.py'
+        source.parent.mkdir()
+        source.write_text('print("legacy budget command")\n')
+        owner.symlink_to(source)
+        digest = ''
+    backup = old / 'ai-budget.py.bak'
+    backup.write_text('Original operator command.\n')
     (old / 'installed.tsv').write_text(
-        f'2026-12-26T23:00:00Z\tcopy\t{owner}\t{ROOT / "shared/scripts/ai-budget.py"}\t\t{digest}\n')
+        f'2026-12-26T23:00:00Z\t{mode}\t{owner}\t{source}\t{backup}\t{digest}\n')
     return old
 
 
-def test_new_dependency_collision_refuses_before_mutation(home):
+@pytest.mark.parametrize('old_mode', ['copy', 'symlink'])
+def test_new_dependency_collision_refuses_before_mutation(home, old_mode):
     root, env = home
-    old = seed_budget_owner(root)
+    old = seed_budget_owner(root, old_mode)
     (old / 'budget_cron.py').write_text('Foreign module.\n')
     before = tree(root)
-    result = installer(env)
+    result = installer(dict(env, PA2S_BOOTSTRAP_TEMP_SOURCE='1'))
     assert result.returncode != 0, result.stdout + result.stderr
     assert f'new dependency has conflicting installed ownership: {old / "budget_cron.py"}' in result.stderr
     assert tree(root) == before
 
 
-def test_new_dependencies_roll_back_and_retry_after_manifest_interruption(home):
+@pytest.mark.parametrize('old_mode', ['copy', 'symlink'])
+def test_new_dependencies_roll_back_and_retry_after_manifest_interruption(home, old_mode):
     root, env = home
-    old = seed_budget_owner(root)
+    old = seed_budget_owner(root, old_mode)
+    env = dict(env, PA2S_BOOTSTRAP_TEMP_SOURCE='1')
     new = root / '.config/pa2s'
     original_owner = (old / 'ai-budget.py').read_bytes()
     original_manifest = (old / 'installed.tsv').read_bytes()
+    if old_mode == 'symlink':
+        original_target = (old / 'ai-budget.py').readlink()
+        source_before = tree(original_target.parent)
     interrupted = installer(dict(env, PA2S_MIGRATION_TEST_CRASH_AFTER='file'))
     assert interrupted.returncode == 88, interrupted.stdout + interrupted.stderr
     assert not old.exists() and not new.exists()
@@ -94,15 +110,25 @@ def test_new_dependencies_roll_back_and_retry_after_manifest_interruption(home):
     assert (fenced / 'budget_cron.py').is_file()
     assert (fenced / 'shipped-models.json').is_file()
     assert str(new / 'budget_cron.py') in (fenced / 'installed.tsv').read_text()
+    assert not (fenced / 'ai-budget.py').is_symlink()
     interrupted_retry = installer(dict(env, PA2S_MIGRATION_TEST_CRASH_AFTER=str(old)))
     assert interrupted_retry.returncode == 88, interrupted_retry.stdout + interrupted_retry.stderr
     assert (fenced / 'ai-budget.py').read_bytes() == original_owner
+    assert (fenced / 'ai-budget.py').is_symlink() == (old_mode == 'symlink')
+    if old_mode == 'symlink':
+        assert (fenced / 'ai-budget.py').readlink() == original_target
     assert (fenced / 'installed.tsv').read_bytes() == original_manifest
     assert not (fenced / 'budget_cron.py').exists() and not (fenced / 'shipped-models.json').exists()
     retry = installer(env)
     assert retry.returncode == 0, retry.stdout + retry.stderr
     assert not old.exists() and not fenced.exists()
     rows = [line.split('\t') for line in (new / 'installed.tsv').read_text().splitlines()]
+    owner = [row for row in rows if row[2] == str(new / 'ai-budget.py')][-1]
+    assert owner[1] == 'copy' and owner[4] == str(new / 'ai-budget.py.bak') and owner[5]
+    assert (new / 'ai-budget.py.bak').read_text() == 'Original operator command.\n'
+    assert not (new / 'ai-budget.py').is_symlink()
+    if old_mode == 'symlink':
+        assert tree(original_target.parent) == source_before
     for name in ('budget_cron.py', 'cron_lock.py', 'resolve-models.py', 'requirements.json', 'agents.json', 'shipped-models.json'):
         path = new / name
         records = [row for row in rows if row[2] == str(path)]
@@ -197,7 +223,11 @@ def test_forward_retry_preserves_board_write_after_entrypoint_publication(home):
     subprocess.run(['git', 'init', '-q', str(project)], env=env, check=True)
     board_source = ROOT / 'shared/scripts/board.py'
     (old / 'board').symlink_to(board_source)
-    (old / 'installed.tsv').write_text(f'2026-12-26T23:00:00Z\tsymlink\t{old / "board"}\t{board_source}\t\t\n')
+    board_package = ROOT / 'shared/board'
+    (old / 'board_app').symlink_to(board_package, target_is_directory=True)
+    (old / 'installed.tsv').write_text(
+        f'2026-12-26T23:00:00Z\tsymlink\t{old / "board"}\t{board_source}\t\t\n'
+        f'2026-12-26T23:00:00Z\tsymlink\t{old / "board_app"}\t{board_package}\t\t\n')
     actor = ['--project', str(project), '--runtime', 'codex', '--session-id', 'forward-retry-fixture']
     seeded = subprocess.run([sys.executable, str(old / 'board'), '--board-home', str(root / 'state/mrcall-ai-kit/board'),
                              *actor, 'post', 'Before migration'], env=env, text=True, capture_output=True)
@@ -314,7 +344,7 @@ def test_late_state_destination_never_merges(home, monkeypatch):
             (new_state / 'foreign').write_text('new independent data')
 
     monkeypatch.setattr(migration, 'state_module', lambda: LateDestination())
-    monkeypatch.setattr(sys, 'argv', [str(ROOT / 'shared/scripts/path-migrate.py'), 'apply'])
+    monkeypatch.setattr(sys, 'argv', [str(ROOT / 'shared/scripts/path-migrate.py'), 'apply', '--mode', 'copy'])
     assert migration.main() == 1
     assert (root / '.config/mrcall-ai-kit/installed.tsv').is_file()
     assert (root / 'state/mrcall-ai-kit/evidence').read_text() == 'retained state'

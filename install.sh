@@ -434,7 +434,7 @@ if ! $PATH_INVENTORY; then
     if [[ -e "$candidate" || -L "$candidate" ]]; then MIGRATION_NEEDED=true; break; fi
   done
   if $MIGRATION_NEEDED; then
-    PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" inspect
+    PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" inspect --mode "$MODE"
     if [[ -e "$journal" || -L "$journal" ]]; then MIGRATION_RECOVERY=true; fi
     if [[ -f "$legacy_config/installed.tsv" ]]; then MANIFEST="$legacy_config/installed.tsv"; BUDGET_FILE="$legacy_config/budget"; fi
   fi
@@ -465,7 +465,7 @@ continue_after_migration() {
   $ACTIVATE_OC && scope="${scope:+$scope,}opencode"
   for item in ${WARNING_RUNTIMES[@]+"${WARNING_RUNTIMES[@]}"}; do warnings="${warnings:+$warnings,}$item"; done
   [[ -n "$features" ]] || { echo "Nothing to install. Exiting." >&2; exit 1; }
-  PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" apply
+  PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" apply --mode "$MODE"
   local args=(--environment "$clients" --features "$features" --mode "$MODE" --on-exist "$ON_EXIST" --yes)
   [[ -z "$scope" ]] || args+=(--activate-scope-guard "$scope")
   [[ -z "$warnings" ]] || args+=(--activate-verification-warnings "$warnings")
