@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.27.1 — 2026-12-27
+
 - **Board delivery and recovery.** Automatic routing requires explicit metadata, retains a single selected target across restarts, coordinates filtered waiters with durable delivery receipts, recovers interrupted submissions conservatively, and reserves rate capacity at submission time. Router schema v1 upgrades transactionally to v2; stop old router and waiter processes and finish in-flight pushes before the update.
 - **Transport safety.** Loopback HTTP redirects are refused, ambiguous native errors retain an uncertain outcome, and runtime-only OpenCode discovery excludes stale inactive presence.
 - **Maintenance recovery.** Ambiguous Bash array references refuse environment migration before any write, reinstalling an absent owned destination retains its recorded backup, and an interrupted GitHub Release can resume at the exact intended tag and asset identity.
