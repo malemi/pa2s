@@ -57,7 +57,7 @@ installation for every client, a hook, the documentation gate and the
 uninstallation. The Python test files have been audited for redundancy, except
 the 22 that the [latest audit](test-audits/2026-12-24-memory-gate-and-slow-tests.md)
 lists, and the files added since it: memory turn ownership, lead reminder,
-hook guards, and the three installed-path migration test modules. The documentation
+hook guards, the three installed-path migration test modules, and environment migration. The documentation
 gate refuses a document that holds a private key or a full-length service key,
 and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
