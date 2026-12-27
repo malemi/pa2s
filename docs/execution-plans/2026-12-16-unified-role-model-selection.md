@@ -10,7 +10,7 @@ Rewritten on 2026-12-26; the first version is in commit `7ff3c55`.
 | Milestone | Gives | Needs | Size |
 |---|---|---|---|
 | M1 Current choices | today's best models in the next release, refresh without a key | nothing | 3 source files, about 60 lines, plus tests, generated files and docs |
-| M2 Daily refresh | models never more than a day old on Claude Code and OpenCode | nothing | 8 source files, about 300 lines, plus tests and docs |
+| M2 Daily refresh | hourly freshness checks for Claude Code and OpenCode | nothing | 8 source files, about 300 lines, plus tests and docs |
 | M3 Codex | Codex roles on their own model | the operator's Codex allowance, for two short sessions | about 8 files |
 | M4 Antigravity CLI | the same on `agy` | the operator's Antigravity allowance, for two short sessions | about 6 files |
 
