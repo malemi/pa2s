@@ -1,7 +1,7 @@
 ---
 description: Reviews briefs, plans, milestones, and final integration with bounded verdicts and proportionate evidence.
 mode: subagent
-model: openrouter/x-ai/grok-4.7
+model: openrouter/openai/gpt-6.1-terra
 temperature: 0.1
 permission:
   read: allow

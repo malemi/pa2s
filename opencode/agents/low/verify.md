@@ -1,7 +1,7 @@
 ---
 description: Judgment in a fresh context — adversarial verification that checks claims against code and refuses to confirm what cannot be proven, and analysis where a plausible-but-wrong answer is expensive.
 mode: subagent
-model: openrouter/x-ai/grok-4.7
+model: openrouter/openai/gpt-6.1-terra
 temperature: 0.1
 permission:
   read: allow

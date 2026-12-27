@@ -1,7 +1,7 @@
 ---
 description: Read-only planner that produces decision-ready, proportionate plans.
 mode: primary
-model: openrouter/z-ai/glm-5.3
+model: openrouter/openai/gpt-6.1-terra
 permission:
   read: allow
   glob: allow

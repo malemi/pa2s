@@ -1,7 +1,7 @@
 ---
 description: Carries out work whose decisions are already made — implements, verifies and reports. Not for deciding what should change.
 mode: subagent
-model: openrouter/google/gemini-3.8-flash
+model: openrouter/subquadratic/subq-savant-1.5
 temperature: 0.2
 permission:
   read: allow

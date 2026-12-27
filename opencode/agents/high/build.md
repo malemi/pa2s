@@ -1,7 +1,7 @@
 ---
 description: Autonomous engineering lead for implementation and selective delegation.
 mode: primary
-model: openrouter/anthropic/claude-fable-5.1
+model: openrouter/anthropic/claude-opus-5.6
 permission:
   read: allow
   glob: allow

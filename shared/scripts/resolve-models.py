@@ -4,9 +4,9 @@
 A role declares requirements, never a model: `shared/roles/requirements.json`
 holds each role's rule, index and floor per runtime, each runtime's price
 ceiling per budget, and what every candidate must meet. This script reads
-OpenRouter's catalogue (prices, context length, tool support) and its
-benchmarks (the Artificial Analysis indices), joins them on `canonical_slug`,
-and chooses a model for every runtime, budget and role:
+OpenRouter's free catalogue (prices, context length, tool support and embedded
+Artificial Analysis indices), and chooses a model for every runtime, budget
+and role:
 
 - **maximise**: the highest score on the role's index among the candidates
   priced at or under the ceiling. A tie goes to the cheaper model.
@@ -15,10 +15,11 @@ and chooses a model for every runtime, budget and role:
   the floor, the role takes the highest score under the ceiling, and the choice
   is marked below the floor.
 
-When a role has no candidate under a budget's ceiling, that runtime's ceiling
-for that budget is raised to the lowest price at which every role has one, and
-the budget is marked raised. A role with no candidate at any price is a data
-failure.
+When a role without an explicit role ceiling has no candidate under a budget's
+ceiling, that runtime's ceiling is raised to the lowest price at which each such
+role has one, and the budget is marked raised. A role with an explicit ceiling
+must meet both that ceiling and the runtime ceiling. Its explicit ceiling is
+never raised. A role with no eligible candidate is a data failure.
 
 A price is US dollars per million output tokens (`pricing.completion`). Claude
 Code's candidates are the catalogue's `anthropic/*` entries, written as Claude
@@ -31,18 +32,18 @@ The run prints, for every Claude and OpenCode agent in
 the model its rendering names now, the model resolved for it, and both prices.
 It writes
 `shared/roles/models.json` only with `--apply`. It degrades rather than
-guesses: when a source cannot be read, or a role has no candidate at any price,
+guesses: when a source cannot be read or a role has no eligible candidate,
 it exits 1 and leaves `models.json` as it was.
 
-The benchmarks need an OpenRouter key, which is read from `OPENROUTER_API_KEY`
-and from nowhere else. `--fixture <dir>` runs the same code from saved payloads;
-`--save <dir>` saves what a run read, in the layout `--fixture` reads.
+No OpenRouter key is needed. `--fixture <dir>` runs the same code from saved
+payloads. `--save <dir>` saves what a run read, in the layout `--fixture` reads.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -63,19 +64,15 @@ DEFAULT_API = "https://openrouter.ai/api/v1"
 # The API base can be pointed elsewhere, which is how the tests serve payloads
 # from a local server.
 API_ENV = "MRCALL_AI_KIT_OPENROUTER_API"
-KEY_ENV = "OPENROUTER_API_KEY"
 
 # The layout a fixture directory holds, and `--save` writes.
 FIXTURE_CATALOGUE = "models.json"
-FIXTURE_BENCHMARKS = "benchmarks.json"
 FIXTURE_REACHABLE = "opencode-models.txt"
 FIXTURE_READ_AT = "read-at.txt"
 
-SCORE_SOURCE = "artificial-analysis"
 INDEX_FIELDS = {
     "intelligence": "intelligence_index",
-    "coding": "coding_index",
-    "agentic": "agentic_index",
+    "coding_agent": "coding_agent_index",
 }
 RULES = ("maximise", "satisfice")
 RUNTIMES = ("claude", "opencode")
@@ -111,7 +108,7 @@ def load_requirements(path: pathlib.Path = REQUIREMENTS) -> dict:
         if not spec.get("ceilings"):
             raise ConfigError(f"{path.name}: {runtime} has no ceilings")
         for budget, ceiling in spec["ceilings"].items():
-            if ceiling is not None and (isinstance(ceiling, bool) or not isinstance(ceiling, (int, float)) or ceiling < 0):
+            if ceiling is not None and (score(ceiling) is None or ceiling < 0):
                 raise ConfigError(f"{path.name}: {runtime}.{budget} ceiling must be a price or null")
         if not spec.get("roles"):
             raise ConfigError(f"{path.name}: {runtime} has no roles")
@@ -121,8 +118,16 @@ def load_requirements(path: pathlib.Path = REQUIREMENTS) -> dict:
                 raise ConfigError(f"{where}: rule must be one of {', '.join(RULES)}")
             if rule.get("index") not in INDEX_FIELDS:
                 raise ConfigError(f"{where}: index must be one of {', '.join(INDEX_FIELDS)}")
-            if rule["rule"] == "satisfice" and not isinstance(rule.get("floor"), (int, float)):
+            if rule["rule"] == "satisfice" and score(rule.get("floor")) is None:
                 raise ConfigError(f"{where}: a satisfice rule needs a numeric floor")
+            ceilings = rule.get("ceilings", {})
+            if not isinstance(ceilings, dict):
+                raise ConfigError(f"{where}: ceilings must be keyed by budget")
+            for budget, ceiling in ceilings.items():
+                if budget not in spec["ceilings"]:
+                    raise ConfigError(f"{where}: unknown budget {budget!r} in role ceilings")
+                if score(ceiling) is None or ceiling < 0:
+                    raise ConfigError(f"{where}.{budget}: role ceiling must be a price")
     return req
 
 
@@ -160,13 +165,11 @@ def current_model(entry: dict, budget: str) -> str | None:
 # --------------------------------------------------------------- sources
 
 
-def fetch(url: str, key: str | None = None) -> bytes:
+def fetch(url: str) -> bytes:
     request = urllib.request.Request(url, headers={
         "Accept": "application/json",
         "User-Agent": "mrcall-ai-kit resolve-models",
     })
-    if key:
-        request.add_header("Authorization", f"Bearer {key}")
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read()
@@ -195,15 +198,6 @@ def complete_catalogue(doc: dict, data: list) -> None:
     total = doc.get("total_count")
     if isinstance(total, int) and total != len(data):
         raise Refused(f"the catalogue says it holds {total} entries and lists {len(data)}")
-
-
-def complete_benchmarks(doc: dict, data: list) -> None:
-    """Refuse benchmarks that cover fewer models than their `meta` counts."""
-    meta = doc.get("meta") if isinstance(doc.get("meta"), dict) else {}
-    count = meta.get("model_count")
-    listed = len({r.get("model_permaslug") for r in data if isinstance(r, dict)})
-    if isinstance(count, int) and count != listed:
-        raise Refused(f"the benchmarks say they cover {count} models and list {listed}")
 
 
 def opencode_models() -> bytes | None:
@@ -239,20 +233,15 @@ def read_sources(fixture: pathlib.Path | None) -> dict:
         read_at = load(FIXTURE_READ_AT, required=False)
         return {
             "catalogue": load(FIXTURE_CATALOGUE),
-            "benchmarks": load(FIXTURE_BENCHMARKS),
             "reachable": load(FIXTURE_REACHABLE, required=False),
             "unchecked_because": f"the fixture holds no {FIXTURE_REACHABLE}",
             "read_at": read_at.decode("utf-8").strip() if read_at else None,
         }
 
-    key = os.environ.get(KEY_ENV, "").strip()
-    if not key:
-        raise Refused(f"cannot read the benchmarks: {KEY_ENV} is not set")
     api = os.environ.get(API_ENV, DEFAULT_API).rstrip("/")
     read_at = now_utc()
     return {
         "catalogue": fetch(f"{api}/models"),
-        "benchmarks": fetch(f"{api}/benchmarks", key),
         "reachable": opencode_models(),
         "unchecked_because": "opencode is not on the PATH",
         "read_at": read_at,
@@ -262,7 +251,6 @@ def read_sources(fixture: pathlib.Path | None) -> dict:
 def save_sources(raw: dict, where: pathlib.Path) -> None:
     where.mkdir(parents=True, exist_ok=True)
     (where / FIXTURE_CATALOGUE).write_bytes(raw["catalogue"])
-    (where / FIXTURE_BENCHMARKS).write_bytes(raw["benchmarks"])
     if raw["reachable"] is not None:
         (where / FIXTURE_REACHABLE).write_bytes(raw["reachable"])
     if raw["read_at"]:
@@ -289,32 +277,13 @@ def score(value: object) -> int | float | None:
     """A number as the source wrote it, or None when it is not a number."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     return value
 
 
-def scores_by_slug(benchmarks: list) -> tuple[dict, set]:
-    """Artificial Analysis scores keyed by permaslug. A slug whose records
-    disagree is returned apart, and no model is scored from it."""
-    scores: dict[str, dict] = {}
-    ambiguous: set[str] = set()
-    for record in benchmarks:
-        if not isinstance(record, dict) or record.get("source") != SCORE_SOURCE:
-            continue
-        slug = record.get("model_permaslug")
-        if not slug:
-            continue
-        values = {name: score(record.get(field)) for name, field in INDEX_FIELDS.items()}
-        if slug in scores and scores[slug] != values:
-            ambiguous.add(slug)
-        scores[slug] = values
-    for slug in ambiguous:
-        del scores[slug]
-    return scores, ambiguous
-
-
-def candidates(catalogue: list, benchmarks: list, common: dict) -> tuple[list[dict], set]:
+def candidates(catalogue: list, common: dict) -> list[dict]:
     """Catalogue entries that meet what every role requires."""
-    scores, ambiguous = scores_by_slug(benchmarks)
     out = []
     for entry in catalogue:
         if not isinstance(entry, dict):
@@ -322,9 +291,11 @@ def candidates(catalogue: list, benchmarks: list, common: dict) -> tuple[list[di
         model = entry.get("id") or ""
         if any(model.endswith(variant) for variant in common["excluded_variants"]):
             continue
-        slug_scores = scores.get(entry.get("canonical_slug"))
-        if slug_scores is None:
+        benchmarks = entry.get("benchmarks")
+        analysis = benchmarks.get("artificial_analysis") if isinstance(benchmarks, dict) else None
+        if not isinstance(analysis, dict):
             continue
+        scores = {name: score(analysis.get(field)) for name, field in INDEX_FIELDS.items()}
         if common["tools"] and "tools" not in (entry.get("supported_parameters") or []):
             continue
         context = score(entry.get("context_length"))
@@ -334,15 +305,15 @@ def candidates(catalogue: list, benchmarks: list, common: dict) -> tuple[list[di
         price = per_million(pricing.get("completion"))
         if price is None:
             continue
-        if any(slug_scores[name] is None for name in common["required_scores"]):
+        if any(scores[name] is None for name in common["required_scores"]):
             continue
         out.append({
             "id": model,
             "price": price,
             "input_price": per_million(pricing.get("prompt")),
-            "scores": slug_scores,
+            "scores": scores,
         })
-    return out, ambiguous
+    return out
 
 
 def model_id(runtime: str, catalogue_id: str) -> str:
@@ -401,15 +372,29 @@ def resolve_runtime(runtime: str, spec: dict, pool: list[dict]) -> dict:
     for budget, ceiling in spec["ceilings"].items():
         cap = None if ceiling is None else Decimal(str(ceiling))
         raised_to = None
-        if cap is not None and any(min(c["price"] for c in options) > cap
-                                   for options in eligible.values()):
-            cap = max(min(c["price"] for c in options) for options in eligible.values())
-            raised_to = cap
+        role_caps = {role: Decimal(str(rule["ceilings"][budget])) for role, rule in roles.items()
+                     if budget in rule.get("ceilings", {})}
+        if cap is not None:
+            minima = [min(c["price"] for c in options) for role, options in eligible.items()
+                      if role not in role_caps]
+            if minima and max(minima) > cap:
+                cap = raised_to = max(minima)
         picks = {}
         for role, rule in roles.items():
-            under = [c for c in eligible[role] if cap is None or c["price"] <= cap]
+            explicit_cap = role_caps.get(role)
+            role_cap = cap
+            if explicit_cap is not None:
+                role_cap = explicit_cap if cap is None else min(cap, explicit_cap)
+            under = [c for c in eligible[role] if role_cap is None or c["price"] <= role_cap]
+            if not under:
+                limit = "effective" if role_cap != explicit_cap else "role"
+                raise Refused(f"{runtime}.{budget}.{role}: no candidate under {limit} ceiling {dollars(role_cap)}")
             pick, below = choose(rule, under)
             picks[role] = {"candidate": pick, "below_floor": below}
+            if explicit_cap is not None:
+                picks[role]["ceiling"] = explicit_cap
+                if role_cap < explicit_cap:
+                    picks[role]["effective_ceiling"] = role_cap
         budgets[budget] = {"ceiling": ceiling, "raised_to": raised_to, "roles": picks}
     return budgets
 
@@ -417,19 +402,14 @@ def resolve_runtime(runtime: str, spec: dict, pool: list[dict]) -> dict:
 def resolve(req: dict, raw: dict) -> dict:
     catalogue, cat_doc = payload_list(raw["catalogue"], "catalogue")
     complete_catalogue(cat_doc, catalogue)
-    benchmarks, bench_doc = payload_list(raw["benchmarks"], "benchmarks")
-    complete_benchmarks(bench_doc, benchmarks)
     reachable = reachable_ids(raw["reachable"])
-    pool, ambiguous = candidates(catalogue, benchmarks, req["common"])
-    meta = bench_doc.get("meta") if isinstance(bench_doc.get("meta"), dict) else {}
+    pool = candidates(catalogue, req["common"])
     return {
         "catalogue": catalogue,
-        "benchmarks_as_of": meta.get("as_of"),
         "read_at": raw["read_at"],
         "reachable": reachable,
         "unchecked_because": raw["unchecked_because"],
         "pool": pool,
-        "ambiguous": ambiguous,
         "runtimes": {
             runtime: resolve_runtime(runtime, spec, runtime_pool(runtime, pool, reachable))
             for runtime, spec in req["runtimes"].items()
@@ -474,13 +454,17 @@ def document(req: dict, result: dict) -> dict:
                     "price": {"input": number(c["input_price"]), "output": number(c["price"])},
                     "below_floor": picked["below_floor"],
                 }
+                if "ceiling" in picked:
+                    roles[role]["ceiling"] = number(picked["ceiling"])
+                if "effective_ceiling" in picked:
+                    roles[role]["effective_ceiling"] = number(picked["effective_ceiling"])
             runtimes[runtime][budget] = {
                 "ceiling": outcome["ceiling"],
                 "raised_to": number(outcome["raised_to"]),
                 "roles": roles,
             }
     return {
-        "as_of": {"benchmarks": result["benchmarks_as_of"], "catalogue": result["read_at"]},
+        "as_of": {"catalogue": result["read_at"]},
         "opencode_models_checked": result["reachable"] is not None,
         "runtimes": runtimes,
     }
@@ -509,13 +493,9 @@ def report(req: dict, agents: list[dict], result: dict) -> tuple[list[str], int,
     """The printed refresh: per runtime and budget, each agent's model now and
     its resolved model, with both prices and what the choice rests on."""
     lines = [
-        f"catalogue read {result['read_at'] or 'at an unrecorded time'}, "
-        f"benchmarks as of {result['benchmarks_as_of'] or 'an unrecorded date'}",
+        f"catalogue with embedded Artificial Analysis scores read {result['read_at'] or 'at an unrecorded time'}",
         f"{len(result['pool'])} catalogue entries meet every role's common requirements",
     ]
-    if result["ambiguous"]:
-        lines.append("not scored, their benchmark records disagree: "
-                     + ", ".join(sorted(result["ambiguous"])))
     if "opencode" in req["runtimes"]:
         if result["reachable"] is None:
             lines.append(f"OpenCode routes: not checked, {result['unchecked_because']}")
@@ -546,6 +526,10 @@ def report(req: dict, agents: list[dict], result: dict) -> tuple[list[str], int,
                     note += f", intelligence {c['scores']['intelligence']:g}"
                 if picked["below_floor"]:
                     note += f", below the floor of {rule['floor']:g}"
+                if "ceiling" in picked:
+                    note += f", role ceiling {dollars(picked['ceiling'])}"
+                if "effective_ceiling" in picked:
+                    note += f", effective ceiling {dollars(picked['effective_ceiling'])}"
                 rows.append((
                     "=" if old == new else "~", entry["name"], role,
                     f"{old or '-'} ({dollars(old_price(runtime, old, result['catalogue']))})",

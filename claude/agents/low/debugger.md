@@ -1,7 +1,7 @@
 ---
 name: debugger
 description: "Read-only causal diagnosis: follows actual failing data function by function to the first demonstrated divergence, separating evidence from hypotheses."
-model: claude-sonnet-5
+model: claude-sonnet-5-6
 tools: Read, Bash, Glob, Grep, Skill
 skills: kit-role-rules
 ---

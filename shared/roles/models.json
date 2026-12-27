@@ -1,7 +1,6 @@
 {
   "as_of": {
-    "benchmarks": "2026-09-25T00:01:54.762Z",
-    "catalogue": "2026-09-25T11:10:49Z"
+    "catalogue": "2026-12-26T23:58:56Z"
   },
   "opencode_models_checked": true,
   "runtimes": {
@@ -11,32 +10,30 @@
         "raised_to": null,
         "roles": {
           "execute": {
-            "model": "claude-sonnet-5",
-            "catalogue_id": "anthropic/claude-sonnet-5",
+            "model": "claude-sonnet-5-6",
+            "catalogue_id": "anthropic/claude-sonnet-5.6",
             "rule": "satisfice",
-            "index": "coding",
-            "score": 71.5,
+            "index": "coding_agent",
+            "score": 57,
             "scores": {
-              "intelligence": 38.2,
-              "coding": 71.5,
-              "agentic": 43.6
+              "intelligence": 59,
+              "coding_agent": 57
             },
             "price": {
               "input": 2,
               "output": 10
             },
-            "below_floor": true
+            "below_floor": false
           },
           "review": {
-            "model": "claude-sonnet-5",
-            "catalogue_id": "anthropic/claude-sonnet-5",
+            "model": "claude-sonnet-5-6",
+            "catalogue_id": "anthropic/claude-sonnet-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 38.2,
+            "score": 59,
             "scores": {
-              "intelligence": 38.2,
-              "coding": 71.5,
-              "agentic": 43.6
+              "intelligence": 59,
+              "coding_agent": 57
             },
             "price": {
               "input": 2,
@@ -45,15 +42,14 @@
             "below_floor": false
           },
           "verify": {
-            "model": "claude-sonnet-5",
-            "catalogue_id": "anthropic/claude-sonnet-5",
+            "model": "claude-sonnet-5-6",
+            "catalogue_id": "anthropic/claude-sonnet-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 38.2,
+            "score": 59,
             "scores": {
-              "intelligence": 38.2,
-              "coding": 71.5,
-              "agentic": 43.6
+              "intelligence": 59,
+              "coding_agent": 57
             },
             "price": {
               "input": 2,
@@ -62,25 +58,20 @@
             "below_floor": false
           },
           "debugger": {
-            "model": "claude-sonnet-5",
-            "catalogue_id": "anthropic/claude-sonnet-5",
+            "model": "claude-sonnet-5-6",
+            "catalogue_id": "anthropic/claude-sonnet-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 38.2,
+            "score": 59,
             "scores": {
-              "intelligence": 38.2,
-              "coding": 71.5,
-              "agentic": 43.6
+              "intelligence": 59,
+              "coding_agent": 57
             },
             "price": {
               "input": 2,
               "output": 10
             },
-            "below_floor": false,
-            "selection_reuse": {
-              "from_role": "verify",
-              "reason": "Identical selection requirements; reused recorded selection without a catalogue refresh on 2026-10-30."
-            }
+            "below_floor": false
           }
         }
       },
@@ -89,32 +80,30 @@
         "raised_to": null,
         "roles": {
           "execute": {
-            "model": "claude-sonnet-5",
-            "catalogue_id": "anthropic/claude-sonnet-5",
+            "model": "claude-sonnet-5-6",
+            "catalogue_id": "anthropic/claude-sonnet-5.6",
             "rule": "satisfice",
-            "index": "coding",
-            "score": 71.5,
+            "index": "coding_agent",
+            "score": 57,
             "scores": {
-              "intelligence": 38.2,
-              "coding": 71.5,
-              "agentic": 43.6
+              "intelligence": 59,
+              "coding_agent": 57
             },
             "price": {
               "input": 2,
               "output": 10
             },
-            "below_floor": true
+            "below_floor": false
           },
           "review": {
-            "model": "claude-opus-5-5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "claude-opus-5-6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
@@ -123,15 +112,14 @@
             "below_floor": false
           },
           "verify": {
-            "model": "claude-opus-5-5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "claude-opus-5-6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
@@ -140,25 +128,20 @@
             "below_floor": false
           },
           "debugger": {
-            "model": "claude-opus-5-5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "claude-opus-5-6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
               "output": 20
             },
-            "below_floor": false,
-            "selection_reuse": {
-              "from_role": "verify",
-              "reason": "Identical selection requirements; reused recorded selection without a catalogue refresh on 2026-10-30."
-            }
+            "below_floor": false
           }
         }
       },
@@ -167,32 +150,30 @@
         "raised_to": null,
         "roles": {
           "execute": {
-            "model": "claude-opus-5",
-            "catalogue_id": "anthropic/claude-opus-5",
+            "model": "claude-sonnet-5-6",
+            "catalogue_id": "anthropic/claude-sonnet-5.6",
             "rule": "satisfice",
-            "index": "coding",
-            "score": 78,
+            "index": "coding_agent",
+            "score": 57,
             "scores": {
-              "intelligence": 50.8,
-              "coding": 78,
-              "agentic": 56.5
+              "intelligence": 59,
+              "coding_agent": 57
             },
             "price": {
-              "input": 5,
-              "output": 25
+              "input": 2,
+              "output": 10
             },
             "below_floor": false
           },
           "review": {
-            "model": "claude-opus-5-5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "claude-opus-5-6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
@@ -201,15 +182,14 @@
             "below_floor": false
           },
           "verify": {
-            "model": "claude-opus-5-5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "claude-opus-5-6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
@@ -218,25 +198,20 @@
             "below_floor": false
           },
           "debugger": {
-            "model": "claude-opus-5-5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "claude-opus-5-6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
               "output": 20
             },
-            "below_floor": false,
-            "selection_reuse": {
-              "from_role": "verify",
-              "reason": "Identical selection requirements; reused recorded selection without a catalogue refresh on 2026-10-30."
-            }
+            "below_floor": false
           }
         }
       }
@@ -247,110 +222,100 @@
         "raised_to": null,
         "roles": {
           "execute": {
-            "model": "openrouter/google/gemini-3.8-flash",
-            "catalogue_id": "google/gemini-3.8-flash",
+            "model": "openrouter/subquadratic/subq-savant-1.5",
+            "catalogue_id": "subquadratic/subq-savant-1.5",
             "rule": "satisfice",
-            "index": "coding",
-            "score": 76.3,
+            "index": "coding_agent",
+            "score": 51,
             "scores": {
-              "intelligence": 40.9,
-              "coding": 76.3,
-              "agentic": 40.2
+              "intelligence": 38,
+              "coding_agent": 51
             },
             "price": {
-              "input": 0.75,
-              "output": 3.75
+              "input": 0.05,
+              "output": 0.25
             },
-            "below_floor": false
+            "below_floor": true
           },
           "orchestrate": {
-            "model": "openrouter/z-ai/glm-5.3",
-            "catalogue_id": "z-ai/glm-5.3",
+            "model": "openrouter/openai/gpt-6.1-terra",
+            "catalogue_id": "openai/gpt-6.1-terra",
             "rule": "maximise",
-            "index": "agentic",
-            "score": 53.1,
+            "index": "intelligence",
+            "score": 47,
             "scores": {
-              "intelligence": 44.8,
-              "coding": 74.8,
-              "agentic": 53.1
+              "intelligence": 47,
+              "coding_agent": 49
             },
             "price": {
-              "input": 1.4,
-              "output": 4.4
+              "input": 1,
+              "output": 5
             },
             "below_floor": false
           },
           "plan": {
-            "model": "openrouter/z-ai/glm-5.3",
-            "catalogue_id": "z-ai/glm-5.3",
+            "model": "openrouter/openai/gpt-6.1-terra",
+            "catalogue_id": "openai/gpt-6.1-terra",
             "rule": "maximise",
-            "index": "agentic",
-            "score": 53.1,
+            "index": "intelligence",
+            "score": 47,
             "scores": {
-              "intelligence": 44.8,
-              "coding": 74.8,
-              "agentic": 53.1
+              "intelligence": 47,
+              "coding_agent": 49
             },
             "price": {
-              "input": 1.4,
-              "output": 4.4
+              "input": 1,
+              "output": 5
             },
             "below_floor": false
           },
           "review": {
-            "model": "openrouter/x-ai/grok-4.7",
-            "catalogue_id": "x-ai/grok-4.7",
+            "model": "openrouter/openai/gpt-6.1-terra",
+            "catalogue_id": "openai/gpt-6.1-terra",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 46.4,
+            "score": 47,
             "scores": {
-              "intelligence": 46.4,
-              "coding": null,
-              "agentic": null
+              "intelligence": 47,
+              "coding_agent": 49
             },
             "price": {
-              "input": 1.6,
-              "output": 4.8
+              "input": 1,
+              "output": 5
             },
             "below_floor": false
           },
           "verify": {
-            "model": "openrouter/x-ai/grok-4.7",
-            "catalogue_id": "x-ai/grok-4.7",
+            "model": "openrouter/openai/gpt-6.1-terra",
+            "catalogue_id": "openai/gpt-6.1-terra",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 46.4,
+            "score": 47,
             "scores": {
-              "intelligence": 46.4,
-              "coding": null,
-              "agentic": null
+              "intelligence": 47,
+              "coding_agent": 49
             },
             "price": {
-              "input": 1.6,
-              "output": 4.8
+              "input": 1,
+              "output": 5
             },
             "below_floor": false
           },
           "debugger": {
-            "model": "openrouter/x-ai/grok-4.7",
-            "catalogue_id": "x-ai/grok-4.7",
+            "model": "openrouter/openai/gpt-6.1-terra",
+            "catalogue_id": "openai/gpt-6.1-terra",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 46.4,
+            "score": 47,
             "scores": {
-              "intelligence": 46.4,
-              "coding": null,
-              "agentic": null
+              "intelligence": 47,
+              "coding_agent": 49
             },
             "price": {
-              "input": 1.6,
-              "output": 4.8
+              "input": 1,
+              "output": 5
             },
-            "below_floor": false,
-            "selection_reuse": {
-              "from_role": "verify",
-              "reason": "Identical selection requirements; reused recorded selection without a catalogue refresh on 2026-10-30."
-            }
+            "below_floor": false
           }
         }
       },
@@ -359,66 +324,64 @@
         "raised_to": null,
         "roles": {
           "execute": {
-            "model": "openrouter/google/gemini-3.8-flash",
-            "catalogue_id": "google/gemini-3.8-flash",
+            "model": "openrouter/anthropic/claude-sonnet-5.6",
+            "catalogue_id": "anthropic/claude-sonnet-5.6",
             "rule": "satisfice",
-            "index": "coding",
-            "score": 76.3,
+            "index": "coding_agent",
+            "score": 57,
             "scores": {
-              "intelligence": 40.9,
-              "coding": 76.3,
-              "agentic": 40.2
+              "intelligence": 59,
+              "coding_agent": 57
             },
             "price": {
-              "input": 0.75,
-              "output": 3.75
+              "input": 2,
+              "output": 10
             },
             "below_floor": false
           },
           "orchestrate": {
-            "model": "openrouter/qwen/qwen3.8-max-0902",
-            "catalogue_id": "qwen/qwen3.8-max-0902",
-            "rule": "maximise",
-            "index": "agentic",
-            "score": 56,
-            "scores": {
-              "intelligence": 45.4,
-              "coding": 76.2,
-              "agentic": 56
-            },
-            "price": {
-              "input": 2,
-              "output": 6
-            },
-            "below_floor": false
-          },
-          "plan": {
-            "model": "openrouter/qwen/qwen3.8-max-0902",
-            "catalogue_id": "qwen/qwen3.8-max-0902",
-            "rule": "maximise",
-            "index": "agentic",
-            "score": 56,
-            "scores": {
-              "intelligence": 45.4,
-              "coding": 76.2,
-              "agentic": 56
-            },
-            "price": {
-              "input": 2,
-              "output": 6
-            },
-            "below_floor": false
-          },
-          "review": {
-            "model": "openrouter/anthropic/claude-opus-5.5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "openrouter/openai/gpt-6.1-terra",
+            "catalogue_id": "openai/gpt-6.1-terra",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 47,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 47,
+              "coding_agent": 49
+            },
+            "price": {
+              "input": 1,
+              "output": 5
+            },
+            "below_floor": false,
+            "ceiling": 6
+          },
+          "plan": {
+            "model": "openrouter/openai/gpt-6.1-terra",
+            "catalogue_id": "openai/gpt-6.1-terra",
+            "rule": "maximise",
+            "index": "intelligence",
+            "score": 47,
+            "scores": {
+              "intelligence": 47,
+              "coding_agent": 49
+            },
+            "price": {
+              "input": 1,
+              "output": 5
+            },
+            "below_floor": false,
+            "ceiling": 6
+          },
+          "review": {
+            "model": "openrouter/anthropic/claude-opus-5.6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
+            "rule": "maximise",
+            "index": "intelligence",
+            "score": 65,
+            "scores": {
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
@@ -427,15 +390,14 @@
             "below_floor": false
           },
           "verify": {
-            "model": "openrouter/anthropic/claude-opus-5.5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "openrouter/anthropic/claude-opus-5.6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
@@ -444,25 +406,20 @@
             "below_floor": false
           },
           "debugger": {
-            "model": "openrouter/anthropic/claude-opus-5.5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "openrouter/anthropic/claude-opus-5.6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
               "output": 20
             },
-            "below_floor": false,
-            "selection_reuse": {
-              "from_role": "verify",
-              "reason": "Identical selection requirements; reused recorded selection without a catalogue refresh on 2026-10-30."
-            }
+            "below_floor": false
           }
         }
       },
@@ -471,66 +428,62 @@
         "raised_to": null,
         "roles": {
           "execute": {
-            "model": "openrouter/google/gemini-3.8-flash",
-            "catalogue_id": "google/gemini-3.8-flash",
+            "model": "openrouter/anthropic/claude-sonnet-5.6",
+            "catalogue_id": "anthropic/claude-sonnet-5.6",
             "rule": "satisfice",
-            "index": "coding",
-            "score": 76.3,
+            "index": "coding_agent",
+            "score": 57,
             "scores": {
-              "intelligence": 40.9,
-              "coding": 76.3,
-              "agentic": 40.2
+              "intelligence": 59,
+              "coding_agent": 57
             },
             "price": {
-              "input": 0.75,
-              "output": 3.75
+              "input": 2,
+              "output": 10
             },
             "below_floor": false
           },
           "orchestrate": {
-            "model": "openrouter/anthropic/claude-fable-5.1",
-            "catalogue_id": "anthropic/claude-fable-5.1",
+            "model": "openrouter/anthropic/claude-opus-5.6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
-            "index": "agentic",
-            "score": 57.9,
+            "index": "intelligence",
+            "score": 65,
             "scores": {
-              "intelligence": 53.4,
-              "coding": 81.6,
-              "agentic": 57.9
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
-              "input": 10,
-              "output": 50
+              "input": 4,
+              "output": 20
             },
             "below_floor": false
           },
           "plan": {
-            "model": "openrouter/anthropic/claude-fable-5.1",
-            "catalogue_id": "anthropic/claude-fable-5.1",
+            "model": "openrouter/anthropic/claude-opus-5.6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
-            "index": "agentic",
-            "score": 57.9,
+            "index": "intelligence",
+            "score": 65,
             "scores": {
-              "intelligence": 53.4,
-              "coding": 81.6,
-              "agentic": 57.9
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
-              "input": 10,
-              "output": 50
+              "input": 4,
+              "output": 20
             },
             "below_floor": false
           },
           "review": {
-            "model": "openrouter/anthropic/claude-opus-5.5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "openrouter/anthropic/claude-opus-5.6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
@@ -539,15 +492,14 @@
             "below_floor": false
           },
           "verify": {
-            "model": "openrouter/anthropic/claude-opus-5.5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "openrouter/anthropic/claude-opus-5.6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
@@ -556,25 +508,20 @@
             "below_floor": false
           },
           "debugger": {
-            "model": "openrouter/anthropic/claude-opus-5.5",
-            "catalogue_id": "anthropic/claude-opus-5.5",
+            "model": "openrouter/anthropic/claude-opus-5.6",
+            "catalogue_id": "anthropic/claude-opus-5.6",
             "rule": "maximise",
             "index": "intelligence",
-            "score": 57.6,
+            "score": 65,
             "scores": {
-              "intelligence": 57.6,
-              "coding": null,
-              "agentic": null
+              "intelligence": 65,
+              "coding_agent": 60
             },
             "price": {
               "input": 4,
               "output": 20
             },
-            "below_floor": false,
-            "selection_reuse": {
-              "from_role": "verify",
-              "reason": "Identical selection requirements; reused recorded selection without a catalogue refresh on 2026-10-30."
-            }
+            "below_floor": false
           }
         }
       }

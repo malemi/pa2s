@@ -19,8 +19,8 @@
       },
       "roles": {
         "execute": {
-          "floor": 73,
-          "index": "coding",
+          "floor": 55,
+          "index": "coding_agent",
           "rule": "satisfice"
         },
         "review": {
@@ -45,17 +45,23 @@
       },
       "roles": {
         "execute": {
-          "floor": 73,
-          "index": "coding",
+          "floor": 55,
+          "index": "coding_agent",
           "rule": "satisfice"
         },
         "orchestrate": {
-          "index": "agentic",
-          "rule": "maximise"
+          "index": "intelligence",
+          "rule": "maximise",
+          "ceilings": {
+            "medium": 6
+          }
         },
         "plan": {
-          "index": "agentic",
-          "rule": "maximise"
+          "index": "intelligence",
+          "rule": "maximise",
+          "ceilings": {
+            "medium": 6
+          }
         },
         "review": {
           "index": "intelligence",

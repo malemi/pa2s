@@ -62,12 +62,15 @@ copy do not change already generated agents.
 
 No stub names a model. `shared/scripts/resolve-models.py` refreshes Claude Code
 and OpenCode choices: it
-reads OpenRouter's catalogue and benchmarks, applies `requirements.json` to
-them, and prints, for every agent on those runtimes and budget, the model it runs now, the model
+reads OpenRouter's free catalogue with embedded Artificial Analysis scores,
+applies `requirements.json`, and prints, for every agent on those runtimes and budget, the model it runs now, the model
 the rules choose, and both prices. With `--apply` it writes `models.json`; then
-`build-agents.py` renders the agents from it. The benchmarks need an OpenRouter
-key, read from `OPENROUTER_API_KEY` only. The refresh never runs at install or
-at delegation: an install places the rendering for the machine's budget, read
+`build-agents.py` renders the agents from it. No API key is needed. The
+`execute` role ranks on the coding-agent index with a floor of 55. The other
+roles rank on intelligence. OpenCode's medium `plan` and `orchestrate` roles
+have a hard ceiling of $6 per million output tokens. If no eligible model meets
+that ceiling, the refresh refuses to write a selection. The refresh never runs
+at install or at delegation: an install places the rendering for the machine's budget, read
 from `~/.config/mrcall-ai-kit/budget` (medium when absent), and every budget's
 rendering in `~/.config/mrcall-ai-kit/agents/`. Codex and Antigravity CLI
 agents inherit the session model and are outside this resolver.

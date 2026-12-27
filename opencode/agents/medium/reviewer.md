@@ -1,7 +1,7 @@
 ---
 description: Reviews briefs, plans, milestones, and final integration with bounded verdicts and proportionate evidence.
 mode: subagent
-model: openrouter/anthropic/claude-opus-5.5
+model: openrouter/anthropic/claude-opus-5.6
 temperature: 0.1
 permission:
   read: allow

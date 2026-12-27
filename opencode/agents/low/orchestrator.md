@@ -2,7 +2,7 @@
 name: orchestrator
 description: Autonomous engineering lead — resolves, implements, delegates selectively, and verifies proportionately.
 mode: primary
-model: openrouter/z-ai/glm-5.3
+model: openrouter/openai/gpt-6.1-terra
 permission:
   question: allow
   read: allow

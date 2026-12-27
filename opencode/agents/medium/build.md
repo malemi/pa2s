@@ -1,7 +1,7 @@
 ---
 description: Autonomous engineering lead for implementation and selective delegation.
 mode: primary
-model: openrouter/qwen/qwen3.8-max-0902
+model: openrouter/openai/gpt-6.1-terra
 permission:
   read: allow
   glob: allow

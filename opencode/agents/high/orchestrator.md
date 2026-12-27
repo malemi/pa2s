@@ -2,7 +2,7 @@
 name: orchestrator
 description: Autonomous engineering lead — resolves, implements, delegates selectively, and verifies proportionately.
 mode: primary
-model: openrouter/anthropic/claude-fable-5.1
+model: openrouter/anthropic/claude-opus-5.6
 permission:
   question: allow
   read: allow

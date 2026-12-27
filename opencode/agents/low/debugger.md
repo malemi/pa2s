@@ -1,7 +1,7 @@
 ---
 description: "Read-only causal diagnosis: follows actual failing data function by function to the first demonstrated divergence, separating evidence from hypotheses."
 mode: subagent
-model: openrouter/x-ai/grok-4.7
+model: openrouter/openai/gpt-6.1-terra
 temperature: 0.1
 permission:
   read: allow
