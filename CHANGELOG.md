@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.24.0 — 2026-12-27
+
 - **The installed directories use the PA²S name.** Updating a former default installation relocates its configuration, local state and kit-owned data to `pa2s`, preserving recorded backups, settings, hook registrations and local databases. The migration uses a recoverable transaction, and existing repository v9 managed blocks can be upgraded with `doc-migrate.py`.
 
 ## v9.23.0 — 2026-12-27
