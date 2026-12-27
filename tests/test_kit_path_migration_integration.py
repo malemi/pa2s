@@ -229,8 +229,26 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
 
     @staticmethod
     def query(path, sql, parameters=()):
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
-            return conn.execute(sql, parameters).fetchall()
+        # A quiescent WAL-mode database can have no sidecars, especially after
+        # migration checkpoints it and restores WAL mode. Use the same
+        # side-effect-free read as the migration's own preflight. If WAL data
+        # exists, read it rather than treating the main file as immutable.
+        assert path.is_file(), f"Missing database: {path}"
+        wal = Path(str(path) + "-wal")
+        shm = Path(str(path) + "-shm")
+        mode = "mode=ro"
+        if not wal.exists():
+            mode += "&immutable=1"
+        try:
+            with closing(sqlite3.connect(path.as_uri() + "?" + mode, uri=True)) as conn:
+                return conn.execute(sql, parameters).fetchall()
+        except sqlite3.Error as error:
+            with path.open("rb") as stream:
+                journal_header = stream.read(20)[18:20].hex()
+            raise AssertionError(
+                f"SQLite {sqlite3.sqlite_version}: {path}, {mode}, journal header={journal_header}, "
+                f"WAL bytes={wal.stat().st_size if wal.exists() else 'absent'}, SHM={shm.exists()}: {error}"
+            ) from error
 
     def prepare_runtime(self):
         import websockets
