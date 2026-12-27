@@ -289,7 +289,7 @@ def score(value: object) -> int | float | None:
 
 
 ID_COMPONENT = r"[A-Za-z0-9][A-Za-z0-9._+@~-]*"
-CATALOGUE_ID = re.compile(rf"{ID_COMPONENT}/{ID_COMPONENT}(?::{ID_COMPONENT})*")
+CATALOGUE_ID = re.compile(rf"~?{ID_COMPONENT}/{ID_COMPONENT}(?::{ID_COMPONENT})*")
 CLAUDE_ID = re.compile(rf"[A-Za-z][A-Za-z0-9._+@~-]*(?::{ID_COMPONENT})*")
 YAML_RESERVED = {"null", "true", "false", "yes", "no", "on", "off", "y", "n"}
 

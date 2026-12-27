@@ -376,7 +376,8 @@ class Degrades(ResolverCase):
     def test_a_malformed_id_does_not_replace_the_selection(self) -> None:
         kit = self.kit()
         for invalid in ("anthropic/#invalid", "anthropic/true", "anthropic/null",
-                        "anthropic/123", "vendor/bad/name", "vendor/bad:"):
+                        "anthropic/123", "vendor/bad/name", "vendor/bad:",
+                        "~~vendor/model", "~vendor/#invalid"):
             with self.subTest(model=invalid):
                 fixture = write_fixture(self.base / "fx", world() + [entry(invalid, 2)])
                 self.assert_refused(kit.run("--fixture", str(fixture), "--apply"), kit,
@@ -560,6 +561,23 @@ print(json.dumps({'selection': selection, 'warnings': warnings}))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(server.auth, {})
         self.assertEqual(json.loads(run.stdout), {"selection": old, "warnings": []})
+
+    def test_openrouter_provider_alias_resolves_and_reuses_cached_id(self) -> None:
+        alias = "~vendor/model-latest:tee"
+        catalogue = world(BASE + [(alias, 2, 99, 99)])
+        routes = fake_opencode(self.base / "alias-list",
+                               listing=self.listed + [f"openrouter/{alias}"])
+        with Server({"/api/v1/models": (200, {"data": catalogue})}) as server:
+            run = self.machine(None, server, path=routes)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        selected = json.loads(run.stdout)["selection"]
+        pick = selected["runtimes"]["opencode"]["medium"]["roles"]["verify"]
+        self.assertEqual(pick["model"], f"openrouter/{alias}")
+        with Server({}) as server:
+            cached = self.machine(selected, server, if_stale=True)
+            self.assertEqual(cached.returncode, 0, cached.stderr)
+            self.assertEqual(server.auth, {})
+        self.assertEqual(json.loads(cached.stdout), {"selection": selected, "warnings": []})
 
     def test_stale_opencode_is_retried_without_rechoosing_fresh_claude(self) -> None:
         old = self.initial()
