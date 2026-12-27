@@ -1,0 +1,450 @@
+"""Zero-token OS-level SQLite WAL cursor watcher (Linux inotify / macOS kqueue) and `board wait`."""
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import errno
+import fcntl
+import os
+from pathlib import Path
+import select
+import selectors
+import sqlite3
+import struct
+import sys
+import time
+from urllib.parse import quote
+
+from .router_store import RouterStore
+from .store import BoardError, BoardStore, default_board_home
+
+# Linux inotify constants
+_IN_MODIFY = 0x00000002
+_IN_CLOSE_WRITE = 0x00000008
+_IN_MOVED_TO = 0x00000080
+_IN_CREATE = 0x00000100
+_IN_MASK = _IN_MODIFY | _IN_CLOSE_WRITE | _IN_MOVED_TO | _IN_CREATE
+_INOTIFY_EVENT_HDR = struct.Struct('iIII')
+
+
+def _init_linux_inotify(watch_dir):
+    if sys.platform != 'linux':
+        return None
+    libc_name = ctypes.util.find_library('c')
+    if not libc_name:
+        return None
+    try:
+        libc = ctypes.CDLL(libc_name, use_errno=True)
+        init1 = libc.inotify_init1
+        init1.argtypes = [ctypes.c_int]
+        init1.restype = ctypes.c_int
+        add_watch = libc.inotify_add_watch
+        add_watch.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+        add_watch.restype = ctypes.c_int
+    except (OSError, AttributeError):
+        return None
+    flags = getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_CLOEXEC', 0)
+    fd = init1(flags)
+    if fd < 0:
+        return None
+    wd = add_watch(fd, os.fsencode(watch_dir), _IN_MASK)
+    if wd < 0:
+        os.close(fd)
+        return None
+    return fd
+
+
+class BoardCursorWatcher:
+    """Watch board_home for board.sqlite3 / board.sqlite3-wal updates at 0% idle CPU and 0 tokens."""
+
+    def __init__(self, board_home=None, env=None, ensure_dir=True):
+        self.root = Path(board_home or default_board_home(env)).expanduser().absolute()
+        self.env = env
+        self.db_path = self.root / 'board.sqlite3'
+        self.wal_path = Path(str(self.db_path) + '-wal')
+        for part in [self.root, *self.root.parents]:
+            if part.is_symlink():
+                raise BoardError(f'symlink board path refused: {part}')
+        if ensure_dir:
+            self.root.parent.mkdir(parents=True, exist_ok=True)
+            self.root.mkdir(mode=0o700, exist_ok=True)
+            BoardStore._private(self.root, directory=True)
+
+        self.backend = 'poll'
+        self._inotify_fd = None
+        self._selector = None
+        self._kq = None
+        self._kq_dir_fd = None
+        self._kq_wal_fd = None
+        self._kq_wal_ino = None
+        self._last_wal_sig = None
+        self._last_data_version = None
+
+        self._setup_os_watcher()
+
+    def _setup_os_watcher(self):
+        if sys.platform == 'linux' and self.root.is_dir():
+            fd = _init_linux_inotify(self.root)
+            if fd is not None:
+                self._inotify_fd = fd
+                self._selector = selectors.DefaultSelector()
+                self._selector.register(fd, selectors.EVENT_READ)
+                self.backend = 'inotify'
+                return
+        if sys.platform == 'darwin' and hasattr(select, 'kqueue') and self.root.is_dir():
+            try:
+                self._kq = select.kqueue()
+                o_evtonly = getattr(os, 'O_EVTONLY', os.O_RDONLY)
+                self._kq_dir_fd = os.open(self.root, o_evtonly | os.O_NOFOLLOW)
+                fflags = (
+                    select.KQ_NOTE_WRITE
+                    | select.KQ_NOTE_EXTEND
+                    | select.KQ_NOTE_RENAME
+                    | select.KQ_NOTE_ATTRIB
+                )
+                ev = select.kevent(
+                    self._kq_dir_fd,
+                    filter=select.KQ_FILTER_VNODE,
+                    flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                    fflags=fflags,
+                )
+                self._kq.control([ev], 0, 0)
+                self._attach_kqueue_wal()
+                self.backend = 'kqueue'
+                return
+            except OSError:
+                self._close_kqueue()
+
+    def _attach_kqueue_wal(self):
+        if self._kq is None:
+            return
+        try:
+            st = self.wal_path.lstat()
+        except OSError:
+            if self._kq_wal_fd is not None:
+                try:
+                    os.close(self._kq_wal_fd)
+                except OSError:
+                    pass
+                self._kq_wal_fd = None
+                self._kq_wal_ino = None
+            return
+        ino = (st.st_dev, st.st_ino)
+        if self._kq_wal_fd is not None and self._kq_wal_ino == ino:
+            return
+        if self._kq_wal_fd is not None:
+            try:
+                os.close(self._kq_wal_fd)
+            except OSError:
+                pass
+            self._kq_wal_fd = None
+            self._kq_wal_ino = None
+        try:
+            o_evtonly = getattr(os, 'O_EVTONLY', os.O_RDONLY)
+            fd = os.open(self.wal_path, o_evtonly | os.O_NOFOLLOW)
+            fflags = (
+                select.KQ_NOTE_WRITE
+                | select.KQ_NOTE_EXTEND
+                | select.KQ_NOTE_RENAME
+                | select.KQ_NOTE_DELETE
+            )
+            ev = select.kevent(
+                fd,
+                filter=select.KQ_FILTER_VNODE,
+                flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                fflags=fflags,
+            )
+            self._kq.control([ev], 0, 0)
+            self._kq_wal_fd = fd
+            self._kq_wal_ino = ino
+        except OSError:
+            pass
+
+    def _close_kqueue(self):
+        for attr in ('_kq_wal_fd', '_kq_dir_fd'):
+            fd = getattr(self, attr, None)
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                setattr(self, attr, None)
+        if self._kq is not None:
+            try:
+                self._kq.close()
+            except OSError:
+                pass
+            self._kq = None
+
+    def close(self):
+        if self._selector is not None:
+            try:
+                self._selector.close()
+            except OSError:
+                pass
+            self._selector = None
+        if self._inotify_fd is not None:
+            try:
+                os.close(self._inotify_fd)
+            except OSError:
+                pass
+            self._inotify_fd = None
+        self._close_kqueue()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+    def _stat_signature(self):
+        sig = []
+        for path in (self.db_path, self.wal_path):
+            try:
+                st = path.lstat()
+                sig.append((st.st_ino, st.st_size, st.st_mtime_ns))
+            except OSError:
+                sig.append(None)
+        return tuple(sig)
+
+    def _drain_inotify(self):
+        relevant = False
+        while True:
+            try:
+                buf = os.read(self._inotify_fd, 8192)
+            except BlockingIOError:
+                break
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    break
+                raise
+            if not buf:
+                break
+            offset = 0
+            while offset + _INOTIFY_EVENT_HDR.size <= len(buf):
+                _wd, _mask, _cookie, length = _INOTIFY_EVENT_HDR.unpack_from(buf, offset)
+                offset += _INOTIFY_EVENT_HDR.size
+                raw_name = buf[offset:offset + length].rstrip(b'\x00')
+                offset += length
+                if not raw_name or raw_name.startswith(b'board.sqlite3'):
+                    relevant = True
+        return relevant
+
+    def wait_for_change(self, timeout=None):
+        """Block until board.sqlite3* changes or timeout expires. Returns True if notified."""
+        if self.backend == 'inotify':
+            deadline = None if timeout is None else (time.monotonic() + max(0.0, float(timeout)))
+            while True:
+                remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+                events = self._selector.select(remaining)
+                if not events:
+                    return False
+                if self._drain_inotify():
+                    return True
+                if deadline is not None and time.monotonic() >= deadline:
+                    return False
+        if self.backend == 'kqueue':
+            self._attach_kqueue_wal()
+            events = self._kq.control(None, 8, timeout)
+            self._attach_kqueue_wal()
+            return bool(events)
+        # Portable bounded fallback when neither inotify nor kqueue is available.
+        sleep_for = 0.25 if timeout is None else min(0.25, max(0.0, float(timeout)))
+        if sleep_for > 0:
+            time.sleep(sleep_for)
+        sig = self._stat_signature()
+        changed = sig != self._last_wal_sig
+        self._last_wal_sig = sig
+        return changed
+
+    def _is_init_lock_held(self):
+        lock_path = self.root / '.lock'
+        if not lock_path.exists() or lock_path.is_symlink():
+            return False
+        try:
+            fd = os.open(lock_path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            return False
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+
+    def _open_store_for_watch(self):
+        """Open BoardStore read-only, tolerating brief mid-init / WAL-checkpoint races without weakening fail-closed errors."""
+        retry_deadline = time.monotonic() + 0.5
+        while True:
+            try:
+                st = self.db_path.lstat()
+            except FileNotFoundError:
+                return None
+            if st.st_size == 0:
+                if time.monotonic() < retry_deadline:
+                    time.sleep(0.01)
+                    continue
+                return None
+            try:
+                return BoardStore(self.root, read_only=True, env=self.env)
+            except BoardError as exc:
+                msg = str(exc)
+                transient_init = (
+                    'unsupported board schema version 0' in msg
+                    or 'missing entries table' in msg
+                    or 'database is locked' in msg
+                    or 'unable to open database file' in msg
+                )
+                if transient_init and time.monotonic() < retry_deadline and (
+                    self._is_init_lock_held() or self.db_path.stat().st_size == 0
+                ):
+                    time.sleep(0.015)
+                    continue
+                if 'unsupported board schema version 0' in msg and time.monotonic() < retry_deadline:
+                    # Initializer may have just released .lock right before its schema commit became visible.
+                    time.sleep(0.015)
+                    continue
+                raise
+
+    def read_since(self, since_seq, project=None, kind=None, limit=200):
+        """Read entries with sequence > since_seq via short-lived read-only cursor (always closed)."""
+        self._last_wal_sig = self._stat_signature()
+        if not self.db_path.exists():
+            return []
+        store = self._open_store_for_watch()
+        if store is None:
+            return []
+        try:
+            if store.conn is None:
+                return []
+            dv_cur = store.conn.execute('PRAGMA data_version')
+            try:
+                row = dv_cur.fetchone()
+                self._last_data_version = int(row[0]) if row else None
+            finally:
+                dv_cur.close()
+            clauses = ['sequence>?']
+            params = [int(since_seq)]
+            if project is not None:
+                clauses.append('project_root=?')
+                params.append(project)
+            if kind is not None:
+                clauses.append('kind=?')
+                params.append(kind)
+            where = 'WHERE ' + ' AND '.join(clauses)
+            cur = store.conn.execute(
+                f'SELECT * FROM entries {where} ORDER BY sequence ASC LIMIT ?',
+                (*params, int(limit)),
+            )
+            try:
+                rows = cur.fetchall()
+            finally:
+                cur.close()
+            return [BoardStore._row_to_dict(r) for r in rows]
+        finally:
+            store.close()
+
+    def current_max_sequence(self):
+        if not self.db_path.exists():
+            return 0
+        store = self._open_store_for_watch()
+        if store is None:
+            return 0
+        try:
+            return store.max_sequence()
+        finally:
+            store.close()
+
+
+def entry_matches_recipient(entry, runtime, session_id):
+    """Return True if entry is addressed to (runtime, session_id) and not self-authored."""
+    if entry.get('runtime') == runtime and entry.get('session_id') == session_id:
+        return False
+    meta = entry.get('metadata') or {}
+    to_rt = meta.get('to_runtime')
+    to_sid = meta.get('to_session')
+    if not to_rt and not to_sid:
+        return False
+    if to_rt and to_rt != runtime:
+        return False
+    if to_sid and to_sid != session_id:
+        return False
+    return True
+
+
+def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=False,
+                     runtime=None, session_id=None, kind=None, timeout=None, env=None):
+    """Wait at zero tokens until matching board entries appear after since_seq."""
+    if for_me and (not runtime or not session_id):
+        raise BoardError('--for-me requires an identifiable actor (env or --runtime/--session-id)')
+    if timeout is not None and (isinstance(timeout, bool) or float(timeout) < 0):
+        raise BoardError('--timeout must be a nonnegative number of seconds')
+
+    with BoardCursorWatcher(board_home=board_home, env=env, ensure_dir=True) as watcher:
+        cursor = watcher.current_max_sequence() if since_seq is None else int(since_seq)
+        deadline = None if timeout is None else (time.monotonic() + float(timeout))
+        lease_active = False
+
+        if for_me:
+            ttl = max(60.0, float(timeout) + 60.0) if timeout is not None else 3600.0
+            with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                rstore.register_wait_lease(runtime, session_id, project, cursor, ttl_seconds=ttl)
+            lease_active = True
+
+        try:
+            page_limit = 200
+            while True:
+                entries = watcher.read_since(cursor, project=project, kind=kind, limit=page_limit)
+                if entries:
+                    cursor = max(cursor, entries[-1]['sequence'])
+                    matched = [e for e in entries if entry_matches_recipient(e, runtime, session_id)] if for_me else entries
+                    if matched:
+                        if for_me:
+                            with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                                for item in matched:
+                                    claimed = rstore.claim_delivery(
+                                        item['id'], item['sequence'], item['project_root'],
+                                        item['runtime'], item['session_id'],
+                                        runtime, session_id,
+                                        via='wait', state='delivered',
+                                    )
+                                    if claimed is None:
+                                        existing = rstore.get_delivery_for(item['id'], runtime, session_id)
+                                        if existing and existing['state'] in ('pending_relay', 'deferred_waiting', 'rate_limited'):
+                                            rstore.update_delivery(existing['delivery_id'], state='delivered', via='wait')
+                        return {
+                            'timed_out': False,
+                            'backend': watcher.backend,
+                            'last_sequence': cursor,
+                            'entries': matched,
+                        }
+                    if len(entries) >= page_limit:
+                        continue
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return {
+                            'timed_out': True,
+                            'backend': watcher.backend,
+                            'last_sequence': cursor,
+                            'entries': [],
+                        }
+                    wait_slice = min(remaining, 30.0)
+                else:
+                    wait_slice = 30.0 if for_me else None
+                watcher.wait_for_change(timeout=wait_slice)
+                if for_me and deadline is None:
+                    with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                        rstore.register_wait_lease(runtime, session_id, project, cursor, ttl_seconds=3600.0)
+        finally:
+            if lease_active:
+                try:
+                    with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                        rstore.release_wait_lease(runtime, session_id)
+                except (BoardError, OSError, sqlite3.Error):
+                    pass

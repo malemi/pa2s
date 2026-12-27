@@ -1,4 +1,6 @@
 """Owner-only append-only SQLite store for the PA²S shared local board."""
+from __future__ import annotations
+
 import contextlib
 import fcntl
 import importlib.util
@@ -14,8 +16,13 @@ import uuid
 
 BOARD_SCHEMA_VERSION = 1
 RUNTIMES = ('claude', 'codex', 'opencode', 'agy', 'muse', 'dashboard', 'operator')
+AGENT_RUNTIMES = ('claude', 'codex', 'opencode', 'agy', 'muse')
 KINDS = ('message', 'claim', 'release', 'handoff', 'hold', 'veto', 'lift', 'question', 'reply')
+REPLYABLE_KINDS = ('question', 'message', 'handoff', 'reply')
 ATTRIBUTION_SOURCES = ('env', 'self-declared', 'dashboard')
+DELIVERY_MODES = ('auto', 'none')
+DEFAULT_MAX_HOPS = 4
+MAX_HOPS_LIMIT = 16
 
 
 class BoardError(ValueError):
@@ -37,9 +44,33 @@ def validate_session_id(value, name='session_id'):
     return value
 
 
+def _validate_max_hops(value):
+    if value is None:
+        return DEFAULT_MAX_HOPS
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_HOPS_LIMIT:
+        raise BoardError(f'max_hops must be an integer in 1..{MAX_HOPS_LIMIT}')
+    return value
+
+
+def _validate_max_tokens(value):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise BoardError('max_tokens must be a positive integer')
+    return value
+
+
+def default_kit_home(env=None):
+    env = os.environ if env is None else env
+    explicit = (env.get('PA2S_HOME') or '').strip() or (env.get('MRCALL_KIT_HOME') or '').strip()
+    if explicit:
+        return Path(explicit).expanduser().absolute()
+    return (Path.home() / '.config/pa2s').absolute()
+
+
 def default_board_home(env=None):
     env = os.environ if env is None else env
-    explicit = env.get('MRCALL_KIT_BOARD_HOME')
+    explicit = (env.get('PA2S_BOARD_HOME') or '').strip() or (env.get('MRCALL_KIT_BOARD_HOME') or '').strip()
     if explicit:
         return Path(explicit).expanduser().absolute()
     base = Path(env.get('XDG_STATE_HOME') or str(Path.home() / '.local/state')).expanduser()
@@ -112,20 +143,37 @@ def detect_actor(runtime=None, session_id=None, env=None):
     """Return (runtime, session_id, attribution_source) from client env or explicit args."""
     env = os.environ if env is None else env
     if runtime is None and session_id is None:
+        detected = []
         cc_id = (env.get('CLAUDE_CODE_SESSION_ID') or '').strip()
+        if cc_id:
+            detected.append(('claude', cc_id, 'CLAUDE_CODE_SESSION_ID'))
         codex_id = (env.get('CODEX_THREAD_ID') or '').strip()
-        if cc_id and codex_id:
+        if codex_id:
+            detected.append(('codex', codex_id, 'CODEX_THREAD_ID'))
+        agy_root = (env.get('ANTIGRAVITY_ROOT_CONVERSATION_ID') or '').strip()
+        agy_conv = (env.get('ANTIGRAVITY_CONVERSATION_ID') or '').strip()
+        if agy_root:
+            detected.append(('agy', agy_root, 'ANTIGRAVITY_ROOT_CONVERSATION_ID'))
+        elif agy_conv:
+            detected.append(('agy', agy_conv, 'ANTIGRAVITY_CONVERSATION_ID'))
+        oc_id = (env.get('PA2S_OPENCODE_SESSION_ID') or '').strip() or (env.get('OPENCODE_SESSION_ID') or '').strip()
+        if oc_id:
+            var_name = 'PA2S_OPENCODE_SESSION_ID' if (env.get('PA2S_OPENCODE_SESSION_ID') or '').strip() else 'OPENCODE_SESSION_ID'
+            detected.append(('opencode', oc_id, var_name))
+
+        if len(detected) > 1:
+            vars_list = ' and '.join(item[2] for item in detected)
             raise BoardError(
-                'ambiguous environment: both CLAUDE_CODE_SESSION_ID and CODEX_THREAD_ID are set; '
+                f'ambiguous environment: both {vars_list} are set; '
                 'pass --runtime and --session-id'
             )
-        if cc_id:
-            return 'claude', validate_session_id(cc_id, 'CLAUDE_CODE_SESSION_ID'), 'env'
-        if codex_id:
-            return 'codex', validate_session_id(codex_id, 'CODEX_THREAD_ID'), 'env'
+        if len(detected) == 1:
+            rt, sid, var_name = detected[0]
+            return rt, validate_session_id(sid, var_name), 'env'
         raise BoardError(
             'actor runtime and session_id required: pass --runtime and --session-id '
-            '(neither CLAUDE_CODE_SESSION_ID nor CODEX_THREAD_ID is set)'
+            '(none of CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, ANTIGRAVITY_CONVERSATION_ID, '
+            'or OPENCODE_SESSION_ID is set)'
         )
     if runtime is None or session_id is None:
         raise BoardError('both --runtime and --session-id must be provided together')
@@ -141,6 +189,20 @@ def _validate_actor(runtime, session_id, attribution_source):
     if attribution_source not in ATTRIBUTION_SOURCES:
         raise BoardError(f'attribution_source must be one of {ATTRIBUTION_SOURCES}; got {attribution_source!r}')
     return runtime, session_id, attribution_source
+
+
+def _validate_target(target_runtime, target_session_id):
+    if target_runtime is not None and target_runtime not in RUNTIMES:
+        raise BoardError(f'target_runtime must be one of {RUNTIMES}; got {target_runtime!r}')
+    if target_session_id is not None:
+        target_session_id = validate_session_id(target_session_id, 'target_session_id')
+    return target_runtime, target_session_id
+
+
+def _validate_deliver(deliver):
+    if deliver is not None and deliver not in DELIVERY_MODES:
+        raise BoardError(f'deliver must be one of {DELIVERY_MODES}; got {deliver!r}')
+    return deliver
 
 
 class BoardStore:
@@ -191,10 +253,6 @@ class BoardStore:
         self.root.parent.mkdir(parents=True, exist_ok=True)
         self.root.mkdir(mode=0o700, exist_ok=True)
         self._private(self.root, directory=True)
-        self._check_sqlite_files()
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        os.close(fd)
-        self._private(self.path)
         lock_path = self.root / '.lock'
         if lock_path.is_symlink():
             raise BoardError(f'symlink board lock refused: {lock_path}')
@@ -210,6 +268,12 @@ class BoardStore:
                 raise BoardError(f'unsafe ownership, type, permissions or hard-link: {lock_path}')
             os.fchmod(lock_fd, 0o600)
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            self._check_sqlite_files()
+            if self.path.is_symlink():
+                raise BoardError(f'symlink board file refused: {self.path}')
+            if not self.path.exists():
+                self._create_initial_db()
+            self._private(self.path)
             self.conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
             self.conn.row_factory = sqlite3.Row
             self.conn.execute('PRAGMA busy_timeout=10000')
@@ -239,7 +303,13 @@ class BoardStore:
         for suffix in ('', '-wal', '-shm', '-journal'):
             candidate = Path(str(self.path) + suffix)
             if candidate.exists() or candidate.is_symlink():
-                self._private(candidate)
+                try:
+                    self._private(candidate)
+                except BoardError:
+                    # A WAL/SHM sidecar can disappear mid-checkpoint on concurrent writer close.
+                    if suffix and not candidate.exists() and not candidate.is_symlink():
+                        continue
+                    raise
 
     @staticmethod
     def _private(path, directory=False):
@@ -253,15 +323,37 @@ class BoardStore:
         if not directory and info.st_nlink != 1:
             raise BoardError(f'hard-linked board file refused: {path}')
 
-    def _schema(self):
-        version = self.conn.execute('PRAGMA user_version').fetchone()[0]
-        if version > BOARD_SCHEMA_VERSION:
-            raise BoardError(f'newer board schema {version}; supported {BOARD_SCHEMA_VERSION}')
-        if version == BOARD_SCHEMA_VERSION:
-            return
-        tables = self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-        if tables:
-            raise BoardError('unversioned populated board database refused')
+    def _create_initial_db(self):
+        tmp_path = self.root / f'.board.init.{os.getpid()}.{uuid.uuid4().hex[:8]}'
+        fd = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+        conn = None
+        try:
+            conn = sqlite3.connect(tmp_path, timeout=10, isolation_level=None)
+            conn.execute('PRAGMA journal_mode=DELETE')
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                self._apply_schema_statements(conn)
+                conn.execute('COMMIT')
+            except BaseException:
+                conn.execute('ROLLBACK')
+                raise
+            conn.close()
+            conn = None
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, self.path)
+        except BaseException:
+            if conn is not None:
+                conn.close()
+            for suffix in ('', '-wal', '-shm', '-journal'):
+                try:
+                    Path(str(tmp_path) + suffix).unlink()
+                except OSError:
+                    pass
+            raise
+
+    @staticmethod
+    def _apply_schema_statements(conn):
         statements = [
             'CREATE TABLE entries ('
             'sequence INTEGER PRIMARY KEY AUTOINCREMENT, '
@@ -284,7 +376,18 @@ class BoardStore:
             f'PRAGMA user_version={BOARD_SCHEMA_VERSION}',
         ]
         for statement in statements:
-            self.conn.execute(statement)
+            conn.execute(statement)
+
+    def _schema(self):
+        version = self.conn.execute('PRAGMA user_version').fetchone()[0]
+        if version > BOARD_SCHEMA_VERSION:
+            raise BoardError(f'newer board schema {version}; supported {BOARD_SCHEMA_VERSION}')
+        if version == BOARD_SCHEMA_VERSION:
+            return
+        tables = self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        if tables:
+            raise BoardError('unversioned populated board database refused')
+        self._apply_schema_statements(self.conn)
 
     @contextlib.contextmanager
     def _transaction(self):
@@ -326,6 +429,69 @@ class BoardStore:
         )
         row = self.conn.execute('SELECT * FROM entries WHERE id=?', (entry_id,)).fetchone()
         return self._row_to_dict(row)
+
+    def _routing_metadata(self, runtime, session_id, *, parent=None, target_runtime=None,
+                          target_session_id=None, max_hops=None, max_tokens=None,
+                          deliver=None, extra=None):
+        target_runtime, target_session_id = _validate_target(target_runtime, target_session_id)
+        deliver = _validate_deliver(deliver)
+        requested_hops = _validate_max_hops(max_hops) if max_hops is not None else None
+        validated_tokens = _validate_max_tokens(max_tokens)
+
+        meta = dict(extra or {})
+        if parent is not None:
+            parent_meta = json.loads(parent['metadata_json'] or '{}')
+            thread_root = parent_meta.get('thread_root_id') or parent['id']
+            parent_hop = parent_meta.get('hop_count', 0)
+            if isinstance(parent_hop, bool) or not isinstance(parent_hop, int) or parent_hop < 0:
+                parent_hop = 0
+            hop_count = parent_hop + 1
+            parent_max = parent_meta.get('max_hops')
+            if isinstance(parent_max, bool) or not isinstance(parent_max, int) or parent_max < 1:
+                parent_max = DEFAULT_MAX_HOPS
+            effective_max_hops = min(requested_hops, parent_max) if requested_hops is not None else parent_max
+            meta['thread_root_id'] = thread_root
+            meta['hop_count'] = hop_count
+            meta['max_hops'] = effective_max_hops
+
+            if target_runtime is None and target_session_id is None:
+                if (
+                    parent['runtime'] in AGENT_RUNTIMES
+                    and (parent['runtime'], parent['session_id']) != (runtime, session_id)
+                ):
+                    target_runtime = parent['runtime']
+                    target_session_id = parent['session_id']
+
+            parent_spend = parent_meta.get('spend_limit')
+            if validated_tokens is not None:
+                if (
+                    isinstance(parent_spend, dict)
+                    and parent_spend.get('unit') == 'tokens'
+                    and isinstance(parent_spend.get('max'), int)
+                    and parent_spend['max'] > 0
+                ):
+                    meta['spend_limit'] = {'unit': 'tokens', 'max': min(validated_tokens, parent_spend['max'])}
+                else:
+                    meta['spend_limit'] = {'unit': 'tokens', 'max': validated_tokens}
+            elif isinstance(parent_spend, dict):
+                meta['spend_limit'] = dict(parent_spend)
+        else:
+            meta['hop_count'] = 0
+            meta['max_hops'] = requested_hops if requested_hops is not None else DEFAULT_MAX_HOPS
+            if validated_tokens is not None:
+                meta['spend_limit'] = {'unit': 'tokens', 'max': validated_tokens}
+
+        if target_runtime is not None:
+            meta['to_runtime'] = target_runtime
+        if target_session_id is not None:
+            meta['to_session'] = target_session_id
+
+        addressed = bool(meta.get('to_runtime') or meta.get('to_session'))
+        if deliver is not None:
+            meta['deliver'] = deliver
+        else:
+            meta['deliver'] = 'auto' if addressed else 'none'
+        return meta
 
     def _derive_state(self, project_root=None):
         if self.conn is None:
@@ -381,10 +547,22 @@ class BoardStore:
         }
 
     def post(self, project_root, runtime, session_id, body, scope_key=None, ref_id=None,
-             attribution_source='self-declared', metadata=None):
+             attribution_source='self-declared', metadata=None, target_runtime=None,
+             target_session_id=None, max_hops=None, max_tokens=None, deliver=None):
+        project_root = _text(project_root, 'project_root')
+        runtime, session_id, attribution_source = _validate_actor(runtime, session_id, attribution_source)
+        clean_ref = _text(ref_id, 'ref_id') if ref_id is not None else None
         with self._transaction():
+            parent = None
+            if clean_ref is not None:
+                parent = self.conn.execute('SELECT * FROM entries WHERE id=?', (clean_ref,)).fetchone()
+            meta = self._routing_metadata(
+                runtime, session_id, parent=parent, target_runtime=target_runtime,
+                target_session_id=target_session_id, max_hops=max_hops, max_tokens=max_tokens,
+                deliver=deliver, extra=metadata,
+            )
             return self._insert(project_root, runtime, session_id, attribution_source, 'message', body,
-                                scope_key=scope_key, ref_id=ref_id, metadata=metadata)
+                                scope_key=scope_key, ref_id=clean_ref, metadata=meta)
 
     def claim(self, project_root, runtime, session_id, scope_key, reason='', force=False,
               attribution_source='self-declared'):
@@ -448,22 +626,22 @@ class BoardStore:
             )
 
     def handoff(self, project_root, runtime, session_id, body, target_runtime=None, target_session_id=None,
-                recall_ref=None, scope_key=None, attribution_source='self-declared'):
-        if target_runtime is not None and target_runtime not in RUNTIMES:
-            raise BoardError(f'target_runtime must be one of {RUNTIMES}; got {target_runtime!r}')
-        if target_session_id is not None:
-            target_session_id = validate_session_id(target_session_id, 'target_session_id')
-        meta = {}
-        if target_runtime is not None:
-            meta['to_runtime'] = target_runtime
-        if target_session_id is not None:
-            meta['to_session'] = target_session_id
+                recall_ref=None, scope_key=None, attribution_source='self-declared',
+                max_hops=None, max_tokens=None, deliver=None):
+        project_root = _text(project_root, 'project_root')
+        runtime, session_id, attribution_source = _validate_actor(runtime, session_id, attribution_source)
+        extra = {}
         if recall_ref is not None:
-            meta['recall_ref'] = _text(recall_ref, 'recall_ref')
+            extra['recall_ref'] = _text(recall_ref, 'recall_ref')
+        meta = self._routing_metadata(
+            runtime, session_id, parent=None, target_runtime=target_runtime,
+            target_session_id=target_session_id, max_hops=max_hops, max_tokens=max_tokens,
+            deliver=deliver, extra=extra,
+        )
         with self._transaction():
             return self._insert(
                 project_root, runtime, session_id, attribution_source, 'handoff', body,
-                scope_key=scope_key, ref_id=meta.get('recall_ref'), metadata=meta,
+                scope_key=scope_key, ref_id=extra.get('recall_ref'), metadata=meta,
             )
 
     def hold(self, project_root, runtime, session_id, reason, scope_key='project',
@@ -505,28 +683,73 @@ class BoardStore:
             )
 
     def question(self, project_root, runtime, session_id, body, scope_key=None,
-                 attribution_source='self-declared'):
+                 attribution_source='self-declared', target_runtime=None, target_session_id=None,
+                 max_hops=None, max_tokens=None, deliver=None):
+        project_root = _text(project_root, 'project_root')
+        runtime, session_id, attribution_source = _validate_actor(runtime, session_id, attribution_source)
+        meta = self._routing_metadata(
+            runtime, session_id, parent=None, target_runtime=target_runtime,
+            target_session_id=target_session_id, max_hops=max_hops, max_tokens=max_tokens,
+            deliver=deliver,
+        )
         with self._transaction():
             return self._insert(
                 project_root, runtime, session_id, attribution_source, 'question', body,
-                scope_key=scope_key,
+                scope_key=scope_key, metadata=meta,
             )
 
-    def reply(self, runtime, session_id, ref_id, body, attribution_source='self-declared', project_root=None):
+    def reply(self, runtime, session_id, ref_id, body, attribution_source='self-declared', project_root=None,
+              target_runtime=None, target_session_id=None, max_hops=None, max_tokens=None, deliver=None):
         ref_id = _text(ref_id, 'ref_id')
         body = _text(body, 'body')
         expected_project = _text(project_root, 'project_root') if project_root is not None else None
         runtime, session_id, attribution_source = _validate_actor(runtime, session_id, attribution_source)
         with self._transaction():
             target = self.conn.execute('SELECT * FROM entries WHERE id=?', (ref_id,)).fetchone()
-            if target is None or target['kind'] != 'question':
-                raise BoardError(f'{ref_id} is not an existing board question')
+            if target is None or target['kind'] not in REPLYABLE_KINDS:
+                raise BoardError(f'{ref_id} is not a replyable board entry (expected one of {REPLYABLE_KINDS})')
             if expected_project is not None and target['project_root'] != expected_project:
                 raise BoardError(f'{ref_id} belongs to project {target["project_root"]}, not {expected_project}')
+            meta = self._routing_metadata(
+                runtime, session_id, parent=target, target_runtime=target_runtime,
+                target_session_id=target_session_id, max_hops=max_hops, max_tokens=max_tokens,
+                deliver=deliver,
+            )
             return self._insert(
                 target['project_root'], runtime, session_id, attribution_source, 'reply', body,
-                scope_key=target['scope_key'], ref_id=ref_id,
+                scope_key=target['scope_key'], ref_id=ref_id, metadata=meta,
             )
+
+    def max_sequence(self):
+        if self.conn is None:
+            return 0
+        row = self.conn.execute('SELECT COALESCE(MAX(sequence), 0) FROM entries').fetchone()
+        return int(row[0]) if row else 0
+
+    def entry_by_id(self, entry_id):
+        if self.conn is None:
+            return None
+        row = self.conn.execute('SELECT * FROM entries WHERE id=?', (entry_id,)).fetchone()
+        return self._row_to_dict(row) if row is not None else None
+
+    def thread_entries(self, thread_root_id, limit=100):
+        if self.conn is None:
+            return []
+        rows = self.conn.execute(
+            'SELECT * FROM entries WHERE id=? OR ref_id=? ORDER BY sequence ASC LIMIT ?',
+            (thread_root_id, thread_root_id, limit),
+        ).fetchall()
+        # Also include deeper descendants sharing metadata_json.thread_root_id.
+        all_rows = self.conn.execute(
+            'SELECT * FROM entries WHERE id=? OR metadata_json LIKE ? ORDER BY sequence ASC LIMIT ?',
+            (thread_root_id, f'%"thread_root_id": "{thread_root_id}"%', limit),
+        ).fetchall()
+        by_seq = {}
+        for row in (*rows, *all_rows):
+            item = self._row_to_dict(row)
+            if item['id'] == thread_root_id or item['metadata'].get('thread_root_id') == thread_root_id:
+                by_seq[item['sequence']] = item
+        return [by_seq[seq] for seq in sorted(by_seq)][:limit]
 
     def feed(self, project=None, kind=None, since_seq=0, limit=50):
         if kind is not None and kind not in KINDS:

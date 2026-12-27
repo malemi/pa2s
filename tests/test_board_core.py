@@ -50,7 +50,12 @@ class BoardCoreTests(unittest.TestCase):
             'XDG_STATE_HOME': str(self.home / '.local/state'),
             'MRCALL_KIT_BOARD_HOME': str(self.board_home),
         }
-        for key in ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'PYTHONDONTWRITEBYTECODE'):
+        for key in (
+            'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'PYTHONDONTWRITEBYTECODE',
+            'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_ROOT_CONVERSATION_ID',
+            'PA2S_OPENCODE_SESSION_ID', 'OPENCODE_SESSION_ID',
+            'PA2S_BOARD_HOME', 'PA2S_HOME',
+        ):
             self.env.pop(key, None)
 
     def run_cli(self, argv, cwd=None, env=None, ok=True):
