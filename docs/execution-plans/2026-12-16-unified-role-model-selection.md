@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 ---
 # Keep each role's model current, on every client
 
@@ -76,7 +76,23 @@ highest-intelligence reachable candidate at or below $6.
   new models. The milestone review is then delegated to the installed `reviewer`,
   and its transcript (`message.model`) names the new model. The review is due
   anyway, so this costs nothing extra.
-- `opencode debug agent reviewer` resolves the new model. It calls no model.
+- `opencode debug agent reviewer` on OpenCode 1 or `opencode debug agents
+  --standalone` on OpenCode 2 resolves the new model. It calls no model.
+
+**M1 results**
+
+- A keyless catalogue refresh on 2026-12-26 selects all 33 budgeted agents,
+  including Opus 5.6 for the medium review roles and GPT-6.1 Terra ($5) for
+  medium OpenCode planning and leads. The 37 resolver tests and generation,
+  budget switch, budget install and Codex role installation suites pass.
+- A real copy install updates 114 owned destinations, retains all 22 prior
+  latest backup references and creates no backups. `ai-budget.py` reports
+  the expected medium choices. OpenCode 2.5.0 `debug agents --standalone`
+  resolves `reviewer` to `openrouter/anthropic/claude-opus-5.6`.
+- Claude Code 2.1.357 runs one real installed `reviewer` delegation, from a
+  Fable 5.2 parent. The child transcript records `message.model` as
+  `claude-opus-5-6`, and the review returns APPROVED. No OpenRouter model
+  request is made. M1 acceptance passes.
 
 ## M2 — Daily refresh
 
