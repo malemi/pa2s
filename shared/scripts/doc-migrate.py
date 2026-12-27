@@ -265,8 +265,11 @@ def proposed(root, mode, adopt_claude_sha256=None):
         current = agents[first:last]
         target = block.rstrip(b"\n")
         if current != target:
-            if (version != 9 or digest(current) != LEGACY_V9_DELIVERY_SHA256
-                    or current.replace(b"$HOME/.config/mrcall-ai-kit}", b"$HOME/.config/pa2s}") != target):
+            previous = current
+            if digest(current) == LEGACY_V9_DELIVERY_SHA256:
+                previous = current.replace(b"$HOME/.config/mrcall-ai-kit}", b"$HOME/.config/pa2s}")
+            compatible = getattr(CHECK, "previous_delivery_block_matches", None)
+            if version != 9 or (previous != target and not (compatible and compatible(previous, target))):
                 raise Refusal("customized or stale managed delivery block preserved")
             agents = agents[:first] + target + agents[last:]
     else:

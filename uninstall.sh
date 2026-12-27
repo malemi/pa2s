@@ -21,7 +21,16 @@ LEGACY_KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 if [[ -f "$LEGACY_KIT_GLOBAL/installed.tsv" && ! -e "$KIT_GLOBAL/installed.tsv" && ! -L "$KIT_GLOBAL/installed.tsv" ]]; then
   KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
 fi
-export MRCALL_KIT_HOME="$KIT_GLOBAL"
+# Keep historical child releases compatible with the canonical overrides.
+if [ -n "${PA2S_HOME:-}" ]; then export MRCALL_KIT_HOME="$PA2S_HOME"; fi
+if [ -n "${PA2S_DIR:-}" ]; then export MRCALL_KIT_DIR="$PA2S_DIR"; fi
+if [ -n "${PA2S_MEMORY_HOME:-}" ]; then export MRCALL_KIT_MEMORY_HOME="$PA2S_MEMORY_HOME"; fi
+if [ -n "${PA2S_BOARD_HOME:-}" ]; then export MRCALL_KIT_BOARD_HOME="$PA2S_BOARD_HOME"; fi
+if [ -n "${PA2S_DASHBOARD_HOME:-}" ]; then export MRCALL_KIT_DASHBOARD_HOME="$PA2S_DASHBOARD_HOME"; fi
+if [ -n "${PA2S_MEMORY_SLICE_TIMEOUT:-}" ]; then export MRCALL_KIT_MEMORY_SLICE_TIMEOUT="$PA2S_MEMORY_SLICE_TIMEOUT"; fi
+if [ -n "${PA2S_OPENCODE_RUN_TIMEOUT_MS:-}" ]; then export MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS="$PA2S_OPENCODE_RUN_TIMEOUT_MS"; fi
+if [ -n "${PA2S_SESSION_MEMORY:-}" ]; then export MRCALL_KIT_SESSION_MEMORY="$PA2S_SESSION_MEMORY"; fi
+export PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL"
 MANIFEST="$KIT_GLOBAL/installed.tsv"
 DRY_RUN=false ; ASSUME_YES=false ; RESTORE=false
 

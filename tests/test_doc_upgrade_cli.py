@@ -87,10 +87,7 @@ class UpgradeCLI(unittest.TestCase):
         self.assertEqual(before, self.tree())
         self.assertEqual(index_before, (self.root / ".git/index").read_bytes())
 
-    def test_v9_legacy_path_upgrade_preserves_project_and_profile_exactly(self):
-        template = (ROOT / "shared/templates/AGENTS.block.md").read_bytes().rstrip(b"\n")
-        legacy = template.replace(b"$HOME/.config/pa2s}", b"$HOME/.config/mrcall-ai-kit}")
-        self.assertNotEqual(template, legacy)
+    def assert_v9_upgrade_preserves_project_and_profile_exactly(self, template, legacy, *, compatible):
         agents = self.root / "AGENTS.md"
         prefix = b"# Existing instructions\r\n\r\n"
         suffix = b"\r\n\r\n" + agents.read_bytes() + b"Keep historical path ~/.config/mrcall-ai-kit intact.\r\n"
@@ -102,6 +99,9 @@ class UpgradeCLI(unittest.TestCase):
         (self.root / "CLAUDE.md").unlink()
         before = self.tree()
         index_before = (self.root / ".git/index").read_bytes()
+        check = subprocess.run([sys.executable, str(SCRIPTS / "doc-check.py"), "--repo", str(self.root), "--json"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(check.returncode, 0 if compatible else 1, check.stdout + check.stderr)
+        self.assertEqual(self.tree(), before)
         for action in ("inspect", "dry-run"):
             result = self.invoke(action)
             self.assertEqual(result["from_version"], 9)
@@ -122,14 +122,34 @@ class UpgradeCLI(unittest.TestCase):
         self.assertEqual(self.invoke("rollback", "--transaction", self.transaction)["state"], "rolled_back")
         self.assertEqual(self.tree(), before)
 
-    def test_v9_legacy_path_block_customized_or_malformed_refuses(self):
+    def test_v9_legacy_path_upgrade_preserves_project_and_profile_exactly(self):
+        template, previous = self.environment_block_versions()
+        legacy = previous.replace(b"$HOME/.config/pa2s}", b"$HOME/.config/mrcall-ai-kit}")
+        self.assertEqual(hashlib.sha256(legacy).hexdigest(), "63f2c7519ba56b5b5a5e467d01db4ddb650e32ccfae9d3044cb1097380683d34")
+        self.assert_v9_upgrade_preserves_project_and_profile_exactly(template, legacy, compatible=False)
+
+    def test_v9_previous_environment_block_is_compatible_and_explicitly_upgradable(self):
+        template, previous = self.environment_block_versions()
+        self.assert_v9_upgrade_preserves_project_and_profile_exactly(template, previous, compatible=True)
+
+    def environment_block_versions(self):
         template = (ROOT / "shared/templates/AGENTS.block.md").read_bytes().rstrip(b"\n")
-        legacy = template.replace(b"$HOME/.config/pa2s}", b"$HOME/.config/mrcall-ai-kit}")
+        previous = template.replace(
+            b"${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}",
+            b"${MRCALL_KIT_HOME:-$HOME/.config/pa2s}",
+        )
+        self.assertEqual(hashlib.sha256(previous).hexdigest(), "6fea65231f0e861b04c3d66264b8b5d55cc26322d7eb3e86aae55dae1a675a60")
+        return template, previous
+
+    def test_v9_legacy_path_block_customized_or_malformed_refuses(self):
+        _, previous = self.environment_block_versions()
+        legacy = previous.replace(b"$HOME/.config/pa2s}", b"$HOME/.config/mrcall-ai-kit}")
         agents = self.root / "AGENTS.md"
         project = agents.read_bytes()
         (self.root / "CLAUDE.md").unlink()
         (self.root / "docs/.doc-profile").write_text("harness_version = 9\nmode = leaf\nindex_file = AGENTS.md\n")
-        for block in (legacy.replace(b"Use this v9 entry", b"Custom v9 entry"),
+        for block in (previous.replace(b"Use this v9 entry", b"Custom v9 entry"),
+                      legacy.replace(b"Use this v9 entry", b"Custom v9 entry"),
                       legacy.split(b"<!-- mrcall-ai-kit:delivery:end -->")[0],
                       legacy + b"\n" + legacy):
             with self.subTest(block_sha256=hashlib.sha256(block).hexdigest()):

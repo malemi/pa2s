@@ -12,6 +12,7 @@ DEFAULT_REF="$PA2S_REF"
 PA2S_SOURCE_DIR="${PA2S_SOURCE_DIR:-}"
 PA2S_ARCHIVE_URL="${PA2S_ARCHIVE_URL:-}"
 
+
 CLIENTS=""
 FEATURES="doc-harness,memory"
 ACTIVATE_MEMORY=""
@@ -277,6 +278,19 @@ else
   [ -n "$SRC_DIR" ] || die "extracted archive did not contain install.sh"
 fi
 
+# Only old archives need inherited canonical overrides mirrored to their legacy names.
+# Preserve both original aliases for the current archive's path migration preflight.
+if [ ! -f "$SRC_DIR/shared/scripts/env-migrate.py" ]; then
+  if [ -n "${PA2S_HOME:-}" ]; then export MRCALL_KIT_HOME="$PA2S_HOME"; fi
+  if [ -n "${PA2S_DIR:-}" ]; then export MRCALL_KIT_DIR="$PA2S_DIR"; fi
+  if [ -n "${PA2S_MEMORY_HOME:-}" ]; then export MRCALL_KIT_MEMORY_HOME="$PA2S_MEMORY_HOME"; fi
+  if [ -n "${PA2S_BOARD_HOME:-}" ]; then export MRCALL_KIT_BOARD_HOME="$PA2S_BOARD_HOME"; fi
+  if [ -n "${PA2S_DASHBOARD_HOME:-}" ]; then export MRCALL_KIT_DASHBOARD_HOME="$PA2S_DASHBOARD_HOME"; fi
+  if [ -n "${PA2S_MEMORY_SLICE_TIMEOUT:-}" ]; then export MRCALL_KIT_MEMORY_SLICE_TIMEOUT="$PA2S_MEMORY_SLICE_TIMEOUT"; fi
+  if [ -n "${PA2S_OPENCODE_RUN_TIMEOUT_MS:-}" ]; then export MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS="$PA2S_OPENCODE_RUN_TIMEOUT_MS"; fi
+  if [ -n "${PA2S_SESSION_MEMORY:-}" ]; then export MRCALL_KIT_SESSION_MEMORY="$PA2S_SESSION_MEMORY"; fi
+fi
+
 LEGACY_KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 NEW_KIT_GLOBAL="$HOME/.config/pa2s"
 KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
@@ -340,12 +354,12 @@ REGISTER_SRC="$SRC_DIR/shared/memory/register.py"
 INACTIVE_SELECTED=""
 
 if features_has memory && [ -f "$REGISTER_SRC" ]; then
-  ACTIVE_ALL="$(PYTHONDONTWRITEBYTECODE=1 MRCALL_KIT_HOME="$INSTALLED_KIT_GLOBAL" python3 - "$REGISTER_SRC" "$KIT_GLOBAL" <<'PY'
+  ACTIVE_ALL="$(PYTHONDONTWRITEBYTECODE=1 PA2S_HOME="$INSTALLED_KIT_GLOBAL" MRCALL_KIT_HOME="$INSTALLED_KIT_GLOBAL" python3 - "$REGISTER_SRC" "$KIT_GLOBAL" <<'PY'
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location('register', sys.argv[1])
 reg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reg)
-if os.environ["MRCALL_KIT_HOME"] != sys.argv[2] and hasattr(reg, "active_clients"):
+if os.environ["PA2S_HOME"] != sys.argv[2] and hasattr(reg, "active_clients"):
     print(" ".join(reg.active_clients()))
 else:
     st = reg.state()
@@ -444,10 +458,10 @@ if isinstance(data, dict):
                     if end > 9:
                         reg_recall = Path(cmd[9:end]).expanduser()
                         if matches_entry(reg_recall, default_recall):
-                            if reg_recall == default_recall and os.environ.get('MRCALL_KIT_HOME', '') in ('', str(default_recall.parent)):
+                            if reg_recall == default_recall and (os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME', '')) in ('', str(default_recall.parent)):
                                 print(f'python3 "{default_recall}" off agy')
                             else:
-                                print(f'MRCALL_KIT_HOME="{default_recall.parent}" python3 "{default_recall}" off agy')
+                                print(f'PA2S_HOME="{default_recall.parent}" MRCALL_KIT_HOME="{default_recall.parent}" python3 "{default_recall}" off agy')
                             raise SystemExit(0)
 PY
 )"
@@ -471,7 +485,7 @@ if [ -n "$ACTIVATE_TARGETS" ]; then
   else
     # Pass explicit client names so Codex (NAMED_ONLY in register.py) is activated when selected.
     # shellcheck disable=SC2086
-    MRCALL_KIT_HOME="$KIT_GLOBAL" python3 "$KIT_GLOBAL/recall" on $ACTIVATE_TARGETS
+    PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL" python3 "$KIT_GLOBAL/recall" on $ACTIVATE_TARGETS
   fi
 fi
 
@@ -492,6 +506,9 @@ check_path() {
   fi
 }
 
+if [ -f "$SRC_DIR/shared/scripts/env-migrate.py" ]; then
+  check_path "$KIT_GLOBAL/env-migrate.py"
+fi
 if features_has doc-harness; then
   check_path "$KIT_GLOBAL/doc-check.py"
 fi
@@ -535,7 +552,7 @@ done
 
 CODEX_NEEDS_TRUST=0
 if features_has memory && [ -f "$KIT_GLOBAL/memory/register.py" ]; then
-  REG_REPORT="$(MRCALL_KIT_HOME="$KIT_GLOBAL" python3 - "$KIT_GLOBAL/memory/register.py" "$CLIENTS" <<'PY'
+  REG_REPORT="$(PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL" python3 - "$KIT_GLOBAL/memory/register.py" "$CLIENTS" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('register', sys.argv[1])
 reg = importlib.util.module_from_spec(spec)

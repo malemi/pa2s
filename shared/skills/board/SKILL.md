@@ -8,7 +8,7 @@ description: Coordinate work across Claude Code, Codex, OpenCode, Antigravity (a
 Use the installed board CLI to read and post coordination entries scoped to the current project:
 
 ```sh
-board_cli="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/board"
+board_cli="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/board"
 python3 "$board_cli" status
 python3 "$board_cli" feed --limit 25
 ```

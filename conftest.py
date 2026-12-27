@@ -67,6 +67,14 @@ if str(_SHARED) not in sys.path:
 # Module level: runs at collection time, before this or any other test module is imported, which
 # is what lets every later, unisolated `os.environ` read in this process see it.
 _FAKE_KIT_HOME_ROOT = Path(tempfile.mkdtemp(prefix="mrcall-ai-kit-pytest-kithome-"))
+# Existing fixtures pin the legacy aliases to private directories. An inherited
+# canonical override would otherwise take precedence and escape isolation.
+for _name in (
+    "PA2S_HOME", "PA2S_DIR", "PA2S_MEMORY_HOME", "PA2S_BOARD_HOME",
+    "PA2S_DASHBOARD_HOME", "PA2S_MEMORY_SLICE_TIMEOUT",
+    "PA2S_OPENCODE_RUN_TIMEOUT_MS", "PA2S_SESSION_MEMORY",
+):
+    os.environ.pop(_name, None)
 os.environ["MRCALL_KIT_HOME"] = str(_FAKE_KIT_HOME_ROOT / "kit")
 os.environ["MRCALL_KIT_MEMORY_HOME"] = str(_FAKE_KIT_HOME_ROOT / "memory")
 os.environ["XDG_STATE_HOME"] = str(_FAKE_KIT_HOME_ROOT / "xdg-state")

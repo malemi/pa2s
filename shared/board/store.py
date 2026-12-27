@@ -39,7 +39,7 @@ def validate_session_id(value, name='session_id'):
 
 def default_board_home(env=None):
     env = os.environ if env is None else env
-    explicit = env.get('MRCALL_KIT_BOARD_HOME')
+    explicit = env.get('PA2S_BOARD_HOME') or env.get('MRCALL_KIT_BOARD_HOME')
     if explicit:
         return Path(explicit).expanduser().absolute()
     base = Path(env.get('XDG_STATE_HOME') or str(Path.home() / '.local/state')).expanduser()

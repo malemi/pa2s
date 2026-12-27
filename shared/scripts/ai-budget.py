@@ -27,7 +27,7 @@ from budget_cron import BudgetBusy, CronError, auto_status, budget_lock, set_aut
 BUDGETS = ("low", "medium", "high")
 DEFAULT = "medium"
 HOME = pathlib.Path.home()
-KIT = pathlib.Path(os.environ.get("MRCALL_KIT_HOME", str(HOME / ".config" / "pa2s")))
+KIT = pathlib.Path(os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME", str(HOME / ".config" / "pa2s")))
 BUDGET_FILE = KIT / "budget"
 MANIFEST = KIT / "installed.tsv"
 RENDERINGS = KIT / "agents"

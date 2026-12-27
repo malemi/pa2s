@@ -8,7 +8,7 @@ export default {
   id: 'mrcall-auto-av',
   effect(ctx) {
     return Effect.gen(function* () {
-      const root = join(process.env.MRCALL_KIT_HOME ?? join(homedir(), '.config/pa2s'), 'auto-av');
+      const root = join(process.env.PA2S_HOME || (process.env.MRCALL_KIT_HOME ?? join(homedir(), '.config/pa2s')), 'auto-av');
       const protocol = yield* Effect.try(() => createProtocol(readFileSync(join(root, 'selector.md'), 'utf8'), readFileSync(join(root, 'av.md'), 'utf8')));
       const running = new Map();
       yield* ctx.session.hook('prompt', event => Effect.gen(function* () {

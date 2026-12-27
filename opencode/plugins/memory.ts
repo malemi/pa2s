@@ -77,7 +77,7 @@ function dbg(...args: unknown[]): void {
 }
 
 function recallEntry(): string {
-  return join(process.env.MRCALL_KIT_HOME ?? join(homedir(), ".config", "pa2s"), "recall")
+  return join(process.env.PA2S_HOME || (process.env.MRCALL_KIT_HOME ?? join(homedir(), ".config", "pa2s")), "recall")
 }
 
 // Milestone review of M3, round 2, finding N1: this had no timeout at all, so a stuck `python3`
@@ -88,7 +88,7 @@ function recallEntry(): string {
 // ("error", ...)` already resolves on a spawn failure), applied here too. Overridable only for
 // the test that proves the timeout fires (`tests/test_memory_opencode_run_timeout.mjs`); real
 // use always gets the 5s default.
-export const RUN_TIMEOUT_MS = Number(process.env.MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS) || 5000
+export const RUN_TIMEOUT_MS = Number(process.env.PA2S_OPENCODE_RUN_TIMEOUT_MS || process.env.MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS) || 5000
 
 export function run(args: string[]): Promise<{ status: number | null; stdout: string }> {
   return new Promise((resolve) => {

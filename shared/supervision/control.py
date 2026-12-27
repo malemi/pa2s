@@ -47,7 +47,7 @@ def _canonical_project_fallback(project_path):
 
 def _load_board_store_module():
     candidates = []
-    kit_home = os.environ.get('MRCALL_KIT_HOME')
+    kit_home = os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME')
     if kit_home:
         candidates.append(Path(kit_home) / 'board_app/store.py')
     here = Path(__file__).resolve()
@@ -77,7 +77,7 @@ def _private_board_path(path, directory=False):
 
 def _board_active_vetoes(project_path):
     """Read-only gate for supervision interventions: return active board vetoes or fail closed on unreadable board."""
-    explicit_home = os.environ.get('MRCALL_KIT_BOARD_HOME')
+    explicit_home = os.environ.get('PA2S_BOARD_HOME') or os.environ.get('MRCALL_KIT_BOARD_HOME')
     if explicit_home:
         base = Path(explicit_home).expanduser().absolute()
     else:

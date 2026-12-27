@@ -10,12 +10,12 @@ import urllib.parse
 
 
 def kit_home():
-    return Path(os.environ.get('MRCALL_KIT_HOME', str(Path.home() / '.config/pa2s'))).absolute()
+    return Path(os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME', str(Path.home() / '.config/pa2s'))).absolute()
 
 
 def store_root(env=None):
     env = os.environ if env is None else env
-    explicit = env.get('MRCALL_KIT_MEMORY_HOME')
+    explicit = env.get('PA2S_MEMORY_HOME') or env.get('MRCALL_KIT_MEMORY_HOME')
     if explicit:
         return Path(explicit).absolute()
     xdg = env.get('XDG_STATE_HOME')

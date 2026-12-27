@@ -1024,7 +1024,7 @@ console.log(true);
                 }))
         self.assertEqual(st_ok, 200, l_retry)
         crontab_text = json.loads(l_retry)['result']['cron']['crontab']
-        self.assertIn(f'MRCALL_KIT_BOARD_HOME={custom_board}', crontab_text)
+        self.assertIn(f'PA2S_BOARD_HOME={custom_board}', crontab_text)
         self.assertIn(f'--claude-path {claude_bin}', crontab_text)
 
         # Finding 3: read-only _ro_task_spend includes retired_spend after replacing target TGT_SID -> idle target

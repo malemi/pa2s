@@ -335,6 +335,12 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
     def test_paths_follow_home_in_env(self):
         self.assertEqual(paths.agy_home(self.env), (self.home / '.gemini' / 'antigravity-cli').absolute())
         self.assertEqual(paths.agy_config_dir(self.env), (self.home / '.gemini' / 'config').absolute())
+        self.assertEqual(paths.store_root(self.env), self.mem_home)
+        canonical = self.base / 'canonical-memory'
+        self.assertEqual(paths.store_root({**self.env, 'PA2S_MEMORY_HOME': str(canonical)}), canonical)
+        with unittest.mock.patch.dict(os.environ, {'PA2S_HOME': str(self.base / 'canonical-kit')}):
+            self.assertEqual(paths.kit_home(), self.base / 'canonical-kit')
+            self.assertEqual(register.kit_dir(), self.base / 'canonical-kit')
 
     def test_discover_excludes_subagents_and_refuses_symlinks(self):
         root_id = 'root-1111'
@@ -809,6 +815,10 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         self.assertTrue(register.installed('agy'))
         self.assertFalse(register.installed('claude'))
         self.assertFalse(register.installed('codex'))
+        agy_skill.write_text(
+            'Run `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume`.\n', encoding='utf-8'
+        )
+        self.assertTrue(register.installed('agy'))
         st = register.state()
         self.assertFalse(st['claude']['installed'])
         self.assertTrue(st['agy']['installed'])

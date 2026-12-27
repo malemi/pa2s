@@ -251,13 +251,15 @@ def test_cron_block_hash_and_environment_preserved(roots):
     state = old / 'supervision'
     cron = Cron(state, cli_path=cli, env={'HOME': str(home), 'PATH': os.defpath})
     foreign = '# foreign job\n30 1 * * * /usr/bin/true\n0 0 * * * ' + str(old) + '-evidence/rotate.sh\n'
-    existing = foreign + cron.start + '\n' + cron.command(board_home=old / 'board') + '\n' + cron.end + '\n'
+    # A previous release emitted the legacy assignment.
+    command = cron.command(board_home=old / 'board').replace('PA2S_BOARD_HOME=', 'MRCALL_KIT_BOARD_HOME=')
+    existing = foreign + cron.start + '\n' + command + '\n' + cron.end + '\n'
     paths = set()
     result = migration.cron_plan(existing, [(config, config.with_name('pa2s')), (old, new)], cli, paths)
     assert result['middle'] == foreign and result['new'].startswith(foreign)
     target = Cron(new / 'supervision', cli_path=config.with_name('pa2s') / 'supervision/cli.py')
     assert target.start in result['new'] and target.end in result['new']
-    assert 'MRCALL_KIT_BOARD_HOME=' + str(new / 'board') in result['new']
+    assert 'PA2S_BOARD_HOME=' + str(new / 'board') in result['new']
     assert paths == {state}
 
 

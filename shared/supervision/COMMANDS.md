@@ -3,7 +3,7 @@
 Use the installed kit root, not a guessed repository skill path:
 
 ```sh
-kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
+kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
 python3 "$kit_root/supervision/runtime.py" setup
 python3 "$kit_root/supervision/runtime.py" run --state-dir /absolute/new/state-root status
 ```

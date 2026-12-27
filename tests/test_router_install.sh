@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # The operator's machine may switch session memory off globally; each case sets it itself.
-unset MRCALL_KIT_SESSION_MEMORY
+unset PA2S_SESSION_MEMORY MRCALL_KIT_SESSION_MEMORY
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"
@@ -105,6 +105,8 @@ out="$(HOME="$docs_home" bash -c "printf '{\"session_id\":\"t1\",\"cwd\":\"$docs
 # A scheduled headless run keeps no session memory and says so in its environment.
 out="$(HOME="$docs_home" MRCALL_KIT_SESSION_MEMORY=off bash -c "printf '{\"session_id\":\"t2\",\"cwd\":\"$docs_home/repo\",\"transcript_path\":\"/tmp/t.jsonl\"}' | python3 '$KIT_DIR/claude/scripts/router-hook.py'"; printf .)"
 [[ "$out" == "." ]] || { echo "expected no output with MRCALL_KIT_SESSION_MEMORY=off, got: $out" >&2; exit 1; }
+out="$(HOME="$docs_home" PA2S_SESSION_MEMORY=off MRCALL_KIT_SESSION_MEMORY=on bash -c "printf '{\"session_id\":\"t2\",\"cwd\":\"$docs_home/repo\",\"transcript_path\":\"/tmp/t.jsonl\"}' | python3 '$KIT_DIR/claude/scripts/router-hook.py'"; printf .)"
+[[ "$out" == "." ]] || { echo "expected canonical environment override to disable the router" >&2; exit 1; }
 [[ ! -e "$docs_home/.config/pa2s/sessions/t2" ]] || { echo "opted-out run must not be pinned" >&2; exit 1; }
 echo "router-hook.py dormancy + memory note: PASS"
 

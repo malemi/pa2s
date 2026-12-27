@@ -689,15 +689,18 @@ def command_has_legacy_path(command: str, moves) -> bool:
 
 
 def registration_plan(moves, verified):
-    previous = os.environ.get('MRCALL_KIT_HOME')
+    names = ('PA2S_HOME', 'MRCALL_KIT_HOME')
+    previous = {name: os.environ.get(name) for name in names}
     try:
-        os.environ['MRCALL_KIT_HOME'] = str(OLD_CONFIG)
+        for name in names:
+            os.environ[name] = str(OLD_CONFIG)
         return legacy_registrations(moves, verified)
     finally:
-        if previous is None:
-            os.environ.pop('MRCALL_KIT_HOME', None)
-        else:
-            os.environ['MRCALL_KIT_HOME'] = previous
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def legacy_registrations(moves, verified):
@@ -836,7 +839,8 @@ def preflight(state, requested_mode):
             for child in old.iterdir():
                 if exists(new / child.name):
                     raise Refusal(f'PA²S data directory collision at {new / child.name}')
-    for var in ('MRCALL_KIT_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
+    for var in ('PA2S_HOME', 'PA2S_MEMORY_HOME', 'PA2S_BOARD_HOME', 'PA2S_DASHBOARD_HOME',
+                'MRCALL_KIT_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
                 'MRCALL_SUPERVISION_RUNTIME', 'MRCALL_VERIFICATION_WARNINGS_STATE', 'MRCALL_SCOPE_GUARD_CORE'):
         if value := os.environ.get(var):
             path = Path(value).expanduser().absolute()
@@ -1012,7 +1016,7 @@ def main() -> int:
         if not exists(JOURNAL_DIR) and not any(exists(old) for old, _ in root_pairs()):
             return 0
         state = state_module()
-        original_override = os.environ.get('MRCALL_KIT_HOME')
+        original_overrides = {name: os.environ.get(name) for name in ('PA2S_HOME', 'MRCALL_KIT_HOME')}
         if args.action == 'inspect':
             if exists(JOURNAL_DIR):
                 print(f'PA²S migration recovery pending at {JOURNAL_DIR}; a confirmed install will recover and retry')
@@ -1032,10 +1036,11 @@ def main() -> int:
                         return 0
                     else:
                         previous.rollback()
-            if original_override is None:
-                os.environ.pop('MRCALL_KIT_HOME', None)
-            else:
-                os.environ['MRCALL_KIT_HOME'] = original_override
+            for name, value in original_overrides.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
             plan = preflight(state, args.mode)
             if not plan:
                 return 0

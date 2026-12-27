@@ -29,7 +29,7 @@ PRICE_KEYS = ('input', 'cached_input', 'output')
 
 
 def kit_home():
-    return Path(os.environ.get('MRCALL_KIT_HOME', Path.home() / '.config/pa2s')).absolute()
+    return Path(os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME', Path.home() / '.config/pa2s')).absolute()
 
 
 def config():

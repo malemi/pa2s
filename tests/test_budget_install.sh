@@ -4,7 +4,7 @@
 # where the runtime reads agents. The budget is ~/.config/pa2s/budget,
 # and medium when that file is absent.
 set -euo pipefail
-unset MRCALL_KIT_HOME
+unset PA2S_HOME MRCALL_KIT_HOME
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"

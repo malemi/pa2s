@@ -28,7 +28,7 @@ with no docs/ tree in reach at all gets no output at all — an empty line would
 otherwise reach the model as context that says nothing.
 
 A process that keeps no session memory -- a scheduled headless run that starts,
-does one job and exits -- sets `MRCALL_KIT_SESSION_MEMORY=off` in its
+does one job and exits -- sets `PA2S_SESSION_MEMORY=off` in its
 environment and gets no output either.
 
 Plain stdout on exit 0 is treated by Claude Code as additional context for the
@@ -154,7 +154,7 @@ def resolve_base(session_id: str, cwd: Path, transcript_path: object) -> tuple[P
 def main() -> int:
     if not FLAG.exists():
         return 0  # dormant: no stdin read, no output
-    if os.environ.get("MRCALL_KIT_SESSION_MEMORY", "").strip().lower() == "off":
+    if (os.environ.get("PA2S_SESSION_MEMORY") or os.environ.get("MRCALL_KIT_SESSION_MEMORY", "")).strip().lower() == "off":
         return 0  # the caller keeps no session memory
 
     try:

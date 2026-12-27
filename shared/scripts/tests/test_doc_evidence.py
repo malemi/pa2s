@@ -31,7 +31,7 @@ class Fixture(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         # Neither the kit installed on this machine nor the session that runs the tests takes part.
-        for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "MRCALL_KIT_MEMORY_HOME"):
+        for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "MRCALL_KIT_MEMORY_HOME", "PA2S_MEMORY_HOME", "PA2S_HOME"):
             if name in os.environ:
                 self.addCleanup(os.environ.__setitem__, name, os.environ.pop(name))
         environment = mock.patch.dict(os.environ, {"HOME": str(self.base / "home"), "MRCALL_KIT_HOME": str(self.base / "kit")})
@@ -674,6 +674,13 @@ class MessageTests(Fixture):
         self.assertIn("older than this checker", refusal)
         self.assertIn(UPDATE_COMMAND, refusal)
         self.assertIn("memory feature selected", refusal)
+        canonical = self.base / "canonical-kit"
+        canonical.mkdir()
+        preferred = canonical / "recall"
+        preferred.write_text("import sys\nsys.exit(2)\n")
+        with mock.patch.dict(os.environ, PA2S_HOME=str(canonical)):
+            refusal = self.reconcile(expected=1)
+        self.assertIn(str(preferred), refusal)
 
     def test_a_store_out_of_reach_is_reported_and_does_not_stop_the_closure(self):
         self.store(("op-aaaaaaaaaa", "codex", "mine", 1))

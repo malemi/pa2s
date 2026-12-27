@@ -7,7 +7,7 @@ Searches what the operator said and what each turn did, across available session
 Claude Code, Codex, OpenCode and Antigravity CLI (agy). The private record lives outside this
 repository. Never copy it into a tracked file, a commit message or a reply shown elsewhere.
 
-Run: `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" $ARGUMENTS`
+Run: `python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/recall" $ARGUMENTS`
 
 If the installed `recall` helper is missing or incompatible, report its failure
 and give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`

@@ -42,6 +42,7 @@ AGY_CONFIG_DIR="$HOME/.gemini/config"
 AGY_SKILLS_DIR="$AGY_CONFIG_DIR/skills"
 AGY_AGENTS_DIR="$AGY_CONFIG_DIR/agents"
 KIT_GLOBAL="$HOME/.config/pa2s"   # tool-independent home for doc-check.py
+
 MANIFEST="$KIT_GLOBAL/installed.tsv"       # append-only install log, read by ./uninstall.sh
 BACKUPS="$KIT_GLOBAL/backups"              # --on-exist backup of a directory, outside every scan path
 RETIRED_LIST="$SCRIPT_DIR/shared/roles/retired.txt"  # files the kit shipped under names it has retired
@@ -909,6 +910,7 @@ if $DO_SHORTCUTS; then
   fi
 fi
 [[ ${#PLAN_SRC[@]} -gt 0 ]] || { echo "Nothing to install. Exiting." >&2; exit 1; }
+add_one "$SCRIPT_DIR/shared/scripts/env-migrate.py" "$KIT_GLOBAL/env-migrate.py"
 if $PATH_INVENTORY; then
   for ((i=0; i<${#PLAN_SRC[@]}; i++)); do printf 'PA2S-INVENTORY\t%s\t%s\n' "${PLAN_SRC[$i]}" "${PLAN_DST[$i]}"; done
   exit 0
@@ -1218,9 +1220,9 @@ fi
 # (the interactive default), an update over an older copy-mode install leaves that installed
 # file exactly as it was, which can predate `active_clients()` entirely and raise
 # `AttributeError` for every such run, selecting memory this time or not. `register.py`'s own
-# `register.py`'s `codex_home()` reads `CODEX_HOME` and `MRCALL_KIT_HOME` is pinned to `$KIT_GLOBAL`
+# `register.py`'s `codex_home()` reads `CODEX_HOME` and both HOME override names are pinned to `$KIT_GLOBAL`
 # so active-client detection and hook refresh target this installation (and its symlink aliases)
-# rather than an unrelated inherited `MRCALL_KIT_HOME`. Either
+# rather than an unrelated inherited override. Either
 # way, a failure here (a missing module on a stripped-down checkout, a permission error, a
 # traceback from client config this version of `register.py` cannot parse) is reported as a
 # warning line and never aborts the install: every step after this one, scope-guard and
@@ -1239,7 +1241,7 @@ $WANT_OC && SELECTED_CLIENTS="$SELECTED_CLIENTS opencode"
 $WANT_AGY && SELECTED_CLIENTS="$SELECTED_CLIENTS agy"
 if [[ -f "$MEMORY_REGISTER_SOURCE" ]]; then
   MEMORY_REFRESH_ERR="$(mktemp)"
-  if ACTIVE_MEMORY_CLIENTS="$(MRCALL_KIT_HOME="$KIT_GLOBAL" python3 -c "
+  if ACTIVE_MEMORY_CLIENTS="$(PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL" python3 -c "
 import importlib.util
 spec = importlib.util.spec_from_file_location('register', '$MEMORY_REGISTER_SOURCE')
 register = importlib.util.module_from_spec(spec)
@@ -1253,7 +1255,7 @@ print(' '.join(c for c in register.active_clients() if c in selected))
         MEMORY_REFRESH_STATUS="dry"
       else
         echo "Refreshing the memory hook command/timeout already active for: $ACTIVE_MEMORY_CLIENTS"
-        if MRCALL_KIT_HOME="$KIT_GLOBAL" python3 -c "
+        if PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL" python3 -c "
 import importlib.util
 spec = importlib.util.spec_from_file_location('register', '$MEMORY_REGISTER_SOURCE')
 register = importlib.util.module_from_spec(spec)

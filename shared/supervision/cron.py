@@ -9,10 +9,10 @@ import sys
 
 try:
     from .store import StateCommittedError, StoreError, normalize_binding_input
-    from .cron_lock import BUSY, mutation_lock as _mutation_lock
+    from .cron_lock import BUSY, mutation_lock as _mutation_lock, rename_environment_token
 except ImportError:
     from store import StateCommittedError, StoreError, normalize_binding_input
-    from cron_lock import BUSY, mutation_lock as _mutation_lock
+    from cron_lock import BUSY, mutation_lock as _mutation_lock, rename_environment_token
 
 
 @contextmanager
@@ -54,7 +54,8 @@ class Cron:
             if discovered is not None:
                 codex_path = str(Path(discovered).absolute())
         xdg_val = xdg_state_home if xdg_state_home is not None else env_map.get('XDG_STATE_HOME')
-        board_val = board_home if board_home is not None else env_map.get('MRCALL_KIT_BOARD_HOME')
+        board_val = board_home if board_home is not None else (
+            env_map.get('PA2S_BOARD_HOME') or env_map.get('MRCALL_KIT_BOARD_HOME'))
         xdg_str = str(Path(xdg_val).expanduser().absolute()) if xdg_val else ''
         board_str = str(Path(board_val).expanduser().absolute()) if board_val else ''
         if any(c in home + codex_home + path + self.cli_path + self.state_dir + self.interpreter + (codex_path or '') + xdg_str + board_str for c in '\n\r'):
@@ -65,7 +66,7 @@ class Cron:
         if xdg_str:
             args.append('XDG_STATE_HOME=' + xdg_str)
         if board_str:
-            args.append('MRCALL_KIT_BOARD_HOME=' + board_str)
+            args.append('PA2S_BOARD_HOME=' + board_str)
         args.extend([self.interpreter, self.cli_path, '--state-dir', self.state_dir])
         if codex_path:
             if not Path(codex_path).is_absolute():
@@ -124,7 +125,8 @@ class Cron:
                     claude_path = tokens[tokens.index('--claude-path') + 1]
                     config = next((x.split('=', 1)[1] for x in tokens if x.startswith('CLAUDE_CONFIG_DIR=')), None)
                 xdg_prev = next((x.split('=', 1)[1] for x in tokens if x.startswith('XDG_STATE_HOME=')), None)
-                board_prev = next((x.split('=', 1)[1] for x in tokens if x.startswith('MRCALL_KIT_BOARD_HOME=')), None)
+                board_prev = next((x.split('=', 1)[1] for x in tokens
+                                   if x.startswith(('PA2S_BOARD_HOME=', 'MRCALL_KIT_BOARD_HOME='))), None)
             if result and not result.endswith('\n'):
                 result += '\n'
             env_map = os.environ if self.env is None else self.env
@@ -135,7 +137,7 @@ class Cron:
                     claude_path,
                     config,
                     xdg_state_home=env_map.get('XDG_STATE_HOME') or xdg_prev,
-                    board_home=env_map.get('MRCALL_KIT_BOARD_HOME') or board_prev,
+                    board_home=env_map.get('PA2S_BOARD_HOME') or env_map.get('MRCALL_KIT_BOARD_HOME') or board_prev,
                 )
                 + '\n' + self.end + '\n'
             )
@@ -315,7 +317,9 @@ def _owned_state(command, cli_path, key):
     environment = {}
     while i < len(tokens) and '=' in tokens[i] and not tokens[i].startswith('/'):
         name, value = tokens[i].split('=', 1)
-        if name not in ('HOME', 'CODEX_HOME', 'PATH', 'CLAUDE_CONFIG_DIR', 'XDG_STATE_HOME', 'MRCALL_KIT_BOARD_HOME') or name in environment:
+        if name == 'MRCALL_KIT_BOARD_HOME':
+            name = 'PA2S_BOARD_HOME'
+        if name not in ('HOME', 'CODEX_HOME', 'PATH', 'CLAUDE_CONFIG_DIR', 'XDG_STATE_HOME', 'PA2S_BOARD_HOME') or name in environment:
             return None
         environment[name] = value
         i += 1
@@ -335,6 +339,31 @@ def _owned_state(command, cli_path, key):
     if not Path(state).is_absolute() or hashlib.sha256(state.encode()).hexdigest()[:16] != key:
         return None
     return state
+
+
+def rename_environment(existing, cli_path):
+    """Convert only independently verified supervision cron assignments."""
+    cli_path = str(Path(cli_path).absolute())
+    lines = existing.splitlines(keepends=True)
+    prefix = '# mrcall-ai-kit:supervision:'
+    seen = set()
+    for i, line in enumerate(lines):
+        marker = line.rstrip('\r\n')
+        if not marker.startswith(prefix) or not marker.endswith(':start') or i + 1 >= len(lines):
+            continue
+        key = marker[len(prefix):-len(':start')]
+        command = lines[i + 1]
+        state = _owned_state(command.rstrip('\r\n'), cli_path, key)
+        if state is None and cli_path not in command:
+            continue
+        if (len(key) != 16 or any(c not in '0123456789abcdef' for c in key) or key in seen
+                or i + 2 >= len(lines) or lines[i + 2].rstrip('\r\n') != prefix + key + ':end'
+                or state is None):
+            raise StoreError('unrecognized owned supervision cron block; preserved crontab')
+        seen.add(key)
+        lines[i + 1] = rename_environment_token(
+            command, 'MRCALL_KIT_BOARD_HOME', 'PA2S_BOARD_HOME', error_type=StoreError)
+    return ''.join(lines)
 
 
 def deactivate_owned(cli_path=None, runner=None, dry_run=False):

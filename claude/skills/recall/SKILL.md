@@ -3,7 +3,7 @@ name: recall
 description: Search this project's own record of earlier sessions across Claude Code, Codex, OpenCode and Antigravity CLI (agy) — what the operator said, decided, corrected or rejected — including sessions this client never ran. Use when a question depends on what was said earlier, not only on what the documents say now.
 ---
 
-Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" ...` with the project shell.
+Run `python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/recall" ...` with the project shell.
 
 If the installed `recall` helper is missing or incompatible, report its failure
 and give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`

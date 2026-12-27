@@ -48,7 +48,7 @@ def _load_doc_check():
         return sys.modules["doc_check"]
     check_path = SCRIPT.with_name("doc-check.py")
     if not check_path.is_file():
-        kit_home = os.environ.get("MRCALL_KIT_HOME")
+        kit_home = os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME")
         if kit_home and (Path(kit_home) / "doc-check.py").is_file():
             check_path = Path(kit_home) / "doc-check.py"
     if not check_path.is_file():
@@ -65,7 +65,7 @@ def _load_doc_migrate():
         return sys.modules["doc_migrate"]
     migrate_path = SCRIPT.with_name("doc-migrate.py")
     if not migrate_path.is_file():
-        kit_home = os.environ.get("MRCALL_KIT_HOME")
+        kit_home = os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME")
         if kit_home and (Path(kit_home) / "doc-migrate.py").is_file():
             migrate_path = Path(kit_home) / "doc-migrate.py"
     if not migrate_path.is_file():
@@ -134,7 +134,7 @@ def get_kit_bound_inputs() -> list[dict[str, str]]:
 
     migrate_path = SCRIPT.with_name("doc-migrate.py")
     if not migrate_path.is_file():
-        kit_home = os.environ.get("MRCALL_KIT_HOME")
+        kit_home = os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME")
         if kit_home and (Path(kit_home) / "doc-migrate.py").is_file():
             migrate_path = Path(kit_home) / "doc-migrate.py"
     if not migrate_path.is_file():
@@ -142,7 +142,7 @@ def get_kit_bound_inputs() -> list[dict[str, str]]:
 
     checker_path = SCRIPT.with_name("doc-check.py")
     if not checker_path.is_file():
-        kit_home = os.environ.get("MRCALL_KIT_HOME")
+        kit_home = os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME")
         if kit_home and (Path(kit_home) / "doc-check.py").is_file():
             checker_path = Path(kit_home) / "doc-check.py"
     if not checker_path.is_file():
@@ -156,7 +156,7 @@ def get_kit_bound_inputs() -> list[dict[str, str]]:
     }
 
     repo_shared = SCRIPT.parents[1]
-    kit_dir = os.environ.get("MRCALL_KIT_DIR")
+    kit_dir = os.environ.get("PA2S_DIR") or os.environ.get("MRCALL_KIT_DIR")
     home = Path.home()
 
     def resolve_workflow(name: str, rel_path: str, fallback_paths: list[Path]) -> Path:
@@ -316,7 +316,7 @@ def prepare(root: Path, output: Path, client: str = "opencode") -> dict:
     canonical_block = check_mod.find_harness_template().read_bytes().rstrip(b"\n")
     checker_script = SCRIPT.with_name("doc-check.py")
     if not checker_script.is_file():
-        kit_home = os.environ.get("MRCALL_KIT_HOME")
+        kit_home = os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME")
         if kit_home and (Path(kit_home) / "doc-check.py").is_file():
             checker_script = Path(kit_home) / "doc-check.py"
 

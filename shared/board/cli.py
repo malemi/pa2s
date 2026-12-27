@@ -16,7 +16,7 @@ from .store import (
 
 def _build_parser():
     parser = argparse.ArgumentParser(prog='board', description='PA²S client-agnostic shared local board')
-    parser.add_argument('--board-home', help='Override board state directory (default MRCALL_KIT_BOARD_HOME)')
+    parser.add_argument('--board-home', help='Override board state directory (default PA2S_BOARD_HOME)')
     parser.add_argument('--project', help='Target project path (defaults to canonical Git repo root)')
     parser.add_argument('--all-projects', action='store_true', help='Query across all projects (read commands)')
     parser.add_argument('--runtime', choices=RUNTIMES, help='Explicit actor runtime when env detection is unavailable')
