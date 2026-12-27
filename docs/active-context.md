@@ -1,5 +1,5 @@
 ---
-doc_baseline_commit: 8ed552d7f045ecd5891e5eded04dd4c2185b29cd
+doc_baseline_commit: 929c8a2fe30383824abefd22be227e8ea97798f6
 doc_baseline_date: 2026-12-27
 ---
 
@@ -26,11 +26,19 @@ The lead reminder ([contract](verification-warnings.md#the-lead-reminder)), an a
 Antigravity CLI (`agy`) installs the documentation harness, five session-model roles, optional board and session memory. Its `Stop` hook imports turns and explicit hand-offs. `PreInvocation` restores context once per compaction. Native evidence comes from isolated installations ([runtime support](harness-runtime-support.md)). The live installation on this machine serves the other three memory clients.
 
 The opt-in [board and dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)
-support local coordination across five clients. Dashboard supervision actions
-require the separate supervision feature. The installed browser flow through
-login, preview, launch, logout and uninstall has Chromium coverage against a
-simulated Codex server. Kit cron changes and dashboard launches share a
-per-user lock. An overlapping mutation returns a busy error.
+support local coordination and reactive cross-provider peer messaging across
+five clients (`claude`, `codex`, `opencode`, `agy` push-capable; `muse`
+pull-only). `board.sqlite3` remains schema `v1` append-only while sibling
+`router.sqlite3` tracks presence, `wait_leases`, receipts, and circuit
+breakers; `board wait` uses Linux `inotify` / macOS `kqueue`, and `board router`
+installs dormant with loop, rate, `veto`, and fail-closed token-spend guards.
+Standalone `--features board` installs ledger and native transport helpers
+without `supervision/store.py`, and dashboard `/api/board` projects redacted
+router/presence/delivery state strictly read-only. Dashboard supervision
+actions require the separate supervision feature. The installed browser flow
+through login, preview, launch, logout and uninstall has Chromium coverage
+against a simulated Codex server. Kit cron changes and dashboard launches share
+a per-user lock. An overlapping mutation returns a busy error.
 
 [Supervision](https://github.com/malemi/pa2s/blob/main/docs/supervision.md)
 supports Claude Code and Codex. Mixed-runtime tasks measure tokens only.
@@ -57,7 +65,9 @@ installation for every client, a hook, the documentation gate and the
 uninstallation. The Python test files have been audited for redundancy, except
 the 22 that the [latest audit](test-audits/2026-12-24-memory-gate-and-slow-tests.md)
 lists, and the files added since it: memory turn ownership, lead reminder,
-hook guards, and the three installed-path migration test modules. The documentation
+hook guards, the three installed-path migration test modules, and the two
+reactive board messaging test modules (`tests/test_board_messaging.py` and
+`tests/test_board_transports.py`). The documentation
 gate refuses a document that holds a private key or a full-length service key,
 and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
@@ -66,7 +76,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 - `watchdog-cli` and `watchdog.py` find no worker on OpenCode 2, and `dashboard stop` leaves the server running where `/proc` is missing, as on macOS ([backlog](harness-backlog.md)).
 - Muse Code loads the kit's shared skills, `board` included; none has been tried there, and it has no session reader or runtime hooks ([platform register](platforms.md)).
 - The server-default compaction point and long-session behavior on agy remain unverified.
-- Live mixed-runtime peer turns, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
+- Live mixed-runtime peer turns, live board write pushes against running external Claude/Codex/OpenCode/`agy` client daemons, macOS `kqueue` `board wait` execution, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
 - On Codex, memory hooks are terminal-observed only; split resumed sessions remain unobserved, and `/hooks` re-trusts changed definitions without content verification in `recall status`.
 - On Claude Code an in-process teammate's compaction is unobserved, and the summary's "Working state" section is a request the model followed in every observed compaction, not a guarantee.
 - Memory record open items: turns that no import saw before their path went to another repository ([limits](memory.md#limits)), non-atomic prompt-history import, 10s busy lock wait, symlinked `settings.json` / `CLAUDE_CONFIG_DIR` / `MRCALL_KIT_HOME` gaps, partial `recall on` failures, unobserved OpenCode native round trip (isolated homes only).

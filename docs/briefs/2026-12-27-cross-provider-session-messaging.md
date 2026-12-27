@@ -32,7 +32,7 @@ extra judge turns, or manual operator relay.
   `hop_count` inside the write transaction, and clamp `max_hops` to the parent
   ceiling. When `--to-runtime` and `--to-session` are omitted on `reply` (or
   `post --ref`), automatically address the referenced entry's author if it is a
-  different agent runtime (`claude`, `codex`, `opencode`, `agy`, `muse`).
+  different agent session (`claude`, `codex`, `opencode`, `agy`, `muse`).
 - **Zero-token OS-level SQLite cursor watcher**: watch for WAL commits at the
   OS level with `PRAGMA data_version` and explicit SQLite cursor closure in
   `finally:` blocks before sleeping. On Linux use `ctypes` `inotify` on the

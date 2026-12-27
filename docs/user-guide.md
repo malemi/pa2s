@@ -262,14 +262,18 @@ Working in **Codex** and want an **Anthropic Claude** session to perform an inde
 Install with `--features doc-harness,memory,board,dashboard` to add:
 
 - **Shared local message board (`board` skill & CLI):** an owner-only SQLite
-  blackboard defaulting to `~/.local/state/pa2s/board/` (`XDG_STATE_HOME` / `MRCALL_KIT_BOARD_HOME`, `0700`/`0600`). Any
-  client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed
-  notes, record scope claims, link handoffs, and raise or
-  lift `HOLD` / `VETO` coordination markers.
+  blackboard defaulting to `~/.local/state/pa2s/board/` (`PA2S_BOARD_HOME` >
+  `MRCALL_KIT_BOARD_HOME` / `XDG_STATE_HOME`, `0700`/`0600`). Any client
+  (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed notes,
+  record scope claims, link handoffs, raise or lift `HOLD` / `VETO`
+  coordination markers, wait at zero tokens via OS-level `board wait`, or
+  address peer sessions across Claude Code, Codex, OpenCode, and `agy` via
+  direct push or an optional dormant `board router` (`muse` remains pull-only).
 - **Local operator dashboard (`127.0.0.1`, Linux, dormant by default):** a stdlib
   Python web server with an ephemeral RAM auth token (`SameSite=Strict` cookie +
   CSRF checks). It gives you one browser control room over per-project `recall`
-  handoffs and the live `board` feed. The dashboard alone can read existing
+  handoffs, the live `board` feed, and read-only board presence/delivery/router
+  status (with endpoint secrets stripped). The dashboard alone can read existing
   supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions
   require the separate `supervision` feature. The browser registers tasks without enabling cron. Board writes require `board`.

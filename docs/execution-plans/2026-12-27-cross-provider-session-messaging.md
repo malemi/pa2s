@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Cross-provider reactive zero-token inter-session messaging
 
@@ -205,3 +205,32 @@ status: active
   `board.sqlite3` and `router.sqlite3` on disk.
 - Removing `router.sqlite3` and `router.json` resets mutable router state
   without affecting durable entries in `board.sqlite3`.
+
+## Verified results
+
+- **Commits**: plan (`141e198`), M1 (`29c7d36`, fresh reviewer `APPROVED`),
+  M2 (`e7b2ef2`, fresh reviewer `APPROVED` after repairing 6 round-1 findings),
+  M3 (`929c8a2`, fresh reviewer `APPROVED`).
+- **Automated suites**: Python 3.9 `ast.parse(..., feature_version=(3, 9))`
+  passed across 22 files; `bash -n install.sh uninstall.sh` passed; pytest
+  passed **135/135** across `tests/test_board_messaging.py`,
+  `tests/test_board_transports.py`, `tests/test_board_core.py`,
+  `tests/test_board_dashboard_install.py`, `tests/test_dashboard_server.py`,
+  `tests/test_supervision_control.py`, `tests/test_supervision_cross_runtime.py`,
+  `tests/test_kit_path_migration.py`, and
+  `tests/test_kit_path_migration_integration.py`.
+- **Isolated real-CLI verification (Linux)**: temporary-`HOME` standalone
+  `--features board` copy install verified `supervision/store.py` absent and
+  standalone ledger/transport helpers present; real CLI `board wait --for-me`
+  woke in `195.3ms` over Linux `inotify` (`delivery=queued_for_waiter`); live
+  `board router start/status`, `dashboard /api/board` read-only projection with
+  CSRF redaction, and `./uninstall.sh --yes` stopping the live router while
+  preserving `board.sqlite3` and `router.sqlite3` all succeeded.
+- **Read-only local client discovery probes**: non-destructive discovery against
+  installed binaries reported `claude` (4 idle), `codex` (8 idle), `opencode`
+  (0 active), and `agy` (2 `endpoint_unregistered` via `presence/*.lock`).
+- **Simulated-only / unverified live**: live write pushes into running external
+  Claude/Codex/OpenCode/`agy` client daemons, macOS `kqueue` runtime execution,
+  macOS Bash 3.2 runtime execution (`tests/test_bash32_scripts.sh` skipped on
+  Linux Bash 5.2), and execution on a live Python 3.9 interpreter remain
+  simulated/AST-checked only.

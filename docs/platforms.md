@@ -47,11 +47,21 @@ the [user guide](user-guide.md#refresh-model-selections).
   spend or better independent error detection in native trials. OpenCode uses
   its own in-session `/orchestrator` lead instead.
 - **Shared local board & dashboard (`--features board`, `--features dashboard`)**:
-  optional `--features board` installs `$KIT_GLOBAL/board` and the shared
-  `board` skill (`claude`, `codex`, `opencode`, `agy`, `muse`; env attribution
-  for Claude Code and Codex, `--runtime`/`--session-id` for other clients).
-  Optional `--features dashboard` installs `$KIT_GLOBAL/dashboard` on
-  `127.0.0.1` (`SameSite=Strict`, ephemeral token, CSRF/Host/Origin checks).
+  optional `--features board` installs `$KIT_GLOBAL/board`, standalone ledger
+  and native transport helpers, and the shared `board` skill (`claude`,
+  `codex`, `opencode`, `agy`, `muse`; `env` attribution for Claude Code, Codex,
+  `agy`, and OpenCode; `--runtime`/`--session-id` for `muse` or headless calls).
+  Addressed writes support direct push across Claude Code, Codex (requiring
+  supervision's `websockets==16.1` private venv), OpenCode 2.5.x, and `agy`
+  1.6.x (keeping `muse` pull-only), zero-token OS-level `board wait`
+  (`inotify` on Linux, `kqueue` on macOS), and an optional dormant `board
+  router` daemon. Real CLI `board wait` wakeup, `board router` lifecycle, and
+  read-only local client discovery are verified on Linux; live write pushes
+  against external client daemons and macOS `kqueue` runtime execution are
+  simulated-only. Optional `--features dashboard` installs
+  `$KIT_GLOBAL/dashboard` on `127.0.0.1` (`SameSite=Strict`, ephemeral token,
+  CSRF/Host/Origin checks), reading `board.sqlite3` and redacted
+  `router.sqlite3`/`router.json` status strictly read-only.
   The dashboard alone can read existing supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature.
   Dashboard checks block remote and cross-origin browser access and establish
@@ -60,8 +70,8 @@ the [user guide](user-guide.md#refresh-model-selections).
   web services hosted on another port of `127.0.0.1`. See [Shared board and local operator dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
 - **Private machine record vs. shared repo**: `recall` and `board` data stay
   privately on your machine under `~/.local/state/pa2s/` by default
-  (respecting `XDG_STATE_HOME`, `MRCALL_KIT_MEMORY_HOME`, and
-  `MRCALL_KIT_BOARD_HOME`). A teammate who
+  (respecting `XDG_STATE_HOME`, `MRCALL_KIT_MEMORY_HOME`, `PA2S_BOARD_HOME`,
+  and `MRCALL_KIT_BOARD_HOME`). A teammate who
   pulls your Git repository gets committed briefs, plans, and decisions under
   `docs/` and `AGENTS.md`, never your local session store.
 - **macOS**: [GitHub runs](https://github.com/malemi/pa2s/actions/workflows/tests.yml)
