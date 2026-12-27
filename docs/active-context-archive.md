@@ -5,6 +5,10 @@ Session recording and `recall` ([contract](memory.md)) are active on the maintai
 - Memory plan: finish M4 auto-continuity text/checks before remaining M4–M7 (M5 waits for operator spend limit).
 - Complete native verification for [supervisor token reminder](execution-plans/2026-10-27-supervisor-token-reminder.md); keep downstream profile orientation, migration, verification bindings, and model-resolution refreshes explicit.
 
+## 2026-12-26 — Finished-tag references in a hand-off
+
+They are written for the agent that comes next ([contract](memory.md)); a Codex session resumed one natively and began its first step without a question once two mentions of a finished tag were removed by hand; with them, it moved the branch to the tag. The rule added to `Ask` for that case is untried ([results](execution-plans/2026-12-26-hand-offs-for-the-next-agent.md#results)).
+
 ## 2026-12-27 — Superseded role selection limit
 
 - Deterministic runtime interception does not cover whole-lifecycle bypasses, `doc-critic` read boundaries, routed session-memory skips, or `nr` misuse; OpenCode plugin notifications (`2.5.0`) and OpenCode 1 remain unverified, and Claude `execute` at low/medium sits below its coding floor.

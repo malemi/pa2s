@@ -91,7 +91,8 @@ highest-intelligence reachable candidate at or below $6.
   resolves `reviewer` to `openrouter/anthropic/claude-opus-5.6`.
 - Claude Code 2.1.357 runs one real installed `reviewer` delegation, from a
   Fable 5.2 parent. The child transcript records `message.model` as
-  `claude-opus-5-6`, and the review returns APPROVED. No OpenRouter model
+  `claude-opus-5-6`, and the model-pin comparison returns APPROVED. The
+  milestone integration review was conducted in Codex. No OpenRouter model
   request is made. M1 acceptance passes.
 
 ## M2 — Daily refresh
