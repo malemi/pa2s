@@ -56,8 +56,8 @@ GitHub runs the tests on every pull request and every push to `main`
 installation for every client, a hook, the documentation gate and the
 uninstallation. The Python test files have been audited for redundancy, except
 the 22 that the [latest audit](test-audits/2026-12-24-memory-gate-and-slow-tests.md)
-lists and three written since: `tests/test_memory_turn_owner.py`,
-`tests/test_lead_reminder.py` and `tests/test_hook_guards.py`. The documentation
+lists, and the files added since it: memory turn ownership, lead reminder,
+hook guards, and the three installed-path migration test modules. The documentation
 gate refuses a document that holds a private key or a full-length service key,
 and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
