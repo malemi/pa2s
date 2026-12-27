@@ -21,6 +21,7 @@ LEGACY_KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 if [[ -f "$LEGACY_KIT_GLOBAL/installed.tsv" && ! -e "$KIT_GLOBAL/installed.tsv" && ! -L "$KIT_GLOBAL/installed.tsv" ]]; then
   KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
 fi
+export PA2S_HOME="$KIT_GLOBAL"
 export MRCALL_KIT_HOME="$KIT_GLOBAL"
 MANIFEST="$KIT_GLOBAL/installed.tsv"
 DRY_RUN=false ; ASSUME_YES=false ; RESTORE=false
@@ -199,6 +200,23 @@ if records "$DASHBOARD_ENTRY" || records "$DASHBOARD_APP"; then
     printf '  dashboard: %s\n' "$dash_status"
   else
     PYTHONDONTWRITEBYTECODE=1 python3 "$DASHBOARD_ENTRY" stop
+  fi
+fi
+BOARD_ENTRY="$KIT_GLOBAL/board"
+BOARD_APP="$KIT_GLOBAL/board_app"
+if records "$BOARD_ENTRY" || records "$BOARD_APP"; then
+  if [[ ! -f "$BOARD_ENTRY" || ! -d "$BOARD_APP" ]] || ! records "$BOARD_ENTRY" || ! records "$BOARD_APP" \
+     || ! owned_item "$BOARD_ENTRY" || ! owned_item "$BOARD_APP"; then
+    echo "Cannot stop or remove board safely: missing or modified owned helper under $KIT_GLOBAL/board*. No board assets were removed." >&2
+    exit 1
+  fi
+  if [[ -f "$BOARD_APP/router.py" ]]; then
+    if $DRY_RUN; then
+      board_router_status="$(PYTHONDONTWRITEBYTECODE=1 python3 "$BOARD_ENTRY" router status)"
+      printf '  board router: %s\n' "$board_router_status"
+    else
+      PYTHONDONTWRITEBYTECODE=1 python3 "$BOARD_ENTRY" router stop
+    fi
   fi
 fi
 SUPERVISION_CLI="$KIT_GLOBAL/supervision/cli.py"

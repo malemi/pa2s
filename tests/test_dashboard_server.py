@@ -1888,6 +1888,76 @@ console.log(true);
         self.assertEqual(self._render_overview(dict(base_ov, project_errors=[]))['errors'].strip(), '')
         self.assertEqual(self._render_overview(base_ov)['errors'].strip(), '')
 
+    def test_board_router_ro_projection_secret_redaction_pa2s_precedence_and_zero_sidecars(self):
+        # 1. PA2S_BOARD_HOME and PA2S_HOME take precedence over legacy MRCALL_KIT_* vars
+        env_prec = {
+            'PA2S_BOARD_HOME': str(Path(self.tmp.name) / 'pa2s-b'),
+            'MRCALL_KIT_BOARD_HOME': str(Path(self.tmp.name) / 'legacy-b'),
+            'PA2S_HOME': str(Path(self.tmp.name) / 'pa2s-kit'),
+            'MRCALL_KIT_HOME': str(Path(self.tmp.name) / 'legacy-kit'),
+        }
+        self.assertEqual(str(dash_data.default_board_home(env_prec)), str(Path(self.tmp.name) / 'pa2s-b'))
+        self.assertEqual(str(dash_data._kit_roots(env_prec)[0]), str(Path(self.tmp.name) / 'pa2s-kit'))
+
+        # 2. Populate board.sqlite3 + router.sqlite3 with private endpoint secrets and a delivery row
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from shared.board.router_store import RouterStore
+
+        bhome = Path(self.tmp.name) / 'router-ro-board'
+        csrf_secret = 'agy-csrf-never-leak-dashboard'
+        oc_secret = 'opencode-pw-never-leak-dashboard'
+        with _board_mod.BoardStore(bhome) as bstore:
+            ent = bstore.question(str(self.tmp.name), 'codex', TGT_SID, 'Check dashboard router read',
+                                  target_runtime='agy', target_session_id='agy-1')
+        with RouterStore(bhome) as rstore:
+            rstore.set_cursor(ent['sequence'])
+            rstore.upsert_presence(
+                'agy', 'agy-1', str(self.tmp.name),
+                endpoint={'kind': 'agy_ls', 'ls_address': '127.0.0.1:43210', 'csrf_token': csrf_secret},
+                spend_baseline={'unit': 'tokens', 'tokens': 123, 'at': 1.0},
+            )
+            rstore.upsert_presence(
+                'opencode', 'oc-1', str(self.tmp.name),
+                endpoint={'kind': 'opencode_http', 'url': 'http://127.0.0.1:4096', 'password': oc_secret},
+            )
+            rstore.claim_delivery(
+                ent['id'], ent['sequence'], str(self.tmp.name),
+                'codex', TGT_SID, 'agy', 'agy-1', via='inline', state='delivered',
+            )
+            rstore.conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+
+        # Ensure both DBs are quiescent (zero -wal/-shm sidecars)
+        for db_name in ('board.sqlite3', 'router.sqlite3'):
+            for suffix in ('-wal', '-shm'):
+                (bhome / f'{db_name}{suffix}').unlink(missing_ok=True)
+
+        srv = self._start_threaded_server(board_home=bhome)
+        port = srv.actual_port
+        auth = {'Authorization': f'Bearer {srv.state.auth_token}'}
+        for path in ('/api/board', '/api/overview'):
+            st, _, raw = _raw_http(port, 'GET', path, headers=auth)
+            self.assertEqual(st, 200, raw)
+            self.assertNotIn(csrf_secret, raw)
+            self.assertNotIn(oc_secret, raw)
+            payload = json.loads(raw)['result']
+            board_obj = payload['board'] if path == '/api/overview' else payload
+            self.assertTrue(board_obj['router_exists'])
+            self.assertEqual(board_obj['router_cursor'], ent['sequence'])
+            self.assertEqual(board_obj['router']['running'], False)
+            self.assertEqual(len(board_obj['presence']), 2)
+            agy_pres = next(p for p in board_obj['presence'] if p['runtime'] == 'agy')
+            self.assertTrue(agy_pres['has_endpoint'])
+            self.assertEqual(agy_pres['endpoint_kind'], 'agy_ls')
+            self.assertTrue(agy_pres['has_spend_baseline'])
+            self.assertEqual(len(board_obj['recent_deliveries']), 1)
+            self.assertEqual(board_obj['recent_deliveries'][0]['state'], 'delivered')
+
+        # Zero WAL/SHM sidecars created on quiescent DBs
+        for db_name in ('board.sqlite3', 'router.sqlite3'):
+            for suffix in ('-wal', '-shm'):
+                self.assertFalse((bhome / f'{db_name}{suffix}').exists(), f'sidecar created for {db_name}{suffix}')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -24,7 +24,11 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.env['HOME'] = str(self.home)
         self.env['XDG_STATE_HOME'] = str(self.home / '.local/state')
         self.env.pop('PYTHONDONTWRITEBYTECODE', None)
-        for key in ('MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_DASHBOARD_HOME', 'MRCALL_KIT_HOME', 'MRCALL_SUPERVISION_LEDGER'):
+        for key in (
+            'PA2S_BOARD_HOME', 'PA2S_HOME',
+            'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
+            'MRCALL_KIT_HOME', 'MRCALL_SUPERVISION_LEDGER',
+        ):
             self.env.pop(key, None)
 
     def _clean_runtime_env(self, extra=None):
@@ -309,6 +313,93 @@ else:
         )
         self.assertEqual(rt_probe.returncode, 0, rt_probe.stdout + rt_probe.stderr)
         self.assertIn('runtime.py setup', rt_probe.stdout)
+
+    def test_standalone_board_helpers_no_store_no_duplicates_and_router_uninstall(self):
+        # 1. Zero duplicate PLAN_DST entries under --features board and --features all
+        for feats in ('board', 'all'):
+            inv = subprocess.run(
+                ['bash', str(ROOT / 'install.sh'), '--environment', 'all', '--features', feats,
+                 '--mode', 'copy', '--on-exist', 'backup', '--yes', '--path-inventory'],
+                cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=COMMAND_LIMIT,
+            )
+            self.assertEqual(inv.returncode, 0, inv.stdout + inv.stderr)
+            dsts = [line.split('\t')[2] for line in inv.stdout.splitlines() if line.startswith('PA2S-INVENTORY\t')]
+            self.assertEqual(len(dsts), len(set(dsts)), f'duplicate destinations for --features {feats}')
+
+        # 2. Standalone --features board installs ledger + transports + session_scan, NEVER supervision/store.py
+        res = self._run_install(environment='codex,agy', features='board', mode='symlink')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        kit = self.home / '.config/pa2s'
+        self.assertTrue((kit / 'board').is_symlink())
+        self.assertTrue((kit / 'board_app').is_symlink())
+        self.assertTrue((kit / 'supervision/ledger.py').is_symlink())
+        self.assertTrue((kit / 'supervision/claude_transport.py').is_symlink())
+        # codex_transport.py is always copied by installation_mode
+        self.assertTrue((kit / 'supervision/codex_transport.py').is_file() and not (kit / 'supervision/codex_transport.py').is_symlink())
+        self.assertTrue((kit / 'session_scan.py').is_symlink())
+        self.assertFalse((kit / 'supervision/store.py').exists())
+
+        # Adding dashboard on top of standalone board still does NOT falsely detect full supervision
+        dash_res = self._run_install(environment='codex', features='dashboard', mode='copy')
+        self.assertEqual(dash_res.returncode, 0, dash_res.stdout + dash_res.stderr)
+        sup_probe = subprocess.run(
+            [
+                sys.executable, '-I', '-B', '-c',
+                "import runpy, sys\n"
+                "runpy.run_path(sys.argv[1])['_load_dashboard_pkg']()\n"
+                "from dashboard_app import data\n"
+                "try:\n"
+                "    data._load_supervision_package()\n"
+                "except data.DashboardError as err:\n"
+                "    assert 'package unavailable' in str(err)\n"
+                "else:\n"
+                "    raise AssertionError('standalone board must not trigger full supervision detection')\n",
+                str(kit / 'dashboard'),
+            ],
+            env=self._clean_runtime_env(),
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(sup_probe.returncode, 0, sup_probe.stdout + sup_probe.stderr)
+
+        # 3. Live board router under PA2S_BOARD_HOME (taking precedence over MRCALL_KIT_BOARD_HOME) stops cleanly on uninstall
+        pa2s_board = Path(self.tmp.name) / 'pa2s-board-home'
+        legacy_board = Path(self.tmp.name) / 'legacy-board-home'
+        run_env = self._clean_runtime_env({
+            'PA2S_BOARD_HOME': str(pa2s_board),
+            'MRCALL_KIT_BOARD_HOME': str(legacy_board),
+        })
+        proj = Path(self.tmp.name) / 'repo'
+        proj.mkdir()
+        subprocess.run(
+            [sys.executable, '-B', str(kit / 'board'), '--project', str(proj), '--runtime', 'codex', '--session-id', 's1', 'post', 'Preserve me'],
+            env=run_env, check=True, capture_output=True, text=True,
+        )
+        self.assertTrue((pa2s_board / 'board.sqlite3').is_file())
+        self.assertFalse(legacy_board.exists())
+
+        start_r = subprocess.run(
+            [sys.executable, '-B', str(kit / 'board'), '--json', 'router', 'start'],
+            env=run_env, check=True, capture_output=True, text=True,
+        )
+        rpid = json.loads(start_r.stdout)['result']['pid']
+        self.addCleanup(lambda: subprocess.run(['kill', '-TERM', str(rpid)], capture_output=True))
+        self.assertTrue((pa2s_board / 'router.json').is_file())
+
+        dry_u = subprocess.run(['bash', str(ROOT / 'uninstall.sh'), '--dry-run'], cwd=ROOT, env=run_env, capture_output=True, text=True)
+        self.assertEqual(dry_u.returncode, 0, dry_u.stdout + dry_u.stderr)
+        self.assertIn(f'board router: running pid={rpid}', dry_u.stdout)
+        self.assertTrue(Path(f'/proc/{rpid}').exists())
+
+        real_u = subprocess.run(['bash', str(ROOT / 'uninstall.sh'), '--yes'], cwd=ROOT, env=run_env, capture_output=True, text=True)
+        self.assertEqual(real_u.returncode, 0, real_u.stdout + real_u.stderr)
+        self.assertFalse((kit / 'board').exists())
+        self.assertFalse((pa2s_board / 'router.json').exists())
+        self.assertTrue((pa2s_board / 'board.sqlite3').is_file())
+        self.assertTrue((pa2s_board / 'router.sqlite3').is_file())
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and Path(f'/proc/{rpid}').exists():
+            time.sleep(0.05)
+        self.assertFalse(Path(f'/proc/{rpid}').exists())
 
 
 if __name__ == '__main__':

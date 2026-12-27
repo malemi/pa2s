@@ -849,6 +849,16 @@ fi
 if $DO_BOARD; then
   add_one "$SCRIPT_DIR/shared/scripts/board.py" "$KIT_GLOBAL/board"
   add_one "$SCRIPT_DIR/shared/board" "$KIT_GLOBAL/board_app"
+  # Standalone board installs need only the ledger and native transport helpers
+  # (never supervision/store.py, which signals full supervision to dashboard).
+  if ! $DO_SUPERVISION; then
+    add_one "$SCRIPT_DIR/shared/supervision/ledger.py" "$KIT_GLOBAL/supervision/ledger.py"
+    add_one "$SCRIPT_DIR/claude/supervision/transport.py" "$KIT_GLOBAL/supervision/claude_transport.py"
+    add_one "$SCRIPT_DIR/codex/supervision/transport.py" "$KIT_GLOBAL/supervision/codex_transport.py"
+    if ! $DO_MEMORY; then
+      add_one "$SCRIPT_DIR/shared/session_scan.py" "$KIT_GLOBAL/session_scan.py"
+    fi
+  fi
   $WANT_CC    && add_one "$SCRIPT_DIR/shared/skills/board" "$CC_DIR/skills/board"
   $WANT_CODEX && add_one "$SCRIPT_DIR/shared/skills/board" "$CODEX_SKILLS_DIR/board"
   $WANT_AGY   && add_one "$SCRIPT_DIR/shared/skills/board" "$AGY_SKILLS_DIR/board"

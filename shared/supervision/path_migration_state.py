@@ -300,7 +300,7 @@ def columns(db, table):
 
 def row_edits(db, table, key, fields, moves, *, where='', args=()):
     available = columns(db, table)
-    if key not in available:
+    if key != 'rowid' and key not in available:
         return []
     selected = [field for field in fields if field in available]
     if not selected:
@@ -688,6 +688,51 @@ def dashboard_plan(state_roots, cli, moves):
     return result
 
 
+def board_router_plan(state_roots, cli, moves):
+    result = []
+    explicit = (os.environ.get('PA2S_BOARD_HOME') or '').strip() or (os.environ.get('MRCALL_KIT_BOARD_HOME') or '').strip()
+    homes = {state / 'board' for state in state_roots}
+    if explicit:
+        homes.add(Path(explicit))
+    for board_dir in sorted(homes):
+        if not (board_dir / 'router.json').exists():
+            continue
+        if not cli.is_file():
+            raise ValueError('board router state exists but owned entrypoint is absent')
+        probe = subprocess.run(
+            [sys.executable, '-B', str(cli), '--board-home', str(board_dir), '--json', 'router', 'status'],
+            capture_output=True, text=True, timeout=15,
+        )
+        if probe.returncode:
+            raise ValueError('cannot establish board router status: ' + (probe.stderr.strip() or probe.stdout.strip()))
+        payload = json.loads(probe.stdout)
+        data = payload.get('result') if isinstance(payload, dict) and 'result' in payload else payload
+        if not isinstance(data, dict) or not data.get('running'):
+            if isinstance(data, dict) and data.get('stale') and not sys.platform.startswith('linux'):
+                try:
+                    os.kill(data['pid'], 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise ValueError('board router process identity cannot be verified on this platform')
+            continue
+        if sys.platform.startswith('linux'):
+            argv = proc_argv(data['pid'])
+            if str(cli) not in argv or 'router' not in argv or 'start' not in argv or '--foreground' not in argv:
+                raise ValueError('cannot verify board router launcher ownership')
+        args = {
+            'cli': str(cli),
+            'home': str(board_dir),
+            'pid': data['pid'],
+            'max_project_tokens': data.get('max_project_tokens'),
+        }
+        result.append({
+            'old': args,
+            'new': {**args, 'cli': mapped(args['cli'], moves), 'home': mapped(args['home'], moves)},
+        })
+    return result
+
+
 def collect_state(home, moves, states):
     config = home / '.config/mrcall-ai-kit'
     state_roots = [Path(old) for old, _ in moves if Path(old) != config and
@@ -724,6 +769,7 @@ def collect_state(home, moves, states):
         for path in (memory / 'projects').glob('*.sqlite'):
             add(path, 'memory')
         add(state / 'board/board.sqlite3', 'board')
+        add(state / 'board/router.sqlite3', 'board_router')
         ledger = state / 'ledger/ledger.sqlite3'
         add(ledger, 'ledger')
         if ledger.exists():
@@ -771,6 +817,10 @@ def collect_state(home, moves, states):
                 rows += row_edits(db, 'meta', 'key', ['value'], moves, where=' WHERE key=?', args=('ledger_path',))
             elif role == 'goal':
                 rows += acceptance_edits(db, Path(entry['root']), moves)
+            elif role == 'board_router':
+                rows += row_edits(db, 'presence', 'rowid', ['project_root', 'cwd'], moves)
+                rows += row_edits(db, 'wait_leases', 'rowid', ['project_root'], moves)
+                rows += row_edits(db, 'deliveries', 'delivery_id', ['project_root'], moves)
             entry['edits'] = rows
     return {'databases': databases, 'files': files, 'state_roots': [str(path) for path in state_roots],
             'states': sorted({str(Path(entry['old']).parent) for entry in databases if entry['role'] == 'supervision'}),
@@ -788,6 +838,7 @@ def preflight(home, moves):
     return {**persistent, 'home': str(home), 'moves': moves, 'config': str(config),
             'sources': owned_launcher_sources(config), 'cron_roots': sorted(map(str, cron_roots)),
             'cron': cron, 'dashboards': dashboard_plan([Path(path) for path in persistent['state_roots']], config / 'dashboard', moves),
+            'board_routers': board_router_plan([Path(path) for path in persistent['state_roots']], config / 'board', moves),
             'units': units, 'unit_links': unit_link_plan(home, units, moves),
             'goal_sockets': goal_socket_plan(persistent['goals']), 'opaque_archives': archives}
 
@@ -836,6 +887,38 @@ def dashboard_control(data, enabled):
     subprocess.run(args, timeout=20, check=True)
 
 
+def board_router_status(data):
+    result = subprocess.run(
+        [sys.executable, '-B', data['cli'], '--board-home', data['home'], '--json', 'router', 'status'],
+        capture_output=True, text=True, timeout=15,
+    )
+    if result.returncode:
+        raise ValueError('cannot establish board router status: ' + (result.stderr.strip() or result.stdout.strip()))
+    payload = json.loads(result.stdout)
+    return payload.get('result') if isinstance(payload, dict) and 'result' in payload else payload
+
+
+def board_router_control(data, enabled):
+    current = board_router_status(data)
+    if bool(current.get('running')) == enabled:
+        if enabled and sys.platform.startswith('linux'):
+            argv = proc_argv(current['pid'])
+            options = lambda flag: [argv[i + 1] for i, word in enumerate(argv[:-1]) if word == flag]
+            if data['cli'] not in argv or options('--board-home') != [data['home']]:
+                raise ValueError('board router launcher changed during migration')
+        return
+    if not enabled and data.get('pid') is not None and current.get('pid') != data['pid']:
+        raise ValueError('board router process changed before migration suspension')
+    args = [sys.executable, '-B', data['cli'], '--board-home', data['home'], 'router']
+    if enabled:
+        args.append('start')
+        if data.get('max_project_tokens') is not None:
+            args += ['--max-project-tokens', str(data['max_project_tokens'])]
+    else:
+        args.append('stop')
+    subprocess.run(args, timeout=20, check=True)
+
+
 def service_control(name, active, reload=False):
     if reload:
         systemctl('daemon-reload')
@@ -870,6 +953,13 @@ def suspend(plan, journal):
             raise ValueError('dashboard process changed after migration preflight')
         journal.step('state-dashboard', {'args': data, 'before': True, 'after': False},
                      lambda: dashboard_control(data, False))
+    for br in plan.get('board_routers', []):
+        data = br['old']
+        current = board_router_status(data)
+        if not current.get('running') or current.get('pid') != data['pid']:
+            raise ValueError('board router process changed after migration preflight')
+        journal.step('state-board-router', {'args': data, 'before': True, 'after': False},
+                     lambda: board_router_control(data, False))
     for unit in plan['units']:
         observed = systemctl('is-active', unit['name'], expected=(0, 3, 4))
         if observed not in ('active', 'inactive', 'failed') or (observed == 'active') != unit['active']:
@@ -1161,6 +1251,10 @@ def finish(plan, journal):
         data = dash['new']
         journal.step('state-dashboard', {'args': data, 'before': False, 'after': True},
                      lambda: dashboard_control(data, True))
+    for br in plan.get('board_routers', []):
+        data = br['new']
+        journal.step('state-board-router', {'args': data, 'before': False, 'after': True},
+                     lambda: board_router_control(data, True))
     cron = plan['cron']
     if cron:
         journal.step('state-cron', {'before': cron['middle'], 'after': cron['new']},
@@ -1174,6 +1268,8 @@ def undo(kind, data):
         service_control(data['name'], data['before'], reload=True)
     elif kind == 'state-dashboard':
         dashboard_control(data['args'], data['before'])
+    elif kind == 'state-board-router':
+        board_router_control(data['args'], data['before'])
     elif kind == 'state-mode':
         change_mode(data['path'], data['after'], data['before'])
     elif kind == 'state-rows':

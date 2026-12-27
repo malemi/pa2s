@@ -88,7 +88,7 @@ def default_memory_home(env=None):
 
 def default_board_home(env=None):
     env = os.environ if env is None else env
-    explicit = env.get('MRCALL_KIT_BOARD_HOME')
+    explicit = (env.get('PA2S_BOARD_HOME') or '').strip() or (env.get('MRCALL_KIT_BOARD_HOME') or '').strip()
     if explicit:
         return _abs_no_follow(explicit)
     return _kit_state_base(env) / 'board'
@@ -133,7 +133,7 @@ def _load_package(pkg_name, pkg_dir, submodules):
 def _kit_roots(env=None):
     env = os.environ if env is None else env
     root = _abs_no_follow(_INSTALL_ROOT) if _INSTALL_ROOT is not None else _abs_no_follow(__file__).parents[1]
-    kit_home = env.get('MRCALL_KIT_HOME')
+    kit_home = (env.get('PA2S_HOME') or '').strip() or (env.get('MRCALL_KIT_HOME') or '').strip()
     if kit_home:
         return list(dict.fromkeys([_abs_no_follow(kit_home), root]))
     return [root]
@@ -362,6 +362,176 @@ def _check_private_file(path, directory=False):
         raise DashboardError(f'hard-linked file refused: {path}')
 
 
+_SECRET_ENDPOINT_KEYS = frozenset({'csrf_token', 'password', 'token', 'peer_token', 'auth', 'secret'})
+
+
+def _router_proc_start_id(pid):
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return None
+    stat_path = Path(f'/proc/{pid}/stat')
+    if stat_path.is_file():
+        try:
+            raw = stat_path.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            return None
+        idx = raw.rfind(')')
+        if idx == -1:
+            return None
+        rest = raw[idx + 1:].strip().split()
+        if len(rest) <= 19 or rest[0] == 'Z':
+            return None
+        try:
+            return f'linux:{int(rest[19])}'
+        except ValueError:
+            return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass
+    except OSError:
+        return None
+    try:
+        res = subprocess.run(
+            ['ps', '-p', str(pid), '-o', 'stat=,lstart='],
+            capture_output=True, text=True, timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    parts = res.stdout.strip().split(None, 1)
+    if len(parts) < 2 or parts[0].startswith('Z'):
+        return None
+    return f'ps:{parts[1].strip()}'
+
+
+def _redact_router_endpoint(raw_json):
+    try:
+        endpoint = json.loads(raw_json or '{}')
+    except ValueError:
+        return {'has_endpoint': False}
+    if not isinstance(endpoint, dict) or not endpoint:
+        return {'has_endpoint': False}
+    has_secret = any(bool(endpoint.get(k)) for k in _SECRET_ENDPOINT_KEYS)
+    has_addr = bool(endpoint.get('ls_address') or endpoint.get('url') or endpoint.get('socket_path'))
+    out = {'has_endpoint': bool(has_addr or has_secret)}
+    if endpoint.get('kind'):
+        out['endpoint_kind'] = str(endpoint['kind'])
+    return out
+
+
+def _read_board_router(base, project=None, delivery_limit=50):
+    """Strictly read-only snapshot of router.json and router.sqlite3 (zero files created; secrets redacted)."""
+    router_status = {'running': False, 'stale': False}
+    info_path = base / 'router.json'
+    if info_path.is_symlink():
+        raise DashboardError(f'symlink router.json refused: {info_path}')
+    if info_path.is_file():
+        _check_private_file(base, directory=True)
+        _check_private_file(info_path)
+        try:
+            info = json.loads(info_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as error:
+            raise DashboardError(f'unreadable router.json: {error}') from None
+        if isinstance(info, dict):
+            pid = info.get('pid')
+            start_id = info.get('start_id')
+            live = bool(isinstance(start_id, str) and start_id and _router_proc_start_id(pid) == start_id)
+            router_status = {
+                'running': live,
+                'stale': not live,
+                'pid': pid if isinstance(pid, int) and not isinstance(pid, bool) else None,
+                'started_at': info.get('started_at') if live else None,
+                'max_project_tokens': info.get('max_project_tokens') if live else None,
+                'backend': info.get('backend') if live else None,
+            }
+
+    router_db = base / 'router.sqlite3'
+    if router_db.is_symlink():
+        raise DashboardError(f'symlink router database refused: {router_db}')
+    if not router_db.exists():
+        return {
+            'router': router_status,
+            'router_exists': False,
+            'router_cursor': 0,
+            'presence': [],
+            'recent_deliveries': [],
+        }
+
+    _check_private_file(base, directory=True)
+    for suffix in ('', '-wal', '-shm', '-journal'):
+        candidate = Path(str(router_db) + suffix)
+        if candidate.exists() or candidate.is_symlink():
+            _check_private_file(candidate)
+
+    conn = None
+    try:
+        conn = _open_ro(router_db)
+        if conn is None:
+            raise DashboardError(f'unreadable router store: {router_db}')
+        version = conn.execute('PRAGMA user_version').fetchone()[0]
+        if version != 1:
+            raise DashboardError(f'unsupported router schema version {version}; expected 1')
+        tables = _existing_tables(conn)
+        cursor_seq = 0
+        if 'router_cursor' in tables:
+            crow = conn.execute('SELECT last_sequence FROM router_cursor WHERE id=1').fetchone()
+            if crow is not None:
+                cursor_seq = int(crow['last_sequence'])
+
+        presence = []
+        if 'presence' in tables:
+            p_sql = 'SELECT * FROM presence'
+            p_params = ()
+            if project is not None:
+                p_sql += ' WHERE project_root=?'
+                p_params = (project,)
+            p_sql += ' ORDER BY last_seen_at DESC'
+            for row in conn.execute(p_sql, p_params).fetchall():
+                item = {
+                    'runtime': row['runtime'],
+                    'session_id': row['session_id'],
+                    'project_root': row['project_root'],
+                    'cwd': row['cwd'],
+                    'pid': row['pid'],
+                    'capabilities': json.loads(row['capabilities_json'] or '{}'),
+                    'has_spend_baseline': bool(row['spend_baseline_json']),
+                    'registered_at': row['registered_at'],
+                    'last_seen_at': row['last_seen_at'],
+                    'state': row['state'],
+                }
+                item.update(_redact_router_endpoint(row['endpoint_json']))
+                presence.append(item)
+
+        deliveries = []
+        if 'deliveries' in tables:
+            d_sql = 'SELECT * FROM deliveries'
+            d_params = ()
+            if project is not None:
+                d_sql += ' WHERE project_root=?'
+                d_params = (project,)
+            d_sql += ' ORDER BY created_at DESC LIMIT ?'
+            for row in conn.execute(d_sql, (*d_params, int(delivery_limit))).fetchall():
+                item = dict(row)
+                item['coalesced_entries'] = json.loads(item.pop('coalesced_entries_json') or '[]')
+                deliveries.append(item)
+
+        return {
+            'router': router_status,
+            'router_exists': True,
+            'router_cursor': cursor_seq,
+            'presence': presence,
+            'recent_deliveries': deliveries,
+        }
+    except _READ_ERRORS as error:
+        raise DashboardError(f'unreadable router store {router_db}: {error}') from None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def _board_row_to_dict(row):
     item = dict(row)
     item['metadata'] = json.loads(item.pop('metadata_json') or '{}')
@@ -375,6 +545,7 @@ def read_board(board_home=None, project=None, recent_limit=30, env=None):
     if db_path.is_symlink():
         raise DashboardError(f'symlink board database refused: {db_path}')
     target_proj = _canonical_project(project, env=env) if project else None
+    router_data = _read_board_router(base, project=target_proj)
     if not db_path.exists():
         return {
             'path': str(db_path),
@@ -389,6 +560,7 @@ def read_board(board_home=None, project=None, recent_limit=30, env=None):
             'open_questions': [],
             'all_questions': [],
             'recent_entries': [],
+            **router_data,
         }
     _check_private_file(base, directory=True)
     for suffix in ('', '-wal', '-shm', '-journal'):
@@ -455,6 +627,7 @@ def read_board(board_home=None, project=None, recent_limit=30, env=None):
             'open_questions': open_questions,
             'all_questions': all_questions,
             'recent_entries': [_board_row_to_dict(r) for r in recent_rows],
+            **router_data,
         }
     except _READ_ERRORS as error:
         raise DashboardError(f'unreadable board store {db_path}: {error}') from None
@@ -812,6 +985,11 @@ def overview(supervision_state_dirs=None, board_home=None, project=None, env=Non
             'open_questions': [],
             'all_questions': [],
             'recent_entries': [],
+            'router': {'running': False, 'stale': False},
+            'router_exists': False,
+            'router_cursor': 0,
+            'presence': [],
+            'recent_deliveries': [],
             'error': str(error),
         }
     try:
