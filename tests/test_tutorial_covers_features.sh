@@ -130,7 +130,7 @@ FOOTER="$(echo "$OUT" | tail -n 1)"
 if grep -qE '(^|[[:space:]`])/ai-tutorial all|(^|[[:space:]`])/ai-help([[:space:]`]|$)' <<<"$FOOTER"; then
   echo "FAIL: Antigravity CLI footer still referenced slash commands: $FOOTER"; STEP5=1; FAIL=1
 fi
-grep -q '~/.config/mrcall-ai-kit/ai-tutorial.sh all.*~/.config/mrcall-ai-kit/ai-help.sh' <<<"$FOOTER" || {
+grep -q '~/.config/pa2s/ai-tutorial.sh all.*~/.config/pa2s/ai-help.sh' <<<"$FOOTER" || {
   echo "FAIL: Antigravity CLI footer missing shell script paths: $FOOTER"; STEP5=1; FAIL=1
 }
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
@@ -139,7 +139,7 @@ FOOTER="$(echo "$OUT" | tail -n 1)"
 if grep -qE '(^|[[:space:]`])/ai-tutorial all|(^|[[:space:]`])/ai-help([[:space:]`]|$)' <<<"$FOOTER"; then
   echo "FAIL: Codex footer still referenced slash commands: $FOOTER"; STEP5=1; FAIL=1
 fi
-grep -q '~/.config/mrcall-ai-kit/ai-tutorial.sh all.*~/.config/mrcall-ai-kit/ai-help.sh' <<<"$FOOTER" || {
+grep -q '~/.config/pa2s/ai-tutorial.sh all.*~/.config/pa2s/ai-help.sh' <<<"$FOOTER" || {
   echo "FAIL: Codex footer missing shell script paths: $FOOTER"; STEP5=1; FAIL=1
 }
 # ai-help must remain hidden before ai-help.sh exists, then appear on Codex and Antigravity CLI once installed with doc-harness
@@ -150,8 +150,8 @@ OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
 grep -q "Section 'ai-help' is not installed" <<<"$OUT" || {
   echo "FAIL: ai-help shown on agy without ai-help.sh: $OUT"; STEP5=1; FAIL=1
 }
-mkdir -p "$test_home/.config/mrcall-ai-kit"
-touch "$test_home/.config/mrcall-ai-kit/ai-help.sh"
+mkdir -p "$test_home/.config/pa2s"
+touch "$test_home/.config/pa2s/ai-help.sh"
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh ai-help 2>&1)"
 grep -q '^## `ai-help`' <<<"$OUT" || {

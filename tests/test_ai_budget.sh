@@ -14,19 +14,19 @@ install_kit() { # $1=home $2=mode $3=the kit to install from
     --features doc-harness,orchestration,workers --mode "$2" --on-exist skip --yes >/dev/null
 }
 ai_budget() { # $1=home, then the arguments → the installed script, run as the command runs it
-  HOME="$1" python3 "$1/.config/mrcall-ai-kit/ai-budget.py" "${@:2}"
+  HOME="$1" python3 "$1/.config/pa2s/ai-budget.py" "${@:2}"
 }
 selected() { # $1=runtime $2=budget $3=role → the model models.json holds
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["runtimes"][sys.argv[2]][sys.argv[3]]["roles"][sys.argv[4]]["model"])' \
     "$KIT_DIR/shared/roles/models.json" "$1" "$2" "$3"
 }
 last_log() { # $1=home $2=path → the install log's last "mode<TAB>source" for the path
-  D="$2" awk -F'\t' '$3 == ENVIRON["D"] { l = $2 "\t" $4 } END { print l }' "$1/.config/mrcall-ai-kit/installed.tsv"
+  D="$2" awk -F'\t' '$3 == ENVIRON["D"] { l = $2 "\t" $4 } END { print l }' "$1/.config/pa2s/installed.tsv"
 }
 state() { # $1=home → everything a switch may change
   local f
-  cat "$1/.config/mrcall-ai-kit/budget" 2>/dev/null || echo "(no budget file)"
-  cksum < "$1/.config/mrcall-ai-kit/installed.tsv"
+  cat "$1/.config/pa2s/budget" 2>/dev/null || echo "(no budget file)"
+  cksum < "$1/.config/pa2s/installed.tsv"
   for f in "$1"/.claude/agents/*.md "$1"/.config/opencode/agents/*.md; do
     if [[ -L "$f" ]]; then echo "$f -> $(readlink "$f")"; else echo "$f $(cksum < "$f")"; fi
   done
@@ -34,12 +34,12 @@ state() { # $1=home → everything a switch may change
 
 check_level() { # $1=home $2=mode $3=level $4=the kit the links point into
   local pair runtime dir f name rendering
-  [[ "$(cat "$1/.config/mrcall-ai-kit/budget")" == "$3" ]] || fail "$2: the budget file does not say $3"
+  [[ "$(cat "$1/.config/pa2s/budget")" == "$3" ]] || fail "$2: the budget file does not say $3"
   for pair in claude:.claude/agents opencode:.config/opencode/agents; do
     runtime="${pair%%:*}" ; dir="$1/${pair#*:}"
     for f in "$dir"/*.md; do
       name="$(basename "$f" .md)"
-      rendering="$1/.config/mrcall-ai-kit/agents/$runtime/$3/$name.md"
+      rendering="$1/.config/pa2s/agents/$runtime/$3/$name.md"
       cmp -s "$f" "$rendering" || fail "$2: $f is not the $3 rendering"
       if [[ "$2" == symlink ]]; then
         [[ -L "$f" && "$(readlink "$f")" == "$4/$runtime/agents/$3/$name.md" ]] \
@@ -67,7 +67,7 @@ for level in low high medium; do
 done
 echo "copy mode switches between installed renderings with the checkout gone: PASS"
 
-python3 - "$home/.config/mrcall-ai-kit/installed.tsv" <<'CHECK'
+python3 - "$home/.config/pa2s/installed.tsv" <<'CHECK'
 from pathlib import Path
 import hashlib, json, stat, sys
 latest={}
@@ -117,11 +117,11 @@ if ai_budget "$home" lavish > "$TEST_ROOT/out" 2>&1; then fail "an unknown level
 grep -q "'lavish' is not a budget; use one of low, medium, high. Nothing was changed." "$TEST_ROOT/out" \
   || fail "an unknown level is refused without saying why"
 [[ "$(state "$home")" == "$before" ]] || fail "an unknown level changed something"
-mv "$home/.config/mrcall-ai-kit/agents/claude/medium/execute.md" "$TEST_ROOT/set-aside"
+mv "$home/.config/pa2s/agents/claude/medium/execute.md" "$TEST_ROOT/set-aside"
 if ai_budget "$home" medium > "$TEST_ROOT/out" 2>&1; then fail "a switch with a rendering missing went ahead"; fi
 grep -q "execute.md: no medium rendering" "$TEST_ROOT/out" || fail "a missing rendering is not named"
 [[ "$(state "$home")" == "$before" ]] || fail "a switch with a rendering missing changed something"
-mv "$TEST_ROOT/set-aside" "$home/.config/mrcall-ai-kit/agents/claude/medium/execute.md"
+mv "$TEST_ROOT/set-aside" "$home/.config/pa2s/agents/claude/medium/execute.md"
 echo "an unknown level and a missing rendering change nothing, and say why: PASS"
 
 # ── agents linked into a checkout that is gone cannot switch ──────────────
@@ -187,15 +187,15 @@ report() { # $1=what, then the arguments → stdout must say it, stderr stay emp
 }
 report "'extreme' is not a budget; use one of low, medium, high. Nothing was changed." extreme
 report "usage: ai-budget" low high
-mv "$home/.config/mrcall-ai-kit/agents/opencode/high/plan.md" "$TEST_ROOT/parked"
+mv "$home/.config/pa2s/agents/opencode/high/plan.md" "$TEST_ROOT/parked"
 report "plan.md: no high rendering" high
 grep -q -- "--on-exist overwrite" "$TEST_ROOT/out" || fail "--report: the refusal's advice is missing"
-mv "$TEST_ROOT/parked" "$home/.config/mrcall-ai-kit/agents/opencode/high/plan.md"
+mv "$TEST_ROOT/parked" "$home/.config/pa2s/agents/opencode/high/plan.md"
 [[ "$(state "$home")" == "$before" ]] || fail "--report: a refused switch changed something"
 report "^Budget: medium"
-echo lavish > "$home/.config/mrcall-ai-kit/budget"
+echo lavish > "$home/.config/pa2s/budget"
 report "says 'lavish', which is not one of low, medium, high"
-rm "$home/.config/mrcall-ai-kit/budget"
+rm "$home/.config/pa2s/budget"
 echo "the command's form reports every outcome on stdout: PASS"
 
 # ── the status ─────────────────────────────────────────────────────────────
@@ -209,6 +209,6 @@ for role in execute verify reviewer debugger; do
 done
 ai_budget "$home" low >/dev/null
 ai_budget "$home" > "$TEST_ROOT/out"
-grep -q "^Budget: low ($home/.config/mrcall-ai-kit/budget)\$" "$TEST_ROOT/out" || fail "status: the switched budget is not shown"
+grep -q "^Budget: low ($home/.config/pa2s/budget)\$" "$TEST_ROOT/out" || fail "status: the switched budget is not shown"
 grep -qE "^  verify +$(selected opencode low verify)\$" "$TEST_ROOT/out" || fail "status: OpenCode's verify does not show its low model"
 echo "the status shows the budget and each agent's model: PASS"

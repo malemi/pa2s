@@ -11,7 +11,7 @@ should not have to load this one.
 and the role agents with their skill when `doc-harness` does not. `/ai-help` ships with `doc-harness` instead — it lives in
 `shared/commands/` alongside the other cross-tool commands, not in the
 router's Claude-only branch. Off by default: the hook checks for
-`~/.config/mrcall-ai-kit/router.on` and exits with no output when the flag is
+`~/.config/pa2s/router.on` and exits with no output when the flag is
 absent, at the cost of one filesystem check per prompt. `/router on` registers
 the hook in `~/.claude/settings.json` (if not already registered) and creates
 the flag; `/router off` removes only the flag, leaving registration in place;
@@ -45,7 +45,7 @@ gives a session a different memory file the moment work enters a sub-repo. The
 failure is silent by construction: a successor that follows the moved path
 finds nothing, creates an empty file, and starts from zero while the
 accumulated snapshot sits in another repository. So the hook resolves the
-directory once, records it under `~/.config/mrcall-ai-kit/sessions/`, and reads
+directory once, records it under `~/.config/pa2s/sessions/`, and reads
 that record on every later turn. Two rules run before the record is written. A
 `docs/sessions/<session-id>.md` that already exists in the working directory or
 any of its parents is adopted rather than duplicated — one session never gets

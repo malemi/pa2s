@@ -187,7 +187,7 @@ def prepare(temp, model):
     env.update(HOME=str(home), CLAUDE_CONFIG_DIR=str(config), TERM='xterm-256color', DISABLE_AUTOUPDATER='1',
                CLAUDE_CODE_TMPDIR=str(temp), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', ANTHROPIC_API_KEY=KEY,
                ANTHROPIC_BASE_URL=f'http://127.0.0.1:{model.server_port}')
-    kit = home / '.config/mrcall-ai-kit/verification-warnings'
+    kit = home / '.config/pa2s/verification-warnings'
     for argv in (['bash', ROOT / 'install.sh', '--environment', 'claude', '--features', 'verification-warnings',
                   '--mode', 'copy', '--on-exist', 'overwrite', '--yes'],
                  [sys.executable, kit / 'register.py', 'claude', 'on', '--notice', 'lead-reminder']):

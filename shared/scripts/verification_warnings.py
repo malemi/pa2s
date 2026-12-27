@@ -76,7 +76,7 @@ def action_guidance(checker, binding, obligation):
 
 
 def state_root():
-    return Path(os.environ.get("MRCALL_VERIFICATION_WARNINGS_STATE", str(Path.home() / ".config/mrcall-ai-kit/verification-warnings/state"))).expanduser().absolute()
+    return Path(os.environ.get("MRCALL_VERIFICATION_WARNINGS_STATE", str(Path.home() / ".config/pa2s/verification-warnings/state"))).expanduser().absolute()
 
 
 def selected(runtime, session):

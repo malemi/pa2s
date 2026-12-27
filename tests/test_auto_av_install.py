@@ -38,7 +38,7 @@ class AutoAvInstallTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix='auto-av-install-')
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
-        self.kit = self.home / '.config/mrcall-ai-kit'
+        self.kit = self.home / '.config/pa2s'
         self.kit.mkdir(parents=True)
         binary_dir = self.home / 'bin'
         binary_dir.mkdir()
@@ -298,7 +298,7 @@ class AutoAvInstallTests(unittest.TestCase):
         for asset in ('av.md', 'selector.md', 'retired_completion.py'):
             with self.subTest(asset=asset):
                 case_home = self.home / asset
-                kit = case_home / '.config/mrcall-ai-kit'
+                kit = case_home / '.config/pa2s'
                 destination = kit / 'auto-av' / asset
                 destination.parent.mkdir(parents=True)
                 contents = ('Foreign shared asset: ' + asset + '\n').encode()

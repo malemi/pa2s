@@ -6,7 +6,7 @@ Scope: Durable reference for the opt-in PA²S shared local coordination board (`
 
 The `board` and `dashboard` features add local coordination and operator
 visibility across coding clients while keeping state on your machine by default
-under `${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/` (each component
+under `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/` (each component
 also accepts its own override: `MRCALL_KIT_BOARD_HOME` and
 `MRCALL_KIT_DASHBOARD_HOME`). Both features are opt-in
 (`--features board`, `--features dashboard`) and dormant after installation:
@@ -17,7 +17,7 @@ background processes.
 
 ```sh
 ./install.sh --environment codex --features board --mode copy --on-exist backup --yes
-board_cli="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/board"
+board_cli="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/board"
 python3 "$board_cli" status
 python3 "$board_cli" active
 ```
@@ -25,7 +25,7 @@ python3 "$board_cli" active
 The `board` feature installs `$KIT_GLOBAL/board` (`shared/scripts/board.py`)
 and the `board` skill (`shared/skills/board/SKILL.md`), usable from Claude Code,
 Codex, OpenCode, Antigravity (`agy`), and Muse Code (`muse`). Every state
-mutation opens `${MRCALL_KIT_BOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/board}/board.sqlite3`
+mutation opens `${MRCALL_KIT_BOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board}/board.sqlite3`
 under an owner-only `0700` `board/` directory (file mode `0600`, no symlinks or
 hardlinks, SQLite WAL mode with `fcntl.flock` initialization lock, `PRAGMA
 recursive_triggers=ON` append-only enforcement, and `busy_timeout=10000`).
@@ -65,7 +65,7 @@ recursive_triggers=ON` append-only enforcement, and `busy_timeout=10000`).
 
 ```sh
 ./install.sh --environment codex --features dashboard --mode copy --on-exist backup --yes
-dash_cli="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/dashboard"
+dash_cli="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/dashboard"
 python3 "$dash_cli" start
 python3 "$dash_cli" status
 python3 "$dash_cli" stop
@@ -106,7 +106,7 @@ Stop checks both the PID and process start time.
    URL using the startup token.
 
 ```sh
-~/.config/mrcall-ai-kit/dashboard start \
+~/.config/pa2s/dashboard start \
   --supervision-state-dir "$HOME/.local/state/api-sup" \
   --supervision-state-dir "$HOME/.local/state/web-sup"
 ```
@@ -126,7 +126,7 @@ tab. Slow reads can extend the interval. Use **Refresh** for a manual update.
 - **Loopback only**: The server binds exclusively to `127.0.0.1` (non-loopback
   `--host` values are rejected with an error) on an ephemeral port by default.
 - **Ephemeral token**: Each `start` generates a fresh random token kept only in
-  process RAM and printed once on startup. `${MRCALL_KIT_DASHBOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/dashboard}/server.json`
+  process RAM and printed once on startup. `${MRCALL_KIT_DASHBOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard}/server.json`
   (`0700` dir, `0600` file, symlink-checked) records only `pid`, `start_ticks`,
   `host`, `port`, `started_at`, and allowlisted `supervision_state_dirs`—never
   the bearer token.
@@ -177,7 +177,7 @@ For Codex, run the following setup before preview or launch. The probe
 loads `websockets==16.1` exclusively from the private environment.
 
 ```sh
-kit_root="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
+kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
 python3 "$kit_root/supervision/runtime.py" setup
 ```
 
@@ -235,5 +235,5 @@ environment (`MRCALL_KIT_DASHBOARD_HOME` / `XDG_STATE_HOME`) via
 `dashboard stop` (removing stale or stopped `server.json` safely; instances
 started with a different explicit `--dashboard-home` remain running until
 stopped with that path) before removing installed files.
-Uninstall preserves `${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/board/board.sqlite3`,
+Uninstall preserves `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board/board.sqlite3`,
 the `recall` database, supervision state roots, and the account ledger.

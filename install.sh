@@ -10,7 +10,7 @@ set -euo pipefail
 # Content is routed by tool-compatibility:
 #   shared/    cross-tool  — the doc-harness (doc-* commands, doc-critic skill)
 #              + documentation checker, keywords, migration helper and assets
-#                (installed once to ~/.config/mrcall-ai-kit/)
+#                (installed once to ~/.config/pa2s/)
 #              + ai-help / ai-tutorial (installed with doc-harness; introspect whatever is
 #                actually installed rather than a list that goes stale)
 #   claude/    Claude Code-only — the role agents (execute, verify, reviewer)
@@ -41,7 +41,7 @@ CODEX_AGENTS_DIR="$HOME/.codex/agents"
 AGY_CONFIG_DIR="$HOME/.gemini/config"
 AGY_SKILLS_DIR="$AGY_CONFIG_DIR/skills"
 AGY_AGENTS_DIR="$AGY_CONFIG_DIR/agents"
-KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"   # tool-independent home for doc-check.py
+KIT_GLOBAL="$HOME/.config/pa2s"   # tool-independent home for doc-check.py
 MANIFEST="$KIT_GLOBAL/installed.tsv"       # append-only install log, read by ./uninstall.sh
 BACKUPS="$KIT_GLOBAL/backups"              # --on-exist backup of a directory, outside every scan path
 RETIRED_LIST="$SCRIPT_DIR/shared/roles/retired.txt"  # files the kit shipped under names it has retired
@@ -101,7 +101,7 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
                           recorded backup. Otherwise move the item aside, then
                           install. A file moves to <file>.bak. A directory,
                           such as a skill, moves to
-                          ~/.config/mrcall-ai-kit/backups/<its path under ~>,
+                          ~/.config/pa2s/backups/<its path under ~>,
                           where no runtime loads it.
                           Local changes to previously backed-up items get
                           numbered backups.
@@ -119,6 +119,7 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
               Doc-harness retires owned automatic-av registrations.
               Manual av remains available through the shortcuts feature.
   --dry-run:  print exactly what would be written, and write nothing.
+  --print-kit-home: report the default install root and exit without writes.
   --help:     this text.
 
 What gets installed
@@ -128,7 +129,7 @@ EOF
   echo "     commands:   $(list_entries "$SCRIPT_DIR/shared/commands")"
   echo "     skills:     ai-update-features, doc-critic, kit-role-rules, pa2s-tutorial, test-prune (Codex omits kit-role-rules)"
   echo "     scripts:    doc-check.py + doc-compat.py + doc-evidence.py + doc-keywords.py + doc-migrate.py + skill-path.py + AGENTS.block.md + legacy/ + doc-end/, and ai-help, ai-tutorial and"
-  echo "                 ai-budget  (-> ~/.config/mrcall-ai-kit/)"
+  echo "                 ai-budget  (-> ~/.config/pa2s/)"
   echo "     agents:     $(list_entries "$SCRIPT_DIR/claude/agents/medium")  [Claude Code only — the role"
   echo "                 agents the doc-* commands delegate to; installed with doc-harness]"
   echo "     Codex:      debugger, execute, plan, reviewer, verify custom agents (-> ~/.codex/agents/)"
@@ -162,7 +163,7 @@ EOF
   echo "  router         [Claude Code only]"
   echo "     command:    router  (on/off/status/sweep/unregister — opt-in, dormant until /router on)"
   echo "     agents:     $CC_ROLES + the kit-role-rules skill  (installed with doc-harness too, if selected)"
-  echo "     script:     router-hook.py  (-> ~/.config/mrcall-ai-kit/, a dormant UserPromptSubmit hook)"
+  echo "     script:     router-hook.py  (-> ~/.config/pa2s/, a dormant UserPromptSubmit hook)"
   echo
   echo "  reread         [Claude Code + Codex + OpenCode; skipped on agy; guarantee differs by runtime]
      Claude Code: /sc <question> uses a Stop hook before delivery; /sc on/off
@@ -170,7 +171,7 @@ EOF
                  skip the pass.
      OpenCode:   /sc <question> instructs one in-turn pass, even on short answers.
      Codex:      \$sc <question> is a model-invoked skill for the same in-turn pass.
-     checklist:  reread-checklist.md  (-> ~/.config/mrcall-ai-kit/, edit to taste)
+     checklist:  reread-checklist.md  (-> ~/.config/pa2s/, edit to taste)
      limit:      OpenCode and Codex have no enforced pre-delivery interception
                  or always-on mode. Their pass depends on the model following
                  the instruction.
@@ -208,7 +209,7 @@ EOF
   echo "Destinations: Claude Code -> ~/.claude/{commands,skills,agents}/ ; Codex -> ~/.agents/skills/ + ~/.codex/{agents,AGENTS.md} ; OpenCode -> ~/.config/opencode/{commands,skills,agents}/ ; Antigravity CLI -> ~/.gemini/config/{skills,agents,AGENTS.md}"
   echo "Agents: Claude Code and OpenCode agents are rendered once per budget (low, medium, high),"
   echo "        each with the models the kit resolved for it; all three renderings go to"
-  echo "        ~/.config/mrcall-ai-kit/agents/ and /ai-budget low|medium|high switches them."
+  echo "        ~/.config/pa2s/agents/ and /ai-budget low|medium|high switches them."
   echo "        Codex and Antigravity CLI render a single profile per role and inherit the session model."
   echo "Environment alias: both = Claude Code + OpenCode; all = all four tools."
   echo "Global install only. A repo's own docs/ is bootstrapped separately by invoking the doc-create workflow."
@@ -224,10 +225,13 @@ while [[ $# -gt 0 ]]; do
     --activate-scope-guard) ACTIVATE_SCOPE="${2:-}"; shift 2 ;;
     --yes|-y)      ASSUME_YES=true;      shift ;;
     --dry-run)     DRY_RUN=true;         shift ;;
+    --print-kit-home) printf '%s\n' "$KIT_GLOBAL"; exit 0 ;;
     --help|-h) print_help; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
+
+if $DRY_RUN; then export PYTHONDONTWRITEBYTECODE=1; fi
 
 is_tty() { [[ -t 0 && -t 1 ]]; }
 
@@ -1310,6 +1314,6 @@ if $DO_MEMORY; then
   fi
 fi
 $DO_SHORTCUTS && echo "  Shortcuts installed: /nr and /av on Claude Code/OpenCode; on Codex, ask for the nr or av skill by name."
-$DO_BOARD && echo "  Shared board installed: use $KIT_GLOBAL/board (or the board skill); creates state on demand under ~/.local/state/mrcall-ai-kit/board/."
+$DO_BOARD && echo "  Shared board installed: use $KIT_GLOBAL/board (or the board skill); creates state on demand under ~/.local/state/pa2s/board/."
 $DO_DASHBOARD && echo "  Local dashboard installed (dormant): run $KIT_GLOBAL/dashboard start to serve on 127.0.0.1 only."
 $DRY_RUN || echo "  Install log: $MANIFEST  (run ./uninstall.sh to undo exactly these)."

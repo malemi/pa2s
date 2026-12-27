@@ -48,56 +48,63 @@ done
 run() {
   local name="$1"; shift
   local home="$TEST_ROOT/$name"
-  mkdir -p "$home"
-  local flags=(--environment all --features all --mode symlink --on-exist overwrite "$@")
+  local modified="$home/.codex/agents/verify.toml"
+  local restored="$home/.claude/commands/ai-help.md"
+  mkdir -p "$(dirname "$modified")" "$(dirname "$restored")"
+  printf '# original verify\n' > "$modified"
+  printf '# original help\n' > "$restored"
+  local flags=(--environment all --features all --mode symlink --on-exist backup "$@")
   step "$name: install --dry-run" "$OLD_BASH" ./install.sh "${flags[@]}" --dry-run
   step "$name: install" "$OLD_BASH" ./install.sh "${flags[@]}" --yes
-  local manifest="$home/.config/mrcall-ai-kit/installed.tsv"
+  local manifest="$home/.config/pa2s/installed.tsv"
   [[ -s "$manifest" ]] || fail "$name: no manifest after install"
   local recorded; recorded="$(cut -f3 "$manifest" | sort -u)"
   # The installed helpers, run the way the /ai-help and /ai-tutorial commands run them.
   local helper arg
   for helper in ai-help.sh ai-tutorial.sh; do
     for arg in "" all; do
-      step "$name: installed $helper ${arg:-(no argument)}" "$OLD_BASH" "$home/.config/mrcall-ai-kit/$helper" $arg
+      step "$name: installed $helper ${arg:-(no argument)}" "$OLD_BASH" "$home/.config/pa2s/$helper" $arg
     done
   done
-  # A reinstall over the first, keeping backups: every destination twice in the
-  # manifest (last line wins), each with a backup; one kit file then modified, so
-  # the uninstall keeps it and the manifest rewrite keeps its line.
-  step "$name: reinstall with backups" "$OLD_BASH" ./install.sh "${flags[@]/overwrite/backup}" --yes
-  local modified="$home/.codex/agents/verify.toml"
+  # A reinstall preserves the two original backups and replaces unchanged
+  # kit-owned assets without new backups. The uninstall then keeps one edited
+  # kit file and its manifest line.
+  step "$name: reinstall with backups" "$OLD_BASH" ./install.sh "${flags[@]}" --yes
+  [[ "$(cat "$modified.bak")" == '# original verify' ]] || fail "$name: the original verify backup was not kept"
+  [[ "$(cat "$restored.bak")" == '# original help' ]] || fail "$name: the original help backup was not kept"
   [[ -f "$modified" && ! -L "$modified" ]] || fail "$name: expected a copied file at $modified"
   echo "# modified" >> "$modified"
   # The hooks are turned on, explicitly for every client, before the
   # uninstall: the five blocks uninstall.sh gained after the contributor's
   # version (dashboard, supervision, session memory, automatic av,
   # Antigravity) must not skip past a hook that is actually registered.
-  step "$name: recall on" python3 "$home/.config/mrcall-ai-kit/recall" on claude codex agy opencode
+  step "$name: recall on" python3 "$home/.config/pa2s/recall" on claude codex agy opencode
   step "$name: uninstall --dry-run" "$OLD_BASH" ./uninstall.sh --dry-run
   step "$name: uninstall" "$OLD_BASH" ./uninstall.sh --yes --restore-backups
-  # Only the modified file stays, and the rewritten manifest keeps its one line.
-  [[ "$(cut -f3 "$manifest")" == "$modified" ]] || fail "$name: the manifest does not keep exactly the modified file"
+  # The modified file and restored foreign command stay. The rewritten manifest
+  # keeps their lines because neither path is still kit-owned.
+  [[ "$(cut -f3 "$manifest" | sort)" == "$(printf '%s\n' "$modified" "$restored" | sort)" ]] \
+    || fail "$name: the manifest does not keep exactly the edited and restored files"
   grep -q '^# modified$' "$modified" || fail "$name: the modified file was not kept"
-  # Every other backup went back into place; the modified file's stays beside it,
+  # The original help backup went back into place; the modified file's stays beside it,
   # because its path holds a file the kit did not put there. `*.memory.bak`
   # files are register.py's own unrecorded safety copy of a file it just
   # edited while turning hooks on or off, never a manifest artifact, so they
   # are excluded here.
   local left; left="$(cd "$home" && find . -name '*.bak' -not -name '*.memory.bak' -print)"
   [[ "$left" == "./.codex/agents/verify.toml.bak" ]] || fail "$name: backups left after restore: ${left:-none}"
+  [[ "$(cat "$restored")" == '# original help' ]] || fail "$name: the original help command was not restored"
   local dest
   while IFS= read -r dest; do
     [[ -z "$dest" ]] && continue
-    # Written again by every installation, so it never has a backup.
-    [[ "$dest" == */agy-AGENTS.block.sha256 ]] && continue
-    [[ -e "$dest" || -L "$dest" ]] || fail "$name: $dest was not restored"
+    [[ "$dest" == "$modified" || "$dest" == "$restored" ]] && continue
+    [[ ! -e "$dest" && ! -L "$dest" ]] || fail "$name: $dest was not removed"
   done <<< "$recorded"
   # No client's hook file still names the kit: a merge that skips the five
   # blocks above leaves a hook pointing at a path the uninstall just removed.
   local hook_file
   for hook_file in "$home/.claude/settings.json" "$home/.codex/hooks.json" "$home/.gemini/config/hooks.json"; do
-    if [[ -f "$hook_file" ]] && grep -q 'mrcall-ai-kit' "$hook_file"; then
+    if [[ -f "$hook_file" ]] && grep -qF '/pa2s/' "$hook_file"; then
       fail "$name: $hook_file still names the kit after uninstall"
     fi
   done

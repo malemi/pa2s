@@ -34,7 +34,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE_ROOT = Path(os.environ.get(
     'OPENCODE_PLUGINS_NATIVE_EVIDENCE_ROOT',
-    str(Path.home() / '.local/state/mrcall-ai-kit/opencode-plugins-native-20261209')))
+    str(Path.home() / '.local/state/pa2s/opencode-plugins-native-20261209')))
 EVIDENCE_ROOT.mkdir(parents=True, exist_ok=True)
 OPENCODE_BIN = Path.home() / '.opencode/bin/opencode'
 # memory.ts imports memory-delivery.js by relative path; install.sh keeps the two side by side in

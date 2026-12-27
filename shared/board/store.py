@@ -43,7 +43,7 @@ def default_board_home(env=None):
     if explicit:
         return Path(explicit).expanduser().absolute()
     base = Path(env.get('XDG_STATE_HOME') or str(Path.home() / '.local/state')).expanduser()
-    return (base / 'mrcall-ai-kit' / 'board').absolute()
+    return (base / 'pa2s' / 'board').absolute()
 
 
 def _load_memory_project_root():
@@ -187,7 +187,7 @@ class BoardStore:
                 raise BoardError(f'unreadable board store {self.path}: {error}') from None
             return
 
-        # Never chmod the shared parent directory (e.g. ~/.local/state/mrcall-ai-kit/).
+        # Never chmod the shared parent directory (e.g. ~/.local/state/pa2s/).
         self.root.parent.mkdir(parents=True, exist_ok=True)
         self.root.mkdir(mode=0o700, exist_ok=True)
         self._private(self.root, directory=True)

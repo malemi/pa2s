@@ -48,7 +48,7 @@ class HookGuards(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
-        self.kit = self.home / '.config/mrcall-ai-kit'
+        self.kit = self.home / '.config/pa2s'
         self.files = {'claude': self.home / '.claude/settings.json', 'codex': self.home / '.codex/hooks.json'}
 
     def write_what_an_older_kit_registered(self):
@@ -61,7 +61,7 @@ class HookGuards(unittest.TestCase):
             'claude': {'model': 'opus', 'note': 'perché', 'hooks': {
                 'PreToolUse': [foreign, warnings['claude']], 'SessionEnd': [warnings['claude']],
                 'UserPromptSubmit': [entry(f'python3 {self.kit}/router-hook.py')],
-                'Stop': [entry('python3 ~/.config/mrcall-ai-kit/reread-hook.py'), entry("echo 'it is mine")]}},
+                'Stop': [entry('python3 ~/.config/pa2s/reread-hook.py'), entry("echo 'it is mine")]}},
             'codex': {'hooks': {'PreToolUse': [warnings['codex'], foreign]}}}
         for client, path in self.files.items():
             path.parent.mkdir(parents=True, exist_ok=True)

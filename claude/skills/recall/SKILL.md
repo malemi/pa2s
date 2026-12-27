@@ -3,7 +3,7 @@ name: recall
 description: Search this project's own record of earlier sessions across Claude Code, Codex, OpenCode and Antigravity CLI (agy) — what the operator said, decided, corrected or rejected — including sessions this client never ran. Use when a question depends on what was said earlier, not only on what the documents say now.
 ---
 
-Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" ...` with the project shell.
+Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" ...` with the project shell.
 The command imports from the clients' files when it reads; the hooks that keep the record current
 between reads are dormant until `recall on` has registered them on this machine. A missing store
 means nothing has been imported yet, not that nothing was said.

@@ -356,7 +356,7 @@ def init(binding, data, checker):
 
 def store_command(record, *args):
     """The installed `recall` for this project, or None where memory is not installed."""
-    entry = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config/mrcall-ai-kit"))) / "recall"
+    entry = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config/pa2s"))) / "recall"
     return [sys.executable, str(entry), "--project", record["binding"]["repo"], *args] if entry.exists() else None
 
 

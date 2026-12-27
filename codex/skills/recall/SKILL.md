@@ -3,7 +3,7 @@ name: recall
 description: Search this project's own record of earlier sessions across Codex, Claude Code, OpenCode and Antigravity CLI (agy) — what the operator said, decided, corrected or rejected — including sessions this client never ran. Use when a question depends on what was said earlier, not only on what the documents say now.
 ---
 
-Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" ...` with a shell tool.
+Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" ...` with a shell tool.
 The command imports from the clients' files when it reads. The hooks that keep the record current
 between reads are dormant until `recall on codex` has registered them on this machine, and Codex
 then requires the operator to trust those hook definitions once in the client itself (the TUI's

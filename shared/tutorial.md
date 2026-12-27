@@ -60,8 +60,8 @@ all four runtimes (Claude Code, Codex, OpenCode, and Antigravity CLI).
 Lists the commands, skills and agents installed for the runtime you are in right
 now, read from disk rather than from a list someone maintained: invoke `/ai-help`
 (`/ai-help all` for every runtime) on Claude Code and OpenCode, or run
-`~/.config/mrcall-ai-kit/ai-help.sh` (`ai-help.sh all`) on Codex and Antigravity
-CLI (with `~/.config/mrcall-ai-kit/ai-tutorial.sh` for printed capability notes).
+`~/.config/pa2s/ai-help.sh` (`ai-help.sh all`) on Codex and Antigravity
+CLI (with `~/.config/pa2s/ai-tutorial.sh` for printed capability notes).
 For a guided, step-by-step hands-on walkthrough across any client, ask your
 agent *"I want to do a pa2s tutorial"* to invoke the `pa2s-tutorial` skill.
 
@@ -76,7 +76,7 @@ registration state. This does not prove a hook executed in the client.
 
 Reach for it when an answer needs a deliberate check against the installed
 checklist: an explanation, a design decision, or a short answer where wording
-matters. The checklist is `~/.config/mrcall-ai-kit/reread-checklist.md` and you
+matters. The checklist is `~/.config/pa2s/reread-checklist.md` and you
 can edit it.
 
 On Claude Code, `/sc <question>` arms a Stop hook. For an answer of at least
@@ -276,16 +276,16 @@ Antigravity CLI (`agy`, excluding child subagent conversations), read from the
 clients' own session files and prompt histories, so a session in one client can
 recall what happened in another.
 
-Install the `memory` feature, then run `python3 ~/.config/mrcall-ai-kit/recall on [CLIENT...]`
+Install the `memory` feature, then run `python3 ~/.config/pa2s/recall on [CLIENT...]`
 to register that client's hooks (Claude Code, Codex, Antigravity CLI's
 `PreInvocation`/`Stop` hooks in `~/.gemini/config/hooks.json`) or plugin
 (OpenCode); installing the feature alone creates no flag, no hook, no store.
-Bare `python3 ~/.config/mrcall-ai-kit/recall on` activates installed Claude Code,
+Bare `python3 ~/.config/pa2s/recall on` activates installed Claude Code,
 OpenCode, and Antigravity CLI clients while leaving Codex in its existing state
 (whether off or already enabled): to activate Codex, name it explicitly
-(`python3 ~/.config/mrcall-ai-kit/recall on codex`) and then trust the
+(`python3 ~/.config/pa2s/recall on codex`) and then trust the
 registered hooks inside Codex's `/hooks` view.
-Run `python3 ~/.config/mrcall-ai-kit/recall` with `TERM...` to search newest
+Run `python3 ~/.config/pa2s/recall` with `TERM...` to search newest
 first; `session`, `show`, `open`, and `status` (with `--json` for per-file
 finding details) cover a session's own messages, one message's context, this
 project's still-open messages, and the store's own health. `off` reverses
@@ -370,7 +370,7 @@ Reach for it when you want a loopback-only browser UI (`127.0.0.1`) joining
 non-spawning cross-runtime launcher over already-live Claude Code and Codex root
 sessions. Board writes require `board`. The dashboard alone can read existing supervision tasks and recorded spend.
 Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. Install with `--features dashboard` and start explicitly with
-`~/.config/mrcall-ai-kit/dashboard start`.
+`~/.config/pa2s/dashboard start`.
 
 **Try two repositories in one dashboard**
 
@@ -386,7 +386,7 @@ isolating access.
 Start one dashboard for both sets of tasks. It opens no client chats.
 
 ```bash
-~/.config/mrcall-ai-kit/dashboard start \
+~/.config/pa2s/dashboard start \
   --supervision-state-dir "$HOME/.local/state/api-sup" \
   --supervision-state-dir "$HOME/.local/state/web-sup"
 ```

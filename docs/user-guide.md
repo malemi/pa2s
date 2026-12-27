@@ -24,7 +24,7 @@ This installs the latest release. The installer:
 1. Detects **Claude Code**, **Codex**, **OpenCode**, and **Antigravity (`agy`)**
    on your machine and asks which to set up. Enter accepts the ones it found.
 2. Installs workflows, skills, and role agents in standalone `copy` mode under
-   `~/.config/mrcall-ai-kit/` and each client's config directory. It backs up
+   `~/.config/pa2s/` and each client's config directory. It backs up
    replaced foreign or locally edited files and retains existing recorded
    backups when updating unchanged kit-owned files.
 3. Explains that `ai-new`, `ai-resume`, and on-demand `recall` already work
@@ -91,7 +91,7 @@ open a fresh context, and resume:
 ### Switch clients
 
 PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) in a repository into **one
-shared per-project store on your machine** (`~/.local/state/mrcall-ai-kit/memory/` by default, overridable via `XDG_STATE_HOME` / `MRCALL_KIT_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported client stores within the import budget even when automatic hooks are off, while `recall show` reads already-indexed records).
+shared per-project store on your machine** (`~/.local/state/pa2s/memory/` by default, overridable via `XDG_STATE_HOME` / `MRCALL_KIT_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported client stores within the import budget even when automatic hooks are off, while `recall show` reads already-indexed records).
 You are never locked into the client you started with:
 
 1. In **Codex**, save your work with `$ai-new` and close Codex. If you say which client comes next,
@@ -129,7 +129,7 @@ and handoffs for that project (and inspect files or commands from matching turns
 ### What stays local vs. what goes in Git
 
 - **Private on your machine:** session transcripts, the `recall` SQLite store,
-  and the local `board` stay outside the repository by default (`~/.local/state/mrcall-ai-kit/`;
+  and the local `board` stay outside the repository by default (`~/.local/state/pa2s/`;
   explicit overrides such as `MRCALL_KIT_MEMORY_HOME` or `MRCALL_KIT_BOARD_HOME`
   change those paths) and are never committed or pushed. What your agent reads
   from them goes to its model, like the rest of the session. A key pasted into a
@@ -137,7 +137,7 @@ and handoffs for that project (and inspect files or commands from matching turns
 - **Shared in Git:** briefs, execution plans, and `docs/active-context.md` live
   under `docs/` so teammates receive reviewed project context on `git pull`.
 
-### What automatic hooks (`python3 ~/.config/mrcall-ai-kit/recall on`) add
+### What automatic hooks (`python3 ~/.config/pa2s/recall on`) add
 
 - **Turn-end capture:** keeps the local store updated continuously (in repos
   with `docs/.doc-profile`, hooks initialize it on first event; in Git repos
@@ -195,16 +195,16 @@ Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-ha
 
 One canonical role policy (`shared/roles/requirements.json`) renders static role
 files for three budget tiers (`low`, `medium` default, `high`) under
-`~/.config/mrcall-ai-kit/agents/` from pre-resolved OpenRouter model choices
+`~/.config/pa2s/agents/` from pre-resolved OpenRouter model choices
 (`shared/roles/models.json`) for **Claude Code** and **OpenCode**, while
 **Codex** (`~/.codex/agents/*.toml`) and **Antigravity (`agy`)**
 (`~/.gemini/config/agents/*.md`) roles inherit your active session model:
 
 - Run **`/ai-budget`** on **Claude Code** or **OpenCode** (or
-  `python3 ~/.config/mrcall-ai-kit/ai-budget.py`) to inspect the active budget
+  `python3 ~/.config/pa2s/ai-budget.py`) to inspect the active budget
   and each installed role's model.
 - Switch Claude Code and OpenCode role tiers offline anytime with
-  `/ai-budget low|medium|high` (`~/.config/mrcall-ai-kit/budget`; works without
+  `/ai-budget low|medium|high` (`~/.config/pa2s/budget`; works without
   a checkout in `copy` mode, while `symlink`-mode installs resolve against
   the source checkout).
 - High-stakes roles (`reviewer`, `verify`, `debugger`; plus `plan` and
@@ -222,7 +222,7 @@ Working in **Codex** and want an **Anthropic Claude** session to perform an inde
 Install with `--features doc-harness,memory,board,dashboard` to add:
 
 - **Shared local message board (`board` skill & CLI):** an owner-only SQLite
-  blackboard defaulting to `~/.local/state/mrcall-ai-kit/board/` (`XDG_STATE_HOME` / `MRCALL_KIT_BOARD_HOME`, `0700`/`0600`). Any
+  blackboard defaulting to `~/.local/state/pa2s/board/` (`XDG_STATE_HOME` / `MRCALL_KIT_BOARD_HOME`, `0700`/`0600`). Any
   client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed
   notes, record scope claims, link handoffs, and raise or
   lift `HOLD` / `VETO` coordination markers.
@@ -258,10 +258,13 @@ These two features solve different problems on different clients:
 - **Update:** re-run `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
   (existing hooks stay active and refresh in place; Codex users should check
   `/hooks` if hook definitions changed), then restart open clients.
+  The installer migrates a previous default installation to the PA²S directories.
+  Repositories still carrying the old v9 managed block can be upgraded with the
+  [document migration helper](documentation-harness.md#profile-and-version-handshake).
 - **Check memory health:** inside any Git repository, run:
 
 ```bash
-python3 ~/.config/mrcall-ai-kit/recall status
+python3 ~/.config/pa2s/recall status
 ```
 
 Look under `Activation` (`'enabled': True`), check `todo` (for example Codex

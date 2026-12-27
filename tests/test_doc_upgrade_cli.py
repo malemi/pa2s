@@ -87,6 +87,59 @@ class UpgradeCLI(unittest.TestCase):
         self.assertEqual(before, self.tree())
         self.assertEqual(index_before, (self.root / ".git/index").read_bytes())
 
+    def test_v9_legacy_path_upgrade_preserves_project_and_profile_exactly(self):
+        template = (ROOT / "shared/templates/AGENTS.block.md").read_bytes().rstrip(b"\n")
+        legacy = template.replace(b"$HOME/.config/pa2s}", b"$HOME/.config/mrcall-ai-kit}")
+        self.assertNotEqual(template, legacy)
+        agents = self.root / "AGENTS.md"
+        prefix = b"# Existing instructions\r\n\r\n"
+        suffix = b"\r\n\r\n" + agents.read_bytes() + b"Keep historical path ~/.config/mrcall-ai-kit intact.\r\n"
+        agents.write_bytes(prefix + legacy + suffix)
+        agents.chmod(0o640)
+        profile = self.root / "docs/.doc-profile"
+        profile.write_bytes(b"# Retain exactly\r\nharness_version  =  9\r\nmode = leaf\r\nindex_file = AGENTS.md\r\n")
+        profile.chmod(0o600)
+        (self.root / "CLAUDE.md").unlink()
+        before = self.tree()
+        index_before = (self.root / ".git/index").read_bytes()
+        for action in ("inspect", "dry-run"):
+            result = self.invoke(action)
+            self.assertEqual(result["from_version"], 9)
+            self.assertEqual(result["to_version"], 9)
+            self.assertEqual(result["changes"], ["AGENTS.md"])
+            self.assertEqual(self.tree(), before)
+            self.assertFalse(self.transaction.exists())
+        applied = self.invoke("apply", "--transaction", self.transaction)
+        self.assertEqual(applied["state"], "applied")
+        self.assertEqual(applied["changes"], ["AGENTS.md"])
+        self.assertEqual(agents.read_bytes(), prefix + template + suffix)
+        self.assertEqual(stat.S_IMODE(agents.stat().st_mode), 0o640)
+        self.assertEqual(self.tree()["docs/.doc-profile"], before["docs/.doc-profile"])
+        self.assertEqual((self.root / ".git/index").read_bytes(), index_before)
+        self.assertEqual(self.invoke("inspect")["changes"], [])
+        check = subprocess.run([sys.executable, str(SCRIPTS / "doc-check.py"), "--repo", str(self.root), "--json"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertEqual(self.invoke("rollback", "--transaction", self.transaction)["state"], "rolled_back")
+        self.assertEqual(self.tree(), before)
+
+    def test_v9_legacy_path_block_customized_or_malformed_refuses(self):
+        template = (ROOT / "shared/templates/AGENTS.block.md").read_bytes().rstrip(b"\n")
+        legacy = template.replace(b"$HOME/.config/pa2s}", b"$HOME/.config/mrcall-ai-kit}")
+        agents = self.root / "AGENTS.md"
+        project = agents.read_bytes()
+        (self.root / "CLAUDE.md").unlink()
+        (self.root / "docs/.doc-profile").write_text("harness_version = 9\nmode = leaf\nindex_file = AGENTS.md\n")
+        for block in (legacy.replace(b"Use this v9 entry", b"Custom v9 entry"),
+                      legacy.split(b"<!-- mrcall-ai-kit:delivery:end -->")[0],
+                      legacy + b"\n" + legacy):
+            with self.subTest(block_sha256=hashlib.sha256(block).hexdigest()):
+                agents.write_bytes(block + b"\n\n" + project)
+                before = self.tree()
+                result = self.invoke("apply", "--transaction", self.transaction, expected=1)
+                self.assertFalse(result["ready"])
+                self.assertEqual(self.tree(), before)
+                self.assertFalse(self.transaction.exists())
+
     def test_mechanical_repair_and_retry(self):
         plan = self.root / "docs/execution-plans/2026-10-08-fixture.md"
         plan.write_text("---\nstatus: done\n---\n# Finished fixture\nAll work finished.\n")
@@ -297,5 +350,5 @@ if __name__ == "__main__":
     parser.add_argument("--installed", action="store_true")
     options, remaining = parser.parse_known_args()
     if options.installed:
-        SCRIPTS = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config/mrcall-ai-kit")))
+        SCRIPTS = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config/pa2s")))
     unittest.main(argv=[sys.argv[0], *remaining])

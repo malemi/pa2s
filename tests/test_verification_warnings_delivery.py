@@ -19,7 +19,7 @@ class DeliveryTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
         self.env = dict(os.environ, HOME=str(self.home), MRCALL_VERIFICATION_WARNINGS_STATE=str(self.home / 'state'))
-        self.kit = self.home / '.config/mrcall-ai-kit'
+        self.kit = self.home / '.config/pa2s'
         self.register = self.kit / 'verification-warnings/register.py'
         self.backend = self.kit / 'verification-warnings/verification_warnings.py'
         self.settings = [self.home / '.claude/settings.json', self.home / '.codex/hooks.json']

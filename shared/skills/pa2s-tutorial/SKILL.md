@@ -14,8 +14,8 @@ agent.
 2. Reply in the user's language (English, Italian, etc.), while keeping PA²S
    command names and literal tokens exact.
 3. Adapt command prefixes to the active client automatically:
-   - **Codex**: `$ai-new`, `$ai-resume`, `$recall`, `$doc-create`, `$doc-start`, `$doc-end`, `$board` (roles inherit the session model, `~/.config/mrcall-ai-kit/ai-help.sh` and `ai-tutorial.sh` for inventory/notes)
-   - **Claude Code / Antigravity (`agy`) / OpenCode**: `/ai-new`, `/ai-resume`, `/recall` (`recall` skill on Claude Code), `/doc-create`, `/doc-start`, `/doc-end`, `/board` (or `board` skill), plus `/ai-budget` & `/ai-help` on Claude Code and OpenCode (`~/.config/mrcall-ai-kit/ai-help.sh` on `agy`)
+   - **Codex**: `$ai-new`, `$ai-resume`, `$recall`, `$doc-create`, `$doc-start`, `$doc-end`, `$board` (roles inherit the session model, `~/.config/pa2s/ai-help.sh` and `ai-tutorial.sh` for inventory/notes)
+   - **Claude Code / Antigravity (`agy`) / OpenCode**: `/ai-new`, `/ai-resume`, `/recall` (`recall` skill on Claude Code), `/doc-create`, `/doc-start`, `/doc-end`, `/board` (or `board` skill), plus `/ai-budget` & `/ai-help` on Claude Code and OpenCode (`~/.config/pa2s/ai-help.sh` on `agy`)
    - **Muse Code (`muse`)**: every kit skill in `~/.agents/skills/`, asked for by name. No kit skill has been tried in Muse: say so when you start
 4. **One lesson at a time**: never dump the entire file at once.
    - On the first turn, give a crisp 1-sentence welcome and show the 7-lesson menu

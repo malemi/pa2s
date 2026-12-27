@@ -47,7 +47,7 @@ outside this cross-client documentation contract.
 Filesystem skill selection uses the installed read-only `skill-path.py`:
 
 ```bash
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/skill-path.py" --declared "$declared_skill"
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/skill-path.py" --declared "$declared_skill"
 ```
 
 Set `declared_skill` from the actual catalog. Pass `--local "$local_entry"` only
@@ -322,6 +322,20 @@ untouched while the agent proposes preservation and requests consent; ambiguous
 layouts require a concrete resolution question instead of a guessed merge. Installing the kit
 does not migrate repositories or change client instruction-loading settings.
 
+For a v9 repository that still carries the exact former managed delivery block
+with `~/.config/mrcall-ai-kit`, update it using the current helper:
+
+```sh
+python3 "$HOME/.config/pa2s/doc-migrate.py" dry-run --repo PATH
+python3 "$HOME/.config/pa2s/doc-migrate.py" apply --repo PATH --transaction PRIVATE_DIR
+```
+
+Choose a new absolute transaction directory outside repository content or in
+its Git metadata, with an existing parent. The helper replaces only the
+recognized managed block, keeps the v9 profile, preserves project-owned bytes
+and refuses a malformed or customized block. Its ordinary rollback applies to
+this path update.
+
 Compatibility reports are optional for deterministic layout migration. Without
 a report, the result and transaction record `not-evaluated`, with no claim of
 measured runtime support. An explicitly supplied `--compatibility` report must
@@ -400,7 +414,7 @@ and completes them when run again. Without a store, a known session, or write
 access to the store, it records that nothing was settled and continues.
 
 `doc-end` reads two further files, installed once under
-`~/.config/mrcall-ai-kit/doc-end/`, only when they apply: `release.md` to cut a
+`~/.config/pa2s/doc-end/`, only when they apply: `release.md` to cut a
 release, `oversized.md` to give a newly oversized document its verdict.
 
 The completion checker is a refusing CLI gate when invoked. It is not a

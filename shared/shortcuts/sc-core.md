@@ -6,7 +6,7 @@ the repository work trace current, and honor review gates when the work calls
 for them. This pass changes the answer, not those obligations.
 
 1. Use the complete, current checklist supplied by the entry point. If it was
-   not supplied, read `~/.config/mrcall-ai-kit/reread-checklist.md` now, in
+   not supplied, read `~/.config/pa2s/reread-checklist.md` now, in
    full. Do not re-read a checklist already supplied in the prompt through a
    tool call. If neither route supplies a readable checklist, tell the
    operator that it is not installed and name

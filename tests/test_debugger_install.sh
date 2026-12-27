@@ -13,9 +13,9 @@ for mode in copy symlink; do
   test ! -L "$test_home/.codex/agents/debugger.toml"
   cmp "$test_home/.claude/agents/debugger.md" "$KIT_DIR/claude/agents/medium/debugger.md"
   cmp "$test_home/.config/opencode/agents/debugger.md" "$KIT_DIR/opencode/agents/medium/debugger.md"
-  HOME="$test_home" bash "$test_home/.config/mrcall-ai-kit/ai-help.sh" all > "$TEST_ROOT/help"
+  HOME="$test_home" bash "$test_home/.config/pa2s/ai-help.sh" all > "$TEST_ROOT/help"
   grep -q '| debugger | inherits session model |' "$TEST_ROOT/help"
-  HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/ai-budget.py" low > /dev/null
+  HOME="$test_home" python3 "$test_home/.config/pa2s/ai-budget.py" low > /dev/null
   cmp "$test_home/.claude/agents/debugger.md" "$KIT_DIR/claude/agents/low/debugger.md"
   cmp "$test_home/.config/opencode/agents/debugger.md" "$KIT_DIR/opencode/agents/low/debugger.md"
   HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes > /dev/null

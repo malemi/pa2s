@@ -7,7 +7,7 @@ Searches what the operator said and what each turn did, across available session
 Claude Code, Codex, OpenCode and Antigravity CLI (agy). The private record lives outside this
 repository. Never copy it into a tracked file, a commit message or a reply shown elsewhere.
 
-Run: `python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" $ARGUMENTS`
+Run: `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" $ARGUMENTS`
 
 Common forms:
 - `recall TERM...` — full-text search, newest first. Add `--operator` for operator messages

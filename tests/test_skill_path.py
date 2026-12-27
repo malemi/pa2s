@@ -110,7 +110,7 @@ class SkillPathTests(unittest.TestCase):
                 subprocess.run([str(ROOT / 'install.sh'), '--environment', 'codex', '--features',
                                 'doc-harness', '--mode', mode, '--on-exist', 'overwrite', '--yes'],
                                env=env, capture_output=True, text=True, check=True, timeout=60)
-                helper = home / '.config/mrcall-ai-kit/skill-path.py'
+                helper = home / '.config/pa2s/skill-path.py'
                 self.assertEqual(mode == 'symlink', helper.is_symlink())
                 self.assertEqual(SCRIPT.read_bytes(), helper.read_bytes())
                 catalog = home / '.agents/skills/doc-start/SKILL.md'
@@ -120,7 +120,7 @@ class SkillPathTests(unittest.TestCase):
                 self.assertEqual((ROOT / 'shared/commands/doc-start.md').read_bytes(),
                                  Path(selected).with_name('WORKFLOW.md').read_bytes())
                 self.assertFalse(self.local.exists())
-                manifest = (home / '.config/mrcall-ai-kit/installed.tsv').read_text().splitlines()
+                manifest = (home / '.config/pa2s/installed.tsv').read_text().splitlines()
                 self.assertEqual(1, sum(line.split('\t')[2] == str(helper) for line in manifest))
                 self.assertTrue(owner.read_text().endswith('Operator-owned instruction.\n'))
                 subprocess.run([str(ROOT / 'uninstall.sh'), '--yes'], env=env,
@@ -139,7 +139,7 @@ class SkillPathTests(unittest.TestCase):
                     subprocess.run([str(ROOT / 'install.sh'), '--environment', 'codex', '--features',
                                     features, '--mode', mode, '--on-exist', 'overwrite', '--yes'],
                                    env=env, capture_output=True, text=True, check=True, timeout=60)
-                    kit = home / '.config/mrcall-ai-kit'
+                    kit = home / '.config/pa2s'
                     self.assertEqual((ROOT / 'shared/templates/AGENTS.block.md').read_bytes(),
                                      (kit / 'AGENTS.block.md').read_bytes())
                     helper = kit / 'skill-path.py'

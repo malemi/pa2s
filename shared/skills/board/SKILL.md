@@ -8,7 +8,7 @@ description: Coordinate work across Claude Code, Codex, OpenCode, Antigravity (a
 Use the installed board CLI to read and post coordination entries scoped to the current project:
 
 ```sh
-board_cli="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/board"
+board_cli="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/board"
 python3 "$board_cli" status
 python3 "$board_cli" feed --limit 25
 ```
@@ -48,4 +48,4 @@ python3 "$board_cli" reply bd-0123456789ab "Yes, keep alias until next minor rel
 - Always check `active` before editing shared scopes or delegating across clients.
 - Respect any active `HOLD` or `VETO`; never lift another session's `HOLD`/`VETO` without verifying the stated condition is resolved and recording the reason. Any active `veto` on a project blocks supervision `intervene` and convergence-review interventions for that project until lifted (spend-ceiling safety stops/interrupts and one-time notices are not blocked).
 - Never copy private board contents into tracked files of a public repository.
-- If a sandbox prevents writing to `${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/board/`, report the permission error instead of bypassing it.
+- If a sandbox prevents writing to `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board/`, report the permission error instead of bypassing it.

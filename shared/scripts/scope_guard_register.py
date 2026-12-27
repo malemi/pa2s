@@ -19,7 +19,7 @@ def home() -> Path:
 
 
 def kit_dir() -> Path:
-    return home() / ".config" / "mrcall-ai-kit"
+    return home() / ".config" / "pa2s"
 
 
 def adapter(runtime: str) -> Path:

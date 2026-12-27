@@ -870,7 +870,7 @@ def check_protocol_release(root: Path) -> tuple[list[str], list[str]]:
 
     Only the kit checkout carries `shared/scripts/doc-check.py` at its root, so
     this is silent in every other repository. The installed checkout — the one
-    the machine's `${MRCALL_KIT_HOME:-~/.config/mrcall-ai-kit}/doc-check.py`
+    the machine's `${MRCALL_KIT_HOME:-~/.config/pa2s}/doc-check.py`
     resolves into — is enforced on every branch and detached HEAD, because
     symlinks expose its working tree machine-wide the moment it changes; any
     other checkout (linked worktree, clone, copy-mode install) is enforced
@@ -893,7 +893,7 @@ def check_protocol_release(root: Path) -> tuple[list[str], list[str]]:
     if not match:
         return [], []
     protocol = int(match.group(1))
-    kit_home = Path(os.environ.get("MRCALL_KIT_HOME") or (Path.home() / ".config" / "mrcall-ai-kit"))
+    kit_home = Path(os.environ.get("MRCALL_KIT_HOME") or (Path.home() / ".config" / "pa2s"))
     installed = kit_home / "doc-check.py"
     try:
         installed_checkout = installed.exists() and installed.resolve().is_relative_to(root.resolve())
@@ -1137,7 +1137,7 @@ def check_memory_startup(root: Path) -> tuple[dict | None, list[str]]:
     then adds no key to the startup facts at all, same as before this
     health check existed.
     """
-    entry = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config" / "mrcall-ai-kit"))) / "recall"
+    entry = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config" / "pa2s"))) / "recall"
     if not entry.exists():
         return None, []
     try:

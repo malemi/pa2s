@@ -21,6 +21,7 @@ SPEC = importlib.util.spec_from_file_location("doc_check", SCRIPT.with_name("doc
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 OWNED = ("AGENTS.md", "CLAUDE.md", "docs/.doc-profile")
+LEGACY_V9_DELIVERY_SHA256 = "63f2c7519ba56b5b5a5e467d01db4ddb650e32ccfae9d3044cb1097380683d34"
 SCOPES = {"explanation", "development", "documentation", "brief", "review", "fastpath", "startup"}
 LIMIT = "Compatibility is a finite observed configuration policy plus caller attestation; artifact hashes do not authenticate runtime behavior. Whole-lifecycle bypass remains possible."
 NEXT_ACTION = {
@@ -188,8 +189,10 @@ def profile_bytes(root, mode):
         raise Refusal("unsupported legacy ownership collision; expected project AGENTS.md and managed CLAUDE.md")
     if values.get("mode") not in {"leaf", "meta"} or (mode and mode != values["mode"]):
         raise Refusal("--mode must agree with the existing valid profile mode")
-    if version == "9" and "harness_file" in values:
-        raise Refusal("v9 profile must not contain harness_file")
+    if version == "9":
+        if "harness_file" in values:
+            raise Refusal("v9 profile must not contain harness_file")
+        return 9, source
     lines = []
     for line in source.splitlines(keepends=True):
         key = line.split(b"=", 1)[0].strip()
@@ -245,8 +248,14 @@ def proposed(root, mode, adopt_claude_sha256=None):
     span = CHECK.managed_block_span(agents)
     block = template.read_bytes()
     if span:
-        if agents[span[0]:span[1]] != block.rstrip(b"\n"):
-            raise Refusal("customized or stale managed delivery block preserved")
+        first, last = span
+        current = agents[first:last]
+        target = block.rstrip(b"\n")
+        if current != target:
+            if (version != 9 or digest(current) != LEGACY_V9_DELIVERY_SHA256
+                    or current.replace(b"$HOME/.config/mrcall-ai-kit}", b"$HOME/.config/pa2s}") != target):
+                raise Refusal("customized or stale managed delivery block preserved")
+            agents = agents[:first] + target + agents[last:]
     else:
         agents = block + b"\n" + agents
     after = {"AGENTS.md": encoded(agents, before["AGENTS.md"]["mode"]), "CLAUDE.md": None,
@@ -501,7 +510,8 @@ def main():
         "Client compatibility reports are optional; without a report compatibility is not evaluated. "
         "Fresh bootstrap requires prepared scoped AGENTS.md, docs/README.md, and "
         "docs/active-context.md plus --mode. Existing v6/v7/v8 profiles preserve mode "
-        "and optional settings. apply requires a new external (or worktree Gitdir) "
+        "and optional settings. An exact old-path v9 block upgrades in place without rewriting the profile. "
+        "apply requires a new external (or worktree Gitdir) "
         "transaction directory and publishes the v9 profile last. rollback restores "
         "exact bytes/modes, skips unchanged files, and refuses later edits. Publication "
         "requires writable/searchable parent directories; rollback attempts all recoverable "

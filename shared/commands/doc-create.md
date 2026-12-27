@@ -19,7 +19,7 @@ an existing commit; do not create a commit without authorization. Preserve an
 existing profile's mode/settings; choose leaf or meta for fresh bootstrap.
 
 Resolve doc-migrate.py, doc-check.py, AGENTS.block.md and legacy/ under
-${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}. The helper owns managed layout
+${MRCALL_KIT_HOME:-$HOME/.config/pa2s}. The helper owns managed layout
 changes. Do not reproduce managed prose or manually delete CLAUDE files. A
 source-tree run may use shared/scripts/doc-migrate.py with the absolute
 shared/templates/AGENTS.block.md as MRCALL_DOC_HARNESS_TEMPLATE.
@@ -52,7 +52,7 @@ supported; do not combine it with a report.
 Run inspection with the absolute repository root:
 
 ```sh
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/doc-migrate.py" inspect --repo "$repo_root" --json
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/doc-migrate.py" inspect --repo "$repo_root" --json
 ```
 
 Inspect writes neither target content nor a transaction. A valid staged layout
@@ -147,7 +147,7 @@ establish semantic review. Prose edits remain outside its managed transaction.
 After inspect is ready, run dry-run:
 
 ```sh
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/doc-migrate.py" dry-run --repo "$repo_root" --mode "$repo_mode" --json
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/doc-migrate.py" dry-run --repo "$repo_root" --mode "$repo_mode" --json
 ```
 
 Require ready: true. Choose a new absolute transaction directory outside
@@ -155,8 +155,8 @@ repository content or below its worktree Git directory, with an existing parent.
 Preserve it for recovery, then run:
 
 ```sh
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/doc-migrate.py" apply --repo "$repo_root" --mode "$repo_mode" --transaction "$transaction_dir" --json
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/doc-check.py" --repo "$repo_root" --startup --json
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/doc-migrate.py" apply --repo "$repo_root" --mode "$repo_mode" --transaction "$transaction_dir" --json
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/doc-check.py" --repo "$repo_root" --startup --json
 ```
 
 The helper validates before mutation, publishes the profile last and removes
@@ -165,7 +165,7 @@ the adoption-consent path. For interrupted migration inspect the saved
 manifest and invoke rollback when recovery is required:
 
 ```sh
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/doc-migrate.py" rollback --repo "$repo_root" --transaction "$transaction_dir" --json
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/doc-migrate.py" rollback --repo "$repo_root" --transaction "$transaction_dir" --json
 ```
 
 Rollback restores managed bytes/modes and refuses unrelated later edits.

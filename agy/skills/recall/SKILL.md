@@ -3,7 +3,7 @@ name: recall
 description: Search this project's own record of earlier sessions across Antigravity CLI, Codex, Claude Code and OpenCode — what the operator said, decided, corrected or rejected — including sessions this client never ran. Use when a question depends on what was said earlier, not only on what the documents say now.
 ---
 
-Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" ...` with a shell tool.
+Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" ...` with a shell tool.
 The command imports from the clients' files when it reads. The hooks that keep the record current
 between reads are dormant until `recall on` (or `recall on agy`) has registered them on this
 machine; Antigravity CLI hooks run immediately from `~/.gemini/config/hooks.json` without a

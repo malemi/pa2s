@@ -5,8 +5,8 @@ allowed-tools: Bash(python3 *) Bash(ls *) Bash(cat *) Bash(mkdir *) Bash(touch *
 
 Answer a question with a re-read pass over the finished answer.
 
-The hook script lives at `~/.config/mrcall-ai-kit/reread-hook.py` and its
-checklist at `~/.config/mrcall-ai-kit/reread-checklist.md` (both installed by
+The hook script lives at `~/.config/pa2s/reread-hook.py` and its
+checklist at `~/.config/pa2s/reread-checklist.md` (both installed by
 `./install.sh --features reread`). It is dormant unless one of two flags exists
 in that directory: `reread.once`, armed for a single answer and cleared by the
 hook itself, or `reread.on`, which stays until switched off. This command
@@ -28,7 +28,7 @@ Do these in order:
 1. Make sure the hook is registered (see *Shared: locating the hook entry*). It
    is inert without a flag, costing one `Path.exists()` per turn, so registering
    it is not a commitment to anything.
-2. `touch ~/.config/mrcall-ai-kit/reread.once`
+2. `touch ~/.config/pa2s/reread.once`
 3. Answer the question — the rest of `$ARGUMENTS` — normally.
 
 Then stop thinking about it. The hook clears that flag after a valid Stop
@@ -79,7 +79,7 @@ matcher-group entry whose nested `hooks` array contains a command running
 {
   "hooks": {
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "python3 /home/<user>/.config/mrcall-ai-kit/reread-hook.py; exit 0", "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "python3 /home/<user>/.config/pa2s/reread-hook.py; exit 0", "timeout": 10 } ] }
     ]
   }
 }
@@ -92,7 +92,7 @@ every other key exactly. Write it back with `json.dump(..., indent=2)`.
 
 For a stretch of work where every answer should get the pass, rather than the
 one-shot above. Register the hook if no entry running `reread-hook.py` is
-present, then create the persistent flag `~/.config/mrcall-ai-kit/reread.on`. If `~/.config/mrcall-ai-kit/reread-hook.py` is missing, say the guard
+present, then create the persistent flag `~/.config/pa2s/reread.on`. If `~/.config/pa2s/reread-hook.py` is missing, say the guard
 is not installed and name `./install.sh --features reread`; do not create a flag
 that points at nothing.
 

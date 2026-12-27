@@ -45,7 +45,7 @@ Keep only tests tied to distinct required behavior or risk; test counts are not 
 Replace a defective test design when warranted; never preserve tests merely to keep them.
 FINISH: verified acceptance, concluded through the CLI.
 
-LOAD: `${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/supervision/POLICY.md`, complete.
+LOAD: `${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/supervision/POLICY.md`, complete.
 OPERATIONS: also load `COMMANDS.md` from that directory.
 MISSING FILE: explicit diagnostic; no guessed path or instruction-only timer.
 ACTIVATE: scan the registry; build the task from the operator's words; where the mandate

@@ -77,7 +77,7 @@ function dbg(...args: unknown[]): void {
 }
 
 function recallEntry(): string {
-  return join(process.env.MRCALL_KIT_HOME ?? join(homedir(), ".config", "mrcall-ai-kit"), "recall")
+  return join(process.env.MRCALL_KIT_HOME ?? join(homedir(), ".config", "pa2s"), "recall")
 }
 
 // Milestone review of M3, round 2, finding N1: this had no timeout at all, so a stuck `python3`

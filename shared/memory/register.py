@@ -60,7 +60,7 @@ def home() -> Path:
 
 
 def kit_dir() -> Path:
-    return Path(os.environ.get("MRCALL_KIT_HOME", str(home() / ".config" / "mrcall-ai-kit")))
+    return Path(os.environ.get("MRCALL_KIT_HOME", str(home() / ".config" / "pa2s")))
 
 
 def recall_entry() -> Path:

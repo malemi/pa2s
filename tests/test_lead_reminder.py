@@ -21,7 +21,7 @@ class LeadReminderTests(unittest.TestCase):
         cls.settings = cls.home / '.claude/settings.json'
         cls.settings.parent.mkdir(parents=True)
         cls.settings.write_text(json.dumps({'hooks': FOREIGN}))
-        cls.kit = cls.home / '.config/mrcall-ai-kit/verification-warnings'
+        cls.kit = cls.home / '.config/pa2s/verification-warnings'
         cls.counts = cls.kit / 'state/lead-reminder'
         cls.shell('bash', ROOT / 'install.sh', '--environment', 'claude', '--features', 'verification-warnings',
                   '--mode', 'copy', '--on-exist', 'overwrite', '--yes')

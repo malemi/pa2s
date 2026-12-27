@@ -44,7 +44,7 @@ import os
 import sys
 from pathlib import Path
 
-KIT_STATE = Path.home() / ".config" / "mrcall-ai-kit"
+KIT_STATE = Path.home() / ".config" / "pa2s"
 FLAG = KIT_STATE / "reread.on"        # `/sc on` — stays until `/sc off`
 ONCE = KIT_STATE / "reread.once"      # `/sc <question>` — armed for one answer
 CHECKLIST = KIT_STATE / "reread-checklist.md"

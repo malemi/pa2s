@@ -17,7 +17,7 @@ Use the ordinary installer for the desired runtimes:
 ```
 
 The installer retains the management helper and legacy compatibility assets under
-`~/.config/mrcall-ai-kit/auto-av/`, but does not install the automatic-av OpenCode
+`~/.config/pa2s/auto-av/`, but does not install the automatic-av OpenCode
 bundle or run npm for it. Existing inactive bundles and historical audit data are
 preserved. A command hook is owned when it runs the installed helper with the kit's
 own arguments, whichever Python interpreter registered it. Only owned registrations
@@ -28,9 +28,9 @@ explicit diagnostic instead.
 Registration status can be checked without inference:
 
 ```bash
-python3 ~/.config/mrcall-ai-kit/auto-av/auto_av.py status --runtime codex
-python3 ~/.config/mrcall-ai-kit/auto-av/auto_av.py status --runtime claude
-python3 ~/.config/mrcall-ai-kit/auto-av/auto_av.py status --runtime opencode
+python3 ~/.config/pa2s/auto-av/auto_av.py status --runtime codex
+python3 ~/.config/pa2s/auto-av/auto_av.py status --runtime claude
+python3 ~/.config/pa2s/auto-av/auto_av.py status --runtime opencode
 ```
 
 The retained helper can remove owned registrations with `off --runtime NAME`.

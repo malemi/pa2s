@@ -13,7 +13,7 @@ import re
 import sys
 import time
 
-COUNTS = Path.home() / '.config/mrcall-ai-kit/verification-warnings/state/lead-reminder'
+COUNTS = Path.home() / '.config/pa2s/verification-warnings/state/lead-reminder'
 MAX_CALLS = 20
 MAX_CHARACTERS = 60_000
 KEEP_SECONDS = 7 * 24 * 3600

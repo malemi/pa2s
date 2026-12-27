@@ -12,7 +12,7 @@ REMINDER = 'lead-reminder'  # Claude Code only
 
 
 def base():
-    return Path.home() / '.config/mrcall-ai-kit/verification-warnings'
+    return Path.home() / '.config/pa2s/verification-warnings'
 
 
 def adapter(runtime, notice=WARNINGS):

@@ -71,8 +71,8 @@ roles rank on intelligence. OpenCode's medium `plan` and `orchestrate` roles
 have a hard ceiling of $6 per million output tokens. If no eligible model meets
 that ceiling, the refresh refuses to write a selection. The refresh never runs
 at install or at delegation: an install places the rendering for the machine's budget, read
-from `~/.config/mrcall-ai-kit/budget` (medium when absent), and every budget's
-rendering in `~/.config/mrcall-ai-kit/agents/`. Codex and Antigravity CLI
+from `~/.config/pa2s/budget` (medium when absent), and every budget's
+rendering in `~/.config/pa2s/agents/`. Codex and Antigravity CLI
 agents inherit the session model and are outside this resolver.
 
 `debugger` shares the intelligence-maximising `requirements.json` rules with `verify`;

@@ -5,7 +5,7 @@ OpenCode and Antigravity CLI (`agy`) run against a project (excluding `agy` chil
 conversations): what the operator typed, what the session
 answered, what files and commands each turn touched. One command, `recall`, searches and manages
 that record the same way in every client. By default the record lives outside
-every repository (under `${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/memory/`;
+every repository (under `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/memory/`;
 `MRCALL_KIT_MEMORY_HOME` overrides that path explicitly) and is never
 committed; a public repository's own tracked files cite a reference and a generic paraphrase, never
 record text.
@@ -51,7 +51,7 @@ skills on Codex and Antigravity CLI, and the OpenCode plugin and commands. It cr
 The Codex reader needs the `zstd` program to read a rollout the client has compressed.
 
 ```sh
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" on claude opencode agy
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" on claude opencode agy
 ```
 
 Name one or more of `claude`, `codex`, `opencode`, `agy`. With no name, `recall on` activates
@@ -290,7 +290,7 @@ carrying one complete recognized kit envelope (`origin.ENVELOPE_KINDS`) with no 
 Every form is invoked the same way in every client:
 
 ```sh
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" ...
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" ...
 ```
 
 | Form | Does |

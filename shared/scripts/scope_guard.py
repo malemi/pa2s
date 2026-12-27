@@ -101,7 +101,7 @@ def state_root() -> Path:
     override = os.environ.get("SCOPE_GUARD_STATE")
     if override:
         return Path(override)
-    return Path.home() / ".config" / "mrcall-ai-kit" / "scope-guard" / "state"
+    return Path.home() / ".config" / "pa2s" / "scope-guard" / "state"
 
 
 def handoff_root() -> Path:

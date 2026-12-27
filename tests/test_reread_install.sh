@@ -14,7 +14,7 @@ for mode in copy symlink; do
     HOME="$test_home" "$KIT_DIR/install.sh" --environment "$runtime" \
       --features reread --mode "$mode" --on-exist skip --yes >/dev/null
 
-    kit="$test_home/.config/mrcall-ai-kit"
+    kit="$test_home/.config/pa2s"
     cc="$test_home/.claude/commands/sc.md"
     hook="$kit/reread-hook.py"
     oc="$test_home/.config/opencode/commands/sc.md"
@@ -87,8 +87,8 @@ HOME="$doc_only" "$KIT_DIR/install.sh" --environment all \
 absent "$doc_only/.claude/commands/sc.md"
 absent "$doc_only/.config/opencode/commands/sc.md"
 absent "$doc_only/.agents/skills/sc"
-absent "$doc_only/.config/mrcall-ai-kit/sc-core.md"
-absent "$doc_only/.config/mrcall-ai-kit/reread-checklist.md"
+absent "$doc_only/.config/pa2s/sc-core.md"
+absent "$doc_only/.config/pa2s/reread-checklist.md"
 
 combined="$TEST_ROOT/combined"
 mkdir -p "$combined"
@@ -97,9 +97,9 @@ HOME="$combined" "$KIT_DIR/install.sh" --environment all \
 test -f "$combined/.claude/commands/sc.md"
 test -f "$combined/.config/opencode/commands/sc.md"
 test -f "$combined/.agents/skills/sc/SKILL.md"
-test -f "$combined/.config/mrcall-ai-kit/sc-core.md"
-test -f "$combined/.config/mrcall-ai-kit/reread-checklist.md"
-python3 - "$combined/.config/mrcall-ai-kit/installed.tsv" "$KIT_DIR/opencode/plugins/auto-av-v2" <<'PY'
+test -f "$combined/.config/pa2s/sc-core.md"
+test -f "$combined/.config/pa2s/reread-checklist.md"
+python3 - "$combined/.config/pa2s/installed.tsv" "$KIT_DIR/opencode/plugins/auto-av-v2" <<'PY'
 from collections import defaultdict
 from pathlib import Path
 import hashlib, json, os, stat, sys
@@ -132,15 +132,15 @@ PY
 for file in \
   "$combined/.claude/commands/sc.md.bak" \
   "$combined/.config/opencode/commands/sc.md.bak" \
-  "$combined/.config/mrcall-ai-kit/sc-core.md.bak" \
-  "$combined/.config/mrcall-ai-kit/reread-checklist.md.bak"; do
+  "$combined/.config/pa2s/sc-core.md.bak" \
+  "$combined/.config/pa2s/reread-checklist.md.bak"; do
   absent "$file"
 done
-absent "$combined/.config/mrcall-ai-kit/backups/.agents/skills/sc"
+absent "$combined/.config/pa2s/backups/.agents/skills/sc"
 HOME="$combined" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 absent "$combined/.claude/commands/sc.md"
 absent "$combined/.config/opencode/commands/sc.md"
 absent "$combined/.agents/skills/sc"
-absent "$combined/.config/mrcall-ai-kit/sc-core.md"
-absent "$combined/.config/mrcall-ai-kit/reread-checklist.md"
+absent "$combined/.config/pa2s/sc-core.md"
+absent "$combined/.config/pa2s/reread-checklist.md"
 echo "reread stays inside its feature gate and creates no duplicate destination: PASS"

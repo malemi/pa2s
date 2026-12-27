@@ -24,18 +24,18 @@ for mode in copy symlink; do
   test_home="$TEST_ROOT/dormant-$mode"
   mkdir -p "$test_home"
   install_scope "$test_home" all "$mode" >/dev/null
-  test -f "$test_home/.config/mrcall-ai-kit/scope-guard/scope_guard.py"
-  test -f "$test_home/.config/mrcall-ai-kit/scope-guard/scope_guard_register.py"
-  test -f "$test_home/.config/mrcall-ai-kit/scope-guard/claude/scope-guard.py"
-  test -f "$test_home/.config/mrcall-ai-kit/scope-guard/codex/scope-guard.py"
-  test -f "$test_home/.config/mrcall-ai-kit/scope-guard/opencode/scope-guard.ts"
+  test -f "$test_home/.config/pa2s/scope-guard/scope_guard.py"
+  test -f "$test_home/.config/pa2s/scope-guard/scope_guard_register.py"
+  test -f "$test_home/.config/pa2s/scope-guard/claude/scope-guard.py"
+  test -f "$test_home/.config/pa2s/scope-guard/codex/scope-guard.py"
+  test -f "$test_home/.config/pa2s/scope-guard/opencode/scope-guard.ts"
   test -f "$test_home/.claude/commands/scope-guard.md"
   test -f "$test_home/.agents/skills/scope-guard/SKILL.md"
   test -f "$test_home/.config/opencode/commands/scope-guard.md"
   if [[ "$mode" == symlink ]]; then
-    test -L "$test_home/.config/mrcall-ai-kit/scope-guard/scope_guard.py"
+    test -L "$test_home/.config/pa2s/scope-guard/scope_guard.py"
   else
-    test ! -L "$test_home/.config/mrcall-ai-kit/scope-guard/scope_guard.py"
+    test ! -L "$test_home/.config/pa2s/scope-guard/scope_guard.py"
   fi
   test ! -e "$test_home/.claude/settings.json"
   test ! -e "$test_home/.codex/hooks.json"
@@ -62,7 +62,7 @@ test_home="$TEST_ROOT/dry-run"
 mkdir -p "$test_home"
 out="$(install_scope "$test_home" claude copy --activate-scope-guard claude --dry-run)"
 [[ "$out" == *"activate Claude scope guard -> $test_home/.claude/settings.json"* ]]
-test ! -e "$test_home/.config/mrcall-ai-kit"
+test ! -e "$test_home/.config/pa2s"
 test ! -e "$test_home/.claude/settings.json"
 echo "scope guard dry-run previews activation without writes: PASS"
 
@@ -73,7 +73,7 @@ mkdir -p "$test_home"
 printf 'y\n' | HOME="$test_home" python3 "$KIT_DIR/tests/pty_run.py" \
   "$KIT_DIR/install.sh" --environment claude --features scope-guard \
   --mode copy --on-exist skip --yes >/dev/null
-grep -q 'mrcall-ai-kit/scope-guard/claude/scope-guard.py' "$test_home/.claude/settings.json"
+grep -q '/pa2s/scope-guard/claude/scope-guard.py' "$test_home/.claude/settings.json"
 
 test_home="$TEST_ROOT/active"
 mkdir -p "$test_home/.claude" "$test_home/.codex" "$test_home/.config/opencode/plugins"
@@ -89,7 +89,7 @@ test -L "$test_home/.config/opencode/plugins/mrcall-scope-guard.ts"
 test "$(cat "$test_home/.config/opencode/plugins/foreign.ts")" = "foreign plugin"
 echo "scope guard explicit activation preserves foreign registrations: PASS"
 
-register="$test_home/.config/mrcall-ai-kit/scope-guard/scope_guard_register.py"
+register="$test_home/.config/pa2s/scope-guard/scope_guard_register.py"
 HOME="$test_home" python3 "$register" claude off >/dev/null
 status="$(HOME="$test_home" python3 "$register" claude status)"
 [[ "$status" == *"installed, dormant"* ]]
@@ -119,9 +119,9 @@ echo "scope guard registration idempotence: PASS"
 HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 grep -q 'foreign-claude' "$test_home/.claude/settings.json"
 grep -q 'foreign-codex' "$test_home/.codex/hooks.json"
-must_not_match 'mrcall-ai-kit/scope-guard' "$test_home/.claude/settings.json"
-must_not_match 'mrcall-ai-kit/scope-guard' "$test_home/.codex/hooks.json"
+must_not_match '/pa2s/scope-guard' "$test_home/.claude/settings.json"
+must_not_match '/pa2s/scope-guard' "$test_home/.codex/hooks.json"
 test -f "$test_home/.config/opencode/plugins/foreign.ts"
 test ! -e "$test_home/.config/opencode/plugins/mrcall-scope-guard.ts"
-test ! -e "$test_home/.config/mrcall-ai-kit/scope-guard/scope_guard_register.py"
+test ! -e "$test_home/.config/pa2s/scope-guard/scope_guard_register.py"
 echo "scope guard uninstall preserves foreign registrations: PASS"

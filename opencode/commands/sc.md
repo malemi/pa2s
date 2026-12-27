@@ -15,10 +15,10 @@ receives this prompt; no later tool read of those files is needed. The blocks
 never include question text in a shell command.
 
 Procedure:
-!`if test -r "$HOME/.config/mrcall-ai-kit/sc-core.md" && test -s "$HOME/.config/mrcall-ai-kit/sc-core.md"; then cat "$HOME/.config/mrcall-ai-kit/sc-core.md"; else printf 'SC_CORE_MISSING\n'; fi`
+!`if test -r "$HOME/.config/pa2s/sc-core.md" && test -s "$HOME/.config/pa2s/sc-core.md"; then cat "$HOME/.config/pa2s/sc-core.md"; else printf 'SC_CORE_MISSING\n'; fi`
 
 Checklist:
-!`if test -r "$HOME/.config/mrcall-ai-kit/reread-checklist.md" && test -s "$HOME/.config/mrcall-ai-kit/reread-checklist.md"; then cat "$HOME/.config/mrcall-ai-kit/reread-checklist.md"; else printf 'SC_CHECKLIST_MISSING\n'; fi`
+!`if test -r "$HOME/.config/pa2s/reread-checklist.md" && test -s "$HOME/.config/pa2s/reread-checklist.md"; then cat "$HOME/.config/pa2s/reread-checklist.md"; else printf 'SC_CHECKLIST_MISSING\n'; fi`
 
 If the procedure section says `SC_CORE_MISSING`, reply `The re-read procedure
 is not installed; run ./install.sh --features reread.` and stop. If the

@@ -67,7 +67,7 @@ def _kit_state_base(env=None):
     env = os.environ if env is None else env
     xdg = env.get('XDG_STATE_HOME')
     base = _abs_no_follow(xdg) if xdg else _abs_no_follow(Path.home() / '.local/state')
-    return base / 'mrcall-ai-kit'
+    return base / 'pa2s'
 
 
 def default_dashboard_home(env=None):

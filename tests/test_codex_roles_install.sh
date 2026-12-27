@@ -22,12 +22,12 @@ for mode in copy symlink; do
   HOME="$test_home" "$KIT_DIR/install.sh" --environment codex --features doc-harness \
     --mode "$mode" --on-exist skip --yes > /dev/null
   test "$(grep -c 'mrcall-ai-kit:codex-agents:start' "$test_home/.codex/AGENTS.md")" -eq 1
-  HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/ai-budget.py" \
+  HOME="$test_home" python3 "$test_home/.config/pa2s/ai-budget.py" \
     > "$TEST_ROOT/$mode.budget"
   grep -q 'Codex: debugger, execute, plan, reviewer, verify inherit the session model' "$TEST_ROOT/$mode.budget"
   # `all`: the listing hides every runtime but the one it runs in, and this
   # test asserts a Codex row from whichever runtime runs the suite.
-  HOME="$test_home" bash "$test_home/.config/mrcall-ai-kit/ai-help.sh" all \
+  HOME="$test_home" bash "$test_home/.config/pa2s/ai-help.sh" all \
     > "$TEST_ROOT/$mode.help"
   grep -q '| reviewer | inherits session model |' "$TEST_ROOT/$mode.help"
   HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes > /dev/null
@@ -103,7 +103,7 @@ for marker in partial duplicate; do
     echo "malformed $marker block silently accepted" >&2; exit 1
   fi
   cmp "$test_home/.codex/AGENTS.md" "$TEST_ROOT/$marker-before"
-  test ! -e "$test_home/.config/mrcall-ai-kit"
+  test ! -e "$test_home/.config/pa2s"
 done
 
 test_home="$TEST_ROOT/edited-global-block"
@@ -116,7 +116,7 @@ from pathlib import Path
 import sys
 p=Path(sys.argv[1])
 p.write_text(p.read_text().replace('The kit installs', 'Operator-customized block. The kit installs'))
-asset=p.parents[1]/'.config/mrcall-ai-kit/codex-AGENTS.block.md'
+asset=p.parents[1]/'.config/pa2s/codex-AGENTS.block.md'
 asset.write_text(asset.read_text().replace('The kit installs', 'Operator-customized block. The kit installs'))
 CHECK
 cp "$test_home/.codex/AGENTS.md" "$TEST_ROOT/edited-global-before"

@@ -108,9 +108,9 @@ highest-intelligence reachable candidate at or below $6.
 **Behaviour**
 
 - `refresh` imports the installed resolver, chooses for all three budgets and
-  writes the selection to `~/.config/mrcall-ai-kit/models.json`. It then sets the
+  writes the selection to `~/.config/pa2s/models.json`. It then sets the
   `model:` line in each installed rendering of
-  `~/.config/mrcall-ai-kit/agents/<runtime>/<budget>/` and in the live agent
+  `~/.config/pa2s/agents/<runtime>/<budget>/` and in the live agent
   file. Only that line changes. A budget switch keeps copying renderings, so it
   needs no network.
 - `--if-stale` downloads only when the selection is at least 24 hours old, or

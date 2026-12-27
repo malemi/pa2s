@@ -120,11 +120,16 @@ jobs:
           cat get.sh | sh -s -- --clients all --activate-memory --yes
           cd ~
           for f in $HOOK_FILES; do
-            grep -q mrcall-ai-kit "$f" || { echo "::error::no kit hook in ~/$f"; exit 1; }
+            if [ "$f" = .config/opencode/plugins/mrcall-memory.ts ]; then
+              [ -L "$f" ] && [ "$(readlink "$f")" = "$HOME/.config/pa2s/memory-opencode/memory.ts" ] \
+                || { echo "::error::no kit plugin at ~/$f"; exit 1; }
+            else
+              grep -qF "$HOME/.config/pa2s/recall" "$f" || { echo "::error::no kit hook in ~/$f"; exit 1; }
+            fi
           done
 
       - name: recall status answers
-        run: python3 ~/.config/mrcall-ai-kit/recall status
+        run: python3 ~/.config/pa2s/recall status
 
       - name: A hook, called the way Claude Code calls it, records the session
         env:
@@ -153,28 +158,28 @@ jobs:
 
           settings = json.loads((Path.home() / ".claude/settings.json").read_text(encoding="utf-8"))
           command = next(hook["command"] for group in settings["hooks"]["Stop"] for hook in group["hooks"]
-                         if "mrcall-ai-kit" in hook["command"])
+                         if "/pa2s/" in hook["command"])
           event = {"session_id": session, "transcript_path": str(transcript), "cwd": project,
                    "hook_event_name": "Stop", "stop_hook_active": False}
           print("registered command:", command, flush=True)
           subprocess.run(command, shell=True, input=json.dumps(event), text=True, check=True)
           PY
-          python3 ~/.config/mrcall-ai-kit/recall session "$SESSION" | tee "$RUNNER_TEMP/session.txt"
+          python3 ~/.config/pa2s/recall session "$SESSION" | tee "$RUNNER_TEMP/session.txt"
           if ! grep -qF "$PROMPT" "$RUNNER_TEMP/session.txt"; then
             # A hook never fails a client's turn: what went wrong is in the status.
-            python3 ~/.config/mrcall-ai-kit/recall status
+            python3 ~/.config/pa2s/recall status
             echo "::error::the hook did not record the session"; exit 1
           fi
 
       - name: The installed documentation gate passes on this repository
-        run: python3 ~/.config/mrcall-ai-kit/doc-check.py --repo .
+        run: python3 ~/.config/pa2s/doc-check.py --repo .
 
       - name: Uninstall, and no kit hook is left
         run: |
           cat uninstall.sh | bash -s -- --yes
           cd ~
           for f in $HOOK_FILES; do
-            if [ -L "$f" ] || grep -qs mrcall-ai-kit "$f"; then
+            if [ -L "$f" ] || grep -qsF "/pa2s/" "$f"; then
               echo "::error::~/$f still runs the kit"; exit 1
             fi
           done

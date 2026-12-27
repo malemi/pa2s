@@ -53,7 +53,7 @@ export default {
         // background service process can serve sessions from more than one project).
         const directory = (await sessionDirectory(ctx, sessionID)) ?? ctx.location?.directory
         if (!directory) return
-        const backend = join(homedir(), ".config/mrcall-ai-kit/verification-warnings/verification_warnings.py")
+        const backend = join(homedir(), ".config/pa2s/verification-warnings/verification_warnings.py")
         const bridge =
           "import importlib.util,sys; s=importlib.util.spec_from_file_location('warnings_backend',sys.argv[1]); " +
           "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); " +

@@ -107,39 +107,39 @@ fi
 # calls it, because a flag with no registration does nothing at all.
 hook_state() { # $1=label $2=flag file $3=script name to find in settings.json
   printf '\n%s: ' "$1"
-  [ -f "$HOME/.config/mrcall-ai-kit/$2" ] && printf 'flag ON' || printf 'flag off'
+  [ -f "$HOME/.config/pa2s/$2" ] && printf 'flag ON' || printf 'flag off'
   grep -q "$3" "$HOME/.claude/settings.json" 2>/dev/null \
     && printf ', hook registered\n' || printf ', hook not registered\n'
 }
 hook_state router router.on router-hook
-if [ -f "$HOME/.config/mrcall-ai-kit/reread-hook.py" ]; then
+if [ -f "$HOME/.config/pa2s/reread-hook.py" ]; then
   # The re-read guard has two flags: one armed for a single answer, one that
   # stays. Report the persistent one — a one-shot is spent before anyone reads
   # this, so printing it would only ever be noise.
   hook_state "re-read guard" reread.on reread-hook
 fi
 
-if [ -f "$HOME/.config/mrcall-ai-kit/verification-warnings/register.py" ]; then
+if [ -f "$HOME/.config/pa2s/verification-warnings/register.py" ]; then
   for entry in "Claude Code|claude" "Codex|codex" "OpenCode|opencode"; do
     name=${entry%%|*}; runtime=${entry#*|}
     show "$name" || continue
-    python3 "$HOME/.config/mrcall-ai-kit/verification-warnings/register.py" "$runtime" status
-    [ "$runtime" = claude ] && [ -f "$HOME/.config/mrcall-ai-kit/verification-warnings/claude/lead-reminder.py" ] \
-      && python3 "$HOME/.config/mrcall-ai-kit/verification-warnings/register.py" claude status --notice lead-reminder
+    python3 "$HOME/.config/pa2s/verification-warnings/register.py" "$runtime" status
+    [ "$runtime" = claude ] && [ -f "$HOME/.config/pa2s/verification-warnings/claude/lead-reminder.py" ] \
+      && python3 "$HOME/.config/pa2s/verification-warnings/register.py" claude status --notice lead-reminder
   done
 fi
 
-if { show Codex || show "Claude Code"; } && [ -f "$HOME/.config/mrcall-ai-kit/supervision/cli.py" ]; then
+if { show Codex || show "Claude Code"; } && [ -f "$HOME/.config/pa2s/supervision/cli.py" ]; then
   printf '\nSupervision: runtime adapters installed; activation is separate. Invoke the supervisor skill or use its runtime.py run status command to inspect tasks and health.\n'
 fi
 
-if [ -e "$HOME/.config/mrcall-ai-kit/board" ]; then
-  printf '\nShared board: installed at ~/.config/mrcall-ai-kit/board (client-agnostic local SQLite board under ~/.local/state/mrcall-ai-kit/board/).\n'
+if [ -e "$HOME/.config/pa2s/board" ]; then
+  printf '\nShared board: installed at ~/.config/pa2s/board (client-agnostic local SQLite board under ~/.local/state/pa2s/board/).\n'
 fi
 
-if [ -e "$HOME/.config/mrcall-ai-kit/dashboard" ]; then
-  printf '\nLocal dashboard: installed at ~/.config/mrcall-ai-kit/dashboard (%s).\n' \
-    "$(PYTHONDONTWRITEBYTECODE=1 "$HOME/.config/mrcall-ai-kit/dashboard" status 2>/dev/null || echo 'status unavailable')"
+if [ -e "$HOME/.config/pa2s/dashboard" ]; then
+  printf '\nLocal dashboard: installed at ~/.config/pa2s/dashboard (%s).\n' \
+    "$(PYTHONDONTWRITEBYTECODE=1 "$HOME/.config/pa2s/dashboard" status 2>/dev/null || echo 'status unavailable')"
 fi
 
 [ "$here" = all ] || printf '\nShowing %s only. `/ai-help all` for every runtime.\n' "$here"

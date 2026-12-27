@@ -32,7 +32,7 @@ class BoardCoreTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix='board-core-'))
         self.home = self.tmp / 'home'
         self.home.mkdir()
-        self.state_parent = self.home / '.local/state/mrcall-ai-kit'
+        self.state_parent = self.home / '.local/state/pa2s'
         self.state_parent.mkdir(parents=True)
         self.state_parent.chmod(0o755)
         self.board_home = self.state_parent / 'board'

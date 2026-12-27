@@ -11,10 +11,10 @@ anything you add is a description of the inventory rather than the inventory.
 Argument: `$ARGUMENTS` — empty for this runtime only, `all` for every runtime
 installed on this machine.
 
-!`bash "$HOME/.config/mrcall-ai-kit/ai-help.sh" $ARGUMENTS`
+!`bash "$HOME/.config/pa2s/ai-help.sh" $ARGUMENTS`
 
 If the block above is empty or reports a missing script, the kit is not
-installed for this runtime: point at `./install.sh` in the mrcall-ai-kit repo
+installed for this runtime: point at `./install.sh` in the PA²S repository
 and say nothing else.
 
 Descriptions are one line on purpose. This is an index, and an entry that needs

@@ -16,7 +16,7 @@ def _load_core() -> ModuleType:
         Path(configured) if configured else None,
         Path(__file__).resolve().parents[1] / "scope_guard.py",
         Path(__file__).resolve().parents[2] / "shared" / "scripts" / "scope_guard.py",
-        Path.home() / ".config" / "mrcall-ai-kit" / "scope-guard" / "scope_guard.py",
+        Path.home() / ".config" / "pa2s" / "scope-guard" / "scope_guard.py",
     ]
     for path in candidates:
         if path is not None and path.is_file():

@@ -407,7 +407,7 @@ def canonical_project_path(raw_path):
 
 def default_state_dir():
     base = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))
-    return base / 'mrcall-ai-kit/supervision'
+    return base / 'pa2s/supervision'
 
 
 def modules():

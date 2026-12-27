@@ -19,7 +19,7 @@ class InstallTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix='supervision-install-')) / 'home'
         self.home.mkdir()
-        self.kit = self.home / '.config/mrcall-ai-kit'
+        self.kit = self.home / '.config/pa2s'
         self.state = self.home / 'state space%percent'
         self.crontab = self.home / 'crontab.fixture'
         self.foreign_cron = 'MAILTO=operator@example.org\n5 * * * * /foreign/job\n'

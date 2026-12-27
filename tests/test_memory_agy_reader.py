@@ -289,7 +289,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.home = self.base / 'home'
         self.home.mkdir()
-        self.kit_home = self.home / '.config' / 'mrcall-ai-kit'
+        self.kit_home = self.home / '.config' / 'pa2s'
         self.kit_home.mkdir(parents=True)
         self.agy_home = self.home / '.gemini' / 'antigravity-cli'
         self.agy_home.mkdir(parents=True)
@@ -800,7 +800,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         agy_skill = self.home / '.gemini' / 'config' / 'skills' / 'recall' / 'SKILL.md'
         agy_skill.parent.mkdir(parents=True, exist_ok=True)
         agy_skill.write_text(
-            'Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" resume`.\n', encoding='utf-8'
+            'Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" resume`.\n', encoding='utf-8'
         )
         unrelated_claude = self.home / '.claude' / 'skills' / 'recall' / 'SKILL.md'
         unrelated_claude.parent.mkdir(parents=True, exist_ok=True)
@@ -840,7 +840,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         agy_skill = self.home / '.gemini' / 'config' / 'skills' / 'recall' / 'SKILL.md'
         agy_skill.parent.mkdir(parents=True, exist_ok=True)
         agy_skill.write_text(
-            'Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" resume`.\n', encoding='utf-8'
+            'Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" resume`.\n', encoding='utf-8'
         )
         hooks_path = self.home / '.gemini' / 'config' / 'hooks.json'
         hooks_path.parent.mkdir(parents=True, exist_ok=True)
@@ -889,7 +889,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         self.assertEqual(hooks_path.read_text(encoding='utf-8'), before)
 
     def test_is_owned_command_resolves_symlinked_kit_dir_without_cross_kit_collision(self):
-        real_kit = self.home / '.config' / 'mrcall-ai-kit'
+        real_kit = self.home / '.config' / 'pa2s'
         real_kit.mkdir(parents=True, exist_ok=True)
         (real_kit / 'recall').write_text('#!/usr/bin/env python3\n', encoding='utf-8')
         alt_kit = self.home / 'alt-kit-link'
@@ -2916,7 +2916,7 @@ class TestAgyNativeIsolation(unittest.TestCase):
                 self.assertEqual(iso_env['HOME'], str(probe_home))
                 self.assertNotIn('AGY_PROBE_AUTH_HOME', iso_env)
                 self.assertNotIn('ANTIGRAVITY_CONVERSATION_ID', iso_env)
-                self.assertEqual(iso_env['MRCALL_KIT_HOME'], str(probe_home / '.config' / 'mrcall-ai-kit'))
+                self.assertEqual(iso_env['MRCALL_KIT_HOME'], str(probe_home / '.config' / 'pa2s'))
             finally:
                 os.chmod(locked_home, 0o700)
 
@@ -3276,7 +3276,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
         self.home = self.base / 'home'
-        self.kit_home = self.home / '.config' / 'mrcall-ai-kit'
+        self.kit_home = self.home / '.config' / 'pa2s'
         self.agy_home = self.home / '.gemini' / 'antigravity-cli'
         self.history = self.agy_home / 'history.jsonl'
         self.mem_home = self.base / 'mem-store'
@@ -3470,7 +3470,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             base = Path(tmp)
             home = base / 'home'
             home.mkdir()
-            kit_home = home / '.config' / 'mrcall-ai-kit'
+            kit_home = home / '.config' / 'pa2s'
             kit_home.mkdir(parents=True)
             agy_home = home / '.gemini' / 'antigravity-cli'
             agy_home.mkdir(parents=True)
@@ -5662,7 +5662,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             base = Path(tmp)
             home = base / 'home'
             home.mkdir()
-            kit_home = home / '.config' / 'mrcall-ai-kit'
+            kit_home = home / '.config' / 'pa2s'
             kit_home.mkdir(parents=True)
             agy_home = home / '.gemini' / 'antigravity-cli'
             agy_home.mkdir(parents=True)
@@ -5845,7 +5845,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             base = Path(tmp)
             home = base / 'home'
             home.mkdir()
-            kit_home = home / '.config' / 'mrcall-ai-kit'
+            kit_home = home / '.config' / 'pa2s'
             kit_home.mkdir(parents=True)
             agy_home = home / '.gemini' / 'antigravity-cli'
             agy_home.mkdir(parents=True)
@@ -6705,7 +6705,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
                 sub = base / dirname
                 home = sub / 'user'
                 agy_home = home / '.gemini' / 'antigravity-cli'
-                kit_home = home / '.config' / 'mrcall-ai-kit'
+                kit_home = home / '.config' / 'pa2s'
                 mem_home = base / f'mem-{idx}'
                 agy_home.mkdir(parents=True)
                 kit_home.mkdir(parents=True)
@@ -8276,7 +8276,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         # Part A: two directories missing transcript_full.jsonl with 820ms discovery lstat delay must not starve valid third session
         home_a = self.base / 'home_a'
         agy_a = home_a / '.gemini' / 'antigravity-cli'
-        kit_a = home_a / '.config' / 'mrcall-ai-kit'
+        kit_a = home_a / '.config' / 'pa2s'
         mem_a = self.base / 'mem_a'
         agy_a.mkdir(parents=True)
         kit_a.mkdir(parents=True)
@@ -8342,7 +8342,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         # Part B: a partial mid-file import retains retry across bounded startup calls without getting skipped by the cursor
         home_b = self.base / 'home_b'
         agy_b = home_b / '.gemini' / 'antigravity-cli'
-        kit_b = home_b / '.config' / 'mrcall-ai-kit'
+        kit_b = home_b / '.config' / 'pa2s'
         mem_b = self.base / 'mem_b'
         hook_b = self.base / 'hook_b'
         agy_b.mkdir(parents=True)

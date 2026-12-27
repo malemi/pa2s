@@ -4,8 +4,8 @@ allowed-tools: Bash(python3 *) Bash(ls *) Bash(cat *) Bash(mkdir *) Bash(touch *
 ---
 
 Manage the model router. The hook script lives at
-`~/.config/mrcall-ai-kit/router-hook.py` (installed by `./install.sh --features router`).
-It is dormant unless `~/.config/mrcall-ai-kit/router.on` exists. This command
+`~/.config/pa2s/router-hook.py` (installed by `./install.sh --features router`).
+It is dormant unless `~/.config/pa2s/router.on` exists. This command
 offers the operator controls and registers the hook in
 `~/.claude/settings.json`; the hook and `/ai-help` also inspect the flag.
 
@@ -40,7 +40,7 @@ entirely, per the Claude Code hooks schema):
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "python3 /home/<user>/.config/mrcall-ai-kit/router-hook.py; exit 0", "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "python3 /home/<user>/.config/pa2s/router-hook.py; exit 0", "timeout": 10 } ] }
     ]
   }
 }
@@ -53,7 +53,7 @@ registered".
 
 ## `on`
 
-1. Ensure `~/.config/mrcall-ai-kit/router-hook.py` exists; if not, stop and
+1. Ensure `~/.config/pa2s/router-hook.py` exists; if not, stop and
    tell the user to run `./install.sh --features router` first.
 2. If the hook is not yet registered: back up `~/.claude/settings.json` to
    `~/.claude/settings.json.bak` (only if the file exists), then merge the
@@ -62,7 +62,7 @@ registered".
    append the entry if no existing one already references `router-hook.py`,
    write back with `json.dump(..., indent=2)`. Never touch any other key.
    If already registered, skip this step and say so.
-3. `mkdir -p ~/.config/mrcall-ai-kit && touch ~/.config/mrcall-ai-kit/router.on`.
+3. `mkdir -p ~/.config/pa2s && touch ~/.config/pa2s/router.on`.
 4. Print `Router: on.` — then, only when this run added the registration,
    `Restart the session.` on its own line, because until then the router does
    nothing. Then one line: it is designed around a Haiku session (`/model
@@ -72,7 +72,7 @@ registered".
 
 ## `off`
 
-`rm -f ~/.config/mrcall-ai-kit/router.on`. Leave the registration in place; the
+`rm -f ~/.config/pa2s/router.on`. Leave the registration in place; the
 hook is inert and free without the flag, and saying so is not the user's
 problem. Print `Router: off.`
 
@@ -105,7 +105,7 @@ If `docs/sessions/` does not exist or has no `open` files, say so and stop.
 Remove the `router-hook.py` entry from `hooks.UserPromptSubmit` in
 `~/.claude/settings.json` (back up first, same as `on`; if the array or the
 `UserPromptSubmit` key becomes empty, remove it too — never leave a dangling
-empty array). Then `rm -f ~/.config/mrcall-ai-kit/router.on`. This is the full
+empty array). Then `rm -f ~/.config/pa2s/router.on`. This is the full
 removal path: `uninstall.sh` only removes files it installed by path and
 cannot revert a settings.json edit, so this command is how a `router`
 uninstall actually completes.

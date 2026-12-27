@@ -3,7 +3,7 @@
 Use the installed kit root, not a guessed repository skill path:
 
 ```sh
-kit_root="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
+kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
 python3 "$kit_root/supervision/runtime.py" setup
 python3 "$kit_root/supervision/runtime.py" run --state-dir /absolute/new/state-root status
 ```
@@ -32,7 +32,7 @@ remedy. Schema 3 roots support cross-runtime bindings, `board_project`, and
 dashboard `operator_channel`.
 
 Every message this CLI sends is recorded first in the account ledger,
-`${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/ledger/ledger.sqlite3`. A state
+`${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/ledger/ledger.sqlite3`. A state
 root records the ledger path when it is created. `ledger-backfill` adds the
 messages earlier state roots and the goal controller sent, so they classify as
 kit messages.
@@ -322,7 +322,7 @@ distinguish a human from an agent in that account. Optional protected mode permi
 only root to administer goals and its agent UID to inspect/report/request a check.
 
 ```sh
-goal_root="$HOME/.local/state/mrcall-ai-kit/goals"
+goal_root="$HOME/.local/state/pa2s/goals"
 python3 "$goal_root/code/goal_client.py" --socket "$goal_root/control.sock" request \
   '{"op":"inspect","id":"delivery"}'
 python3 "$goal_root/code/goal_client.py" --socket "$goal_root/control.sock" request \

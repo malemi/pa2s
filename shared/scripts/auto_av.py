@@ -34,7 +34,7 @@ EVENTS = ('UserPromptSubmit', 'Stop', 'SessionEnd')
 
 
 def home():
-    return Path(os.environ.get('MRCALL_KIT_HOME', str(Path.home() / '.config/mrcall-ai-kit'))) / 'auto-av'
+    return Path(os.environ.get('MRCALL_KIT_HOME', str(Path.home() / '.config/pa2s'))) / 'auto-av'
 
 
 def assets():
@@ -488,7 +488,7 @@ def retire_legacy(dry_run=False):
     registry = Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex'))) / 'hooks.json'
     if registry.is_symlink():
         raise ValueError('symlinked hook registry refused')
-    old = str(Path.home() / '.config/mrcall-ai-kit/completion-check/completion_check.py')
+    old = str(Path.home() / '.config/pa2s/completion-check/completion_check.py')
     fd = os.open(registry.with_name('.mrcall-auto-av.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600) if registry.exists() else None
     with os.fdopen(fd, 'w') if fd is not None else contextlib.nullcontext() as handle:
         if handle is not None:
@@ -507,7 +507,7 @@ def retire_legacy(dry_run=False):
                 data.get('hooks', {}).pop(event, None)
         if registry.exists() and not dry_run:
             write(registry, data)
-    manifest = Path.home() / '.config/mrcall-ai-kit/installed.tsv'
+    manifest = Path.home() / '.config/pa2s/installed.tsv'
     recorded = None
     if manifest.is_file():
         for line in manifest.read_text().splitlines():

@@ -83,7 +83,7 @@ content. Removing a declaration is a distinct challenge-based administrative
 action, not an ordinary write and not a human permission prompt.
 
 Codex's normal workspace sandbox cannot mutate guard state under
-`~/.config/mrcall-ai-kit`. Its `scope-guard unmark <nonce>` command therefore
+`~/.config/pa2s`. Its `scope-guard unmark <nonce>` command therefore
 falls back to a per-user `/tmp` handoff containing only the random challenge
 nonce. The host hook consumes a fresh request once, only for the exact pending
 postimage, and deletes it. The handoff does not weaken ordinary writes or make
@@ -140,7 +140,7 @@ the cause of Claude's failure; see the exact tested configurations in
 ## State and safety boundary
 
 Per-session state belongs below
-`~/.config/mrcall-ai-kit/scope-guard/state/<runtime>/<session-id>/`. Target
+`~/.config/pa2s/scope-guard/state/<runtime>/<session-id>/`. Target
 records use a digest of the normalized canonical path rather than a path-derived
 filename. State transitions are serialized and written atomically; stale state
 is cleaned within a bounded owned directory.

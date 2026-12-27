@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 
-KIT = Path.home() / '.config/mrcall-ai-kit'
+KIT = Path.home() / '.config/pa2s'
 WARNINGS = 'verification-warnings/'
 CLIENTS = {
     'claude': ('.claude/settings.json', [WARNINGS + 'claude/verification-warnings.py', 'router-hook.py', 'reread-hook.py']),

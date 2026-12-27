@@ -115,7 +115,7 @@ On Codex, OpenCode and Antigravity CLI the installed files were compared with th
 run. A test covers that the checker finds a Codex session and its messages through `CODEX_THREAD_ID`. Codex's
 default workspace sandbox keeps the message store read-only (checked with `codex sandbox` 0.180.0): there the
 closure completes, says that no message was settled, and leaves them open. Run it with write access to
-`~/.local/state/mrcall-ai-kit/` to settle them. OpenCode and Antigravity CLI name no session the checker reads:
+`~/.local/state/pa2s/` to settle them. OpenCode and Antigravity CLI name no session the checker reads:
 pass `--session ID`.
 
 ## Cost and bypass observations

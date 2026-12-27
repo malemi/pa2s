@@ -39,18 +39,18 @@ The rest is optional:
 
 ## Install
 
-The installer shows the clients it found and asks whether to turn on the memory hooks. Enter accepts the clients and leaves the hooks off. It backs up any file it replaces. When it ends, restart your open clients so that they load the new commands.
+The installer shows the clients it found and asks whether to turn on the memory hooks. Enter accepts the clients and leaves the hooks off. It backs up replaced foreign or locally edited files and retains recorded backups on update. When it ends, restart your open clients so that they load the new commands.
 
 Handoffs, `recall` and the document workflow do not need the hooks, and nothing runs in the background. To turn the hooks on later:
 
 ```bash
-python3 ~/.config/mrcall-ai-kit/recall on         # Claude Code, OpenCode and agy
-python3 ~/.config/mrcall-ai-kit/recall on codex   # then trust them in Codex with /hooks
+python3 ~/.config/pa2s/recall on         # Claude Code, OpenCode and agy
+python3 ~/.config/pa2s/recall on codex   # then trust them in Codex with /hooks
 ```
 
 In a repository that `/doc-create` has not set up, the hooks record only after your first `/ai-resume` or `recall status`.
 
-The project was called `mrcall-ai-kit`. Installed paths and variables keep that name: the kit is in `~/.config/mrcall-ai-kit/` and the session record in `~/.local/state/mrcall-ai-kit/`.
+The kit installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. Existing `MRCALL_KIT_*` environment variables retain their meaning.
 
 <details>
 <summary><strong>Dry run, options, versions and uninstall</strong></summary>

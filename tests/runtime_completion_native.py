@@ -44,7 +44,7 @@ def run(out, case, scoped=False):
     subprocess.run([str(ROOT / 'install.sh'), '--environment', 'codex', '--features', 'doc-harness',
                     '--mode', 'copy', '--on-exist', 'overwrite', '--yes'], env=env, check=True,
                    stdout=(directory / 'install.log').open('w'), stderr=subprocess.STDOUT)
-    script = home / '.config/mrcall-ai-kit/completion-check/completion_check.py'
+    script = home / '.config/pa2s/completion-check/completion_check.py'
     # Independently observe native callbacks; leave every shipped hook intact.
     logger = directory / 'observe.py'
     logger.write_text("import json,sys\nfrom pathlib import Path\np=json.load(sys.stdin)\nwith Path(__file__).with_name('hook-events.jsonl').open('a') as f: f.write(json.dumps(p)+'\\n')\nprint('{}')\n")

@@ -42,7 +42,7 @@ for _ in 1 2; do
     --environment opencode --features orchestration \
     --mode symlink --on-exist skip --yes >/dev/null
 done
-manifest="$test_home/.config/mrcall-ai-kit/installed.tsv"
+manifest="$test_home/.config/pa2s/installed.tsv"
 count=$(grep -c 'opencode/agents/orchestrator\.md' "$manifest")
 [[ "$count" -eq 1 ]] || { echo "expected exactly one orchestrator.md manifest entry, got $count" >&2; exit 1; }
 echo "orchestration install is idempotent: PASS"

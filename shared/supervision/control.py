@@ -83,7 +83,7 @@ def _board_active_vetoes(project_path):
     else:
         xdg = os.environ.get('XDG_STATE_HOME')
         state_base = Path(xdg).expanduser().absolute() if xdg else (Path.home() / '.local/state').absolute()
-        base = state_base / 'mrcall-ai-kit/board'
+        base = state_base / 'pa2s/board'
     db_path = base / 'board.sqlite3'
     module = _load_board_store_module()
     if module is None:

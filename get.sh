@@ -276,6 +276,21 @@ else
   [ -n "$SRC_DIR" ] || die "extracted archive did not contain install.sh"
 fi
 
+LEGACY_KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
+NEW_KIT_GLOBAL="$HOME/.config/pa2s"
+KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
+if grep -q -F -- '--print-kit-home)' "$SRC_DIR/install.sh"; then
+  KIT_GLOBAL="$(bash "$SRC_DIR/install.sh" --print-kit-home)" || die "selected installer could not report its install root"
+  [ "$KIT_GLOBAL" = "$NEW_KIT_GLOBAL" ] || die "selected installer reported an unexpected install root"
+fi
+if [ "$KIT_GLOBAL" = "$LEGACY_KIT_GLOBAL" ] && { [ -e "$NEW_KIT_GLOBAL/installed.tsv" ] || [ -L "$NEW_KIT_GLOBAL/installed.tsv" ]; }; then
+  die "selected archive ($PA2S_REF) uses the legacy install layout, but PA²S is installed under $NEW_KIT_GLOBAL; install a current ref"
+fi
+INSTALLED_KIT_GLOBAL="$KIT_GLOBAL"
+if [ "$KIT_GLOBAL" = "$NEW_KIT_GLOBAL" ] && [ -f "$LEGACY_KIT_GLOBAL/installed.tsv" ] && [ ! -e "$NEW_KIT_GLOBAL/installed.tsv" ]; then
+  INSTALLED_KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
+fi
+
 ARCHIVE_HAS_AGY=0
 if [ -d "$SRC_DIR/agy" ]; then
   ARCHIVE_HAS_AGY=1
@@ -319,19 +334,21 @@ else
 fi
 
 # Determine which selected clients lack active memory hooks/plugin.
-KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 CLIENTS_SPACE="$(printf '%s' "$CLIENTS" | tr ',' ' ')"
 REGISTER_SRC="$SRC_DIR/shared/memory/register.py"
 INACTIVE_SELECTED=""
 
 if features_has memory && [ -f "$REGISTER_SRC" ]; then
-  ACTIVE_ALL="$(MRCALL_KIT_HOME="$KIT_GLOBAL" python3 - "$REGISTER_SRC" <<'PY'
-import importlib.util, sys
+  ACTIVE_ALL="$(PYTHONDONTWRITEBYTECODE=1 MRCALL_KIT_HOME="$INSTALLED_KIT_GLOBAL" python3 - "$REGISTER_SRC" "$KIT_GLOBAL" <<'PY'
+import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location('register', sys.argv[1])
 reg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reg)
-st = reg.state()
-print(' '.join(c for c, info in st.items() if isinstance(info, dict) and info.get('enabled')))
+if os.environ["MRCALL_KIT_HOME"] != sys.argv[2] and hasattr(reg, "active_clients"):
+    print(" ".join(reg.active_clients()))
+else:
+    st = reg.state()
+    print(' '.join(c for c, info in st.items() if isinstance(info, dict) and info.get('enabled')))
 PY
 )"
   for c in $CLIENTS_SPACE; do
@@ -367,7 +384,7 @@ if features_has memory; then
 fi
 
 if features_has memory && [ "$ARCHIVE_HAS_AGY" -eq 0 ] && [ -f "$HOME/.gemini/config/hooks.json" ]; then
-  AGY_OFF_HINT="$(python3 - "$HOME/.gemini/config/hooks.json" <<'PY'
+  AGY_OFF_HINT="$(python3 - "$HOME/.gemini/config/hooks.json" "$INSTALLED_KIT_GLOBAL" <<'PY'
 import json, os, sys
 from pathlib import Path
 try:
@@ -409,8 +426,7 @@ def matches_entry(reg_recall, entry):
             target = cur.parent / target
         cur = resolve_no_follow_leaf(target)
     return safe_resolve(reg) == ent_in_kit
-home_dir = Path(os.environ.get('HOME', str(Path.home()))).expanduser()
-default_recall = home_dir / '.config' / 'mrcall-ai-kit' / 'recall'
+default_recall = Path(sys.argv[2]) / 'recall'
 if isinstance(data, dict):
     grp = data.get('mrcall-memory')
     if isinstance(grp, dict) and grp.get('enabled') is not False:

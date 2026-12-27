@@ -25,14 +25,14 @@ if [ -z "${TUTORIAL:-}" ]; then
 fi
 
 WANT="${1:-}"
-kit_home="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
+kit_home="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
 
 here="Codex"
-tutorial_cmd='~/.config/mrcall-ai-kit/ai-tutorial.sh'
-help_cmd='~/.config/mrcall-ai-kit/ai-help.sh'
+tutorial_cmd='~/.config/pa2s/ai-tutorial.sh'
+help_cmd='~/.config/pa2s/ai-help.sh'
 [ -n "${CLAUDECODE:-}" ] && here="Claude Code" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
 [ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
-[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI" && tutorial_cmd='~/.config/mrcall-ai-kit/ai-tutorial.sh' && help_cmd='~/.config/mrcall-ai-kit/ai-help.sh'
+[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI" && tutorial_cmd='~/.config/pa2s/ai-tutorial.sh' && help_cmd='~/.config/pa2s/ai-help.sh'
 
 # Where an installed artifact would be, per runtime. A capability counts as
 # present when its proof path exists under any root we are showing.
@@ -90,7 +90,7 @@ have() { # $1 = proof path relative to a runtime root
         name="${proof#agents/}"; name="${name%.md}"
         [ "$root" = "$HOME/.codex" ] && [ -e "$root/agents/$name.toml" ] && return 0 ;;
       scripts/dashboard.py)
-        [ -e "$HOME/.config/mrcall-ai-kit/dashboard" ] && return 0 ;;
+        [ -e "$HOME/.config/pa2s/dashboard" ] && return 0 ;;
     esac
   done < <(roots)
   return 1

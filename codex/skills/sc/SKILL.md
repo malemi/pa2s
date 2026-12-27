@@ -15,7 +15,7 @@ Do not announce that you are using this skill or reading the checklist. Send
 no progress commentary about this pass; the user receives only the answer or
 the one-line usage/error response.
 
-For any other question, read `~/.config/mrcall-ai-kit/sc-core.md` in full and
+For any other question, read `~/.config/pa2s/sc-core.md` in full and
 follow it. If that file is missing or unreadable, reply `The re-read procedure
 is not installed; run ./install.sh --features reread.` and stop. Do not claim a
 re-read pass when either installed file is unavailable.

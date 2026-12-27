@@ -10,7 +10,7 @@ import urllib.parse
 
 
 def kit_home():
-    return Path(os.environ.get('MRCALL_KIT_HOME', str(Path.home() / '.config/mrcall-ai-kit'))).absolute()
+    return Path(os.environ.get('MRCALL_KIT_HOME', str(Path.home() / '.config/pa2s'))).absolute()
 
 
 def store_root(env=None):
@@ -20,7 +20,7 @@ def store_root(env=None):
         return Path(explicit).absolute()
     xdg = env.get('XDG_STATE_HOME')
     base = Path(xdg).absolute() if xdg else Path.home() / '.local/state'
-    return base / 'mrcall-ai-kit' / 'memory'
+    return base / 'pa2s' / 'memory'
 
 
 def activation_flag_path():

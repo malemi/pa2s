@@ -101,8 +101,8 @@ grep -q 'brief -> fresh review -> APPROVED' "$architecture" \
 echo "OpenCode primaries and reviewer enforce the reviewed delivery lifecycle: PASS"
 
 router_home="$TEST_ROOT/router-home"
-mkdir -p "$router_home/.config/mrcall-ai-kit"
-touch "$router_home/.config/mrcall-ai-kit/router.on"
+mkdir -p "$router_home/.config/pa2s"
+touch "$router_home/.config/pa2s/router.on"
 # The sentinel is load-bearing: `$( )` strips trailing newlines, so a hook that
 # fell through to a bare `print()` would emit one blank line and still look
 # empty here. Appending a dot makes the difference visible.
@@ -134,7 +134,7 @@ for mode in copy symlink; do
   HOME="$test_home" "$KIT_DIR/install.sh" \
     --environment all --features doc-harness,orchestration,workers,router \
     --mode "$mode" --on-exist skip --yes >/dev/null
-  grep -q 'human CTO' "$test_home/.config/mrcall-ai-kit/AGENTS.block.md"
+  grep -q 'human CTO' "$test_home/.config/pa2s/AGENTS.block.md"
   grep -q 'Never delegate a trivial local edit' "$test_home/.config/opencode/agents/orchestrator.md"
   grep -q 'reviewer: allow' "$test_home/.config/opencode/agents/build.md"
   grep -q 'Do not draft the plan until' "$test_home/.config/opencode/agents/plan.md"

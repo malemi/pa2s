@@ -30,7 +30,7 @@ class AutoAvTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        self.env = mock.patch.dict(os.environ, {'HOME': str(self.base), 'CODEX_HOME': str(self.base / '.codex'), 'MRCALL_KIT_HOME': str(self.base / '.config/mrcall-ai-kit')})
+        self.env = mock.patch.dict(os.environ, {'HOME': str(self.base), 'CODEX_HOME': str(self.base / '.codex'), 'MRCALL_KIT_HOME': str(self.base / '.config/pa2s')})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.bin = self.base / 'bin'
@@ -294,7 +294,7 @@ class AutoAvTests(unittest.TestCase):
             self.assertIsNotNone(process.poll())
 
     def test_exact_legacy_release_copy_with_stale_symlink_record_becomes_inert(self):
-        old = self.base / '.config/mrcall-ai-kit/completion-check/completion_check.py'
+        old = self.base / '.config/pa2s/completion-check/completion_check.py'
         old.parent.mkdir(parents=True)
         historical = subprocess.check_output(['git', '-C', str(ROOT), 'show',
                                               'v9.4.1:shared/scripts/completion_check.py'])

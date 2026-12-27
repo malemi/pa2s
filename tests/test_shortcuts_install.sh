@@ -109,7 +109,7 @@ test ! -e "$combo_home/.claude/commands/nr.md.bak"
 test ! -e "$combo_home/.claude/commands/av.md.bak"
 test ! -e "$combo_home/.config/opencode/commands/nr.md.bak"
 test ! -e "$combo_home/.config/opencode/commands/av.md.bak"
-manifest="$combo_home/.config/mrcall-ai-kit/installed.tsv"
+manifest="$combo_home/.config/pa2s/installed.tsv"
 count="$(awk -F '\t' -v dest="$combo_home/.claude/commands/nr.md" \
   '$3 == dest { count++ } END { print count + 0 }' "$manifest")"
 [[ "$count" -eq 1 ]] || {

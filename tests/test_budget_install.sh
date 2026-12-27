@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every kit agent ships once per budget. An install puts all three renderings of
 # each agent it installs in the kit's home, and the one for the machine's budget
-# where the runtime reads agents. The budget is ~/.config/mrcall-ai-kit/budget,
+# where the runtime reads agents. The budget is ~/.config/pa2s/budget,
 # and medium when that file is absent.
 set -euo pipefail
 
@@ -34,7 +34,7 @@ check_home() { # $1=home $2=mode $3=the budget the runtimes must read
       name="$(basename "$f")"
       placed_as "$f" "$KIT_DIR/$runtime/agents/$3/$name" "$2"
       for b in "${BUDGETS[@]}"; do
-        placed_as "$1/.config/mrcall-ai-kit/agents/$runtime/$b/$name" "$KIT_DIR/$runtime/agents/$b/$name" "$2"
+        placed_as "$1/.config/pa2s/agents/$runtime/$b/$name" "$KIT_DIR/$runtime/agents/$b/$name" "$2"
       done
     done
   done
@@ -59,8 +59,8 @@ for mode in copy symlink; do
   grep -q "read the medium budget's renderings (the default" "$TEST_ROOT/out" \
     || fail "$mode: the install does not say which budget the runtimes read"
 
-  home="$TEST_ROOT/$mode-low" ; mkdir -p "$home/.config/mrcall-ai-kit"
-  echo low > "$home/.config/mrcall-ai-kit/budget"
+  home="$TEST_ROOT/$mode-low" ; mkdir -p "$home/.config/pa2s"
+  echo low > "$home/.config/pa2s/budget"
   install_kit "$home" "$mode" >/dev/null || fail "$mode: install with a low budget failed"
   check_home "$home" "$mode" low
 done
@@ -69,8 +69,8 @@ echo "each mode places the machine's budget at the runtime paths, and every budg
 # The router installs Claude Code's role agents on its own when doc-harness is
 # not selected, and places them the same way.
 for mode in copy symlink; do
-  home="$TEST_ROOT/$mode-router" ; mkdir -p "$home/.config/mrcall-ai-kit"
-  echo high > "$home/.config/mrcall-ai-kit/budget"
+  home="$TEST_ROOT/$mode-router" ; mkdir -p "$home/.config/pa2s"
+  echo high > "$home/.config/pa2s/budget"
   HOME="$home" "$KIT_DIR/install.sh" --environment claude --features router \
     --mode "$mode" --on-exist skip --yes >/dev/null || fail "$mode: router install failed"
   [[ "$(ls "$home/.claude/agents"/*.md | wc -l)" -eq 4 ]] || fail "$mode: router did not install all role agents"
@@ -78,7 +78,7 @@ for mode in copy symlink; do
     name="$(basename "$f")"
     placed_as "$f" "$KIT_DIR/claude/agents/high/$name" "$mode"
     for b in "${BUDGETS[@]}"; do
-      placed_as "$home/.config/mrcall-ai-kit/agents/claude/$b/$name" "$KIT_DIR/claude/agents/$b/$name" "$mode"
+      placed_as "$home/.config/pa2s/agents/claude/$b/$name" "$KIT_DIR/claude/agents/$b/$name" "$mode"
     done
   done
 done
@@ -105,12 +105,12 @@ grep -q 'agents:     debugger, execute, reviewer, verify' <<< "$help" \
 echo "--help lists the agents by name: PASS"
 
 # A budget file that names no budget stops the install before it writes.
-home="$TEST_ROOT/unknown" ; mkdir -p "$home/.config/mrcall-ai-kit"
-echo lavish > "$home/.config/mrcall-ai-kit/budget"
+home="$TEST_ROOT/unknown" ; mkdir -p "$home/.config/pa2s"
+echo lavish > "$home/.config/pa2s/budget"
 if install_kit "$home" symlink > "$TEST_ROOT/out" 2>&1; then fail "an unknown budget was accepted"; fi
 grep -q "says 'lavish'; a budget is one of: low medium high" "$TEST_ROOT/out" \
   || fail "an unknown budget is refused without saying why"
-[[ ! -e "$home/.claude" && ! -e "$home/.config/opencode" && ! -e "$home/.config/mrcall-ai-kit/installed.tsv" ]] \
+[[ ! -e "$home/.claude" && ! -e "$home/.config/opencode" && ! -e "$home/.config/pa2s/installed.tsv" ]] \
   || fail "an unknown budget still wrote files"
 # A run that places no agent does not depend on the budget.
 HOME="$home" "$KIT_DIR/install.sh" --environment claude --features shortcuts \
@@ -121,7 +121,7 @@ echo "an unknown budget stops only the installs that place agents, and says why:
 # Both placements are in the install log, so uninstall removes them all.
 home="$TEST_ROOT/copy-default"
 HOME="$home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-left="$(find "$home/.claude/agents" "$home/.config/opencode/agents" "$home/.config/mrcall-ai-kit/agents" -type f 2>/dev/null | wc -l)"
+left="$(find "$home/.claude/agents" "$home/.config/opencode/agents" "$home/.config/pa2s/agents" -type f 2>/dev/null | wc -l)"
 [[ "$left" -eq 0 ]] || fail "uninstall left $left agent files"
 echo "uninstall removes every rendering it installed: PASS"
 
@@ -138,8 +138,8 @@ HOME="$home" "$older/install.sh" --environment claude --features doc-harness \
 reviewer="$home/.claude/agents/reviewer.md"
 execute="$home/.claude/agents/execute.md"
 critic="$home/.claude/skills/doc-critic"
-critic_backup="$home/.config/mrcall-ai-kit/backups/.claude/skills/doc-critic"
-manifest="$home/.config/mrcall-ai-kit/installed.tsv"
+critic_backup="$home/.config/pa2s/backups/.claude/skills/doc-critic"
+manifest="$home/.config/pa2s/installed.tsv"
 printf 'Unrecorded backup.\n' > "$execute.bak"
 cp "$manifest" "$TEST_ROOT/pre-update-manifest"
 HOME="$home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
@@ -163,7 +163,7 @@ cmp -s "$critic/SKILL.md" "$KIT_DIR/shared/skills/doc-critic/SKILL.md" || fail "
 [[ "$(cat "$critic_backup/SKILL.md")" == 'Original critic.' ]] || fail "skill backup overwritten"
 [[ ! -e "$reviewer.bak.1" && ! -e "$execute.bak.1" && ! -e "$critic_backup.1" ]] \
   || fail "updating an unchanged kit file produced an extra backup"
-[[ ! -e "$home/.config/mrcall-ai-kit/doc-check.py.bak" ]] || fail "owned helper gained a backup"
+[[ ! -e "$home/.config/pa2s/doc-check.py.bak" ]] || fail "owned helper gained a backup"
 
 printf 'Operator edited reviewer.\n' > "$reviewer"
 HOME="$home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \

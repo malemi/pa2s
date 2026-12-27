@@ -29,9 +29,9 @@ for mode in copy symlink; do
   test_home="$TEST_ROOT/dormant-$mode"
   mkdir -p "$test_home/.config/opencode/plugins"
   install_memory "$test_home" all "$mode" >/dev/null
-  test -f "$test_home/.config/mrcall-ai-kit/recall"
-  test -f "$test_home/.config/mrcall-ai-kit/memory/register.py"
-  test -f "$test_home/.config/mrcall-ai-kit/memory-opencode/memory.ts"
+  test -f "$test_home/.config/pa2s/recall"
+  test -f "$test_home/.config/pa2s/memory/register.py"
+  test -f "$test_home/.config/pa2s/memory-opencode/memory.ts"
   test -f "$test_home/.claude/skills/recall/SKILL.md"
   test -f "$test_home/.agents/skills/recall/SKILL.md"
   test -f "$test_home/.config/opencode/commands/recall.md"
@@ -47,25 +47,36 @@ for mode in copy symlink; do
   test -f "$test_home/.gemini/config/skills/ai-new/SKILL.md"
   test -f "$test_home/.gemini/config/skills/ai-resume/SKILL.md"
   if [[ "$mode" == symlink ]]; then
-    test -L "$test_home/.config/mrcall-ai-kit/recall"
+    test -L "$test_home/.config/pa2s/recall"
   else
-    test ! -L "$test_home/.config/mrcall-ai-kit/recall"
+    test ! -L "$test_home/.config/pa2s/recall"
   fi
-  test ! -e "$test_home/.config/mrcall-ai-kit/memory.on"
+  test ! -e "$test_home/.config/pa2s/memory.on"
   test ! -e "$test_home/.claude/settings.json"
   test ! -e "$test_home/.codex/hooks.json"
   test ! -e "$test_home/.config/opencode/plugins/mrcall-memory.ts"
   test ! -e "$test_home/.gemini/config/hooks.json"
+  for legacy_root in .config/mrcall-ai-kit .local/state/mrcall-ai-kit .local/share/mrcall-ai-kit; do
+    test ! -e "$test_home/$legacy_root"
+    test ! -L "$test_home/$legacy_root"
+  done
+  HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
+  test ! -e "$test_home/.config/pa2s/recall"
+  test ! -L "$test_home/.config/pa2s/recall"
+  for legacy_root in .config/mrcall-ai-kit .local/state/mrcall-ai-kit .local/share/mrcall-ai-kit; do
+    test ! -e "$test_home/$legacy_root"
+    test ! -L "$test_home/$legacy_root"
+  done
 done
-echo "memory copy/symlink dormant install: PASS"
+echo "memory copy/symlink dormant install and uninstall use only the new default roots: PASS"
 
 # A doc-harness install without the memory feature places nothing memory-related.
 test_home="$TEST_ROOT/no-memory"
 mkdir -p "$test_home"
 HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
   --mode copy --on-exist skip --yes >/dev/null
-test ! -e "$test_home/.config/mrcall-ai-kit/recall"
-test ! -e "$test_home/.config/mrcall-ai-kit/memory"
+test ! -e "$test_home/.config/pa2s/recall"
+test ! -e "$test_home/.config/pa2s/memory"
 test ! -e "$test_home/.claude/skills/recall"
 test ! -e "$test_home/.claude/commands/ai-new.md"
 test ! -e "$test_home/.claude/commands/ai-resume.md"
@@ -90,7 +101,7 @@ install_memory "$test_home" all copy >/dev/null
 before_claude="$(cat "$test_home/.claude/settings.json")"
 before_codex="$(cat "$test_home/.codex/hooks.json")"
 before_agy="$(cat "$test_home/.gemini/config/hooks.json")"
-register="$test_home/.config/mrcall-ai-kit/memory/register.py"
+register="$test_home/.config/pa2s/memory/register.py"
 # A bare `recall on` activates every installed client except Codex, which is
 # activated only by name.
 HOME="$test_home" python3 "$register" on >/dev/null
@@ -107,7 +118,7 @@ grep -q 'recall\\" hook Stop' "$test_home/.codex/hooks.json"
 grep -q 'foreign-stop-agy' "$test_home/.gemini/config/hooks.json"
 test -L "$test_home/.config/opencode/plugins/mrcall-memory.ts"
 test "$(cat "$test_home/.config/opencode/plugins/foreign.ts")" = "foreign plugin"
-test -f "$test_home/.config/mrcall-ai-kit/memory.on"
+test -f "$test_home/.config/pa2s/memory.on"
 HOME="$test_home" python3 "$register" off >/dev/null
 after_claude="$(cat "$test_home/.claude/settings.json")"
 after_codex="$(cat "$test_home/.codex/hooks.json")"
@@ -117,35 +128,35 @@ after_agy="$(cat "$test_home/.gemini/config/hooks.json")"
 [[ "$before_agy" == "$after_agy" ]]
 test ! -e "$test_home/.config/opencode/plugins/mrcall-memory.ts"
 test "$(cat "$test_home/.config/opencode/plugins/foreign.ts")" = "foreign plugin"
-test ! -e "$test_home/.config/mrcall-ai-kit/memory.on"
+test ! -e "$test_home/.config/pa2s/memory.on"
 echo "recall on/off round-trips to byte-identical configuration, foreign entries untouched: PASS"
 
 # A partial activation (claude only) keeps the flag; turning off the last
 # active client removes it.
 HOME="$test_home" python3 "$register" on claude >/dev/null
 HOME="$test_home" python3 "$register" on codex >/dev/null
-test -f "$test_home/.config/mrcall-ai-kit/memory.on"
+test -f "$test_home/.config/pa2s/memory.on"
 HOME="$test_home" python3 "$register" off claude >/dev/null
-test -f "$test_home/.config/mrcall-ai-kit/memory.on"
+test -f "$test_home/.config/pa2s/memory.on"
 HOME="$test_home" python3 "$register" off codex >/dev/null
-test ! -e "$test_home/.config/mrcall-ai-kit/memory.on"
+test ! -e "$test_home/.config/pa2s/memory.on"
 echo "activation flag reflects whether any client remains registered: PASS"
 
 # Uninstall unregisters before removing artifacts, preserves foreign
 # registrations, and leaves the private per-project store untouched.
-fake_store="$test_home/.local/state/mrcall-ai-kit/memory/projects/fixture.sqlite"
+fake_store="$test_home/.local/state/pa2s/memory/projects/fixture.sqlite"
 mkdir -p "$(dirname "$fake_store")"
 printf 'not a real store, just a marker\n' > "$fake_store"
 HOME="$test_home" python3 "$register" on >/dev/null
 HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 grep -q 'foreign-stop"' "$test_home/.claude/settings.json"
 grep -q 'foreign-stop-codex' "$test_home/.codex/hooks.json"
-must_not_match 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.claude/settings.json"
-must_not_match 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.codex/hooks.json"
+must_not_match '/pa2s/recall\|/pa2s/memory' "$test_home/.claude/settings.json"
+must_not_match '/pa2s/recall\|/pa2s/memory' "$test_home/.codex/hooks.json"
 test -f "$test_home/.config/opencode/plugins/foreign.ts"
 test ! -e "$test_home/.config/opencode/plugins/mrcall-memory.ts"
-test ! -e "$test_home/.config/mrcall-ai-kit/memory"
-test ! -e "$test_home/.config/mrcall-ai-kit/recall"
+test ! -e "$test_home/.config/pa2s/memory"
+test ! -e "$test_home/.config/pa2s/recall"
 test -f "$fake_store"
 test ! -e "$test_home/.claude/commands/ai-new.md"
 test ! -e "$test_home/.claude/commands/ai-resume.md"
@@ -156,7 +167,7 @@ test ! -e "$test_home/.config/opencode/commands/ai-resume.md"
 test ! -e "$test_home/.gemini/config/skills/recall"
 test ! -e "$test_home/.gemini/config/skills/ai-new"
 test ! -e "$test_home/.gemini/config/skills/ai-resume"
-must_not_match 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.gemini/config/hooks.json"
+must_not_match '/pa2s/recall\|/pa2s/memory' "$test_home/.gemini/config/hooks.json"
 grep -q 'foreign-stop-agy' "$test_home/.gemini/config/hooks.json"
 echo "uninstall removes what the kit installed, unregisters first, and leaves the store: PASS"
 
@@ -167,7 +178,7 @@ echo "uninstall removes what the kit installed, unregisters first, and leaves th
 test_home="$TEST_ROOT/pycache"
 mkdir -p "$test_home/.config/opencode/plugins" "$test_home/project/docs"
 install_memory "$test_home" claude copy >/dev/null
-register="$test_home/.config/mrcall-ai-kit/memory/register.py"
+register="$test_home/.config/pa2s/memory/register.py"
 HOME="$test_home" python3 "$register" on claude >/dev/null
 grep -q 'recall\\" hook Stop' "$test_home/.claude/settings.json"
 git -C "$test_home/project" init -q
@@ -175,13 +186,13 @@ printf 'version = 9\n' > "$test_home/project/docs/.doc-profile"
 git -C "$test_home/project" -c user.email=a@b -c user.name=x commit -q --allow-empty -m i
 # Any recall subcommand imports the `memory` package; `status` is enough and needs no fixture
 # session file. Its own exit code is not the point here -- the import's own side effect is.
-(cd "$test_home/project" && HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/recall" status) \
+(cd "$test_home/project" && HOME="$test_home" python3 "$test_home/.config/pa2s/recall" status) \
   >/dev/null 2>&1 || true
-test -d "$test_home/.config/mrcall-ai-kit/memory/__pycache__"
+test -d "$test_home/.config/pa2s/memory/__pycache__"
 HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-must_not_match 'mrcall-ai-kit/recall\|mrcall-ai-kit/memory' "$test_home/.claude/settings.json"
-test ! -e "$test_home/.config/mrcall-ai-kit/memory"
-test ! -e "$test_home/.config/mrcall-ai-kit/recall"
+must_not_match '/pa2s/recall\|/pa2s/memory' "$test_home/.claude/settings.json"
+test ! -e "$test_home/.config/pa2s/memory"
+test ! -e "$test_home/.config/pa2s/recall"
 echo "uninstall unregisters and removes a memory install a recall call has left __pycache__ in: PASS"
 
 # Review A1: the EXACT command a real `recall on claude` registers in a real `~/.claude/
@@ -190,7 +201,7 @@ echo "uninstall unregisters and removes a memory install a recall call has left 
 test_home="$TEST_ROOT/missing-entry"
 mkdir -p "$test_home/.config/opencode/plugins" "$test_home/project"
 install_memory "$test_home" claude copy >/dev/null
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
 registered_command="$(python3 -c "
 import json
 settings = json.load(open('$test_home/.claude/settings.json'))
@@ -198,9 +209,9 @@ print(settings['hooks']['Stop'][0]['hooks'][0]['command'])
 ")"
 git -C "$test_home/project" init -q
 git -C "$test_home/project" -c user.email=a@b -c user.name=x commit -q --allow-empty -m i
-rm -f "$test_home/.config/mrcall-ai-kit/recall"
+rm -f "$test_home/.config/pa2s/recall"
 set +e
-output="$(cd "$test_home/project" && HOME="$test_home" MRCALL_KIT_HOME="$test_home/.config/mrcall-ai-kit" \
+output="$(cd "$test_home/project" && HOME="$test_home" MRCALL_KIT_HOME="$test_home/.config/pa2s" \
   sh -c "$registered_command" <<< '{"session_id":"s","cwd":"'"$test_home/project"'"}' 2>&1)"
 rc=$?
 set -e
@@ -215,13 +226,13 @@ test_home="$TEST_ROOT/upgrade-stale"
 mkdir -p "$test_home/.config/opencode/plugins" "$test_home/.claude"
 printf '%s\n' '{"foreign":"keep","hooks":{"Stop":[{"hooks":[{"type":"command","command":"foreign-stop"}]}]}}' > "$test_home/.claude/settings.json"
 install_memory "$test_home" claude copy >/dev/null
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
 # Downgrade the just-written registration to the pre-A1 form: no `; exit 0`, no `timeout`.
 python3 -c "
 import json
 path = '$test_home/.claude/settings.json'
 value = json.load(open(path))
-entry = '$test_home/.config/mrcall-ai-kit/recall'
+entry = '$test_home/.config/pa2s/recall'
 for event, groups in value['hooks'].items():
     for group in groups:
         for hook in group.get('hooks', []):
@@ -232,7 +243,7 @@ json.dump(value, open(path, 'w'), indent=2)
 "
 before_enabled="$(HOME="$test_home" python3 -c "
 import importlib.util
-spec = importlib.util.spec_from_file_location('register', '$test_home/.config/mrcall-ai-kit/memory/register.py')
+spec = importlib.util.spec_from_file_location('register', '$test_home/.config/pa2s/memory/register.py')
 register = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(register)
 print(register.state()['claude']['enabled'])
@@ -241,7 +252,7 @@ print(register.state()['claude']['enabled'])
 install_memory "$test_home" claude copy >/dev/null
 after_enabled="$(HOME="$test_home" python3 -c "
 import importlib.util
-spec = importlib.util.spec_from_file_location('register', '$test_home/.config/mrcall-ai-kit/memory/register.py')
+spec = importlib.util.spec_from_file_location('register', '$test_home/.config/pa2s/memory/register.py')
 register = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(register)
 print(register.state()['claude']['enabled'])
@@ -257,12 +268,12 @@ echo "a second install.sh run upgrades an already-registered client's stale hook
 test_home="$TEST_ROOT/decline-no-upgrade"
 mkdir -p "$test_home/.config/opencode/plugins"
 install_memory "$test_home" claude copy >/dev/null
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
 python3 -c "
 import json
 path = '$test_home/.claude/settings.json'
 value = json.load(open(path))
-entry = '$test_home/.config/mrcall-ai-kit/recall'
+entry = '$test_home/.config/pa2s/recall'
 for event, groups in value['hooks'].items():
     for group in groups:
         for hook in group.get('hooks', []):
@@ -286,12 +297,12 @@ echo "declining the install prompt leaves an existing registration untouched: PA
 test_home="$TEST_ROOT/update-from-older-copy"
 mkdir -p "$test_home/.config/opencode/plugins"
 install_memory "$test_home" claude copy >/dev/null
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
 python3 -c "
 import json
 path = '$test_home/.claude/settings.json'
 value = json.load(open(path))
-entry = '$test_home/.config/mrcall-ai-kit/recall'
+entry = '$test_home/.config/pa2s/recall'
 for event, groups in value['hooks'].items():
     for group in groups:
         for hook in group.get('hooks', []):
@@ -304,11 +315,11 @@ json.dump(value, open(path, 'w'), indent=2)
 # function the upgrade needs. If the upgrade used THIS file, it would fail; the fix must
 # instead see the fresh one `install.sh`'s own Installing phase is about to overwrite it with.
 printf '%s\n' 'raise RuntimeError("this stub must never run: the upgrade must use the freshly installed register.py")' \
-  > "$test_home/.config/mrcall-ai-kit/memory/register.py"
+  > "$test_home/.config/pa2s/memory/register.py"
 install_memory "$test_home" claude copy --on-exist overwrite >/dev/null
 after_enabled="$(HOME="$test_home" python3 -c "
 import importlib.util
-spec = importlib.util.spec_from_file_location('register', '$test_home/.config/mrcall-ai-kit/memory/register.py')
+spec = importlib.util.spec_from_file_location('register', '$test_home/.config/pa2s/memory/register.py')
 register = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(register)
 print(register.state()['claude']['enabled'])
@@ -350,8 +361,8 @@ assert_posttooluse_retired_foreign_kept() {
 test_home="$TEST_ROOT/posttooluse-retired-removed-by-install"
 mkdir -p "$test_home/.config/opencode/plugins"
 install_memory "$test_home" claude copy >/dev/null
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
-seed_stale_posttooluse "$test_home/.claude/settings.json" "$test_home/.config/mrcall-ai-kit/recall"
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
+seed_stale_posttooluse "$test_home/.claude/settings.json" "$test_home/.config/pa2s/recall"
 grep -q '"PostToolUse"' "$test_home/.claude/settings.json" \
   || { echo "setup failed: PostToolUse was not seeded" >&2; exit 1; }
 HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
@@ -362,9 +373,9 @@ echo "install.sh removes a retired PostToolUse group, keeps the foreign hook and
 test_home="$TEST_ROOT/posttooluse-retired-removed-by-recall-on"
 mkdir -p "$test_home/.config/opencode/plugins"
 install_memory "$test_home" claude copy >/dev/null
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
-seed_stale_posttooluse "$test_home/.claude/settings.json" "$test_home/.config/mrcall-ai-kit/recall"
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
+seed_stale_posttooluse "$test_home/.claude/settings.json" "$test_home/.config/pa2s/recall"
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
 assert_posttooluse_retired_foreign_kept "$test_home/.claude/settings.json" "recall on claude"
 echo "recall on claude removes a retired PostToolUse group, keeps the foreign hook and Stop/SessionStart/PreCompact: PASS"
 
@@ -378,12 +389,12 @@ echo "recall on claude removes a retired PostToolUse group, keeps the foreign ho
 test_home="$TEST_ROOT/skip-upgrade-with-stale-installed-copy"
 mkdir -p "$test_home/.config/opencode/plugins"
 install_memory "$test_home" claude copy >/dev/null
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
 python3 -c "
 import json
 path = '$test_home/.claude/settings.json'
 value = json.load(open(path))
-entry = '$test_home/.config/mrcall-ai-kit/recall'
+entry = '$test_home/.config/pa2s/recall'
 for event, groups in value['hooks'].items():
     for group in groups:
         for hook in group.get('hooks', []):
@@ -396,14 +407,14 @@ json.dump(value, open(path, 'w'), indent=2)
 # entirely -- exactly the real failure the review reproduced -- and never overwritten, since
 # this run's own `--on-exist` is `skip`, the interactive default.
 printf '%s\n' 'def on(*a, **k): raise RuntimeError("this stub must never run")' \
-  > "$test_home/.config/mrcall-ai-kit/memory/register.py"
+  > "$test_home/.config/pa2s/memory/register.py"
 HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features memory,scope-guard \
   --mode copy --on-exist skip --yes --activate-scope-guard claude >/dev/null
-[[ "$(cat "$test_home/.config/mrcall-ai-kit/memory/register.py")" == 'def on(*a, **k): raise RuntimeError("this stub must never run")' ]] \
+[[ "$(cat "$test_home/.config/pa2s/memory/register.py")" == 'def on(*a, **k): raise RuntimeError("this stub must never run")' ]] \
   || { echo "setup check failed: the stale installed copy must stay untouched under --on-exist skip" >&2; exit 1; }
 grep -q '; exit 0' "$test_home/.claude/settings.json" \
   || { echo "the hook must still be refreshed using the checkout's own register.py, not the stale installed copy" >&2; exit 1; }
-test -f "$test_home/.config/mrcall-ai-kit/scope-guard/scope_guard_register.py" \
+test -f "$test_home/.config/pa2s/scope-guard/scope_guard_register.py" \
   || { echo "a later feature (scope-guard) must still have run" >&2; exit 1; }
 echo "a skip-mode update with a stale installed register.py still refreshes the hook and finishes the install: PASS"
 
@@ -414,7 +425,7 @@ echo "a skip-mode update with a stale installed register.py still refreshes the 
 test_home="$TEST_ROOT/refresh-note-truthful"
 mkdir -p "$test_home/.config/opencode/plugins"
 install_memory "$test_home" claude copy >/dev/null
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
 
 dry_output="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features memory \
   --mode copy --on-exist skip --yes --dry-run)"
@@ -431,7 +442,7 @@ python3 -c "
 import json
 path = '$test_home/.claude/settings.json'
 value = json.load(open(path))
-entry = '$test_home/.config/mrcall-ai-kit/recall'
+entry = '$test_home/.config/pa2s/recall'
 for event, groups in value['hooks'].items():
     for group in groups:
         for hook in group.get('hooks', []):
@@ -453,7 +464,7 @@ grep -q 'NOT refreshed this run' <<<"$fail_output" \
 
 # Repair the fixture and confirm a genuine, successful refresh still says so.
 printf '%s\n' '{"foreign":"keep","hooks":{"Stop":[{"hooks":[{"type":"command","command":"foreign-stop"}]}]}}' > "$test_home/.claude/settings.json"
-HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/memory/register.py" on claude >/dev/null
+HOME="$test_home" python3 "$test_home/.config/pa2s/memory/register.py" on claude >/dev/null
 ok_output="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features memory \
   --mode copy --on-exist skip --yes)"
 grep -q 'hook command/timeout refreshed this run' <<<"$ok_output" \
@@ -486,7 +497,7 @@ JSON
   test -f "$agy_home/.gemini/config/skills/ai-resume/SKILL.md"
   test ! -e "$agy_home/.claude/skills/recall"
   test ! -e "$agy_home/.agents/skills/recall"
-  HOME="$agy_home" python3 "$agy_home/.config/mrcall-ai-kit/recall" on >/dev/null
+  HOME="$agy_home" python3 "$agy_home/.config/pa2s/recall" on >/dev/null
   test ! -e "$agy_home/.claude/settings.json"
   test ! -e "$agy_home/.codex/hooks.json"
   python3 - "$agy_home/.gemini/config/hooks.json" <<'PY'
@@ -511,7 +522,7 @@ echo "agy-only dormant memory install, bare recall on, flat hooks, and uninstall
 pre_agy_home="$TEST_ROOT/pre-agy-upgrade"
 install_memory "$pre_agy_home" claude copy >/dev/null
 # Replace installed register.py and recall with pre-agy stubs (no 'agy' in CLIENTS / hook choices)
-cat > "$pre_agy_home/.config/mrcall-ai-kit/memory/register.py" <<'PY'
+cat > "$pre_agy_home/.config/pa2s/memory/register.py" <<'PY'
 import argparse, json, os, pathlib, sys
 CLIENTS = ("claude", "codex", "opencode")
 def active_clients(): return []
@@ -526,7 +537,7 @@ def main(argv):
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
 PY
-printf '#!/usr/bin/env python3\n# pre-agy recall stub\n' > "$pre_agy_home/.config/mrcall-ai-kit/recall"
+printf '#!/usr/bin/env python3\n# pre-agy recall stub\n' > "$pre_agy_home/.config/pa2s/recall"
 if HOME="$pre_agy_home" "$KIT_DIR/install.sh" --environment agy --features memory \
   --mode copy --on-exist skip --yes > "$TEST_ROOT/pre-agy-skip.err" 2>&1; then
   echo "expected preflight refusal under --on-exist skip over pre-agy copy" >&2; exit 1
@@ -539,10 +550,10 @@ HOME="$pre_agy_home" "$KIT_DIR/install.sh" --environment agy --features memory \
 mkdir -p "$pre_agy_home/.gemini/config"
 printf '{"hooks":{"Stop":[{"name":"foreign-keep","type":"command","command":"keep"}]}}\n' \
   > "$pre_agy_home/.gemini/config/hooks.json"
-HOME="$pre_agy_home" python3 "$pre_agy_home/.config/mrcall-ai-kit/recall" on agy >/dev/null
+HOME="$pre_agy_home" python3 "$pre_agy_home/.config/pa2s/recall" on agy >/dev/null
 grep -q 'recall\\" hook Stop --client agy' "$pre_agy_home/.gemini/config/hooks.json"
 HOME="$pre_agy_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-must_not_match 'mrcall-ai-kit/recall' "$pre_agy_home/.gemini/config/hooks.json"
+must_not_match '/pa2s/recall' "$pre_agy_home/.gemini/config/hooks.json"
 grep -q 'foreign-keep' "$pre_agy_home/.gemini/config/hooks.json"
 echo "pre-agy --on-exist skip refusal and --on-exist overwrite upgrade -> recall on agy -> uninstall: PASS"
 
@@ -552,7 +563,7 @@ install_memory "$non_agy_stub_home" claude copy >/dev/null
 mkdir -p "$non_agy_stub_home/.claude"
 printf '%s\n' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"foreign-claude-stop"}]}]}}' \
   > "$non_agy_stub_home/.claude/settings.json"
-cat > "$non_agy_stub_home/.config/mrcall-ai-kit/memory/register.py" <<'PY'
+cat > "$non_agy_stub_home/.config/pa2s/memory/register.py" <<'PY'
 import argparse, json, os, pathlib, sys
 CLIENTS = ("claude", "codex", "opencode")
 def active_clients(): return []
@@ -578,11 +589,11 @@ echo "non-agy --on-exist skip install and version-safe uninstall against pre-agy
 # Weak-stub upgrade safety under --on-exist skip (CLIENTS=('agy',) + unrelated 'agy' literal in recall)
 weak_stub_home="$TEST_ROOT/weak-stub-skip"
 install_memory "$weak_stub_home" claude copy >/dev/null
-cat > "$weak_stub_home/.config/mrcall-ai-kit/memory/register.py" <<'PY'
+cat > "$weak_stub_home/.config/pa2s/memory/register.py" <<'PY'
 CLIENTS = ("agy",)
 AGY_EVENTS = ("PreInvocation", "Stop")
 PY
-cat > "$weak_stub_home/.config/mrcall-ai-kit/recall" <<'PY'
+cat > "$weak_stub_home/.config/pa2s/recall" <<'PY'
 #!/usr/bin/env python3
 print("agy")
 PY
@@ -598,18 +609,18 @@ unrelated_claude_home="$TEST_ROOT/agy-unrelated-claude"
 mkdir -p "$unrelated_claude_home/.claude/skills/recall" "$unrelated_claude_home/.gemini/config"
 printf '# unrelated recall note\n' > "$unrelated_claude_home/.claude/skills/recall/SKILL.md"
 install_memory "$unrelated_claude_home" agy copy >/dev/null
-HOME="$unrelated_claude_home" python3 "$unrelated_claude_home/.config/mrcall-ai-kit/recall" on >/dev/null
+HOME="$unrelated_claude_home" python3 "$unrelated_claude_home/.config/pa2s/recall" on >/dev/null
 test ! -e "$unrelated_claude_home/.claude/settings.json"
 test -f "$unrelated_claude_home/.gemini/config/hooks.json"
-if HOME="$unrelated_claude_home" python3 "$unrelated_claude_home/.config/mrcall-ai-kit/recall" on claude >/dev/null 2>&1; then
+if HOME="$unrelated_claude_home" python3 "$unrelated_claude_home/.config/pa2s/recall" on claude >/dev/null 2>&1; then
   echo "expected recall on claude to refuse when only an unrelated Claude skill exists in an agy-only install" >&2; exit 1
 fi
 
 # Mixed-version --on-exist skip preflight: current recall/register.py with empty agy_reader.py and importer lacking agy
 mixed_stub_home="$TEST_ROOT/mixed-stub-skip"
 install_memory "$mixed_stub_home" claude copy >/dev/null
-: > "$mixed_stub_home/.config/mrcall-ai-kit/memory/agy_reader.py"
-python3 - "$mixed_stub_home/.config/mrcall-ai-kit/memory/importer.py" <<'PY'
+: > "$mixed_stub_home/.config/pa2s/memory/agy_reader.py"
+python3 - "$mixed_stub_home/.config/pa2s/memory/importer.py" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 text = p.read_text(encoding='utf-8').replace(", 'agy': 'agy_reader'", '')
@@ -625,10 +636,10 @@ test ! -e "$mixed_stub_home/.gemini/config/skills/recall"
 # Mixed-version --on-exist skip preflight: current recall/register/importer/reader/paths with pre-M2 checkpoint.py/slices.py
 stale_hooks_stub="$TEST_ROOT/stale-hooks-stub-skip"
 install_memory "$stale_hooks_stub" claude copy >/dev/null
-cat > "$stale_hooks_stub/.config/mrcall-ai-kit/memory/checkpoint.py" <<'PY'
+cat > "$stale_hooks_stub/.config/pa2s/memory/checkpoint.py" <<'PY'
 DEFAULT_THRESHOLD = 0.85
 PY
-cat > "$stale_hooks_stub/.config/mrcall-ai-kit/memory/slices.py" <<'PY'
+cat > "$stale_hooks_stub/.config/pa2s/memory/slices.py" <<'PY'
 def after_compaction_slice(*a, **k):
     return ''
 PY
@@ -642,7 +653,7 @@ test ! -e "$stale_hooks_stub/.gemini/config/skills/recall"
 # Mixed-version --on-exist skip preflight: updated --client choices in recall CLI with pre-M2 hook dispatch
 stale_hook_dispatch_stub="$TEST_ROOT/stale-hook-dispatch-stub-skip"
 install_memory "$stale_hook_dispatch_stub" claude copy >/dev/null
-python3 - "$stale_hook_dispatch_stub/.config/mrcall-ai-kit/recall" <<'PY'
+python3 - "$stale_hook_dispatch_stub/.config/pa2s/recall" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 p.write_text("""import argparse
@@ -670,7 +681,7 @@ test ! -e "$stale_hook_dispatch_stub/.gemini/config/skills/recall"
 # Mixed-version --on-exist skip preflight: current recall/reader/checkpoint/slices + importer declaring agy without single-session resolution
 stale_importer_stub="$TEST_ROOT/stale-importer-stub-skip"
 install_memory "$stale_importer_stub" claude copy >/dev/null
-python3 - "$stale_importer_stub/.config/mrcall-ai-kit/memory/importer.py" <<'PY'
+python3 - "$stale_importer_stub/.config/pa2s/memory/importer.py" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 p.write_text("""CLIENT_MODULES = {'claude': 'claude_reader', 'codex': 'codex_reader', 'opencode': 'opencode', 'agy': 'agy_reader'}
@@ -688,7 +699,7 @@ test ! -e "$stale_importer_stub/.gemini/config/skills/recall"
 # Mixed-version --on-exist skip preflight: retained agy_reader.py whose resolve_session_file misses env=None
 stale_sig_reader_stub="$TEST_ROOT/stale-sig-reader-stub-skip"
 install_memory "$stale_sig_reader_stub" claude copy >/dev/null
-python3 - "$stale_sig_reader_stub/.config/mrcall-ai-kit/memory/agy_reader.py" <<'PY'
+python3 - "$stale_sig_reader_stub/.config/pa2s/memory/agy_reader.py" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 p.write_text("""CLIENT = 'agy'
@@ -721,7 +732,7 @@ test ! -e "$stale_sig_reader_stub/.gemini/config/hooks.json"
 # Mixed-version --on-exist skip preflight: retained agy_reader.py with reordered resolve_session_file(env=None, session_id=None)
 reordered_sig_reader_stub="$TEST_ROOT/reordered-sig-reader-stub-skip"
 install_memory "$reordered_sig_reader_stub" claude copy >/dev/null
-python3 - "$reordered_sig_reader_stub/.config/mrcall-ai-kit/memory/agy_reader.py" <<'PY'
+python3 - "$reordered_sig_reader_stub/.config/pa2s/memory/agy_reader.py" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 p.write_text("""CLIENT = 'agy'
@@ -758,7 +769,7 @@ test ! -e "$reordered_sig_reader_stub/.gemini/config/hooks.json"
 # Mixed-version --on-exist skip preflight: retained agy_reader.py with keyword-only env in session_signature
 kwonly_sig_reader_stub="$TEST_ROOT/kwonly-sig-reader-stub-skip"
 install_memory "$kwonly_sig_reader_stub" claude copy >/dev/null
-python3 - "$kwonly_sig_reader_stub/.config/mrcall-ai-kit/memory/agy_reader.py" <<'PY'
+python3 - "$kwonly_sig_reader_stub/.config/pa2s/memory/agy_reader.py" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 p.write_text("""CLIENT = 'agy'
@@ -795,7 +806,7 @@ test ! -e "$kwonly_sig_reader_stub/.gemini/config/hooks.json"
 # Mixed-version --on-exist skip preflight: real importer.py with ONLY import_session altered to require keyword-only path
 kwonly_path_importer_stub="$TEST_ROOT/kwonly-path-importer-stub-skip"
 install_memory "$kwonly_path_importer_stub" claude copy >/dev/null
-python3 - "$KIT_DIR/shared/memory/importer.py" "$kwonly_path_importer_stub/.config/mrcall-ai-kit/memory/importer.py" <<'PY'
+python3 - "$KIT_DIR/shared/memory/importer.py" "$kwonly_path_importer_stub/.config/pa2s/memory/importer.py" <<'PY'
 import pathlib, sys
 src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 old = "def import_session(root, client, session_id, path=None, env=None, budget=None, working_dir=None):"
@@ -814,7 +825,7 @@ test ! -e "$kwonly_path_importer_stub/.gemini/config/hooks.json"
 # Mixed-version --on-exist skip preflight: retained register.py declaring CLIENTS/AGY_EVENTS/AGY_HOOK_GROUP without agy runtime support
 const_only_register_stub="$TEST_ROOT/const-only-register-stub-skip"
 install_memory "$const_only_register_stub" claude copy >/dev/null
-cat > "$const_only_register_stub/.config/mrcall-ai-kit/memory/register.py" <<'PY'
+cat > "$const_only_register_stub/.config/pa2s/memory/register.py" <<'PY'
 import argparse, pathlib, sys
 CLIENTS = ("claude", "codex", "opencode", "agy")
 AGY_EVENTS = ("PreInvocation", "Stop")
@@ -857,7 +868,7 @@ def main(argv):
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
 PY
-if HOME="$const_only_register_stub" python3 "$const_only_register_stub/.config/mrcall-ai-kit/recall" on agy --dry-run >/dev/null 2>&1; then
+if HOME="$const_only_register_stub" python3 "$const_only_register_stub/.config/pa2s/recall" on agy --dry-run >/dev/null 2>&1; then
   echo "expected baseline register stub to fail recall on agy --dry-run" >&2; exit 1
 fi
 if HOME="$const_only_register_stub" "$KIT_DIR/install.sh" --environment agy --features memory \
@@ -872,7 +883,7 @@ test ! -e "$const_only_register_stub/.gemini/config/hooks.json"
 # (breaks `recall on --dry-run` in agy-only install while explicit `recall on agy --dry-run` succeeds)
 stale_main_register_stub="$TEST_ROOT/stale-main-register-stub-skip"
 install_memory "$stale_main_register_stub" agy copy >/dev/null
-python3 - "$KIT_DIR/shared/memory/register.py" "$stale_main_register_stub/.config/mrcall-ai-kit/memory/register.py" <<'PY'
+python3 - "$KIT_DIR/shared/memory/register.py" "$stale_main_register_stub/.config/pa2s/memory/register.py" <<'PY'
 import pathlib, sys
 src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 old = """    if args.clients:
@@ -885,11 +896,11 @@ new = """    targets = args.clients or [name for name in CLIENTS if name not in 
 assert old in src
 pathlib.Path(sys.argv[2]).write_text(src.replace(old, new, 1), encoding="utf-8")
 PY
-if HOME="$stale_main_register_stub" python3 "$stale_main_register_stub/.config/mrcall-ai-kit/recall" on --dry-run >/dev/null 2>"$TEST_ROOT/stale-main-bare.err"; then
+if HOME="$stale_main_register_stub" python3 "$stale_main_register_stub/.config/pa2s/recall" on --dry-run >/dev/null 2>"$TEST_ROOT/stale-main-bare.err"; then
   echo "expected altered register.py main() to fail bare recall on --dry-run in agy-only home" >&2; exit 1
 fi
 grep -q 'memory for claude is not installed' "$TEST_ROOT/stale-main-bare.err"
-HOME="$stale_main_register_stub" python3 "$stale_main_register_stub/.config/mrcall-ai-kit/recall" on agy --dry-run >/dev/null
+HOME="$stale_main_register_stub" python3 "$stale_main_register_stub/.config/pa2s/recall" on agy --dry-run >/dev/null
 rm -rf "$stale_main_register_stub/.gemini"
 if HOME="$stale_main_register_stub" "$KIT_DIR/install.sh" --environment agy --features memory \
   --mode copy --on-exist skip --yes > "$TEST_ROOT/stale-main-register-stub-skip.err" 2>&1; then
@@ -905,12 +916,12 @@ install_memory "$current_claude_then_agy" claude copy >/dev/null
 HOME="$current_claude_then_agy" "$KIT_DIR/install.sh" --environment agy --features memory \
   --mode copy --on-exist skip --yes >/dev/null
 test -f "$current_claude_then_agy/.gemini/config/skills/recall/SKILL.md"
-HOME="$current_claude_then_agy" python3 "$current_claude_then_agy/.config/mrcall-ai-kit/recall" on agy --dry-run >/dev/null
+HOME="$current_claude_then_agy" python3 "$current_claude_then_agy/.config/pa2s/recall" on agy --dry-run >/dev/null
 
 # Round-19 regression: stale session_scan.py missing deadline alongside current recall & memory/*.py must be refused
 stale_scan_stub="$TEST_ROOT/stale-scan-stub-skip"
 install_memory "$stale_scan_stub" claude copy >/dev/null
-python3 - "$KIT_DIR/shared/session_scan.py" "$stale_scan_stub/.config/mrcall-ai-kit/session_scan.py" <<'PY'
+python3 - "$KIT_DIR/shared/session_scan.py" "$stale_scan_stub/.config/pa2s/session_scan.py" <<'PY'
 import pathlib, sys
 src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 old = "def scan_claude_session(path, state, light=False, deadline=None, memory=False):"
@@ -933,19 +944,19 @@ sup_then_agy="$TEST_ROOT/sup-then-agy-skip"
 mkdir -p "$sup_then_agy"
 HOME="$sup_then_agy" "$KIT_DIR/install.sh" --environment codex --features supervision \
   --mode copy --on-exist skip --yes >/dev/null
-test -f "$sup_then_agy/.config/mrcall-ai-kit/session_scan.py"
-test ! -e "$sup_then_agy/.config/mrcall-ai-kit/recall"
+test -f "$sup_then_agy/.config/pa2s/session_scan.py"
+test ! -e "$sup_then_agy/.config/pa2s/recall"
 HOME="$sup_then_agy" "$KIT_DIR/install.sh" --environment agy --features memory \
   --mode copy --on-exist skip --yes >/dev/null
-test -f "$sup_then_agy/.config/mrcall-ai-kit/recall"
+test -f "$sup_then_agy/.config/pa2s/recall"
 test -f "$sup_then_agy/.gemini/config/skills/recall/SKILL.md"
-HOME="$sup_then_agy" python3 "$sup_then_agy/.config/mrcall-ai-kit/recall" on agy --dry-run >/dev/null
+HOME="$sup_then_agy" python3 "$sup_then_agy/.config/pa2s/recall" on agy --dry-run >/dev/null
 
 stale_sup_only="$TEST_ROOT/stale-sup-only-skip"
 mkdir -p "$stale_sup_only"
 HOME="$stale_sup_only" "$KIT_DIR/install.sh" --environment codex --features supervision \
   --mode copy --on-exist skip --yes >/dev/null
-python3 - "$KIT_DIR/shared/session_scan.py" "$stale_sup_only/.config/mrcall-ai-kit/session_scan.py" <<'PY'
+python3 - "$KIT_DIR/shared/session_scan.py" "$stale_sup_only/.config/pa2s/session_scan.py" <<'PY'
 import pathlib, sys
 src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 old = "def scan_claude_session(path, state, light=False, deadline=None, memory=False):"
@@ -958,49 +969,49 @@ if HOME="$stale_sup_only" "$KIT_DIR/install.sh" --environment agy --features mem
   echo "expected preflight refusal under --on-exist skip over stale supervision-only session_scan.py" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/stale-sup-only-skip.err"
-test ! -e "$stale_sup_only/.config/mrcall-ai-kit/recall"
+test ! -e "$stale_sup_only/.config/pa2s/recall"
 test ! -e "$stale_sup_only/.gemini/config/skills/recall"
 test ! -e "$stale_sup_only/.gemini/config/hooks.json"
 
-# Symlinked MRCALL_KIT_HOME -> ~/.config/mrcall-ai-kit: recall off agy and uninstall.sh without MRCALL_KIT_HOME
+# Symlinked MRCALL_KIT_HOME -> ~/.config/pa2s: recall off agy and uninstall.sh without MRCALL_KIT_HOME
 # must still recognize and remove the owned mrcall-memory hooks while keeping foreign entries untouched.
 sym_off_home="$TEST_ROOT/sym-kithome-off"
 sym_off_link="$TEST_ROOT/sym-kithome-off-link"
 install_memory "$sym_off_home" agy copy >/dev/null
 printf '%s\n' '{"hooks":{"Stop":[{"name":"foreign-sym-off","type":"command","command":"echo keep"}]}}' > "$sym_off_home/.gemini/config/hooks.json"
-ln -s "$sym_off_home/.config/mrcall-ai-kit" "$sym_off_link"
+ln -s "$sym_off_home/.config/pa2s" "$sym_off_link"
 HOME="$sym_off_home" MRCALL_KIT_HOME="$sym_off_link" python3 "$sym_off_link/recall" on agy >/dev/null
 grep -q 'mrcall-memory' "$sym_off_home/.gemini/config/hooks.json"
-env -u MRCALL_KIT_HOME HOME="$sym_off_home" python3 "$sym_off_home/.config/mrcall-ai-kit/recall" off agy >/dev/null
+env -u MRCALL_KIT_HOME HOME="$sym_off_home" python3 "$sym_off_home/.config/pa2s/recall" off agy >/dev/null
 if grep -q 'mrcall-memory' "$sym_off_home/.gemini/config/hooks.json"; then
   echo "expected recall off agy without MRCALL_KIT_HOME to remove hooks registered via symlinked MRCALL_KIT_HOME" >&2; exit 1
 fi
-test ! -e "$sym_off_home/.config/mrcall-ai-kit/memory.on"
+test ! -e "$sym_off_home/.config/pa2s/memory.on"
 grep -q 'foreign-sym-off' "$sym_off_home/.gemini/config/hooks.json"
 
 sym_un_home="$TEST_ROOT/sym-kithome-uninstall"
 sym_un_link="$TEST_ROOT/sym-kithome-uninstall-link"
 install_memory "$sym_un_home" agy copy >/dev/null
 printf '%s\n' '{"hooks":{"Stop":[{"name":"foreign-sym-un","type":"command","command":"echo keep"}]}}' > "$sym_un_home/.gemini/config/hooks.json"
-ln -s "$sym_un_home/.config/mrcall-ai-kit" "$sym_un_link"
+ln -s "$sym_un_home/.config/pa2s" "$sym_un_link"
 HOME="$sym_un_home" MRCALL_KIT_HOME="$sym_un_link" python3 "$sym_un_link/recall" on agy >/dev/null
 grep -q 'mrcall-memory' "$sym_un_home/.gemini/config/hooks.json"
 env -u MRCALL_KIT_HOME HOME="$sym_un_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 if grep -q 'mrcall-memory' "$sym_un_home/.gemini/config/hooks.json"; then
   echo "expected uninstall.sh without MRCALL_KIT_HOME to remove hooks registered via symlinked MRCALL_KIT_HOME" >&2; exit 1
 fi
-test ! -e "$sym_un_home/.config/mrcall-ai-kit/recall"
-test ! -e "$sym_un_home/.config/mrcall-ai-kit/memory/agy_reader.py"
+test ! -e "$sym_un_home/.config/pa2s/recall"
+test ! -e "$sym_un_home/.config/pa2s/memory/agy_reader.py"
 grep -q 'foreign-sym-un' "$sym_un_home/.gemini/config/hooks.json"
 
 # Two independent kit installations sharing one hooks.json: inherited MRCALL_KIT_HOME="$other_kit"
-# must NOT redirect install.sh or uninstall.sh (dry-run or real) away from $HOME/.config/mrcall-ai-kit.
+# must NOT redirect install.sh or uninstall.sh (dry-run or real) away from $HOME/.config/pa2s.
 indep_home="$TEST_ROOT/indep-kithome-uninstall"
 other_kit="$TEST_ROOT/indep-other-kit"
 mkdir -p "$other_kit"
 cp "$KIT_DIR/shared/scripts/session_recall.py" "$other_kit/recall"
 install_memory "$indep_home" agy copy >/dev/null
-env -u MRCALL_KIT_HOME HOME="$indep_home" python3 "$indep_home/.config/mrcall-ai-kit/recall" on agy >/dev/null
+env -u MRCALL_KIT_HOME HOME="$indep_home" python3 "$indep_home/.config/pa2s/recall" on agy >/dev/null
 python3 - "$indep_home/.gemini/config/hooks.json" "$other_kit/recall" <<'PY'
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
@@ -1018,10 +1029,10 @@ p.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 PY
 HOME="$indep_home" MRCALL_KIT_HOME="$other_kit" "$KIT_DIR/install.sh" --environment agy --features memory --mode copy --on-exist skip --yes >/dev/null
 HOME="$indep_home" MRCALL_KIT_HOME="$other_kit" "$KIT_DIR/uninstall.sh" --yes --dry-run >/dev/null
-test -f "$indep_home/.config/mrcall-ai-kit/recall"
+test -f "$indep_home/.config/pa2s/recall"
 HOME="$indep_home" MRCALL_KIT_HOME="$other_kit" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-test ! -e "$indep_home/.config/mrcall-ai-kit/recall"
-python3 - "$indep_home/.gemini/config/hooks.json" "$indep_home/.config/mrcall-ai-kit/recall" "$other_kit/recall" <<'PY'
+test ! -e "$indep_home/.config/pa2s/recall"
+python3 - "$indep_home/.gemini/config/hooks.json" "$indep_home/.config/pa2s/recall" "$other_kit/recall" <<'PY'
 import json, pathlib, sys
 data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
 default_recall, other_recall = sys.argv[2], sys.argv[3]

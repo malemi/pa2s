@@ -1,7 +1,7 @@
 # Re-read pass by runtime
 
 The `reread` feature installs one editable checklist at
-`~/.config/mrcall-ai-kit/reread-checklist.md` and the `sc` command on Claude Code,
+`~/.config/pa2s/reread-checklist.md` and the `sc` command on Claude Code,
 Codex, and OpenCode (`agy` excludes optional `reread` / `sc`). The OpenCode and Codex paths are instructions to the answering model;
 they do not intercept a finished answer before delivery.
 

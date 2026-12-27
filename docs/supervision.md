@@ -21,10 +21,10 @@ registry, builds the task from them, shows the authority text exactly as Python
 renders it, the operator session and the identities, and creates the task.
 `supervision/POLICY.md` holds what the supervisor judges and
 `supervision/COMMANDS.md` every command, under
-`${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}`.
+`${MRCALL_KIT_HOME:-$HOME/.config/pa2s}`.
 
 ```sh
-kit_root="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
+kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
 python3 "$kit_root/supervision/runtime.py" setup
 python3 "$kit_root/supervision/runtime.py" run --state-dir /absolute/state-root status
 ```
@@ -177,7 +177,7 @@ Nothing checks these, and no completed native trial has measured them:
 Each supervision uses its own state root, a private directory with a SQLite
 database, selected with `--state-dir`. A state root records the ledger path when
 it is created; the ledger is
-`${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit/ledger/ledger.sqlite3`.
+`${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/ledger/ledger.sqlite3`.
 `ledger-backfill` adds the messages of earlier state roots and of the goal
 store. Tasks, executions, deliveries, registry, counts, parks, append-only audit
 and scoped memory survive restarts and a rotated or lost native history.
@@ -197,7 +197,7 @@ each `task-state` request to preserve them.
    task. Confirm all are paused across all roots before resuming any.
 
    ```sh
-   kit_root="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
+   kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
    supervision_cli() {
      python3 "$kit_root/supervision/runtime.py" run --state-dir "$state_root" "$@"
    }
@@ -479,8 +479,8 @@ Ordinary supervision installation supplies dormant assets. Default setup uses th
 current UID, GID and HOME for controller, native bridge, candidate and checker:
 
 ```sh
-kit_root="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"
-goal_root="$HOME/.local/state/mrcall-ai-kit/goals"
+kit_root="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"
+goal_root="$HOME/.local/state/pa2s/goals"
 python3 -I "$kit_root/supervision/goal_setup.py" --root "$goal_root" \
   --websockets-source /absolute/websockets --cadence-seconds 180 \
   --native-socket /absolute/codex.sock --codex-path /absolute/codex

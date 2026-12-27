@@ -41,7 +41,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE_ROOT = Path(os.environ.get(
     'MEMORY_OPENCODE_NATIVE_EVIDENCE_ROOT',
-    str(Path.home() / '.local/state/mrcall-ai-kit/memory-probes-20261207/opencode-m2')))
+    str(Path.home() / '.local/state/pa2s/memory-probes-20261207/opencode-m2')))
 EVIDENCE_ROOT.mkdir(parents=True, exist_ok=True)
 OPENCODE_BIN = Path.home() / '.opencode/bin/opencode'
 

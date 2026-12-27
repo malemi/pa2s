@@ -16,7 +16,7 @@ affected knowledge after repository/worktree/instruction changes or context loss
    kit`. Newer version stops with `Harness version mismatch: docs
    <version>, commands 9; upgrade installed commands`. Never repair or migrate
    during startup. v9 requires `index_file = AGENTS.md` and no `harness_file`.
-2. Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/doc-check.py" --repo . --startup --json`.
+2. Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/doc-check.py" --repo . --startup --json`.
    This single command supplies all mechanical violations/advisories, indexed
    count, baseline validity/content drift, staged/unstaged/untracked state,
    open plans and open/unknown issues. Committed drift and working-tree counts

@@ -4,11 +4,11 @@ Accept one of `on`, `off`, `status`, `unregister`, or `unmark <nonce>`. For the
 first four operations, run:
 
 ```text
-python3 ~/.config/mrcall-ai-kit/scope-guard/scope_guard_register.py codex <operation>
+python3 ~/.config/pa2s/scope-guard/scope_guard_register.py codex <operation>
 ```
 
 For unmark, run
-`python3 ~/.config/mrcall-ai-kit/scope-guard/scope_guard.py unmark <nonce>` as the
+`python3 ~/.config/pa2s/scope-guard/scope_guard.py unmark <nonce>` as the
 agent's own deliberate follow-up action, without asking the operator.
 
 Report the command result. `on` must leave Codex's owned `PreToolUse` hook visible

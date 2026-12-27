@@ -67,7 +67,7 @@ def prepare(state, metadata_paths):
     runtime.mkdir(parents=True, exist_ok=True)
     kit = runtime / "kit"
     kit.mkdir(exist_ok=True)
-    installed = Path(os.environ.get("MRCALL_KIT_HOME", Path.home() / ".config/mrcall-ai-kit"))
+    installed = Path(os.environ.get("MRCALL_KIT_HOME", Path.home() / ".config/pa2s"))
     for name in ("doc-check.py", "AGENTS.block.md"):
         shutil.copyfile(installed / name, kit / name)
     shutil.copyfile(Path.home() / ".claude/commands/doc-start.md", runtime / "doc-start.md")
@@ -331,7 +331,7 @@ ARMS_V2 = {
 # copies. In the baseline arm, with no memory feature installed, nothing ever
 # writes there; the directory exists anyway (empty) so that activating the
 # feature later changes nothing else about this layout.
-STORE_RELATIVE = Path(".local/state/mrcall-ai-kit/memory")
+STORE_RELATIVE = Path(".local/state/pa2s/memory")
 
 
 def read_key_manifest(state):

@@ -44,9 +44,9 @@ SKILL=.config/opencode/skills/orchestrator
 versions() { git -C "$KIT_DIR" log --all --format=%H --diff-filter=AM --reverse -- "$1"; }
 
 seed() { # $1 = home → the machine before the migration
-  local h="$1" i c d f tmp commits log="$1/.config/mrcall-ai-kit/installed.tsv" ts=2026-08-04T09:49:00Z
+  local h="$1" i c d f tmp commits log="$1/.config/pa2s/installed.tsv" ts=2026-08-04T09:49:00Z
   mkdir -p "$h/.claude/agents" "$h/.config/opencode/agents" "$h/.config/opencode/commands" \
-    "$h/.config/opencode/skills" "$h/.config/mrcall-ai-kit"
+    "$h/.config/opencode/skills" "$h/.config/pa2s"
   : > "$log"
   # Claude agents: links into the checkout, recorded. Their targets are gone from
   # the kit, so only the log can show that they are the kit's.
@@ -110,7 +110,7 @@ run_install() { # $1 = home, $2 = --on-exist value, then extra flags → the out
 }
 line() { printf "  %-8s %s" "$1" "$2"; }   # the installer's listing format
 has() { grep -qF -- "$2" <<< "$1" || fail "$3: the output lacks: $2"; }
-retired_lines() { awk -F'\t' '$2 == "retired"' "$1/.config/mrcall-ai-kit/installed.tsv"; }
+retired_lines() { awk -F'\t' '$2 == "retired"' "$1/.config/pa2s/installed.tsv"; }
 bak_in_scan_paths() { find "$1/.claude" "$1/.config/opencode" "$1/.agents" -name '*.bak' 2>/dev/null || true; }
 no_bak_in_scan_paths() { # $1 = home
   local found
@@ -165,7 +165,7 @@ for d in "${RETIRED_KIT[@]}"; do
   has "$out" "$(line remove "$home/$d") (retired)" overwrite
 done
 no_bak_in_scan_paths "$home"
-[[ ! -e "$home/.config/mrcall-ai-kit/backups" ]] || fail "overwrite: made a backup"
+[[ ! -e "$home/.config/pa2s/backups" ]] || fail "overwrite: made a backup"
 diff -r "$KIT_DIR/opencode/skills/orchestrator" "$home/$SKILL" >/dev/null || fail "overwrite: the new orchestrator skill is not installed"
 assert_kept "$home" "$out" overwrite
 [[ "$(retired_lines "$home" | wc -l)" -eq "${#RETIRED_KIT[@]}" ]] || fail "overwrite: expected one log line per retirement"
@@ -186,7 +186,7 @@ home="$TEST_ROOT/backup" ; seed "$home"
 dry="$(run_install "$home" backup --dry-run)"
 unchanged "$home" "${SEEDED[@]}" || fail "backup dry-run: a seeded file changed"
 no_bak_in_scan_paths "$home"
-[[ ! -e "$home/.config/mrcall-ai-kit/backups" ]] || fail "backup dry-run: made a backup"
+[[ ! -e "$home/.config/pa2s/backups" ]] || fail "backup dry-run: made a backup"
 for d in "${RETIRED_KIT[@]}"; do has "$dry" "$(line backup "$home/$d") -> $home/$d.bak  (" "backup dry-run"; done
 out="$(run_install "$home" backup)"
 for d in "${RETIRED_KIT[@]}"; do
@@ -197,11 +197,11 @@ for d in "${RETIRED_KIT[@]}"; do
 done
 for d in "${KEPT[@]}"; do [[ ! -e "$home/$d.bak" ]] || fail "backup: backed up $d, which is not the kit's"; done
 assert_kept "$home" "$out" backup
-moved="$home/.config/mrcall-ai-kit/backups/$SKILL"
+moved="$home/.config/pa2s/backups/$SKILL"
 [[ ! -e "$home/$SKILL.bak" && ! -L "$home/$SKILL.bak" ]] || fail "backup: the skill's backup is where OpenCode loads skills"
 diff -r "$TEST_ROOT/pristine/$SKILL" "$moved" >/dev/null || fail "backup: the old skill is not at $moved"
 diff -r "$KIT_DIR/opencode/skills/orchestrator" "$home/$SKILL" >/dev/null || fail "backup: the new skill is not installed"
-last_bak="$(D="$home/$SKILL" awk -F'\t' '$3 == ENVIRON["D"] { b = $5 } END { print b }' "$home/.config/mrcall-ai-kit/installed.tsv")"
+last_bak="$(D="$home/$SKILL" awk -F'\t' '$3 == ENVIRON["D"] { b = $5 } END { print b }' "$home/.config/pa2s/installed.tsv")"
 [[ "$last_bak" == "$moved" ]] || fail "backup: the install log records the skill's backup as '$last_bak'"
 # These optional debug subcommands belong to OpenCode 1, not the v2 API.
 if command -v opencode >/dev/null 2>&1 &&
@@ -238,9 +238,9 @@ echo "backup moves the kit's retired files aside, and uninstall restores them: P
 home="$TEST_ROOT/backup-twice" ; seed "$home"
 run_install "$home" backup >/dev/null
 run_install "$home" backup >/dev/null
-diff -r "$TEST_ROOT/pristine/$SKILL" "$home/.config/mrcall-ai-kit/backups/$SKILL" >/dev/null \
+diff -r "$TEST_ROOT/pristine/$SKILL" "$home/.config/pa2s/backups/$SKILL" >/dev/null \
   || fail "backup, second run: the original directory backup was replaced"
-[[ ! -e "$home/.config/mrcall-ai-kit/backups/$SKILL.1" ]] \
+[[ ! -e "$home/.config/pa2s/backups/$SKILL.1" ]] \
   || fail "backup, second run: an unchanged skill made an unnecessary numbered backup"
 echo "a second backup run preserves the original directory backup: PASS"
 
@@ -275,7 +275,7 @@ echo "a re-pointed link and another path's bytes are not the kit's: PASS"
 home="$TEST_ROOT/recorded-copy" ; seed "$home"
 printf '\nA line the operator added.\n' >> "$home/${OC_KIT[1]}"
 printf '%s\tcopy\t%s\t%s\t\n' 2026-08-04T09:49:00Z "$home/${OC_KIT[1]}" "$KIT_DIR/${OC_SRC[1]}" \
-  >> "$home/.config/mrcall-ai-kit/installed.tsv"
+  >> "$home/.config/pa2s/installed.tsv"
 out="$(run_install "$home" overwrite)"
 [[ ! -e "$home/${OC_KIT[1]}" ]] || fail "overwrite: kept a copy the install log records"
 has "$out" "$(line remove "$home/${OC_KIT[1]}")  (recorded in the install log)" "recorded copy"
@@ -285,17 +285,28 @@ echo "a copy the install log records is the kit's, edited or not: PASS"
 # A link to a directory is a directory to a runtime's scan, so its backup
 # leaves the scan paths too. Uninstall never puts a backup back onto a link the
 # operator has re-pointed.
-home="$TEST_ROOT/symlink" ; mkdir -p "$home"
+home="$TEST_ROOT/symlink"
+cmd="$home/.claude/commands/doc-start.md"
+unchanged_cmd="$home/.claude/commands/doc-end.md"
+foreign_skill="$TEST_ROOT/foreign-skill"
+foreign_cmd="$TEST_ROOT/foreign-command.md"
+mkdir -p "$(dirname "$home/$SKILL")" "$(dirname "$cmd")" "$foreign_skill"
+printf 'An operator skill.\n' > "$foreign_skill/SKILL.md"
+printf 'An operator command.\n' > "$foreign_cmd"
+ln -s "$foreign_skill" "$home/$SKILL"
+ln -s "$foreign_cmd" "$cmd"
 for on_exist in skip backup; do
   HOME="$home" "$KIT_DIR/install.sh" --environment both --features doc-harness,orchestration,workers \
     --mode symlink --on-exist "$on_exist" --yes >/dev/null 2>&1 || fail "symlink install --on-exist $on_exist failed"
 done
 no_dir_bak_in_scan_paths "$home"
-moved="$home/.config/mrcall-ai-kit/backups/$SKILL"
-[[ -L "$moved" && "$(readlink "$moved")" == "$KIT_DIR/opencode/skills/orchestrator" ]] \
+moved="$home/.config/pa2s/backups/$SKILL"
+[[ -L "$moved" && "$(readlink "$moved")" == "$foreign_skill" ]] \
   || fail "symlink backup: the skill's link is not at $moved"
-cmd="$home/.claude/commands/doc-start.md"
-[[ -L "$cmd.bak" ]] || fail "symlink backup: a command's link did not move to $cmd.bak"
+[[ -L "$cmd.bak" && "$(readlink "$cmd.bak")" == "$foreign_cmd" ]] \
+  || fail "symlink backup: a command's link did not move to $cmd.bak"
+[[ -L "$unchanged_cmd" && ! -e "$unchanged_cmd.bak" && ! -L "$unchanged_cmd.bak" ]] \
+  || fail "symlink backup: an unchanged manifest-owned link gained a backup"
 printf 'A command the operator wrote.\n' > "$home/mine.md"
 ln -sfn "$home/mine.md" "$cmd"
 out="$(printf 'y\n' | HOME="$home" "$KIT_DIR/uninstall.sh" --restore-backups)"
@@ -303,8 +314,10 @@ out="$(printf 'y\n' | HOME="$home" "$KIT_DIR/uninstall.sh" --restore-backups)"
 [[ -L "$cmd.bak" ]] || fail "uninstall lost the backup it could not restore"
 has "$out" "backup stays at $cmd.bak: $cmd holds a file the kit did not put there" "uninstall preview"
 has "$out" "KEPT backup  $cmd.bak" uninstall
-[[ -L "$home/$SKILL" && "$(readlink "$home/$SKILL")" == "$KIT_DIR/opencode/skills/orchestrator" ]] \
+[[ -L "$home/$SKILL" && "$(readlink "$home/$SKILL")" == "$foreign_skill" ]] \
   || fail "uninstall did not restore the skill's link from $moved"
+[[ ! -e "$unchanged_cmd" && ! -L "$unchanged_cmd" ]] \
+  || fail "uninstall left an unchanged manifest-owned link"
 echo "symlink mode backs directory links up out of reach, and uninstall spares a re-pointed link: PASS"
 
 # ── a run for one runtime leaves the other runtime's files alone ───────────
@@ -352,13 +365,13 @@ echo "a run without a runtime's role agents lists its retired files and keeps th
 # Retirement runs after every install, so a run that stops partway leaves the
 # old files for the next one. An unwritable kit home stops the first install.
 home="$TEST_ROOT/failed-install" ; seed "$home"
-chmod a-w "$home/.config/mrcall-ai-kit"
+chmod a-w "$home/.config/pa2s"
 if HOME="$home" "$KIT_DIR/install.sh" --environment both --features doc-harness,orchestration,workers \
     --mode copy --on-exist overwrite --yes >/dev/null 2>&1; then
-  chmod u+w "$home/.config/mrcall-ai-kit"
+  chmod u+w "$home/.config/pa2s"
   echo "SKIP: this user writes into an unwritable directory, so a failed install cannot be staged"
 else
-  chmod u+w "$home/.config/mrcall-ai-kit"
+  chmod u+w "$home/.config/pa2s"
   unchanged "$home" "${RETIRED_KIT[@]}" || fail "a failed install retired files"
   echo "a failed install retires nothing: PASS"
 fi

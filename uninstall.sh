@@ -4,19 +4,23 @@ set -euo pipefail
 # ──────────────────────────────────────────────────────────────────────────
 # mrcall-ai-kit uninstaller — manifest-driven.
 # Removes EXACTLY what ./install.sh recorded in the install log; no guessing.
-#   log: ~/.config/mrcall-ai-kit/installed.tsv  (timestamp, mode, dest, src, backup, optional copy digest)
+#   log: ~/.config/pa2s/installed.tsv  (timestamp, mode, dest, src, backup, optional copy digest)
 #
 # Flags:
 #   --dry-run           show what would be removed, change nothing
 #   --yes               skip the confirmation
 #   --restore-backups   move each recorded backup back into place after removal:
 #                       a <file>.bak, or a directory under
-#                       ~/.config/mrcall-ai-kit/backups/. A file the install
+#                       ~/.config/pa2s/backups/. A file the install
 #                       retired comes back the same way.
 #   --help
 # ──────────────────────────────────────────────────────────────────────────
 
-KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
+KIT_GLOBAL="$HOME/.config/pa2s"
+LEGACY_KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
+if [[ -f "$LEGACY_KIT_GLOBAL/installed.tsv" && ! -e "$KIT_GLOBAL/installed.tsv" && ! -L "$KIT_GLOBAL/installed.tsv" ]]; then
+  KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
+fi
 export MRCALL_KIT_HOME="$KIT_GLOBAL"
 MANIFEST="$KIT_GLOBAL/installed.tsv"
 DRY_RUN=false ; ASSUME_YES=false ; RESTORE=false
@@ -33,6 +37,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
+
+if $DRY_RUN; then export PYTHONDONTWRITEBYTECODE=1; fi
 
 [[ -f "$MANIFEST" ]] || { echo "No install manifest at $MANIFEST — nothing to uninstall."; exit 0; }
 

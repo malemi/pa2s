@@ -131,7 +131,7 @@ def default_path():
         return Path(env).absolute()
     base = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))
     # Its own private directory: the account's state directory is shared with other kit state and need not be private.
-    return (base / 'mrcall-ai-kit/ledger/ledger.sqlite3').absolute()
+    return (base / 'pa2s/ledger/ledger.sqlite3').absolute()
 
 
 class Ledger:

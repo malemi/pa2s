@@ -53,7 +53,7 @@ On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `
   agent with shell access or (per RFC 6265 §8.5 cookie host-scoping) untrusted
   web services hosted on another port of `127.0.0.1`. See [Shared board and local operator dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
 - **Private machine record vs. shared repo**: `recall` and `board` data stay
-  privately on your machine under `~/.local/state/mrcall-ai-kit/` by default
+  privately on your machine under `~/.local/state/pa2s/` by default
   (respecting `XDG_STATE_HOME`, `MRCALL_KIT_MEMORY_HOME`, and
   `MRCALL_KIT_BOARD_HOME`). A teammate who
   pulls your Git repository gets committed briefs, plans, and decisions under

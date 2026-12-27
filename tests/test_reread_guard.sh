@@ -19,7 +19,7 @@ LONG="$(python3 -c 'print("parola " * 200)')"
 # The hook reads its flag and checklist from $HOME, so give it a sandbox one.
 SANDBOX="$(mktemp -d)"
 trap 'rm -rf "$SANDBOX"' EXIT
-KIT="$SANDBOX/.config/mrcall-ai-kit"
+KIT="$SANDBOX/.config/pa2s"
 mkdir -p "$KIT"
 cp "$ROOT/shared/roles/reread-checklist.md" "$KIT/reread-checklist.md"
 

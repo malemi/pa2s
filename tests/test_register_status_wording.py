@@ -62,7 +62,7 @@ class WithoutTomllibTests(unittest.TestCase):
 
     def test_recall_status_does_not_call_hooks_untrusted_when_it_cannot_read_the_record(self) -> None:
         project = self.home / "project"
-        entry = self.home / ".config" / "mrcall-ai-kit" / "recall"
+        entry = self.home / ".config" / "pa2s" / "recall"
         entry.parent.mkdir(parents=True)
         entry.symlink_to(SESSION_RECALL)
         (self.home / ".codex" / "config.toml").write_text('model = "any"\n', encoding="utf-8")

@@ -6,7 +6,7 @@ allowed-tools: Bash(python3 *)
 Run:
 
 ```
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" resume --adopt claude $ARGUMENTS
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" resume --adopt claude $ARGUMENTS
 ```
 
 With no argument this finds the project's most recent OTHER session (preferring one it can tell

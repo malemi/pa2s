@@ -63,7 +63,7 @@ class BoardDashboardInstallTests(unittest.TestCase):
 
         res = self._run_install(environment='all', features='doc-harness,memory')
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        kit = self.home / '.config/mrcall-ai-kit'
+        kit = self.home / '.config/pa2s'
         self.assertFalse((kit / 'board').exists())
         self.assertFalse((kit / 'board_app').exists())
         self.assertFalse((kit / 'dashboard').exists())
@@ -74,7 +74,7 @@ class BoardDashboardInstallTests(unittest.TestCase):
             self.home / '.config/opencode/skills/board',
         ):
             self.assertFalse(skill_dir.exists())
-        self.assertFalse((self.home / '.local/state/mrcall-ai-kit').exists())
+        self.assertFalse((self.home / '.local/state/pa2s').exists())
 
         # Negative checks when board/dashboard are absent
         clean_env = self._clean_runtime_env()
@@ -91,14 +91,14 @@ class BoardDashboardInstallTests(unittest.TestCase):
         # Test symlink mode install, CLI use, ai-tutorial, ai-help, and uninstall
         res = self._run_install(environment='all', features='doc-harness,board', mode='symlink')
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        kit = self.home / '.config/mrcall-ai-kit'
+        kit = self.home / '.config/pa2s'
         self.assertTrue((kit / 'board').is_symlink())
         self.assertTrue((kit / 'board_app').is_symlink())
         skills = [self.home / runtime / 'skills/board' for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config')]
         for skill in skills:
             self.assertTrue(skill.is_symlink(), skill)
         self.assertFalse((kit / 'dashboard').exists())
-        self.assertFalse((self.home / '.local/state/mrcall-ai-kit').exists())
+        self.assertFalse((self.home / '.local/state/pa2s').exists())
 
         clean_env = self._clean_runtime_env()
         tut_b = subprocess.run(['bash', str(kit / 'ai-tutorial.sh'), 'board'], env=clean_env, capture_output=True, text=True)
@@ -141,11 +141,11 @@ class BoardDashboardInstallTests(unittest.TestCase):
         # starts a process or more for every installed asset.
         res = self._run_install(environment='codex', features='doc-harness,board,dashboard', mode='copy')
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        kit = self.home / '.config/mrcall-ai-kit'
+        kit = self.home / '.config/pa2s'
         self.assertTrue((kit / 'dashboard').is_file())
         self.assertTrue((kit / 'dashboard_app/server.py').is_file())
         self.assertTrue((self.home / '.agents/skills/board/SKILL.md').is_file())
-        self.assertFalse((self.home / '.local/state/mrcall-ai-kit').exists())
+        self.assertFalse((self.home / '.local/state/pa2s').exists())
 
         proj = Path(self.tmp.name) / 'proj'
         proj.mkdir()
@@ -154,13 +154,13 @@ class BoardDashboardInstallTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True,
         )
         self.assertEqual(post.returncode, 0, post.stdout + post.stderr)
-        board_db = self.home / '.local/state/mrcall-ai-kit/board/board.sqlite3'
+        board_db = self.home / '.local/state/pa2s/board/board.sqlite3'
         self.assertTrue(board_db.is_file())
 
         start = subprocess.run([str(kit / 'dashboard'), 'start', '--json'], env=self.env, capture_output=True, text=True)
         self.assertEqual(start.returncode, 0, start.stdout + start.stderr)
         pid = json.loads(start.stdout)['pid']
-        srv_json = self.home / '.local/state/mrcall-ai-kit/dashboard/server.json'
+        srv_json = self.home / '.local/state/pa2s/dashboard/server.json'
         self.assertTrue(srv_json.is_file())
         self.addCleanup(lambda: subprocess.run(['kill', '-TERM', str(pid)], capture_output=True))
 
@@ -171,7 +171,7 @@ class BoardDashboardInstallTests(unittest.TestCase):
         hlp = subprocess.run(['bash', str(kit / 'ai-help.sh'), 'all'], env=clean_env, capture_output=True, text=True)
         self.assertEqual(hlp.returncode, 0)
         self.assertIn('Shared board: installed', hlp.stdout)
-        self.assertIn(f'Local dashboard: installed at ~/.config/mrcall-ai-kit/dashboard (running pid={pid}', hlp.stdout)
+        self.assertIn(f'Local dashboard: installed at ~/.config/pa2s/dashboard (running pid={pid}', hlp.stdout)
 
         tut = subprocess.run(['bash', str(kit / 'ai-tutorial.sh'), 'dashboard'], env=clean_env, capture_output=True, text=True)
         self.assertEqual(tut.returncode, 0, tut.stdout + tut.stderr)
@@ -253,7 +253,7 @@ else:
                 self.env.update(HOME=str(home), XDG_STATE_HOME=str(home / '.local/state'))
                 result = self._run_install(environment='codex', features='dashboard', mode=mode)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                entry = home / '.config/mrcall-ai-kit/dashboard'
+                entry = home / '.config/pa2s/dashboard'
                 probe(entry, False, self.env)
                 probe(entry, True, dict(self.env, MRCALL_KIT_HOME=str(ROOT / 'shared')))
                 info = json.loads(subprocess.check_output([str(entry), 'start', '--json'], env=self.env, timeout=15))
@@ -283,7 +283,7 @@ else:
         dash_res = self._run_install(environment='claude,codex', features='dashboard', mode='symlink')
         self.assertEqual(dash_res.returncode, 0, dash_res.stdout + dash_res.stderr)
 
-        kit = self.home / '.config/mrcall-ai-kit'
+        kit = self.home / '.config/pa2s'
         rt_probe = subprocess.run(
             [
                 sys.executable, '-I', '-c',

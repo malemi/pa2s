@@ -2,9 +2,9 @@
 """Show or switch this machine's budget for the kit's agents: low, medium, high.
 
 The kit renders every agent once per budget, and an install puts every budget's
-rendering of each agent it installs in `~/.config/mrcall-ai-kit/agents/`, with
+rendering of each agent it installs in `~/.config/pa2s/agents/`, with
 the machine's budget at the runtime's own path. The budget lives in
-`~/.config/mrcall-ai-kit/budget`; without that file the machine runs medium.
+`~/.config/pa2s/budget`; without that file the machine runs medium.
 
 With a level, this script records it and moves each runtime agent file the
 install log records to that level's installed rendering: it re-points a link in
@@ -39,7 +39,7 @@ import tempfile
 BUDGETS = ("low", "medium", "high")
 DEFAULT = "medium"
 HOME = pathlib.Path.home()
-KIT = HOME / ".config" / "mrcall-ai-kit"
+KIT = HOME / ".config" / "pa2s"
 BUDGET_FILE = KIT / "budget"
 MANIFEST = KIT / "installed.tsv"
 RENDERINGS = KIT / "agents"

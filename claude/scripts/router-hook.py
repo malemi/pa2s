@@ -21,7 +21,7 @@ payload's `cwd` is the shell's working directory and one `cd` into a sub-repo
 would otherwise move the session's memory for every later turn — silently, since
 a successor that follows the moved path finds nothing and starts from an empty
 file while the real snapshot sits in another repository. The pin is a one-line
-record under `~/.config/mrcall-ai-kit/sessions/`; it is written on the first
+record under `~/.config/pa2s/sessions/`; it is written on the first
 routed turn of a session and read on every turn after that, so the path is
 decided by where the session began and not by where it currently is. A session
 with no docs/ tree in reach at all gets no output at all — an empty line would
@@ -45,7 +45,7 @@ import sys
 import time
 from pathlib import Path
 
-KIT_STATE = Path.home() / ".config" / "mrcall-ai-kit"
+KIT_STATE = Path.home() / ".config" / "pa2s"
 FLAG = KIT_STATE / "router.on"
 PIN_DIR = KIT_STATE / "sessions"
 PIN_MAX_AGE_S = 30 * 24 * 60 * 60

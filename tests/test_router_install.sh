@@ -15,7 +15,7 @@ for mode in copy symlink; do
     --environment claude --features router \
     --mode "$mode" --on-exist skip --yes >/dev/null
 
-  hook="$test_home/.config/mrcall-ai-kit/router-hook.py"
+  hook="$test_home/.config/pa2s/router-hook.py"
   router_cmd="$test_home/.claude/commands/router.md"
   test -f "$hook"
   test -x "$hook"
@@ -48,7 +48,7 @@ mkdir -p "$test_home"
 HOME="$test_home" "$KIT_DIR/install.sh" \
   --environment codex --features router \
   --mode symlink --on-exist skip --yes >/dev/null 2>&1 || true
-test ! -e "$test_home/.config/mrcall-ai-kit/router-hook.py"
+test ! -e "$test_home/.config/pa2s/router-hook.py"
 echo "router feature dropped without Claude Code: PASS"
 
 # ── router + doc-harness together: each role agent installed exactly once ─
@@ -57,7 +57,7 @@ mkdir -p "$test_home"
 HOME="$test_home" "$KIT_DIR/install.sh" \
   --environment claude --features doc-harness,router \
   --mode symlink --on-exist skip --yes >/dev/null
-manifest="$test_home/.config/mrcall-ai-kit/installed.tsv"
+manifest="$test_home/.config/pa2s/installed.tsv"
 for role in execute verify reviewer debugger; do
   count=$(grep -c "\.claude/agents/$role\.md" "$manifest")
   [[ "$count" -eq 1 ]] || { echo "expected exactly one $role.md manifest entry, got $count" >&2; exit 1; }
@@ -74,7 +74,7 @@ HOME="$test_home" "$KIT_DIR/install.sh" \
   --mode symlink --on-exist skip --yes >/dev/null
 HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 test ! -e "$test_home/.claude/commands/router.md"
-test ! -e "$test_home/.config/mrcall-ai-kit/router-hook.py"
+test ! -e "$test_home/.config/pa2s/router-hook.py"
 for role in execute verify reviewer debugger; do test ! -e "$test_home/.claude/agents/$role.md"; done
 echo "router uninstall: PASS"
 
@@ -85,8 +85,8 @@ out="$(HOME="$dormant_home" printf '{}' | HOME="$dormant_home" python3 "$KIT_DIR
 [[ -z "$out" ]] || { echo "expected no output without the flag, got: $out" >&2; exit 1; }
 
 flag_home="$TEST_ROOT/flag-home"
-mkdir -p "$flag_home/.config/mrcall-ai-kit"
-touch "$flag_home/.config/mrcall-ai-kit/router.on"
+mkdir -p "$flag_home/.config/pa2s"
+touch "$flag_home/.config/pa2s/router.on"
 out="$(HOME="$flag_home" printf '{"session_id":"t1","cwd":"/nonexistent-xyz","transcript_path":"/tmp/t.jsonl"}' | HOME="$flag_home" python3 "$KIT_DIR/claude/scripts/router-hook.py"; printf .)"
 # The flag is on but no docs/ tree is in reach, so the hook has no path to name
 # and prints nothing at all -- not even a blank line, which would reach the model
@@ -97,15 +97,15 @@ out="$(HOME="$flag_home" printf '{"session_id":"t1","cwd":"/nonexistent-xyz","tr
 [[ "$out" == "." ]] || { echo "expected no output without a docs/ dir, got: $out" >&2; exit 1; }
 
 docs_home="$TEST_ROOT/docs-home"
-mkdir -p "$docs_home/.config/mrcall-ai-kit" "$docs_home/repo/docs"
-touch "$docs_home/.config/mrcall-ai-kit/router.on"
+mkdir -p "$docs_home/.config/pa2s" "$docs_home/repo/docs"
+touch "$docs_home/.config/pa2s/router.on"
 out="$(HOME="$docs_home" bash -c "printf '{\"session_id\":\"t1\",\"cwd\":\"$docs_home/repo\",\"transcript_path\":\"/tmp/t.jsonl\"}' | python3 '$KIT_DIR/claude/scripts/router-hook.py'")"
 [[ "$out" == *"Session memory"* ]] || { echo "expected memory note with a docs/ dir, got: $out" >&2; exit 1; }
 [[ "$out" == *"docs/sessions/t1.md"* ]] || { echo "expected the session file path in the memory note, got: $out" >&2; exit 1; }
 # A scheduled headless run keeps no session memory and says so in its environment.
 out="$(HOME="$docs_home" MRCALL_KIT_SESSION_MEMORY=off bash -c "printf '{\"session_id\":\"t2\",\"cwd\":\"$docs_home/repo\",\"transcript_path\":\"/tmp/t.jsonl\"}' | python3 '$KIT_DIR/claude/scripts/router-hook.py'"; printf .)"
 [[ "$out" == "." ]] || { echo "expected no output with MRCALL_KIT_SESSION_MEMORY=off, got: $out" >&2; exit 1; }
-[[ ! -e "$docs_home/.config/mrcall-ai-kit/sessions/t2" ]] || { echo "opted-out run must not be pinned" >&2; exit 1; }
+[[ ! -e "$docs_home/.config/pa2s/sessions/t2" ]] || { echo "opted-out run must not be pinned" >&2; exit 1; }
 echo "router-hook.py dormancy + memory note: PASS"
 
 # One routed turn: <home> <payload> -> the memory note the hook prints.
@@ -113,9 +113,9 @@ hook_run() { printf '%s' "$2" | HOME="$1" python3 "$KIT_DIR/claude/scripts/route
 
 # ── the session path is pinned: a cd mid-session must not move it ──────────
 pin_home="$TEST_ROOT/pin-home"
-mkdir -p "$pin_home/.config/mrcall-ai-kit" \
+mkdir -p "$pin_home/.config/pa2s" \
          "$pin_home/repo/docs" "$pin_home/repo/sub/docs" "$pin_home/elsewhere/docs"
-touch "$pin_home/.config/mrcall-ai-kit/router.on"
+touch "$pin_home/.config/pa2s/router.on"
 # Every later directory has a docs/ tree of its own, so the old cwd-derived rule
 # would have named a different file on each of these turns.
 for dir in "$pin_home/repo" "$pin_home/repo/sub" "$pin_home/elsewhere"; do
@@ -131,9 +131,9 @@ echo "router-hook.py pins the session path across a cd: PASS"
 
 # ── an existing session file wins, and one session never gets two ──────────
 guard_home="$TEST_ROOT/guard-home"
-mkdir -p "$guard_home/.config/mrcall-ai-kit" \
+mkdir -p "$guard_home/.config/pa2s" \
          "$guard_home/repo/docs/sessions" "$guard_home/repo/sub/docs/sessions"
-touch "$guard_home/.config/mrcall-ai-kit/router.on"
+touch "$guard_home/.config/pa2s/router.on"
 # A session already split by the old rule: first routed turn happens deeper than
 # the file it has been accumulating, and no pin exists yet.
 printf -- '---\nstatus: open\n---\n' > "$guard_home/repo/docs/sessions/s2.md"
@@ -150,8 +150,8 @@ echo "router-hook.py adopts an existing session file: PASS"
 
 # ── the starting directory survives in the transcript path ─────────────────
 tr_home="$TEST_ROOT/tr-home"
-mkdir -p "$tr_home/.config/mrcall-ai-kit" "$tr_home/repo/docs" "$tr_home/repo/sub/docs"
-touch "$tr_home/.config/mrcall-ai-kit/router.on"
+mkdir -p "$tr_home/.config/pa2s" "$tr_home/repo/docs" "$tr_home/repo/sub/docs"
+touch "$tr_home/.config/pa2s/router.on"
 # Claude Code's project directory: the start directory, slashes and dots dashed.
 encoded="$tr_home/repo"; encoded="${encoded//\//-}"; encoded="${encoded//./-}"
 out="$(hook_run "$tr_home" "{\"session_id\":\"s4\",\"cwd\":\"$tr_home/repo/sub\",\"transcript_path\":\"$tr_home/.claude/projects/$encoded/s4.jsonl\"}")"

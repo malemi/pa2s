@@ -5,7 +5,7 @@ description: Resume from the most recent other session's own hand-off, or the on
 Run:
 
 ```
-python3 "${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}/recall" resume $ARGUMENTS
+python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" resume $ARGUMENTS
 ```
 
 With no argument this finds the project's most recent OTHER session (preferring, on Claude Code,

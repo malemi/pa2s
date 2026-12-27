@@ -21,7 +21,7 @@ one real workflow inside the user's active coding agent.
 
 **Try it now:**
 - On **Claude Code** or **OpenCode**, run `/ai-help`.
-- On **Codex** or **Antigravity (`agy`)**, run `~/.config/mrcall-ai-kit/ai-help.sh` (or ask *"What PA²S skills are installed?"*).
+- On **Codex** or **Antigravity (`agy`)**, run `~/.config/pa2s/ai-help.sh` (or ask *"What PA²S skills are installed?"*).
 - On **Muse Code**, ask *"What PA²S skills are installed in `~/.agents/skills`?"* directly (running `ai-help.sh` outside Claude Code, OpenCode, or `agy` defaults to Codex).
 
 **What to remember:**
@@ -65,7 +65,7 @@ one real workflow inside the user's active coding agent.
 3. Run `/ai-resume` (no ID needed).
 
 **Why it works:**
-- PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) of a repository into **one local per-project store** on your machine (`~/.local/state/mrcall-ai-kit/memory/` by default; overridable via `XDG_STATE_HOME` / `MRCALL_KIT_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported readers within the import budget even when hooks are off).
+- PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) of a repository into **one local per-project store** on your machine (`~/.local/state/pa2s/memory/` by default; overridable via `XDG_STATE_HOME` / `MRCALL_KIT_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported readers within the import budget even when hooks are off).
 - Want to target a specific older session instead of the latest? Pass an 8+ character ID prefix or a session name: `/ai-resume <ID-OR-NAME>`.
 
 *Reply `next` for Lesson 3, or ask a question about switching clients.*
@@ -122,7 +122,7 @@ Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-ha
 - `reviewer` — judges briefs, plans, milestones, and final delivery.
 
 **Try it now:**
-- On **Claude Code** or **OpenCode**, run `/ai-budget` (or `python3 ~/.config/mrcall-ai-kit/ai-budget.py`) to inspect the active budget (`low`, `medium` default, or `high`) and switch tiers offline (`/ai-budget low|medium|high`).
+- On **Claude Code** or **OpenCode**, run `/ai-budget` (or `python3 ~/.config/pa2s/ai-budget.py`) to inspect the active budget (`low`, `medium` default, or `high`) and switch tiers offline (`/ai-budget low|medium|high`).
 - **Codex** and **Antigravity (`agy`)** role agents inherit your active session model and are not switched by `/ai-budget`.
 
 Restart OpenCode after changing tiers.
@@ -141,7 +141,7 @@ Restart OpenCode after changing tiers.
 1. **Shared local `board`** (opt-in feature `board`):
    Every client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed notes, record scope claims, link handoffs, and raise or lift `HOLD` / `VETO` gates in an owner-only local SQLite store.
 2. **Local operator dashboard (`127.0.0.1`)** (opt-in feature `dashboard`, Linux, dormant by default):
-   Run `~/.config/mrcall-ai-kit/dashboard start` from your terminal for an ephemeral-token browser control room showing `recall` handoffs and the live `board` feed. The dashboard alone can read existing supervision tasks and recorded spend. Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature.
+   Run `~/.config/pa2s/dashboard start` from your terminal for an ephemeral-token browser control room showing `recall` handoffs and the live `board` feed. The dashboard alone can read existing supervision tasks and recorded spend. Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature.
 3. **PM supervisor vs. in-session orchestrator:**
    - **`supervisor`** (experimental, Linux-only, feature `supervision`): checks progress and board vetoes over running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
    - **`/orchestrator`** (OpenCode only): an in-session lead writing plans directly and delegating to `execute` (when `workers` is installed), `verify` and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`, `general`, and `scout` inside one OpenCode workspace.
@@ -167,7 +167,7 @@ isolating access.
 Start one dashboard for both sets of tasks. It opens no client chats.
 
 ```bash
-~/.config/mrcall-ai-kit/dashboard start \
+~/.config/pa2s/dashboard start \
   --supervision-state-dir "$HOME/.local/state/api-sup" \
   --supervision-state-dir "$HOME/.local/state/web-sup"
 ```
@@ -183,4 +183,4 @@ destination of a board post. Both projects remain visible.
 - **Full command & skill reference:** [commands](https://github.com/malemi/pa2s/blob/main/docs/commands.md)
 - **End-to-end user guide:** [user-guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md)
 - **Platform capability register:** [platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)
-- Anytime you forget a command or capability inside a session, run `/ai-help` on Claude Code or OpenCode, `~/.config/mrcall-ai-kit/ai-help.sh` on Codex or `agy`, or ask *"I want to do a pa2s tutorial"* again and jump straight to any lesson number (`0`–`6`).
+- Anytime you forget a command or capability inside a session, run `/ai-help` on Claude Code or OpenCode, `~/.config/pa2s/ai-help.sh` on Codex or `agy`, or ask *"I want to do a pa2s tutorial"* again and jump straight to any lesson number (`0`–`6`).

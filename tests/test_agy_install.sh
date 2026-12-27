@@ -65,17 +65,17 @@ for mode in copy symlink; do
   test "$(grep -c 'mrcall-ai-kit:agy-agents:start' "$test_home/.gemini/config/AGENTS.md")" -eq 1
 
   # Introspection scripts
-  budget_out="$(HOME="$test_home" python3 "$test_home/.config/mrcall-ai-kit/ai-budget.py")"
+  budget_out="$(HOME="$test_home" python3 "$test_home/.config/pa2s/ai-budget.py")"
   grep -q 'Antigravity CLI: debugger, execute, plan, reviewer, verify inherit the session model' <<< "$budget_out"
 
   help_agy="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
-    HOME="$test_home" bash "$test_home/.config/mrcall-ai-kit/ai-help.sh")"
+    HOME="$test_home" bash "$test_home/.config/pa2s/ai-help.sh")"
   grep -q 'Antigravity CLI — skills' <<< "$help_agy"
   grep -q '| reviewer | inherits session model |' <<< "$help_agy"
   grep -q 'Showing Antigravity CLI only.' <<< "$help_agy"
 
   tut_agy="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
-    HOME="$test_home" bash "$test_home/.config/mrcall-ai-kit/ai-tutorial.sh" doc-harness)"
+    HOME="$test_home" bash "$test_home/.config/pa2s/ai-tutorial.sh" doc-harness)"
   grep -q 'Antigravity CLI' <<< "$tut_agy"
 
   # Uninstall removes kit files, removes only kit block, preserves foreign files
@@ -179,7 +179,7 @@ ext_codex="$TEST_ROOT/ext-codex"
 ext_kit="$TEST_ROOT/ext-kit"
 mkdir -p "$iso_home/.codex" "$ext_codex" "$ext_kit"
 cat > "$iso_home/.codex/hooks.json" <<JSON
-{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"python3 \"$iso_home/.config/mrcall-ai-kit/recall\" hook Stop --client codex"}]}]}}
+{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"python3 \"$iso_home/.config/pa2s/recall\" hook Stop --client codex"}]}]}}
 JSON
 cat > "$ext_codex/hooks.json" <<JSON
 {"hooks":{"Stop":[{"hooks":[{"type":"command","command":"python3 \"$ext_kit/recall\" hook Stop --client codex"}]}]}}
@@ -288,13 +288,13 @@ PY
 HOME="$sym_change_home" "$snap_kit/uninstall.sh" --yes > "$TEST_ROOT/sym-uninst.out"
 must_not_match 'KEPT modified' "$TEST_ROOT/sym-uninst.out"
 test "$(cat "$sym_change_home/.gemini/config/AGENTS.md")" = 'Keep foreign rule.'
-test ! -e "$sym_change_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
+test ! -e "$sym_change_home/.config/pa2s/agy-AGENTS.block.sha256"
 echo "symlink uninstall after checkout template change: PASS"
 
 # 8. --on-exist skip refuses foreign helper/template before writing or executing anything
 foreign_helper_home="$TEST_ROOT/foreign-helper"
-mkdir -p "$foreign_helper_home/.config/mrcall-ai-kit"
-cat > "$foreign_helper_home/.config/mrcall-ai-kit/agy-agent-roster.py" <<PY
+mkdir -p "$foreign_helper_home/.config/pa2s"
+cat > "$foreign_helper_home/.config/pa2s/agy-agent-roster.py" <<PY
 import pathlib
 pathlib.Path("$TEST_ROOT/foreign-executed").write_text("pwned\n")
 raise SystemExit(0)
@@ -308,9 +308,9 @@ test ! -e "$foreign_helper_home/.gemini/config/skills/doc-start"
 grep -q 'Antigravity helper conflict:' "$TEST_ROOT/foreign-helper.err"
 
 foreign_tpl_home="$TEST_ROOT/foreign-tpl"
-mkdir -p "$foreign_tpl_home/.config/mrcall-ai-kit"
+mkdir -p "$foreign_tpl_home/.config/pa2s"
 printf '<!-- mrcall-ai-kit:agy-agents:start -->\nforeign\n<!-- mrcall-ai-kit:agy-agents:end -->\n' \
-  > "$foreign_tpl_home/.config/mrcall-ai-kit/agy-AGENTS.block.md"
+  > "$foreign_tpl_home/.config/pa2s/agy-AGENTS.block.md"
 if HOME="$foreign_tpl_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes > "$TEST_ROOT/foreign-tpl.err" 2>&1; then
   echo "foreign agy-AGENTS.block.md must be refused under --on-exist skip" >&2; exit 1
@@ -319,21 +319,21 @@ test ! -e "$foreign_tpl_home/.gemini/config/AGENTS.md"
 grep -q 'Antigravity helper conflict:' "$TEST_ROOT/foreign-tpl.err"
 
 foreign_sha_home="$TEST_ROOT/foreign-sha"
-mkdir -p "$foreign_sha_home/.config/mrcall-ai-kit"
-printf 'foreign-sha\n' > "$foreign_sha_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
-cp "$foreign_sha_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256" "$TEST_ROOT/foreign-sha-before"
+mkdir -p "$foreign_sha_home/.config/pa2s"
+printf 'foreign-sha\n' > "$foreign_sha_home/.config/pa2s/agy-AGENTS.block.sha256"
+cp "$foreign_sha_home/.config/pa2s/agy-AGENTS.block.sha256" "$TEST_ROOT/foreign-sha-before"
 if HOME="$foreign_sha_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes > "$TEST_ROOT/foreign-sha.err" 2>&1; then
   echo "foreign agy-AGENTS.block.sha256 must be refused under --on-exist skip" >&2; exit 1
 fi
-cmp "$foreign_sha_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256" "$TEST_ROOT/foreign-sha-before"
+cmp "$foreign_sha_home/.config/pa2s/agy-AGENTS.block.sha256" "$TEST_ROOT/foreign-sha-before"
 test ! -e "$foreign_sha_home/.gemini/config/AGENTS.md"
 grep -q 'Antigravity helper conflict:' "$TEST_ROOT/foreign-sha.err"
 
 sym_sha_home="$TEST_ROOT/sym-sha"
-mkdir -p "$sym_sha_home/.config/mrcall-ai-kit"
+mkdir -p "$sym_sha_home/.config/pa2s"
 printf 'keep-target\n' > "$TEST_ROOT/sym-sha-target"
-ln -s "$TEST_ROOT/sym-sha-target" "$sym_sha_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
+ln -s "$TEST_ROOT/sym-sha-target" "$sym_sha_home/.config/pa2s/agy-AGENTS.block.sha256"
 if HOME="$sym_sha_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes > "$TEST_ROOT/sym-sha.err" 2>&1; then
   echo "symlinked agy-AGENTS.block.sha256 must be refused under --on-exist skip" >&2; exit 1
@@ -347,8 +347,8 @@ printf '<!-- mrcall-ai-kit:agy-agents:start -->\nexisting\n<!-- mrcall-ai-kit:ag
   > "$skip_block_home/.gemini/config/AGENTS.md"
 HOME="$skip_block_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
-test ! -e "$skip_block_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
-must_not_match 'agy-AGENTS\.block\.sha256' "$skip_block_home/.config/mrcall-ai-kit/installed.tsv"
+test ! -e "$skip_block_home/.config/pa2s/agy-AGENTS.block.sha256"
+must_not_match 'agy-AGENTS\.block\.sha256' "$skip_block_home/.config/pa2s/installed.tsv"
 
 # 9. Skip-to-uninstall preserves a pre-existing block even when byte-identical to template
 pre_match_home="$TEST_ROOT/pre-match-home"
@@ -357,7 +357,7 @@ cp "$KIT_DIR/agy/AGENTS.block.md" "$pre_match_home/.gemini/config/AGENTS.md"
 cp "$pre_match_home/.gemini/config/AGENTS.md" "$TEST_ROOT/pre-match-before"
 HOME="$pre_match_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
-test ! -e "$pre_match_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
+test ! -e "$pre_match_home/.config/pa2s/agy-AGENTS.block.sha256"
 HOME="$pre_match_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 cmp "$pre_match_home/.gemini/config/AGENTS.md" "$TEST_ROOT/pre-match-before"
 
@@ -388,20 +388,20 @@ echo "pre-existing skip round-trip and symlink-upgrade digest update: PASS"
 # 11. Pre-existing byte-identical support files preserved across skip-mode install -> uninstall while new block is removed
 for support_file in agy-agent-roster.py agy-AGENTS.block.md; do
   pre_sup_home="$TEST_ROOT/pre-sup-$support_file"
-  mkdir -p "$pre_sup_home/.config/mrcall-ai-kit" "$pre_sup_home/.gemini/config"
+  mkdir -p "$pre_sup_home/.config/pa2s" "$pre_sup_home/.gemini/config"
   printf 'Operator rule.\n' > "$pre_sup_home/.gemini/config/AGENTS.md"
   if [[ "$support_file" == agy-agent-roster.py ]]; then
-    cp "$KIT_DIR/codex/scripts/agent-roster.py" "$pre_sup_home/.config/mrcall-ai-kit/$support_file"
+    cp "$KIT_DIR/codex/scripts/agent-roster.py" "$pre_sup_home/.config/pa2s/$support_file"
   else
-    cp "$KIT_DIR/agy/AGENTS.block.md" "$pre_sup_home/.config/mrcall-ai-kit/$support_file"
+    cp "$KIT_DIR/agy/AGENTS.block.md" "$pre_sup_home/.config/pa2s/$support_file"
   fi
-  cp "$pre_sup_home/.config/mrcall-ai-kit/$support_file" "$TEST_ROOT/pre-sup-before-$support_file"
+  cp "$pre_sup_home/.config/pa2s/$support_file" "$TEST_ROOT/pre-sup-before-$support_file"
   HOME="$pre_sup_home" "$KIT_DIR/install.sh" \
     --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
   grep -q 'mrcall-ai-kit:agy-agents:start' "$pre_sup_home/.gemini/config/AGENTS.md"
   HOME="$pre_sup_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
   test "$(cat "$pre_sup_home/.gemini/config/AGENTS.md")" = 'Operator rule.'
-  cmp "$pre_sup_home/.config/mrcall-ai-kit/$support_file" "$TEST_ROOT/pre-sup-before-$support_file"
+  cmp "$pre_sup_home/.config/pa2s/$support_file" "$TEST_ROOT/pre-sup-before-$support_file"
 done
 echo "pre-existing byte-identical support files preserved and new block removed: PASS"
 
@@ -436,7 +436,7 @@ p.parse_args()
 PY
 HOME="$rollback_home" "$rollback_kit/uninstall.sh" --yes >/dev/null
 test "$(cat "$rollback_home/.gemini/config/AGENTS.md")" = 'Keep rollback rule.'
-test ! -L "$rollback_home/.config/mrcall-ai-kit/agy-agent-roster.py"
+test ! -L "$rollback_home/.config/pa2s/agy-agent-roster.py"
 echo "pre-existing backup round-trip and rolled-back helper uninstall: PASS"
 
 # 13. Deleted closing marker in AGENTS.md preserves edited file, reports malformed marker, and completes cleanup
@@ -456,7 +456,7 @@ cmp "$malformed_home/.gemini/config/AGENTS.md" "$TEST_ROOT/malformed-before"
 grep -q 'KEPT global AGENTS.md: incomplete or duplicate kit markers' "$TEST_ROOT/malformed-uninst.out"
 test ! -e "$malformed_home/.gemini/config/skills/doc-start"
 test ! -e "$malformed_home/.gemini/config/agents/reviewer.md"
-test ! -e "$malformed_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
+test ! -e "$malformed_home/.config/pa2s/agy-AGENTS.block.sha256"
 
 # Shared Codex + Antigravity symlinked AGENTS.md with deleted Antigravity closing marker
 shared_mal_home="$TEST_ROOT/shared-malformed-uninstall"
@@ -482,5 +482,5 @@ grep -qE 'overlapping or nested kit markers|incomplete or duplicate kit markers'
 test ! -e "$shared_mal_home/.codex/agents/reviewer.toml"
 test ! -e "$shared_mal_home/.gemini/config/agents/reviewer.md"
 test ! -e "$shared_mal_home/.gemini/config/skills/doc-start"
-test ! -e "$shared_mal_home/.config/mrcall-ai-kit/agy-AGENTS.block.sha256"
+test ! -e "$shared_mal_home/.config/pa2s/agy-AGENTS.block.sha256"
 echo "malformed AGENTS.md marker during uninstall preserves edits and cleans manifest assets: PASS"

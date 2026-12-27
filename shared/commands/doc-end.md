@@ -25,7 +25,7 @@ The change set is `git diff <doc_baseline_commit>..HEAD`, plus staged, unstaged 
 ## Phase 2 — Gather
 From the diff: structure, dependencies, tests, debt. From the session, which git cannot show: decisions and reasons, rejected approaches, corrections, constraints. Read `docs/sessions/<id>.md` only if the router named it this turn.
 
-Messages, with `kit="${MRCALL_KIT_HOME:-$HOME/.config/mrcall-ai-kit}"`:
+Messages, with `kit="${MRCALL_KIT_HOME:-$HOME/.config/pa2s}"`:
 - `python3 "$kit/recall" open --existing --session "$CLAUDE_CODE_SESSION_ID"` (Codex: `$CODEX_THREAD_ID`): decide each in Phase 3. No store, one a sandbox keeps read-only, or no known session: say so and go on.
 - `python3 "$kit/recall" open --existing --since <doc_baseline_date>`: other sessions' messages; settle those this work answered and report how many older ones remain open.
 

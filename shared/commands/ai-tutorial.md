@@ -11,10 +11,10 @@ Argument: `$ARGUMENTS` — empty for the capabilities installed in this runtime,
 capability name (`sc`, `router`, `doc-harness`, …) for that one section, or
 `all` for every runtime on this machine.
 
-!`bash "$HOME/.config/mrcall-ai-kit/ai-tutorial.sh" $ARGUMENTS`
+!`bash "$HOME/.config/pa2s/ai-tutorial.sh" $ARGUMENTS`
 
 If the block above is empty or reports a missing script, the kit is not
-installed for this runtime: point at `./install.sh` in the mrcall-ai-kit repo
+installed for this runtime: point at `./install.sh` in the PA²S repository
 and say nothing else.
 
 This answers "what is it for"; `/ai-help` answers "what do I have". Two

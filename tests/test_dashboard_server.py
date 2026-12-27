@@ -340,17 +340,17 @@ console.log(true);
         srv = self._start_threaded_server()
         port = srv.actual_port
         self.assertEqual(srv.server_address[0], '127.0.0.1')
-        self.assertFalse((self.xdg_state / 'mrcall-ai-kit').exists())
+        self.assertFalse((self.xdg_state / 'pa2s').exists())
 
         st = dash_server.status_dashboard(env=os.environ)
         self.assertFalse(st['running'])
-        self.assertFalse((self.xdg_state / 'mrcall-ai-kit').exists())
+        self.assertFalse((self.xdg_state / 'pa2s').exists())
 
         headers = {'Authorization': f'Bearer {srv.state.auth_token}'}
         for path in ('/', '/app.js', '/api/session', '/api/overview', '/api/recall', '/api/board', '/api/supervision'):
             status, _, body = _raw_http(port, 'GET', path, headers=headers)
             self.assertEqual(status, 200, (path, body))
-        self.assertFalse((self.xdg_state / 'mrcall-ai-kit').exists())
+        self.assertFalse((self.xdg_state / 'pa2s').exists())
 
     def test_security_headers_host_origin_query_token_csrf_and_auth(self):
         srv = self._start_threaded_server()
@@ -463,7 +463,7 @@ console.log(true);
         entry = ROOT / 'shared/scripts/dashboard.py'
         env = os.environ.copy()
         env.pop('PYTHONDONTWRITEBYTECODE', None)
-        dash_home = self.xdg_state / 'mrcall-ai-kit/dashboard'
+        dash_home = self.xdg_state / 'pa2s/dashboard'
         board_home = Path(self.tmp.name) / 'custom-board'
 
         # Non-127.0.0.1 --host strictly refused cleanly
@@ -558,7 +558,7 @@ console.log(true);
         subprocess.run(['git', '-C', str(main_repo), 'worktree', 'add', '-b', 'wt-branch', str(wt_repo)], check=True, capture_output=True)
 
         # Populate recall with BOTH an older valid checkpoint (t=10) and a newer invalid/placeholder checkpoint (t=20)
-        mem_proj_dir = self.xdg_state / 'mrcall-ai-kit/memory/projects'
+        mem_proj_dir = self.xdg_state / 'pa2s/memory/projects'
         mem_proj_dir.mkdir(parents=True, exist_ok=True)
         mem_db_path = mem_proj_dir / 'proj-abc.sqlite'
         with sqlite3.connect(mem_db_path) as mconn:
@@ -571,7 +571,7 @@ console.log(true);
             )
             mconn.execute("INSERT INTO checkpoints VALUES(?,?,?,?,?,?)", ('claude', SUP_SID, 10.0, VALID_HANDOFF, 'received', 't1'))
             mconn.execute("INSERT INTO checkpoints VALUES(?,?,?,?,?,?)", ('claude', SUP_SID, 20.0, INVALID_HANDOFF, 'received', 't2'))
-        with sqlite3.connect(self.xdg_state / 'mrcall-ai-kit/memory/catalog.sqlite') as cconn:
+        with sqlite3.connect(self.xdg_state / 'pa2s/memory/catalog.sqlite') as cconn:
             cconn.executescript(f"CREATE TABLE projects(root TEXT PRIMARY KEY, db_path TEXT NOT NULL, activated_at REAL); INSERT INTO projects VALUES('{main_repo}', '{mem_db_path}', 10.0);")
 
         # Verify shared StoreError identity inside _load_supervision_package
@@ -593,7 +593,7 @@ console.log(true);
         tr_codex = FakeTransport('codex', {
             TGT_SID: {'meta': {'id': TGT_SID, 'canAcceptDirectInput': True, 'parentThreadId': None}, 'obs': zero_obs},
         })
-        sup_dir = self.xdg_state / 'mrcall-ai-kit/custom-sup'
+        sup_dir = self.xdg_state / 'pa2s/custom-sup'
         srv = self._start_threaded_server(
             supervision_state_dirs=[str(sup_dir)],
             transport_for=lambda rt: {'claude': tr_claude, 'codex': tr_codex}[rt],
@@ -760,7 +760,7 @@ console.log(true);
         for s in ('-wal', '-shm'):
             self.assertFalse((special_board / f'board.sqlite3{s}').exists())
 
-        mem_proj_dir = self.xdg_state / 'mrcall-ai-kit/memory/projects'
+        mem_proj_dir = self.xdg_state / 'pa2s/memory/projects'
         mem_proj_dir.mkdir(parents=True, exist_ok=True)
         wal_mem_db = mem_proj_dir / 'wal-proj.sqlite'
         with sqlite3.connect(wal_mem_db) as mconn:
@@ -817,7 +817,7 @@ console.log(true);
         }
         tr_claude = FakeTransport('claude', {SUP_SID: {'meta': {'id': SUP_SID, 'canAcceptDirectInput': True, 'parentThreadId': None}, 'obs': zero_obs}})
         tr_codex = FakeTransport('codex', {TGT_SID: {'meta': {'id': TGT_SID, 'canAcceptDirectInput': True, 'parentThreadId': None}, 'obs': zero_obs}})
-        sup_dir = self.xdg_state / 'mrcall-ai-kit/sup-clean'
+        sup_dir = self.xdg_state / 'pa2s/sup-clean'
         srv2 = self._start_threaded_server(
             board_home=special_board,
             supervision_state_dirs=[str(sup_dir)],
@@ -834,7 +834,7 @@ console.log(true);
         }
         st, _, p_ok = _raw_http(srv2.actual_port, 'POST', '/api/supervision/preview', headers=h2, body=json.dumps(base_req))
         self.assertEqual(st, 200, p_ok)
-        self.assertFalse((self.xdg_state / 'mrcall-ai-kit/ledger/ledger.sqlite3').exists())
+        self.assertFalse((self.xdg_state / 'pa2s/ledger/ledger.sqlite3').exists())
         self.assertFalse((sup_dir / 'state.sqlite3').exists())
 
         # interval_seconds=0 rejected in preview
@@ -1131,7 +1131,7 @@ console.log(true);
     def test_v9161_m4_prevalidation_rollback_json_and_allowance(self):
         sup_mod = dash_data._load_supervision_package()
         SupStore = sup_mod['store'].Store
-        sup_dir = self.xdg_state / 'mrcall-ai-kit/supervision'
+        sup_dir = self.xdg_state / 'pa2s/supervision'
         # 2. Late post-cron failure on preexisting binding (was_active=True, cron_changed=True) rolls back cron cleanly
         pre_store = SupStore(sup_dir)
         try:
@@ -1261,7 +1261,7 @@ console.log(true);
     def test_v9161_m4_p1_remediation(self):
         sup_mod = dash_data._load_supervision_package()
         SupStore = sup_mod['store'].Store
-        sup_dir = self.xdg_state / 'mrcall-ai-kit/supervision'
+        sup_dir = self.xdg_state / 'pa2s/supervision'
 
         # 2. P1 Finding 5: Cron modifying pre-existing crontab restores exact previous crontab on late failure; failing restore surfaces DashboardError
         prior_crontab = '# keep unrelated line\n0 * * * * /bin/echo keep\n# mrcall-ai-kit:supervision:old:start\n* * * * * /bin/old\n# mrcall-ai-kit:supervision:old:end\n'
