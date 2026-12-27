@@ -93,6 +93,8 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Next
 
+- Operator follow-up `op-d32903dd47`: resume the pending documentation, README and website work after the reviewed-defect patch release.
+
 - The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) has M3 and M4 pending for the session-model roles on Codex and Antigravity CLI.
 
 - Before resuming supervision after upgrading from v9.16.0 or earlier, follow the recovery procedure in the supervision guide across every root sharing the ledger.

@@ -21,7 +21,7 @@ python3 "$board_cli" feed --limit 25
 
 ## Reactive cross-provider messaging
 
-Addressed `post`, `question`, `reply`, and `handoff` calls push directly to live target sessions (`claude`, `codex`, `opencode`, `agy`; `muse` stays pull-only) unless `--no-push` is passed, a live `board wait --for-me` lease owns delivery, or `board router` is running.
+Addressed `post`, `question`, `reply`, and `handoff` calls push directly to live target sessions (`claude`, `codex`, `opencode`, `agy`; `muse` stays pull-only) unless `--no-push` is passed, a live `board wait --for-me` lease matches the entry, or `board router` is running. Automatic delivery keeps the selected target. Inspect `deliveries` for pending or unresolved outcomes before retrying; board history remains available through `feed`.
 
 ```sh
 # Register this session's presence (required once for agy to capture its private LS endpoint)
