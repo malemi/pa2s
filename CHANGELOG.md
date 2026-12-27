@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.23.0 — 2026-12-27
+
 - **Current role models, without an OpenRouter key.** Claude Code and OpenCode role choices use the free catalogue’s embedded Artificial Analysis scores. The medium OpenCode planning and lead roles retain a $6 per million output-token ceiling.
 - **Installer updates retain recorded backups.** Unchanged kit-owned files can be replaced without creating another backup, including when a new release changes their contents.
 
