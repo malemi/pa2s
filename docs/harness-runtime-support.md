@@ -103,7 +103,7 @@ What `doc-end` delivers to the model before it starts, workflow plus entry file,
 | Codex | 39,002 | 10,811 |
 | Antigravity CLI | 39,012 | 10,821 |
 
-`release.md` (5,753 bytes) and `oversized.md` (4,032 bytes) are read only when they apply.
+`release.md` (6,774 bytes) and `oversized.md` (4,032 bytes) are read only when they apply.
 
 The workflow was run natively on Claude Code only: one development closure
 with a pending release (Claude Code 2.1.357, Opus 5.6, interactive, in a disposable repository with its own message
