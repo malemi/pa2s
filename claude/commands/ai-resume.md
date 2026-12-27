@@ -20,6 +20,11 @@ back. An id matching more than one session is refused with the matches listed; s
 compaction this session is given that session's hand-off back; unless the command is refused,
 the output's last line says whether the record was made.
 
+If the installed `recall` helper is missing or incompatible, report its failure
+and give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
+with the `memory` feature selected. Restart the client after updating, then retry.
+Do not execute the updater.
+
 If it reports no other session, say so in one line and wait for the operator's next request;
 invent nothing.
 

@@ -16,9 +16,9 @@ current budget, models, selection dates and refresh status.
 !`python3 "$HOME/.config/pa2s/ai-budget.py" --report $ARGUMENTS`
 
 The script prints something for every outcome, a refusal included. If the block
-above is empty or reports a missing script, the script did not run: the kit is
-not installed for this runtime, so point at `./install.sh` in the PA²S
-repository and say nothing else.
+above is empty or reports a missing script, the script did not run. Give the
+operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh` to install or update
+the kit, then restart the client. Do not execute the updater.
 
 Never choose a budget level for the user or name a model to use instead.
 The kit chooses each role's model for each budget. Automatic refresh is off

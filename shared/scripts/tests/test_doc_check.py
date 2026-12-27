@@ -18,6 +18,7 @@ CHECKER = Path(__file__).parents[1] / "doc-check.py"
 COMMANDS = Path(__file__).parents[2] / "commands"
 HARNESS_DOC = Path(__file__).parents[3] / "docs" / "documentation-harness.md"
 HARNESS_TEMPLATE = Path(__file__).parents[2] / "templates" / "AGENTS.block.md"
+UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
 SCOPE = (
     "<!-- doc-scope:start -->\n"
     "Scope: Test routing document.\n"
@@ -434,7 +435,7 @@ class DocCheckTests(Repository):
             "0": ("must be a positive integer",),
             "7": ("docs harness version 7 is older than installed version 9", "migrate docs/"),
             "8": ("docs harness version 8 is older than installed version 9", "migrate docs/"),
-            "10": ("newer than installed version 9", "upgrade the installed"),
+            "10": ("newer than installed version 9", "upgrade the installed", UPDATE_COMMAND),
         }
         for version, expected in cases.items():
             with self.subTest(version=version):
@@ -448,6 +449,26 @@ class DocCheckTests(Repository):
                 self.assertEqual(len(facts["violations"]["PROFILE"]), 1)
                 for text in expected:
                     self.assertIn(text, facts["violations"]["PROFILE"][0])
+                if version != "10":
+                    self.assertNotIn(UPDATE_COMMAND, facts["violations"]["PROFILE"][0])
+
+    def test_incomplete_installed_checker_names_the_update_command(self) -> None:
+        checker = self.kit_home / "doc-check.py"
+        shutil.copyfile(CHECKER, checker)
+        self.env.pop("MRCALL_DOC_HARNESS_TEMPLATE", None)
+        for flags, problem in (
+            ([], "canonical AGENTS.md managed block is not installed"),
+            (["--completion", "check"], "completion helper is not installed"),
+        ):
+            with self.subTest(flags=flags):
+                result = subprocess.run(
+                    [sys.executable, str(checker), "--repo", str(self.root), "--json", *flags],
+                    env=self.env, text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                data = json.loads(result.stdout)
+                reasons = data["reasons"] if flags else data["violations"]["HARNESS TEMPLATE"]
+                self.assertTrue(any(problem in reason and UPDATE_COMMAND in reason for reason in reasons))
 
     def test_every_plan_status_is_valid_and_only_unfinished_plans_are_open(self) -> None:
         for status in ("planned", "active", "blocked", "failed", "completed", "superseded"):
@@ -931,6 +952,17 @@ class DocCheckMemoryStartupTests(Repository):
         self.assertEqual(list(facts["violations"]), ["PLAN STATUS"])
         self.assertNotIn("memory", facts)
         self.assertIn("CANARY-BOOM", facts["advisories"]["memory"][0])
+        self.assertNotIn(UPDATE_COMMAND, facts["advisories"]["memory"][0])
+
+    def test_outdated_recall_keeps_startup_nonblocking_and_names_the_update_command(self) -> None:
+        self.write_recall("import sys\nsys.stderr.write('unknown slice command\\n')\nsys.exit(2)\n")
+        result, facts = self.startup()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("memory", facts)
+        advisory = facts["advisories"]["memory"][0]
+        self.assertIn("unknown slice command", advisory)
+        self.assertIn(UPDATE_COMMAND, advisory)
+        self.assertIn("memory feature selected", advisory)
 
     def test_malformed_output_is_an_advisory(self) -> None:
         self.write_recall("print('not json')\n")

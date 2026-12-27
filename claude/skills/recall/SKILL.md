@@ -4,6 +4,12 @@ description: Search this project's own record of earlier sessions across Claude 
 ---
 
 Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" ...` with the project shell.
+
+If the installed `recall` helper is missing or incompatible, report its failure
+and give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
+with the `memory` feature selected. Restart the client after updating, then retry.
+Do not execute the updater.
+
 The command imports from the clients' files when it reads; the hooks that keep the record current
 between reads are dormant until `recall on` has registered them on this machine. A missing store
 means nothing has been imported yet, not that nothing was said.

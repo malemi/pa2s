@@ -4,6 +4,12 @@ description: Search this project's own record of earlier sessions across Codex, 
 ---
 
 Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" ...` with a shell tool.
+
+If the installed `recall` helper is missing or incompatible, report its failure
+and give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
+with the `memory` feature selected. Restart the client after updating, then retry.
+Do not execute the updater.
+
 The command imports from the clients' files when it reads. The hooks that keep the record current
 between reads are dormant until `recall on codex` has registered them on this machine, and Codex
 then requires the operator to trust those hook definitions once in the client itself (the TUI's

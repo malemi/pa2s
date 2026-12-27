@@ -13,9 +13,10 @@ installed on this machine.
 
 !`bash "$HOME/.config/pa2s/ai-help.sh" $ARGUMENTS`
 
-If the block above is empty or reports a missing script, the kit is not
-installed for this runtime: point at `./install.sh` in the PA²S repository
-and say nothing else.
+If the block above is empty or reports a missing script, say that the kit
+needs installation or updating. Give the operator
+`curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`, then restart the client.
+Do not execute the updater.
 
 Descriptions are one line on purpose. This is an index, and an entry that needs
 more than a line is asking to be opened rather than summarised here — including

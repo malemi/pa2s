@@ -23,6 +23,11 @@ running in automatically via `ANTIGRAVITY_CONVERSATION_ID` — you never need to
 any session id yourself. An id matching more than one session is refused with the matches listed;
 say so and wait.
 
+If the installed `recall` helper is missing or incompatible, report its failure
+and give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
+with the `memory` feature selected. Restart the client after updating, then retry.
+Do not execute the updater.
+
 If it reports no other session, say so in one line and wait for the operator's next request;
 invent nothing.
 

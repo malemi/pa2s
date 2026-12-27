@@ -19,6 +19,10 @@ import tempfile
 LIMIT = "This CLI checks evidence coverage, hashes, and freshness. Lead context availability and reviewer judgments are attestations, not authenticated proof. A host can still skip this entire gate."
 ORIENTATION = {"AGENTS.md", "docs/README.md", "docs/active-context.md", "docs/.doc-profile"}
 BASELINE_KEYS = {b"doc_baseline_commit", b"doc_baseline_date"}
+REINSTALL_MEMORY = (
+    "run `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh` "
+    "with the memory feature selected, then restart the client"
+)
 
 
 class Refusal(Exception):
@@ -365,7 +369,7 @@ def ask_store(record, *args):
     if argv is None:
         return None
     result = subprocess.run(argv, capture_output=True, text=True)
-    require(result.returncode != 2, f"{argv[1]} is older than this checker; install the kit's memory feature again")
+    require(result.returncode != 2, f"{argv[1]} is older than this checker; {REINSTALL_MEMORY}")
     require(result.returncode == 0, "the session memory could not be read: " + (result.stderr.strip() or f"exit {result.returncode}"))
     return json.loads(result.stdout)
 
@@ -437,7 +441,13 @@ def write_marks(record):
             marked.update({reference: list(target) for reference in references})
             written += len(references)
         else:
-            failures.append(result.stderr.strip() if result is not None else "recall is no longer installed")
+            failure = (
+                (result.stderr.strip() or f"recall reconcile exited {result.returncode}")
+                if result is not None else "recall is no longer installed"
+            )
+            if result is None or result.returncode == 2:
+                failure += f"; {REINSTALL_MEMORY}"
+            failures.append(failure)
             remaining.append(shlex.join(argv or ["recall", "reconcile", *references, *target]))
     if written:
         save(record)

@@ -17,6 +17,7 @@ MIGRATE = SCRIPTS / "doc-migrate.py"
 CHECKER = SCRIPTS / "doc-check.py"
 TEMPLATES = SCRIPTS.parent / "templates"
 SCOPE = b"<!-- doc-scope:start -->\nScope: Fixture project routing.\n<!-- doc-scope:end -->\n"
+UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
 
 
 class MigrationTests(unittest.TestCase):
@@ -102,6 +103,53 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
+    def test_newer_profile_names_update_and_preserves_older_unsupported_diagnostic(self):
+        profile = self.root / "docs/.doc-profile"
+        for version in (5, 10):
+            with self.subTest(version=version):
+                profile.write_text(f"harness_version = {version}\nmode = leaf\nindex_file = AGENTS.md\n")
+                if version == 10:
+                    with profile.open("a") as handle:
+                        handle.write("possible_future_key = value\n")
+                before = self.tree()
+                refusal = self.invoke("inspect", expected=1)
+                self.assertFalse(refusal["ready"])
+                reason = " ".join(refusal["reasons"])
+                if version == 10:
+                    self.assertIn("newer than installed version 9", reason)
+                    self.assertIn(UPDATE_COMMAND, reason)
+                else:
+                    self.assertIn("only exact known v6/v7/v8 layouts or v9 reapplication are supported", reason)
+                    self.assertNotIn(UPDATE_COMMAND, reason)
+                self.assertEqual(before, self.tree())
+
+    def test_incomplete_or_incompatible_installed_migration_helper_names_the_update_command(self):
+        kit = self.base / "kit"
+        kit.mkdir()
+        migrate = kit / "doc-migrate.py"
+        shutil.copyfile(MIGRATE, migrate)
+        checker = kit / "doc-check.py"
+        env = dict(os.environ, MRCALL_KIT_HOME=str(kit))
+        env.pop("MRCALL_DOC_HARNESS_TEMPLATE", None)
+        argv = [sys.executable, str(migrate), "inspect", "--repo", str(self.root), "--mode", "leaf", "--json"]
+        before = self.tree()
+        for problem, content in (
+            ("documentation checker is not installed", None),
+            ("documentation checker is incompatible", b"HARNESS_VERSION = 8\n"),
+            ("canonical AGENTS.block.md is not installed", CHECKER.read_bytes()),
+        ):
+            with self.subTest(problem=problem):
+                if content is not None:
+                    checker.write_bytes(content)
+                result = subprocess.run(argv, env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                refusal = json.loads(result.stdout)
+                self.assertFalse(refusal["ready"])
+                reason = " ".join(refusal["reasons"])
+                self.assertIn(problem, reason)
+                self.assertIn(UPDATE_COMMAND, reason)
+                self.assertEqual(before, self.tree())
+
     def test_fresh_inspect_dry_run_apply_reapply_rollback(self):
         before = self.tree()
         self.run_action("inspect", "--mode", "leaf")
@@ -115,7 +163,22 @@ class MigrationTests(unittest.TestCase):
         after = self.tree()
         self.assertEqual(self.run_action()["state"], "unchanged")
         self.assertEqual(after, self.tree())
-        self.invoke("rollback", "--transaction", self.transaction)
+        # An upgrade of the checker must not strand an existing recovery
+        # transaction. The new checker still supplies Git repository lookup.
+        kit = self.base / "upgraded-kit"
+        kit.mkdir()
+        migrate = kit / "doc-migrate.py"
+        shutil.copyfile(MIGRATE, migrate)
+        checker = kit / "doc-check.py"
+        checker.write_bytes(CHECKER.read_bytes().replace(b"HARNESS_VERSION = 9", b"HARNESS_VERSION = 10"))
+        argv = [sys.executable, str(migrate), "--repo", str(self.root), "--json"]
+        refused = subprocess.run([*argv, "inspect"], text=True, capture_output=True)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn(UPDATE_COMMAND, " ".join(json.loads(refused.stdout)["reasons"]))
+        self.assertEqual(after, self.tree())
+        rollback = subprocess.run([*argv, "rollback", "--transaction", str(self.transaction)], text=True, capture_output=True)
+        self.assertEqual(rollback.returncode, 0, rollback.stdout + rollback.stderr)
+        self.assertEqual(json.loads(rollback.stdout)["state"], "rolled_back")
         self.assertEqual(before, self.tree())
         self.invoke("rollback", "--transaction", self.transaction)
         self.assertEqual(before, self.tree())

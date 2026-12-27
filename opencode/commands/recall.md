@@ -9,6 +9,12 @@ repository. Never copy it into a tracked file, a commit message or a reply shown
 
 Run: `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" $ARGUMENTS`
 
+If the installed `recall` helper is missing or incompatible, report its failure
+and give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
+with the `memory` feature selected. Restart the client after updating, then retry.
+Do not execute the updater.
+
+
 Common forms:
 - `recall TERM...` — full-text search, newest first. Add `--operator` for operator messages
   only, `--context N` for N surrounding turns, `--json` for machine output.

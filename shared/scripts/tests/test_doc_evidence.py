@@ -18,6 +18,7 @@ CHECKER = SCRIPTS / "doc-check.py"
 SHARED = SCRIPTS.parent
 HANG = 300  # Ends a test that would wait for ever; nothing asserted depends on it.
 SCOPE = "<!-- doc-scope:start -->\nScope: Fixture routing and current state.\n<!-- doc-scope:end -->\n"
+UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
 
 
 def sha(path):
@@ -661,6 +662,19 @@ class MessageTests(Fixture):
         self.assertIn("no session memory", self.reconcile("--nothing", "op-aaaaaaaaaa", expected=1))
         self.assertFalse(list(Path(os.environ["HOME"]).rglob("*.sqlite*")))
 
+    def test_outdated_recall_refuses_reconciliation_with_update_guidance(self):
+        recall = self.base / "kit/recall"
+        recall.unlink()
+        recall.write_text("import sys\nsys.exit(2)\n")
+        self.initialize()
+        self.orient()
+        self.call("attest", {"obligation": "impact", "producer": "lead", "doc_impact": True,
+                             "affected_docs": [], "reason": "Fixture.", "work_trace": "fixture"})
+        refusal = self.reconcile(expected=1)
+        self.assertIn("older than this checker", refusal)
+        self.assertIn(UPDATE_COMMAND, refusal)
+        self.assertIn("memory feature selected", refusal)
+
     def test_a_store_out_of_reach_is_reported_and_does_not_stop_the_closure(self):
         self.store(("op-aaaaaaaaaa", "codex", "mine", 1))
         os.environ["CODEX_THREAD_ID"] = "mine"
@@ -719,7 +733,17 @@ sys.exit(session_recall.main())
         self.assertEqual(result["state"], "finalized")
         self.assertIn("store is locked", result["reasons"][0])
         self.assertEqual(len(result["remaining_commands"]), 2)
+        self.assertNotIn(UPDATE_COMMAND, result["reasons"][0])
+        recall.write_text("import sys\nsys.exit(2)\n")
+        result = self.call("finalize", expected=1)
+        self.assertIn("recall reconcile exited 2", result["reasons"][0])
+        self.assertIn(UPDATE_COMMAND, result["reasons"][0])
+        self.assertEqual(len(result["remaining_commands"]), 2)
         recall.unlink()
+        result = self.call("finalize", expected=1)
+        self.assertIn("recall is no longer installed", result["reasons"][0])
+        self.assertIn(UPDATE_COMMAND, result["reasons"][0])
+        self.assertEqual(len(result["remaining_commands"]), 2)
         recall.symlink_to(SCRIPTS / "session_recall.py")
         self.assertEqual(self.call("finalize")["messages_marked"], 2)
         self.assertEqual(self.opened(), set())

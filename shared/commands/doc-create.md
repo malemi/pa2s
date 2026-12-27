@@ -13,8 +13,8 @@ a version mismatch does not authorize migration.
 
 This workflow implements `harness_version = 9`. Read an existing docs/.doc-profile
 completely. v6/v7/v8 require a requested upgrade; v9 may be reapplied idempotently.
-Newer profiles require newer installed tooling. Earlier or ambiguous layouts
-are unsupported; preserve them rather than guess ownership. Require Git with
+Newer profiles require newer installed tooling; stop and give the operator the
+update command below. Earlier or ambiguous layouts are unsupported; preserve them rather than guess ownership. Require Git with
 an existing commit; do not create a commit without authorization. Preserve an
 existing profile's mode/settings; choose leaf or meta for fresh bootstrap.
 
@@ -24,7 +24,10 @@ changes. Do not reproduce managed prose or manually delete CLAUDE files. A
 source-tree run may use shared/scripts/doc-migrate.py with the absolute
 shared/templates/AGENTS.block.md as MRCALL_DOC_HARNESS_TEMPLATE.
 
-Stop on missing external setup or unresolved ownership. Installation symlinks
+Stop on missing external setup or unresolved ownership. For missing or incompatible
+installed kit helpers, give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`;
+restart the client after updating, then retry. Do not execute the updater from the
+failure path. Installation symlinks
 do not authorize reading/editing AI-kit implementation, relaxing policy,
 changing client configuration or inventing evidence during a downstream task.
 Use documented preflight/recovery; kit maintenance needs a separate kit task.

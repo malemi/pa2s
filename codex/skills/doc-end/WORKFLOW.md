@@ -11,8 +11,12 @@ Phases 2 and 3 are yours alone: no worker holds the transcript. Elsewhere, deleg
 This command implements `harness_version = 9`. Compare `docs/.doc-profile` first; on a mismatch edit nothing and stop:
 - 6–8: docs are older; run `doc-create` and explicitly choose the upgrade.
 - Missing key or 1–5: unsupported legacy harness; convert it outside the kit.
-- Greater: upgrade mrcall-ai-kit; never downgrade docs.
+- Greater: upgrade the installed kit; give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
+  and ask them to restart the client to retry. Never downgrade docs.
 - No profile: suggest `doc-create`.
+
+For a missing or incompatible installed completion helper, report the specific setup
+failure and give the same update command. Do not execute the updater from an error.
 
 ## Is a closure needed?
 Read `docs/active-context.md` every time. Continue if any holds: uncommitted or newly committed work; the file no longer matches reality; its **shape** is wrong (a `##` section besides `State now`, `Unresolved`, `Next`, narrative, or well over 120 lines); this session finished plan work whose `status` is stale; Phase 2 lists open messages of this session. If only shape fires, limit Phase 3 to archive-and-trim. If none: print `No consolidation needed.` and one sentence with the deciding fact and `shape OK`.

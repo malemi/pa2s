@@ -13,9 +13,10 @@ capability name (`sc`, `router`, `doc-harness`, …) for that one section, or
 
 !`bash "$HOME/.config/pa2s/ai-tutorial.sh" $ARGUMENTS`
 
-If the block above is empty or reports a missing script, the kit is not
-installed for this runtime: point at `./install.sh` in the PA²S repository
-and say nothing else.
+If the block above is empty or reports a missing script, say that the kit
+needs installation or updating. Give the operator
+`curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`, then restart the client.
+Do not execute the updater.
 
 This answers "what is it for"; `/ai-help` answers "what do I have". Two
 questions, two commands. If the user wanted the inventory, send them there

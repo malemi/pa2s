@@ -17,9 +17,14 @@ import tempfile
 import uuid
 
 SCRIPT = Path(__file__).resolve()
-SPEC = importlib.util.spec_from_file_location("doc_check", SCRIPT.with_name("doc-check.py"))
-CHECK = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(CHECK)
+CHECKER_PATH = SCRIPT.with_name("doc-check.py")
+CHECK = None
+if CHECKER_PATH.is_file():
+    SPEC = importlib.util.spec_from_file_location("doc_check", CHECKER_PATH)
+    CHECK = importlib.util.module_from_spec(SPEC)
+    SPEC.loader.exec_module(CHECK)
+UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
+UPDATE_HINT = f"run `{UPDATE_COMMAND}` with the doc-harness feature selected, then restart the client"
 OWNED = ("AGENTS.md", "CLAUDE.md", "docs/.doc-profile")
 LEGACY_V9_DELIVERY_SHA256 = "63f2c7519ba56b5b5a5e467d01db4ddb650e32ccfae9d3044cb1097380683d34"
 SCOPES = {"explanation", "development", "documentation", "brief", "review", "fastpath", "startup"}
@@ -179,10 +184,18 @@ def profile_bytes(root, mode):
             continue
         key, sep, value = line.partition("=")
         key, value = key.strip(), value.strip()
-        if not sep or key in values or key not in CHECK.KNOWN_PROFILE_KEYS:
+        if not sep or key in values:
             raise Refusal("malformed, duplicate, or unknown profile key")
         values[key] = value
     version = values.get("harness_version")
+    try:
+        newer = int(version) > 9
+    except (TypeError, ValueError):
+        newer = False
+    if newer:
+        raise Refusal(f"docs harness version {version} is newer than installed version 9; {UPDATE_HINT}")
+    if set(values) - CHECK.KNOWN_PROFILE_KEYS:
+        raise Refusal("malformed, duplicate, or unknown profile key")
     if version not in {"6", "7", "8", "9"}:
         raise Refusal("only exact known v6/v7/v8 layouts or v9 reapplication are supported")
     if values.get("index_file") != "AGENTS.md" or (version != "9" and values.get("harness_file") != "CLAUDE.md"):
@@ -221,7 +234,7 @@ def proposed(root, mode, adopt_claude_sha256=None):
     version, profile = profile_bytes(root, mode)
     template = CHECK.find_harness_template()
     if template is None:
-        raise Refusal("canonical AGENTS.block.md is not installed")
+        raise Refusal(f"canonical AGENTS.block.md is not installed; {UPDATE_HINT}")
     legacy = template.parent / "legacy"
     before = {rel: snapshot(root / rel) for rel in OWNED}
     if adopt_claude_sha256 is not None:
@@ -538,6 +551,12 @@ def main():
     result = {"action": args.action, "repo": str(root), "ready": False, "reasons": [], "limit": LIMIT}
     phase = "layout"
     try:
+        if CHECK is None:
+            raise Refusal(f"documentation checker is not installed: {CHECKER_PATH}; {UPDATE_HINT}")
+        # A saved transaction's rollback validates its own manifest and
+        # preimages; it only needs the checker's Git repository lookup.
+        if args.action != "rollback" and getattr(CHECK, "HARNESS_VERSION", None) != 9:
+            raise Refusal(f"installed documentation checker is incompatible with the v9 migration helper; {UPDATE_HINT}")
         for item in (root, *root.parents):
             if item.is_symlink():
                 raise Refusal(f"symlink repository path refused: {item}")

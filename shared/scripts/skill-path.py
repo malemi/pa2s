@@ -30,6 +30,10 @@ def main():
         content = selected.read_bytes()
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"skill-path: cannot read {origin} {str(selected) if selected else repr(args.declared)}: {exc}", file=sys.stderr)
+        if origin == "declared source":
+            print("If this is an installed PA²S skill, run "
+                  "`curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh` "
+                  "with the required feature selected, then restart the client.", file=sys.stderr)
         return 1
     if args.read:
         sys.stdout.buffer.write(content)

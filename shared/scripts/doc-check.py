@@ -19,6 +19,7 @@ MD_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 # An inline code span: a run of backticks, its content, the same run again.
 INLINE_CODE = re.compile(r"(`+)[^`]*?\1")
 HARNESS_VERSION = 9
+UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
 # Bytes per token: a stated convention for English prose, NOT a tokenizer result.
 # It carries none of the argument — every size comparison is a ratio between two
 # numbers produced by this divisor, so a wrong divisor cancels out.
@@ -182,7 +183,8 @@ def read_profile(root: Path) -> tuple[dict[str, str], list[str], bool]:
                 elif profile_version > HARNESS_VERSION:
                     errors.append(
                         f"docs harness version {profile_version} is newer than installed version "
-                        f"{HARNESS_VERSION}; upgrade the installed mrcall-ai-kit commands"
+                        f"{HARNESS_VERSION}; upgrade the installed mrcall-ai-kit commands with "
+                        f"`{UPDATE_COMMAND}`, then restart the client"
                     )
                 else:
                     if values["index_file"] != "AGENTS.md":
@@ -567,7 +569,10 @@ def check_harness_template(root: Path, harness_file: str) -> list[str]:
             errors.append(f"{rel}: legacy or foreign instruction file remains; single-entry compatibility unresolved")
     template = find_harness_template()
     if template is None:
-        return errors + ["canonical AGENTS.md managed block is not installed"]
+        return errors + [
+            f"canonical AGENTS.md managed block is not installed; run `{UPDATE_COMMAND}` "
+            "with the doc-harness feature selected, then restart the client"
+        ]
     target = root / "AGENTS.md"
     if not target.is_file():
         return errors + ["AGENTS.md: managed instruction entry is missing"]
@@ -1158,6 +1163,11 @@ def check_memory_startup(root: Path) -> tuple[dict | None, list[str]]:
         return None, [f"memory: `recall slice startup` could not run: {exc}"]
     if result.returncode != 0:
         detail = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else f"exit {result.returncode}"
+        if result.returncode == 2:
+            detail += (
+                f"; installed recall may be older than this checker; run `{UPDATE_COMMAND}` "
+                "with the memory feature selected, then restart the client"
+            )
         return None, [f"memory: `recall slice startup` failed: {detail}"]
     try:
         value = json.loads(result.stdout)
@@ -1259,7 +1269,18 @@ def main() -> int:
         if args.startup:
             ap.error("--startup and --completion are separate operations")
         import importlib.util
-        spec = importlib.util.spec_from_file_location("doc_evidence", Path(__file__).resolve().with_name("doc-evidence.py"))
+        helper = Path(__file__).resolve().with_name("doc-evidence.py")
+        if not helper.is_file():
+            reason = (
+                f"completion helper is not installed: {helper}; run `{UPDATE_COMMAND}` "
+                "with the doc-harness feature selected, then restart the client"
+            )
+            if args.json:
+                print(json.dumps({"action": args.completion, "passed": False, "reasons": [reason]}))
+            else:
+                print(f"doc-check: COMPLETION REFUSED: {reason}")
+            return 1
+        spec = importlib.util.spec_from_file_location("doc_evidence", helper)
         evidence = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(evidence)
         return evidence.main(args, sys.modules[__name__], rest, command)

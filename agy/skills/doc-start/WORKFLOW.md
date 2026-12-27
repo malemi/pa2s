@@ -14,8 +14,9 @@ affected knowledge after repository/worktree/instruction changes or context loss
    missing version or v1–v5 stops with `Harness version mismatch: docs
    <version|legacy>, commands 9; unsupported by doc-create, convert outside the
    kit`. Newer version stops with `Harness version mismatch: docs
-   <version>, commands 9; upgrade installed commands`. Never repair or migrate
-   during startup. v9 requires `index_file = AGENTS.md` and no `harness_file`.
+   <version>, commands 9; upgrade installed commands`. Give the operator
+   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh` and restart the client
+   after updating. Never repair or migrate during startup. v9 requires `index_file = AGENTS.md` and no `harness_file`.
 2. Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/doc-check.py" --repo . --startup --json`.
    This single command supplies all mechanical violations/advisories, indexed
    count, baseline validity/content drift, staged/unstaged/untracked state,
@@ -24,7 +25,9 @@ affected knowledge after repository/worktree/instruction changes or context loss
    scans or dump raw inventories/frontmatter. Report every finding; violations
    block source work until addressed within scope. Advisories never block and
    authorize no edits, renames, trimming, or extra reads. Mechanical success
-   establishes no semantic confidence. A missing checker is a setup failure.
+   establishes no semantic confidence. A missing or incompatible checker is a setup
+   failure: report its diagnostic and give the same update command. Do not execute
+   the updater from the failure path.
    With the memory feature installed and a store for this repository, the
    result also carries a `memory` member: this project's open operator
    messages and the closing exchange of its most recent session, from any

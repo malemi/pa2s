@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'shared/scripts/skill-path.py'
+UPDATE_COMMAND = 'curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh'
 
 
 class SkillPathTests(unittest.TestCase):
@@ -68,6 +69,8 @@ class SkillPathTests(unittest.TestCase):
         self.assertEqual('', result.stdout)
         self.assertIn('cannot read declared source', result.stderr)
         self.assertIn(str(self.declared), result.stderr)
+        self.assertIn('If this is an installed PA²S skill', result.stderr)
+        self.assertIn(UPDATE_COMMAND, result.stderr)
         self.assertFalse(self.local.exists())
 
     def test_cs_symlink_is_not_a_doc_start_catalog(self):
@@ -90,6 +93,7 @@ class SkillPathTests(unittest.TestCase):
         self.assertEqual('', result.stdout)
         self.assertIn('required local source', result.stderr)
         self.assertIn(str(self.local), result.stderr)
+        self.assertNotIn(UPDATE_COMMAND, result.stderr)
 
     def test_dangling_override_is_diagnosed(self):
         self.local.parent.mkdir(parents=True)
@@ -97,6 +101,7 @@ class SkillPathTests(unittest.TestCase):
         result = self.invoke('--declared', self.declared, '--local', self.local, expected=1)
         self.assertEqual('', result.stdout)
         self.assertIn('required local source', result.stderr)
+        self.assertNotIn(UPDATE_COMMAND, result.stderr)
 
     def test_installed_copy_and_symlink_catalog_entries(self):
         for mode in ('copy', 'symlink'):
