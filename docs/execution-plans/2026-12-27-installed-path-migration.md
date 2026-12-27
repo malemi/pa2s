@@ -366,7 +366,7 @@ commit repair forward/retry, never reinstall an old layout over new state.
   SQLite sidecar; independent rollback verification finds zero unexpected
   differences. The corrected upgrade exits 0. An independent before/after
   comparison confirms all 32 live database identities, table counts and
-  integrity checks, 3,769 relocated structured path references, and the six
+  integrity checks, 3,769 structured row edits, and the six
   archived SQLite files with byte-identical hashes and inodes. The existing
   goal audit gains one entry; its external executable bindings keep their
   original hashes. Share entries, manifest backups, hook registrations,
