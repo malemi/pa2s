@@ -24,8 +24,9 @@ This installs the latest release. The installer:
 1. Detects **Claude Code**, **Codex**, **OpenCode**, and **Antigravity (`agy`)**
    on your machine and asks which to set up. Enter accepts the ones it found.
 2. Installs workflows, skills, and role agents in standalone `copy` mode under
-   `~/.config/mrcall-ai-kit/` and each client's config directory, backing up
-   any replaced files.
+   `~/.config/mrcall-ai-kit/` and each client's config directory. It backs up
+   replaced foreign or locally edited files and retains existing recorded
+   backups when updating unchanged kit-owned files.
 3. Explains that `ai-new`, `ai-resume`, and on-demand `recall` already work
    without hooks, and asks whether to turn the automatic hooks on. Enter leaves
    them off, and the installer prints the command that turns them on later.

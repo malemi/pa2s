@@ -124,3 +124,57 @@ HOME="$home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 left="$(find "$home/.claude/agents" "$home/.config/opencode/agents" "$home/.config/mrcall-ai-kit/agents" -type f 2>/dev/null | wc -l)"
 [[ "$left" -eq 0 ]] || fail "uninstall left $left agent files"
 echo "uninstall removes every rendering it installed: PASS"
+
+home="$TEST_ROOT/repeated-copy" ; mkdir -p "$home/.claude/agents" "$home/.claude/skills/doc-critic"
+older="$TEST_ROOT/older-kit" ; mkdir "$older"
+cp -r "$KIT_DIR/shared" "$KIT_DIR/claude" "$KIT_DIR/install.sh" "$older/"
+printf 'Older reviewer rendering.\n' >> "$older/claude/agents/medium/reviewer.md"
+printf 'Older execute rendering.\n' >> "$older/claude/agents/medium/execute.md"
+printf 'Older critic skill.\n' >> "$older/shared/skills/doc-critic/SKILL.md"
+printf 'Original reviewer.\n' > "$home/.claude/agents/reviewer.md"
+printf 'Original critic.\n' > "$home/.claude/skills/doc-critic/SKILL.md"
+HOME="$home" "$older/install.sh" --environment claude --features doc-harness \
+  --mode copy --on-exist backup --yes > /dev/null
+reviewer="$home/.claude/agents/reviewer.md"
+execute="$home/.claude/agents/execute.md"
+critic="$home/.claude/skills/doc-critic"
+critic_backup="$home/.config/mrcall-ai-kit/backups/.claude/skills/doc-critic"
+manifest="$home/.config/mrcall-ai-kit/installed.tsv"
+printf 'Unrecorded backup.\n' > "$execute.bak"
+cp "$manifest" "$TEST_ROOT/pre-update-manifest"
+HOME="$home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
+  --mode copy --on-exist backup --yes --dry-run > "$TEST_ROOT/out"
+grep -qF "keep backup $reviewer.bak; replace unchanged kit file $reviewer" "$TEST_ROOT/out" \
+  || fail "dry-run did not describe existing backup preservation"
+grep -qF "replace unchanged kit file $execute" "$TEST_ROOT/out" \
+  || fail "dry-run did not describe the owned file replacement"
+cmp -s "$manifest" "$TEST_ROOT/pre-update-manifest" || fail "dry-run modified the manifest"
+cmp -s "$reviewer" "$older/claude/agents/medium/reviewer.md" || fail "dry-run updated reviewer"
+cmp -s "$execute" "$older/claude/agents/medium/execute.md" || fail "dry-run updated execute"
+cmp -s "$critic/SKILL.md" "$older/shared/skills/doc-critic/SKILL.md" || fail "dry-run updated skill"
+
+HOME="$home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
+  --mode copy --on-exist backup --yes > /dev/null
+cmp -s "$reviewer" "$KIT_DIR/claude/agents/medium/reviewer.md" || fail "updated reviewer not installed"
+cmp -s "$execute" "$KIT_DIR/claude/agents/medium/execute.md" || fail "updated execute not installed"
+cmp -s "$critic/SKILL.md" "$KIT_DIR/shared/skills/doc-critic/SKILL.md" || fail "updated skill not installed"
+[[ "$(cat "$reviewer.bak")" == 'Original reviewer.' ]] || fail "reviewer backup overwritten"
+[[ "$(cat "$execute.bak")" == 'Unrecorded backup.' ]] || fail "unrecorded execute backup overwritten"
+[[ "$(cat "$critic_backup/SKILL.md")" == 'Original critic.' ]] || fail "skill backup overwritten"
+[[ ! -e "$reviewer.bak.1" && ! -e "$execute.bak.1" && ! -e "$critic_backup.1" ]] \
+  || fail "updating an unchanged kit file produced an extra backup"
+[[ ! -e "$home/.config/mrcall-ai-kit/doc-check.py.bak" ]] || fail "owned helper gained a backup"
+
+printf 'Operator edited reviewer.\n' > "$reviewer"
+HOME="$home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
+  --mode copy --on-exist backup --yes > /dev/null
+[[ "$(cat "$reviewer.bak.1")" == 'Operator edited reviewer.' ]] || fail "edited reviewer was not backed up"
+HOME="$home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
+  --mode copy --on-exist backup --yes > /dev/null
+[[ ! -e "$reviewer.bak.2" ]] || fail "repeated update created a second numbered backup"
+HOME="$home" "$KIT_DIR/uninstall.sh" --yes --restore-backups > /dev/null
+[[ "$(cat "$reviewer")" == 'Operator edited reviewer.' ]] || fail "latest reviewer backup was not restored"
+[[ "$(cat "$reviewer.bak")" == 'Original reviewer.' ]] || fail "initial reviewer backup changed"
+[[ "$(cat "$critic/SKILL.md")" == 'Original critic.' ]] || fail "initial skill backup was not restored"
+[[ ! -e "$execute" && "$(cat "$execute.bak")" == 'Unrecorded backup.' ]] || fail "unrecorded backup was adopted"
+echo "copy updates preserve recorded backups, preserve unrecorded backups, and restore operator edits: PASS"

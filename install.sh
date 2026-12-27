@@ -97,11 +97,14 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
               skip      = leave the existing file alone and install nothing
                           over it. Updating an existing install does nothing.
               overwrite = replace it. This is what you want when updating.
-              backup    = move it aside, then install. A file moves to
-                          <file>.bak. A directory, such as a skill, moves to
+              backup    = replace unchanged kit-owned items, keeping any
+                          recorded backup. Otherwise move the item aside, then
+                          install. A file moves to <file>.bak. A directory,
+                          such as a skill, moves to
                           ~/.config/mrcall-ai-kit/backups/<its path under ~>,
-                          where no runtime loads it. Repeated installs keep
-                          the first backup; changed files get numbered backups.
+                          where no runtime loads it.
+                          Local changes to previously backed-up items get
+                          numbered backups.
               The same choice applies to the files the kit once installed
               under names it has retired (shared/roles/retired.txt), in a run
               that installs the role agents replacing them: doc-harness or
@@ -1027,14 +1030,6 @@ next_backup_path() { # $1=occupied backup path -> first free numbered sibling
   echo "$base.$n"
 }
 
-same_installed_item() { # $1=source $2=destination
-  if [[ -d "$1" && -d "$2" ]]; then
-    diff -qr "$1" "$2" > /dev/null
-  else
-    cmp -s "$1" "$2"
-  fi
-}
-
 prior_backup() { # $1=destination -> latest backup recorded for it
   [[ -f "$MANIFEST" ]] || return 0
   D="$1" awk -F'\t' '$3 == ENVIRON["D"] { b = $5 } END { print b }' "$MANIFEST"
@@ -1048,15 +1043,14 @@ install_item() { # $1=src $2=dst
       skip)      echo "  skip     $dst (exists)"; return ;;
       backup)
         bak="$(prior_backup "$dst")"
-        if [[ -n "$bak" && ( -e "$bak" || -L "$bak" ) ]] && recorded_by_kit "$dst"; then
-          if same_installed_item "$src" "$dst"; then
-            $DRY_RUN || rm -rf "$dst"
-            echo "  keep backup $bak; replace unchanged kit file $dst"
-          else
-            bak="$(next_backup_path "$(backup_path "$dst")")"
-            $DRY_RUN || move_aside "$dst" "$bak"
-            echo "  backup   $dst -> $bak (changed since installation)"
-          fi
+        if unchanged_installed_item "$dst"; then
+          $DRY_RUN || rm -rf "$dst"
+          if [[ -n "$bak" ]]; then echo "  keep backup $bak; replace unchanged kit file $dst"
+          else echo "  replace unchanged kit file $dst"; fi
+        elif [[ -n "$bak" && ( -e "$bak" || -L "$bak" ) ]] && recorded_by_kit "$dst"; then
+          bak="$(next_backup_path "$(backup_path "$dst")")"
+          $DRY_RUN || move_aside "$dst" "$bak"
+          echo "  backup   $dst -> $bak (changed since installation)"
         else
           bak="$(backup_path "$dst")"
           if [[ -e "$bak" || -L "$bak" ]]; then
