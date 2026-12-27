@@ -273,8 +273,8 @@ These two features solve different problems on different clients:
   Upgrade a symlink-mode installation from a persistent, updated Git checkout
   using `./install.sh --mode symlink` and the desired client and feature choices.
   The downloaded bootstrap refuses an upgrade that would make existing symlinks
-  depend on its temporary source directory. Refs using the legacy layout are
-  refused after migration.
+  depend on its temporary source directory. The current bootstrap refuses
+  legacy-layout refs while the PA²S installation is present.
   Repositories still carrying the old v9 managed block can be upgraded with the
   [document migration helper](documentation-harness.md#profile-and-version-handshake).
 - **Check memory health:** inside any Git repository, run:
