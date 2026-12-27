@@ -67,6 +67,7 @@ def roots(tmp_path, monkeypatch):
     old.mkdir(parents=True, mode=0o700)
     config = home / '.config/mrcall-ai-kit'
     config.mkdir(parents=True)
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
     monkeypatch.setattr(migration, 'cron_read', lambda: None)
     return home, old, new, config
 
