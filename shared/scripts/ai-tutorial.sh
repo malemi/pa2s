@@ -13,6 +13,41 @@
 # or a capability name to print one section.
 set -uo pipefail
 
+WANT="${1:-}"
+here="Codex"
+tutorial_cmd='~/.config/pa2s/ai-tutorial.sh'
+help_cmd='~/.config/pa2s/ai-help.sh'
+[ -n "${CLAUDECODE:-}" ] && here="Claude Code" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
+[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
+[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI" && tutorial_cmd='~/.config/pa2s/ai-tutorial.sh' && help_cmd='~/.config/pa2s/ai-help.sh'
+
+tutorial_error() {
+  if [ "$tutorial_cmd" = /ai-tutorial ]; then
+    printf '%s\n' "$1"
+  else
+    printf '%s\n' "$1" >&2
+  fi
+}
+
+if [ "$#" -gt 1 ]; then
+  tutorial_error "ai-tutorial accepts one capability, all or --help. Try $tutorial_cmd --help."
+  exit 2
+fi
+case "$WANT" in
+  -h|--help)
+    printf '%s\n' 'Usage: ai-tutorial.sh [CAPABILITY|all|-h|--help]' \
+      'Explain what installed capabilities are for and when to use them.' \
+      '  (no argument)  Explain capabilities installed for the current runtime.' \
+      '  CAPABILITY     Explain one named capability, if installed.' \
+      '  all            Explain capabilities installed for every runtime.' \
+      '  -h, --help     Show this help.' \
+      "Examples for $here:" "  $tutorial_cmd" "  $tutorial_cmd doc-harness" "  $tutorial_cmd all"
+    exit 0 ;;
+  -*)
+    tutorial_error "Unknown option '$WANT'. Try $tutorial_cmd --help."
+    exit 2 ;;
+esac
+
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Installed next to the script by install.sh; in a source checkout it is a
 # directory up. Checking both means the command works from either.
@@ -24,15 +59,7 @@ if [ -z "${TUTORIAL:-}" ]; then
   exit 1
 fi
 
-WANT="${1:-}"
 kit_home="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
-
-here="Codex"
-tutorial_cmd='~/.config/pa2s/ai-tutorial.sh'
-help_cmd='~/.config/pa2s/ai-help.sh'
-[ -n "${CLAUDECODE:-}" ] && here="Claude Code" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
-[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
-[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI" && tutorial_cmd='~/.config/pa2s/ai-tutorial.sh' && help_cmd='~/.config/pa2s/ai-help.sh'
 
 # Where an installed artifact would be, per runtime. A capability counts as
 # present when its proof path exists under any root we are showing.
@@ -124,7 +151,8 @@ if [ "$shown" -eq 0 ]; then
     if [ "$matched" -eq 1 ]; then
       echo "Section '$WANT' is not installed for $here. Run $tutorial_cmd with no argument for what you have."
     else
-      echo "No section named '$WANT'. Run $tutorial_cmd with no argument for what you have."
+      tutorial_error "No section named '$WANT'. Run $tutorial_cmd with no argument for what you have."
+      exit 2
     fi
   else
     echo "Nothing from this kit is installed for $here."

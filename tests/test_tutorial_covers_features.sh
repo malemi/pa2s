@@ -83,6 +83,32 @@ PY
 step "5. the script checks proof for named sections and refuses an unknown one"
 test_home="$(mktemp -d)"
 trap 'rm -rf "$test_home"' EXIT
+for runtime in CODEX_THREAD_ID CLAUDECODE OPENCODE ANTIGRAVITY_AGENT; do
+  case "$runtime" in
+    CLAUDECODE|OPENCODE) help_example='/ai-help'; tutorial_example='/ai-tutorial' ;;
+    *) help_example='~/.config/pa2s/ai-help.sh'; tutorial_example='~/.config/pa2s/ai-tutorial.sh' ;;
+  esac
+  for flag in -h --help; do
+    OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
+      "$runtime=1" HOME="$test_home" bash shared/scripts/ai-help.sh "$flag")" || FAIL=1
+    grep -q '^Usage: ai-help.sh' <<<"$OUT" && grep -qF "  $help_example all" <<<"$OUT" || {
+      echo "FAIL: ai-help $flag did not show usage and the correct $runtime example"; FAIL=1
+    }
+    OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
+      "$runtime=1" HOME="$test_home" bash shared/scripts/ai-tutorial.sh "$flag")" || FAIL=1
+    grep -q '^Usage: ai-tutorial.sh' <<<"$OUT" && grep -qF "  $tutorial_example doc-harness" <<<"$OUT" || {
+      echo "FAIL: ai-tutorial $flag did not show usage and the correct $runtime example"; FAIL=1
+    }
+  done
+done
+[ -z "$(find "$test_home" -mindepth 1 -print)" ] || { echo "FAIL: help created user files"; FAIL=1; }
+if OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
+  HOME="$test_home" bash shared/scripts/ai-help.sh unknown 2>&1)"; then
+  echo "FAIL: ai-help accepted an invalid argument"; FAIL=1
+fi
+grep -qF 'Try ~/.config/pa2s/ai-help.sh --help' <<<"$OUT" || {
+  echo "FAIL: ai-help did not explain how to recover from an invalid argument"; FAIL=1
+}
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh sc 2>&1)"
 grep -q "Section 'sc' is not installed for Codex" <<<"$OUT" \
@@ -92,9 +118,11 @@ touch "$test_home/.agents/skills/sc/SKILL.md"
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh sc 2>&1)"
 grep -q '^## ' <<<"$OUT" || { echo "FAIL: a known capability printed nothing"; FAIL=1; }
-OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
-  HOME="$test_home" bash shared/scripts/ai-tutorial.sh no-such-thing 2>&1)"
 STEP5=0
+if OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
+  HOME="$test_home" bash shared/scripts/ai-tutorial.sh no-such-thing 2>&1)"; then
+  echo "FAIL: an unknown section exited successfully"; STEP5=1; FAIL=1
+fi
 grep -q "No section named" <<<"$OUT" || { echo "FAIL: an unknown name did not say so"; STEP5=1; FAIL=1; }
 mkdir -p "$test_home/.gemini/config/skills/doc-start"
 touch "$test_home/.gemini/config/skills/doc-start/SKILL.md"
@@ -141,6 +169,11 @@ if grep -qE '(^|[[:space:]`])/ai-tutorial all|(^|[[:space:]`])/ai-help([[:space:
 fi
 grep -q '~/.config/pa2s/ai-tutorial.sh all.*~/.config/pa2s/ai-help.sh' <<<"$FOOTER" || {
   echo "FAIL: Codex footer missing shell script paths: $FOOTER"; STEP5=1; FAIL=1
+}
+OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
+  HOME="$test_home" bash shared/scripts/ai-help.sh 2>&1)"
+grep -qF 'Showing Codex only. `~/.config/pa2s/ai-help.sh all`' <<<"$OUT" || {
+  echo "FAIL: Codex inventory footer did not use the installed shell command"; STEP5=1; FAIL=1
 }
 # ai-help must remain hidden before ai-help.sh exists, then appear on Codex and Antigravity CLI once installed with doc-harness
 mkdir -p "$test_home/.agents/skills/doc-start"
