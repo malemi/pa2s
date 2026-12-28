@@ -458,6 +458,64 @@ def _adopt(mstore, root, adopting_client, target):
     return True, f"Recorded: this session ({adopting_client}/{asking}) works from {target[0]}/{target[1]}."
 
 
+CANDIDATE_CHECKPOINT_REPLAY_BUDGET = 2.0
+
+
+def _print_resume_candidates(args, conn, importer, mstore, checkpoint, root, exclude, refreshed):
+    sessions = mstore.recent_other_sessions(conn, exclude)
+    replay_incomplete = importer.refresh_codex_checkpoints_for_sessions(
+        root, [row["session_id"] for row in sessions if row["client"] == "codex"],
+        budget=CANDIDATE_CHECKPOINT_REPLAY_BUDGET)
+    candidates = []
+    for row in sessions:
+        client, session_id = row["client"], row["session_id"]
+        at, _tokens, text = checkpoint.latest_valid_checkpoint(conn, client, session_id)
+        fields = checkpoint.field_values(text) if text else {}
+        operator = conn.execute(
+            "SELECT reference, at, text, incomplete FROM messages WHERE client=? AND session_id=? "
+            "AND origin='operator' ORDER BY at DESC LIMIT 1", (client, session_id)).fetchone()
+        record_incomplete = mstore.import_incomplete(conn, client, session_id)
+        if client == "codex":
+            record_incomplete |= replay_incomplete[session_id]
+        last_operator = None
+        if operator:
+            last_operator = dict(operator)
+            last_operator["text"] = _bounded_next(operator["text"])
+            last_operator["incomplete"] = bool(operator["incomplete"])
+            record_incomplete |= last_operator["incomplete"]
+        candidates.append(dict(row, has_checkpoint=text is not None, checkpoint_at=at,
+                               goal=_bounded_next(fields.get("Goal")), next=_bounded_next(fields.get("Next")),
+                               last_operator=last_operator, import_incomplete=record_incomplete))
+    refreshed = refreshed or {}
+    unreadable = sum(stats.get("files_unreadable", 0) for stats in refreshed.values()
+                     if isinstance(stats, dict))
+    incomplete = bool(refreshed.get("timed_out") or any(row["import_incomplete"] for row in candidates))
+    if args.json:
+        print(json.dumps({"candidates": candidates, "import_incomplete": incomplete,
+                          "unreadable_files": unreadable}))
+        return
+    print(f"{len(candidates)} recorded other session(s) in this project.")
+    for row in candidates:
+        name = f" ({row['name']})" if row["name"] else " (unnamed)"
+        print(f"- {row['client']}/{row['session_id']}{name}  {_readable_time(row['last_at'])}")
+        print("  Valid checkpoint recorded." if row["has_checkpoint"] else "  No valid checkpoint recorded.")
+        for field in ("goal", "next"):
+            if row[field]:
+                print(f"  {field.title()}: {' '.join(row[field].split())}")
+        operator = row["last_operator"]
+        if operator:
+            print(f"  Latest operator message [{operator['reference']}] {_readable_time(operator['at'])}: "
+                  f"{' '.join(operator['text'].split())}")
+        if row["import_incomplete"]:
+            print("  Session record incomplete.")
+    if incomplete:
+        print("The import or a recorded session is incomplete; retry before concluding that a session is absent.")
+    if unreadable:
+        print(f"{unreadable} client file(s) could not be read during discovery (may include other projects).")
+    print("Use `recall search --operator TERMS` or `recall session ID` for more evidence, "
+          "then run `recall resume ID` for the chosen session.")
+
+
 def cmd_resume(args, importer, mpaths, mstore):
     """M4 ("First deliverable: continuity into a new session"): `recall resume [NAME]` prints,
     for the project's most recent OTHER session (or, when `NAME` is given, the session with
@@ -491,6 +549,9 @@ def cmd_resume(args, importer, mpaths, mstore):
     conn = mstore.open_project_db(root)
     try:
         exclude = _exclude_self()
+        if getattr(args, "candidates", False):
+            _print_resume_candidates(args, conn, importer, mstore, checkpoint, root, exclude, refreshed)
+            return
         name_tokens = getattr(args, "name", None) or []
         name = " ".join(name_tokens) if name_tokens else None
         target = None
@@ -1299,8 +1360,11 @@ def recall_main(argv):
     # `recall resume my plan` outright as an unrecognised extra argument.
     resume_p.add_argument("name", nargs="*", help="Optional session name, ID, or unambiguous ID prefix (8+ characters).")
     # The adopting client is named, never guessed from the environment (`_ADOPTING_SESSION_VARIABLE`).
-    resume_p.add_argument("--adopt", choices=sorted(_ADOPTING_SESSION_VARIABLE), default=None,
-                          help="Record the selected session for after-compaction recovery in this client.")
+    resume_options = resume_p.add_mutually_exclusive_group()
+    resume_options.add_argument("--adopt", choices=sorted(_ADOPTING_SESSION_VARIABLE), default=None,
+                                help="Record the selected session for after-compaction recovery in this client.")
+    resume_options.add_argument("--candidates", action="store_true",
+                                help="List all recorded other sessions and task clues without selecting or adopting one.")
 
     show_p = command_parser("show", "Read one operator message and its turn.", "show op-123456789abc")
     show_p.add_argument("ref", help="Operator message reference (op-...).")
@@ -1377,6 +1441,8 @@ def recall_main(argv):
         argv = argv[:index] + ["search"] + argv[index:]
 
     args = parser.parse_args(argv)
+    if args.command == "resume" and args.candidates and (args.name or args.all_projects):
+        resume_p.error("--candidates lists sessions of one project; omit the session name and --all-projects")
     importer, mpaths, mstore, slices, register = _load_memory()
     os.umask(0o077)
     handlers = {"search": cmd_search, "session": cmd_session, "resume": cmd_resume, "show": cmd_show,

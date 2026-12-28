@@ -1900,16 +1900,32 @@ def import_session(root, client, session_id, path=None, env=None, budget=None, w
 
 def refresh_codex_checkpoints(root, session_id, env=None, budget=2.0):
     """Replay just checkpoints for a Codex session catalogued by an older reader."""
+    return refresh_codex_checkpoints_for_sessions(root, (session_id,), env=env, budget=budget)[session_id]
+
+
+def refresh_codex_checkpoints_for_sessions(root, session_ids, env=None, budget=2.0):
+    """Replay legacy checkpoints with one cooperative deadline for all selected sessions."""
     from .reader import session_file
 
+    deadline = time.monotonic() + budget
+    incomplete = {session_id: False for session_id in session_ids}
+    if not incomplete:
+        return incomplete
     reader = _reader('codex')
     version = reader.CHECKPOINT_CURSOR_VERSION
     catalog = store.open_catalog_db(env)
     project_db = None
-    deadline = time.monotonic() + budget
-    incomplete = False
     try:
-        for record in store.files_for_session(catalog, root, 'codex', session_id):
+        if len(incomplete) == 1:
+            records = store.files_for_session(catalog, root, 'codex', next(iter(incomplete)))
+        else:
+            records = catalog.execute(
+                "SELECT * FROM files WHERE client='codex' AND project_root=? ORDER BY path DESC",
+                (str(root),)).fetchall()
+        for record in records:
+            session_id = record['session_id']
+            if session_id not in incomplete:
+                continue
             if record['own_belongs'] != 1 or record['status'] not in ('complete', 'partial'):
                 continue
             indexed = json.loads(record['cursor']) if record['cursor'] else {}
@@ -1918,6 +1934,7 @@ def refresh_codex_checkpoints(root, session_id, env=None, budget=2.0):
             path = record['path']
             inode, size = _stat(path)
             if inode is None:
+                incomplete[session_id] = True
                 continue
             progress = store.get_codex_checkpoint_replay(catalog, root, session_id, path)
             cursor = None
@@ -1926,12 +1943,16 @@ def refresh_codex_checkpoints(root, session_id, env=None, budget=2.0):
                     continue
                 cursor = json.loads(progress['cursor'])
             if time.monotonic() >= deadline:
-                return True
+                # Still inspect the remaining file metadata to identify every session whose
+                # legacy replay remains pending, without reading another rollout.
+                incomplete[session_id] = True
+                continue
 
             try:
                 result = reader.read_session(session_file(path, 'codex', session_id), cursor, deadline=deadline)
             except ReaderError as error:
                 store.record_finding(catalog, 'codex', path, 'unreadable', str(error), time.time())
+                incomplete[session_id] = True
                 continue
             directory = result.cursor.get('cwd') or record['working_dir'] or ''
             if _belongs(directory, root) is not False:
@@ -1945,7 +1966,9 @@ def refresh_codex_checkpoints(root, session_id, env=None, budget=2.0):
                         if owners.owner(turn.id, directory) in (None, str(root))], None)
                 store.put_codex_checkpoint_replay(catalog, root, session_id, path, inode, size,
                                                    version, result.cursor, not result.incomplete)
-            incomplete |= result.incomplete
+            else:
+                incomplete[session_id] = True
+            incomplete[session_id] |= result.incomplete
         return incomplete
     finally:
         if project_db is not None:

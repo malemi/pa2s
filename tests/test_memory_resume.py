@@ -237,6 +237,77 @@ class CmdResumeCLITests(unittest.TestCase):
         self.assertEqual((data['session_id'], data['import_incomplete']), (wanted, True))
         self.assertIsNone(data['checkpoint'])
 
+    def test_codex_candidates_recover_legacy_goal_and_next_without_selecting_or_adopting(self):
+        asking, wanted = self._legacy_codex_store()
+        variables = {'CODEX_THREAD_ID': asking, 'CLAUDE_CODE_SESSION_ID': 'fixture-inspecting'}
+        data = self.resumed('--candidates', **variables)
+        self.assertFalse(data['import_incomplete'])
+        self.assertEqual(len(data['candidates']), 1)
+        candidate = data['candidates'][0]
+        self.assertEqual((candidate['session_id'], candidate['has_checkpoint'], candidate['goal'], candidate['next']),
+                         (wanted, True, 'fixture goal', 'commentary next'))
+        self.assertFalse(candidate['import_incomplete'])
+        with store.open_project_db(self.repo, self.env) as db:
+            self.assertIsNone(checkpoint.latest_valid_checkpoint(db, 'codex', asking)[2])
+            self.assertIsNotNone(checkpoint.latest_valid_checkpoint(db, 'codex', wanted)[2])
+        self.assertIsNone(self.adoption('fixture-inspecting'))
+
+    def test_codex_candidates_share_one_replay_deadline(self):
+        asking, wanted = self._legacy_codex_store()
+        reader = importer._reader('codex')
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, dict(self.env, CLAUDE_CODE_SESSION_ID='fixture-inspecting'), clear=True), \
+                mock.patch.object(session_recall, '_refresh', return_value={'timed_out': False}), \
+                mock.patch.object(reader, 'read_session', wraps=reader.read_session) as read_session, \
+                chdir(self.repo), redirect_stdout(out):
+            session_recall.recall_main(['resume', '--candidates', '--json'])
+        data = json.loads(out.getvalue())
+        self.assertFalse(data['import_incomplete'])
+        self.assertEqual({row['session_id'] for row in data['candidates']}, {asking, wanted})
+        self.assertTrue(all(row['has_checkpoint'] for row in data['candidates']))
+        self.assertEqual(read_session.call_count, 2)
+        first, second = [call.kwargs['deadline'] for call in read_session.call_args_list]
+        self.assertEqual(first, second)
+        self.assertIsNone(self.adoption('fixture-inspecting'))
+
+    def test_codex_candidates_report_pending_legacy_replay_when_budget_is_exhausted(self):
+        older, wanted = self._legacy_codex_store()
+        modern = '00000000-0000-4000-8000-000000000003'
+        self._append_codex_message(self._codex_rollout(modern), 3, 'assistant', 'Use ai-resume', 'final_answer')
+        self.run_cli('import')
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, dict(self.env, CLAUDE_CODE_SESSION_ID='fixture-inspecting'), clear=True), \
+                mock.patch.object(session_recall, 'CANDIDATE_CHECKPOINT_REPLAY_BUDGET', 0), \
+                chdir(self.repo), redirect_stdout(out):
+            session_recall.recall_main(['resume', '--candidates', '--json'])
+        data = json.loads(out.getvalue())
+        self.assertTrue(data['import_incomplete'])
+        candidates = {row['session_id']: row for row in data['candidates']}
+        self.assertEqual(set(candidates), {older, wanted, modern})
+        for session_id in (older, wanted):
+            candidate = candidates[session_id]
+            self.assertTrue(candidate['import_incomplete'])
+            self.assertFalse(candidate['has_checkpoint'])
+            self.assertIsNone(candidate['goal'])
+            self.assertIsNone(candidate['next'])
+        self.assertFalse(candidates[modern]['import_incomplete'])
+        self.assertTrue(candidates[modern]['has_checkpoint'])
+        self.assertIsNone(self.adoption('fixture-inspecting'))
+
+    def test_codex_candidates_distinguish_missing_legacy_rollout_from_absent_checkpoint(self):
+        asking, wanted = self._legacy_codex_store()
+        with store.open_catalog_db(self.env) as catalog:
+            record = store.files_for_session(catalog, self.repo, 'codex', wanted)[0]
+        Path(record['path']).unlink()
+        data = self.resumed('--candidates', CODEX_THREAD_ID=asking, CLAUDE_CODE_SESSION_ID='fixture-inspecting')
+        self.assertTrue(data['import_incomplete'])
+        self.assertEqual(len(data['candidates']), 1)
+        candidate = data['candidates'][0]
+        self.assertEqual(candidate['session_id'], wanted)
+        self.assertTrue(candidate['import_incomplete'])
+        self.assertFalse(candidate['has_checkpoint'])
+        self.assertIsNone(self.adoption('fixture-inspecting'))
+
     def test_no_other_session_explains_handoff_recovery_without_changing_json(self):
         output = self.run_cli('resume').stdout
         self.assertIn('No other session of this project exists yet.', output)
@@ -285,6 +356,78 @@ class CmdResumeCLITests(unittest.TestCase):
         self.assertEqual(named['next'], 'FXRESUME-NAMED-NEXT')
         self.assertLessEqual(len(huge['next'].encode('utf-8')), 200)
         self.assertRegex(huge['next'], '^FXRESUME-HUGE-NEXT-x+…\\[cut\\]$')
+
+    def test_candidates_list_all_distinct_sessions_and_older_task_clues_without_adoption(self):
+        self._seven_sessions()
+        self._rename('fxr-extra-7', 'FX-OTHER-NAME')
+        self._session_with_checkpoint('fxr-old-task', '2026-01-01', _block(goal='Export reports safely', next_='Add CSV output'))
+        self._session_with_no_checkpoint('fxr-plain', '2026-01-02', trailing_text='Keep the blue setting')
+        self._session_with_checkpoint('fxr-asking', '2026-01-11', _block(goal='Current task'))
+        other_repo = self.repo.parent / 'other-project'
+        other_repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(other_repo)], check=True)
+        self._session_with_no_checkpoint('fxr-other-project', '2026-01-12')
+        foreign_path = self.session_path('fxr-other-project')
+        foreign_path.write_text(foreign_path.read_text().replace(str(self.repo), str(other_repo)))
+        asking = {'CLAUDE_CODE_SESSION_ID': 'fxr-asking'}
+        listed = self.resumed('--candidates', **asking)
+        candidates = listed['candidates']
+        self.assertEqual(len(candidates), 9)
+        self.assertEqual(candidates[0]['session_id'], 'fxr-pick')
+        self.assertEqual(candidates[-1]['session_id'], 'fxr-old-task')
+        self.assertFalse(any(row['session_id'] in ('fxr-asking', 'fxr-other-project') for row in candidates))
+        self.assertFalse(listed['import_incomplete'])
+        self.assertEqual({row['session_id'] for row in candidates if row['name'] == 'FX-OTHER-NAME'},
+                         {'fxr-named', 'fxr-extra-7'})
+        by_id = {row['session_id']: row for row in candidates}
+        oldest = by_id['fxr-old-task']
+        self.assertEqual((oldest['name'], oldest['goal'], oldest['next'], oldest['has_checkpoint']),
+                         (None, 'Export reports safely', 'Add CSV output', True))
+        plain = by_id['fxr-plain']
+        self.assertFalse(plain['has_checkpoint'])
+        self.assertIsNone(plain['goal'])
+        self.assertIn('Keep the blue setting', plain['last_operator']['text'])
+        self.assertTrue(plain['last_operator']['reference'].startswith('op-'))
+        self.assertTrue(by_id['fxr-huge']['next'].endswith('…[cut]'))
+        self.assertIsNone(self.adoption('fxr-asking'))
+        human = self.run_cli('resume', '--candidates', **asking).stdout
+        self.assertIn('9 recorded other session(s)', human)
+        self.assertIn('Export reports safely', human)
+        self.assertIn('No valid checkpoint recorded.', human)
+        self.assertNotIn('FXRESUME-ANSWER-fxr-old-task', human)
+        selected = self.resumed('--adopt', 'claude', oldest['session_id'], **asking)
+        self.assertTrue(selected['adopted'])
+        self.assertIn('Add CSV output', selected['checkpoint']['text'])
+        adoption = self.adoption('fxr-asking')
+        self.assertEqual(adoption['from_session_id'], oldest['session_id'])
+        self.assertEqual(self.resumed('--candidates', **asking), listed)
+        self.assertEqual(self.adoption('fxr-asking'), adoption)
+        for extra in (('--adopt', 'claude'), ('fxr-old-task',), ('--all-projects',)):
+            self.run_cli('resume', '--candidates', *extra, exits=2, **asking)
+        self.assertEqual(self.adoption('fxr-asking'), adoption)
+
+    def test_candidates_distinguish_incomplete_records_and_empty_discovery(self):
+        self._session_with_no_checkpoint('fxr-partial', '2026-01-01')
+        self.run_cli('import')
+        with store.open_project_db(self.repo, self.env) as db:
+            store.mark_import_incomplete(db, 'claude', 'fxr-partial', 1)
+        with mock.patch.dict(os.environ, self.env, clear=True), chdir(self.repo), \
+                mock.patch.object(session_recall, '_refresh', return_value={
+                    'timed_out': True, 'claude': {'files_unreadable': 2}}):
+            recorded = io.StringIO()
+            with redirect_stdout(recorded):
+                session_recall.recall_main(['resume', '--candidates', '--json'])
+            data = json.loads(recorded.getvalue())
+            self.assertTrue(data['import_incomplete'])
+            self.assertTrue(data['candidates'][0]['import_incomplete'])
+            self.assertEqual(data['unreadable_files'], 2)
+            with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': 'fxr-partial'}):
+                empty = io.StringIO()
+                with redirect_stdout(empty):
+                    session_recall.recall_main(['resume', '--candidates', '--json'])
+            self.assertEqual(json.loads(empty.getvalue()), {
+                'candidates': [], 'import_incomplete': True, 'unreadable_files': 2,
+            })
 
     def test_the_asking_session_is_excluded_by_its_clients_own_variable(self):
         self._session_with_checkpoint('fxr-older', '2026-01-01', _block())

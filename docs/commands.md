@@ -22,13 +22,13 @@ Muse Code has no column of its own: it loads every skill of the Codex column fro
 |---|---|---|---|---|---|---|
 | **`ai-new`** | `/ai-new` | `$ai-new` | `/ai-new` | `/ai-new` | Writes a 7-field handoff (`Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next`, `Ask`) so the next session picks up cleanly. | `memory` *(default)* |
 | **`ai-resume`** | `/ai-resume [ID\|NAME]` | `$ai-resume [ID\|NAME]` | `/ai-resume [ID\|NAME]` | `/ai-resume [ID\|NAME]` | Selects among the project's other sessions automatically on Claude Code, Codex, and `agy` (deprioritizing still-running Claude Code sessions when another candidate exists, so an older non-running candidate may be selected; OpenCode has no session-ID self-exclusion wired), or targets a specific ID prefix / name, returning the latest valid handoff (when recorded and imported; imports can be incomplete), available operator messages, and closing exchange to continue from `Next` (or available operator messages when no valid checkpoint exists). On Claude Code it also records that the new session works from the resumed one, so that session's handoff comes back after a compaction. | `memory` *(default)* |
-| **`recall`** | Ask naturally or `recall` skill | Ask naturally or `$recall` | Ask naturally or `/recall` | Ask naturally or `/recall` | Imports and queries supported local client readers (`claude`, `codex`, `opencode`, `agy`; even when hooks are disabled) for prompts, answers, and handoffs. Never pushes transcripts to Git. | `memory` *(default)* |
+| **`recall`** | Ask naturally or `recall` skill | Ask naturally or `$recall` | Ask naturally or `/recall` | Ask naturally, `recall` skill or `/recall` | Imports and queries supported local client readers (`claude`, `codex`, `opencode`, `agy`; even when hooks are disabled) for prompts, answers, and handoffs. Never pushes transcripts to Git. | `memory` *(default)* |
 
-The OpenCode handoff commands have been tested with a fixture provider only.
+Ask to save progress for a fresh session, resume an explicit earlier task, or recover a recorded decision. For a task-specific resume the agent uses `recall resume --candidates --json` to inspect the project's eligible records and bounded task clues without resuming or recording adoption. It resolves the matching session and then runs the existing exact-ID resume. An ambiguous intent requires a recognizable session choice. Explicit bare/name/ID resume and existing recency rules remain available. Ordinary new work, current-task continuation, file saving and decision-only search do not request a handoff. See [memory](memory.md#the-checkpoint) for the selection contract and measured limits. OpenCode handoff commands and routing have installed/fixture evidence only.
 
 Enable automatic recording and context restoration after compaction with `recall on` for Claude Code, OpenCode and agy, or `recall on codex` plus `/hooks` trust for Codex.
 Hooks initialize the store in repositories with `docs/.doc-profile`. Elsewhere, initialize it with `recall import`, `recall status` or `/ai-resume`.
-Only `ai-new` requests a handoff. The kit does not read Muse sessions, so a handoff written there is not saved.
+Handoffs require an explicit save-for-new-session request or `ai-new`. The kit does not read Muse sessions, so a handoff written there is not saved.
 
 ---
 
@@ -87,18 +87,17 @@ The dashboard alone can read existing supervision tasks and recorded spend. Bind
 | Capability | Invoke as | Supported clients | What it does | Feature |
 |---|---|---|---|---|
 | **`board`** | `board` skill (or local `board` CLI) | Claude Code, Codex, `agy`, OpenCode, Muse Code (`muse` pull-only) | Owner-only local message board (`~/.local/state/pa2s/board/` by default; honors `PA2S_BOARD_HOME`, `0700`/`0600`) with reactive four-client peer push (`claude`, `codex`, `opencode`, `agy`), zero-token OS-level `board wait`, optional dormant `board router`, `presence`, `deliveries`, loop/spend guards, claims, handoffs, and `HOLD`/`VETO` markers. | `board` *(opt-in)* |
-| **Local Dashboard** | Local `127.0.0.1` web UI (`~/.config/pa2s/dashboard`) | Any browser, on Linux; shows `recall`, `board`, and `supervision` state | Opt-in, ephemeral-token browser UI reading existing per-project `recall` handoffs, live `board` feed (board writes require `--features board`), and `supervision` state; supervision previews, non-spawning launcher commits (without activating cron automatically), and park replies require `--features supervision` ([details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)). | `dashboard` *(opt-in, dormant)* |
+| **Local Dashboard** | Ask `Open the PA²S dashboard.` (`dashboard` skill), or local CLI (`~/.config/pa2s/dashboard`) | Selected Claude Code, Codex, `agy`, OpenCode skills; local browser on Linux | Credential-free status and verified URL, operator-terminal first startup or lost-token restart. Displays existing `recall`, `board` and `supervision` data. Board writes require `board`, supervision previews, launch and park replies require `supervision` ([contract](board-and-dashboard.md)). | `dashboard` *(opt-in, dormant)* |
 | **`supervisor`** | `supervisor` skill (Codex `$supervisor` / Claude Code) | Claude Code & Codex on Linux (same-runtime or cross-runtime Claude ↔ Codex) | Experimental external cron watcher over already-running sessions. Tracks spend, checks acceptance progress, and sends bounded wake-ups (`supervision.md`). | `supervision` *(opt-in, experimental)* |
 | **`/orchestrator`** | `/orchestrator` | OpenCode only | In-session OpenCode engineering lead writing plans directly and delegating to `execute` (when `workers` is installed), `verify` and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`, `general`, and `scout` through review gates inside one workspace. | `orchestration` *(opt-in; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`)* |
 
 For the board CLI, run `python3 ~/.config/pa2s/board --help` or add
 `--help` after a subcommand. Common operations are `presence register`,
-`presence list`, `question --to-runtime codex --to-session ID "question"`,
-`reply ENTRY_ID "answer"`, `wait --for-me --timeout 300`,
+`presence list --wait-kind question`, `question --to-runtime codex --to-session ID "question"`,
+`reply ENTRY_ID "answer"`, `wait --for-me --timeout 300 --progress`,
 `feed --limit 20`, `deliveries --limit 20`, and `router start|status|stop`.
 Use `--no-push` on addressed writes for a board-only exchange. Follow the
-[two-session walkthrough](user-guide.md#make-two-agents-talk) for setup,
-addressing, safe receipt recovery and native transport prerequisites.
+[walkthrough](user-guide.md#make-two-agents-talk) for one lead with one or several waiting peers, addressing, safe receipt recovery and native transport prerequisites. For the dashboard use `status` (credential-free), `start`, `restart` and `stop`. Run token-printing `start` and `restart` only in your own ordinary terminal and enter the token directly into the local browser. Recovery ends existing browser sessions.
 
 ---
 

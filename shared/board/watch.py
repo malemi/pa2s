@@ -385,7 +385,7 @@ class WaitOutputError(BoardError):
 
 def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=False,
                      runtime=None, session_id=None, kind=None, timeout=None, env=None,
-                     publish=None):
+                     publish=None, progress=None):
     """Wait at zero tokens until matching board entries appear after since_seq."""
     if for_me and (not runtime or not session_id):
         raise BoardError('--for-me requires an identifiable actor (env or --runtime/--session-id)')
@@ -409,6 +409,8 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
                 lease_id = lease['lease_id']
 
         try:
+            if progress is not None:
+                progress(cursor, deadline)
             page_limit = 200
             while True:
                 entries = watcher.read_since(cursor, project=project, kind=kind, limit=page_limit)

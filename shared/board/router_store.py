@@ -639,11 +639,22 @@ class RouterStore:
         return self._lease_matches(self._wait_lease(runtime, session_id), project_root, sequence, kind)
 
     def matching_waiters(self, project_root, sequence, kind, *, runtime=None, session_id=None):
-        if self.conn is None or self.version == 1:
+        if self.version == 1:
+            return []
+        return [
+            (item['runtime'], item['session_id'])
+            for item in self.matching_waiter_details(project_root, sequence, kind,
+                                                    runtime=runtime, session_id=session_id)
+        ]
+
+    def matching_waiter_details(self, project_root, sequence, kind, *, runtime=None, session_id=None):
+        """Project-scoped, redacted lease identities; sequence=None checks liveness only."""
+        if self.conn is None or (self.version == 1 and sequence is not None):
             return []
         rows = self.conn.execute('SELECT * FROM wait_leases').fetchall()
         return [
-            (row['runtime'], row['session_id']) for row in rows
+            {'runtime': row['runtime'], 'session_id': row['session_id'],
+             'project_root': row['project_root']} for row in rows
             if (runtime is None or row['runtime'] == runtime)
             and (session_id is None or row['session_id'] == session_id)
             and self._lease_matches(row, project_root, sequence, kind)

@@ -88,8 +88,21 @@ Muse the tutorial skips the handoff and `recall` lessons.
 
 ### Same-client handoff
 
-When a session gets long or you are wrapping up for the day, save a handoff,
-open a fresh context, and resume:
+When a session gets long or you are wrapping up for the day, ask your agent:
+
+```text
+Save this progress so I can finish it in a fresh session.
+```
+
+Open a new context in the same repository when it confirms the handoff. Give the new agent an explicit request to continue the earlier task. For example:
+
+```text
+Continue the earlier report-export work; honor the decision we made.
+```
+
+Use your actual task description. When the request identifies earlier work, the agent inspects the recorded candidates, chooses the matching session and restores its actual handoff. It asks for a recognizable choice if the available evidence is ambiguous. A missing or incompletely imported record is reported as an evidence gap. Ordinary current-session continuation, file saving and new tasks do not request handoffs.
+
+The explicit command route remains available:
 
 | Step | Claude Code | Codex | Antigravity (`agy`) | OpenCode¹ |
 |---|---|---|---|---|
@@ -105,21 +118,20 @@ PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode
 shared per-project store on your machine** (`~/.local/state/pa2s/memory/` by default, overridable via `XDG_STATE_HOME` / `PA2S_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported client stores within the import budget even when automatic hooks are off, while `recall show` reads already-indexed records).
 You are never locked into the client you started with:
 
-1. In **Codex**, save your work with `$ai-new` and close Codex. If you say which client comes next,
-   as in `$ai-new the next session is Claude Code`, the closing line gives the step for that client.
-2. Open **Antigravity (`agy`)**, **Claude Code**, or **OpenCode** in the same Git
-   repository and type `/ai-resume`.
-3. Without arguments, your new client picks from the project's other sessions
+1. In **Codex**, ask `Save this progress so I can finish it in Claude Code.` The agent writes the handoff and gives the step for Claude Code. Close Codex when ready.
+2. Open **Claude Code** in the same Git repository and ask to continue the earlier task by its description. You can also switch to Antigravity (`agy`) or OpenCode.
+3. The explicit bare command `/ai-resume` (`$ai-resume` in Codex) selects from the project's other sessions
    (excluding the asking session on Claude Code, Codex, and `agy`, and
    deprioritizing still-running Claude Code sessions when another candidate
    exists), returning its latest valid handoff (`Goal`, `Constraints`,
    `Decided`, `Rejected`, `State`, `Next`, `Ask`) when recorded, subsequent
    operator messages, and the closing exchange so you can pick up from `Next`.
 
-The reverse works the same way (`/ai-new` in `agy`, Claude Code, or OpenCode →
-close → `$ai-resume` in Codex). You can also target an older session by pasting
+The reverse works the same way. The explicit save command accepts the target client as in `$ai-new the next session is Claude Code`. You can also target an older session by pasting
 its ID (or an 8+ character prefix) or a renamed Claude Code / `agy` session
 name: `/ai-resume <ID-OR-NAME>` or `$ai-resume <ID-OR-NAME>`.
+
+Controlled native TUI evidence covers Claude Code → Codex → Antigravity CLI → Codex → Claude Code transitions, including exact pending actions, constraints, a newer unrelated session and current-task boundaries. The reviewed Codex routing instructions pass both targeted resume retries; the earlier routing and permission-driver interruptions remain in the [execution evidence](execution-plans/2026-12-28-conversational-continuity-and-coordination.md). OpenCode's natural-language skill and explicit commands have installed/fixture evidence, with real-model handoff still unverified.
 
 **Muse Code (`muse`)** loads the kit's skills, but the kit does not read its
 sessions: a handoff written there is not saved, and `recall` does not find it. See
@@ -135,9 +147,8 @@ Instead of hunting through old transcripts, ask your agent in plain language:
 Use recall to find what we decided in our last session, including the constraints and rejected approaches.
 ```
 
-The agent invokes `recall` (a skill on Claude Code and `agy`, `/recall` on
-OpenCode, `$recall` on Codex) to search your past prompts, assistant answers,
-and handoffs for that project (and inspect files or commands from matching turns).
+The agent invokes `recall` to search your past prompts, assistant answers,
+and handoffs for that project (and inspect files or commands from matching turns). The installed recall skill routes explicit requests to save or resume earlier work, and a decision-only question remains a search. On OpenCode the explicit `/recall` command is also available.
 
 ### What stays local vs. what goes in Git
 
@@ -163,8 +174,7 @@ Ask your agent to enable the automatic PA²S memory hooks for the clients you us
   latest handoff back after context compaction. On Claude Code a session
   started with `/ai-resume` also gets back the handoff it resumed from, and
   the compaction summary is asked for a "Working state" section.
-- **Hand-offs are manual:** nothing asks a session for one on its own; run
-  `/ai-new` (`$ai-new` on Codex) whenever you want one written.
+- **Hand-offs are requested:** ask the running session to preserve progress for a fresh session or another client. The explicit `/ai-new` (`$ai-new` on Codex) also requests one.
 
 ---
 
@@ -328,6 +338,14 @@ board-only exchange in a disposable project through real Codex 0.180.0 and
 Claude Code 2.1.357 headless sessions on Linux, with both delivery receipts.
 The interactive TUI was not separately exercised.
 
+For several peers, start two receiving sessions in the same project and give each the first waiting prompt. Once both are waiting, talk only to your lead session:
+
+```text
+Ask our two waiting agents independently about the fixture questions, then give me their combined answers. Use the board only.
+```
+
+Give the lead your actual independent questions instead of fixture questions. It discovers ready waiters, addresses one question to each and gathers matching replies under a finite deadline. It reports separately which questions are saved, delivered and answered. A controlled headless Linux trial uses Claude Code as lead, Claude Code and Codex as the two peers, and one operator prompt after peer setup. It records two questions, two matching replies and four delivered receipts. The agents exchange no native pushes in this path.
+
 <details>
 <summary>Exact commands for the agent to run</summary>
 
@@ -339,9 +357,10 @@ operator to copy IDs.
 **1. In Codex, register and wait for a question.**
 
 ```sh
+python3 ~/.config/pa2s/board active
 python3 ~/.config/pa2s/board feed --limit 1
 python3 ~/.config/pa2s/board presence register
-python3 ~/.config/pa2s/board wait --for-me --kind question --since M --timeout 300
+python3 ~/.config/pa2s/board wait --for-me --kind question --since M --timeout 300 --progress
 ```
 
 `M` is the newest sequence from the first command, or zero for an empty board.
@@ -352,23 +371,21 @@ timeout.
 **2. In Claude Code, address the question to Codex.**
 
 ```sh
+python3 ~/.config/pa2s/board active
 python3 ~/.config/pa2s/board presence register
-python3 ~/.config/pa2s/board presence list --runtime-filter codex
+python3 ~/.config/pa2s/board --json presence list --runtime-filter codex --wait-kind question
+python3 ~/.config/pa2s/board feed --limit 1
 python3 ~/.config/pa2s/board question --to-runtime codex \
   --to-session CODEX_SESSION_ID --no-push "Which test covers retry idempotency?"
 ```
 
-Replace `CODEX_SESSION_ID` with the actual ID from the Codex registration.
-Note the numeric sequence (shown as `#N`) and entry ID (shown as `bd-…`) of
-the question. To wait for the answer, replace `N` with that sequence:
+Choose a matching `board_wait_ready: true` receiver and replace `CODEX_SESSION_ID` with its ID. Save the newest feed sequence as `N` before sending any questions (zero for an empty board). Record each committed question's ID and sequence. After all sends, wait once on the lead identity using the original cursor:
 
 ```sh
-python3 ~/.config/pa2s/board wait --for-me --kind reply --since N --timeout 300
+python3 ~/.config/pa2s/board --json wait --for-me --kind reply --since N --timeout 300 --progress
 ```
 
-Using that cursor also finds a reply written before Claude starts waiting.
-Verify that the reply references the question ID and continue within the
-original time limit if a different reply arrives first.
+This also finds a reply written before a later question or the first wait. Match `ref_id` against every saved question ID, ignore unrelated replies, and advance only to `last_sequence` with the time remaining under the original deadline. `deliveries --entry-id ENTRY_ID` confirms delivery when its state is `delivered`. A matching reply confirms an answer. The progress line is on stderr.
 
 **3. In Codex, answer the question.**
 
@@ -405,13 +422,22 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
 Restart your client and paste into its chat:
 
 ```text
-Start the local PA²S dashboard and tell me how to sign in.
+Open the PA²S dashboard.
 ```
 
-Open the printed local URL and sign in with the startup token. When finished,
-ask the agent to stop the dashboard. If the client restricts local background
-processes, run the dashboard in your regular terminal. Startup syntax and
-other details are in the [dashboard contract](board-and-dashboard.md).
+The agent checks credential-free status and returns the verified local URL if the dashboard is running. Existing browser sessions remain signed in. If the dashboard is stopped, run the exact start command it supplies in your own ordinary terminal:
+
+```sh
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/dashboard" start
+```
+
+Enter the displayed token directly in the local browser's login form. For a lost token, ask the agent for the recovery command and run it in your own terminal:
+
+```sh
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/dashboard" restart
+```
+
+Restart invalidates the old token and all existing browser sessions while keeping the same verified port, configuration and local data. Include the original `--dashboard-home` for a custom instance. Never send the token to the agent or run token-printing commands in the coding session. If the optional skill is missing for the selected client, add `dashboard` while retaining your other desired features and restart the client. The [dashboard contract](board-and-dashboard.md) covers Linux process identity, permissions and safe recovery.
 
 ### Deliver to receptive sessions automatically
 
@@ -446,8 +472,9 @@ if running. Muse Code pulls messages from the board.
 
 - Inspect the committed message with `board feed` and its receipt with
   `board deliveries` before retrying. `pending_relay` indicates deferred
-  delivery. `uncertain` or `unresolved` requires reconciliation or
-  inspection before another send. A waiting session can consume eligible
+  delivery. Reconcile `uncertain` through the existing authorized router.
+  `unresolved` is terminal and requires inspection. Any subsequent send needs
+  evidence that the earlier send did not occur. A waiting session can consume eligible
   pending entries using the appropriate `--since` cursor.
 
 Native delivery can wake model work and incur its usual cost. Linux CLI wait

@@ -35,6 +35,8 @@ for mode in copy symlink; do
   test -f "$test_home/.claude/skills/recall/SKILL.md"
   test -f "$test_home/.agents/skills/recall/SKILL.md"
   test -f "$test_home/.config/opencode/commands/recall.md"
+  test -f "$test_home/.config/opencode/skills/recall/SKILL.md"
+  cmp -s "$KIT_DIR/opencode/skills/recall/SKILL.md" "$test_home/.config/opencode/skills/recall/SKILL.md"
   # M4 ("First deliverable"): ai-new/ai-resume install alongside recall, in each client's own
   # command/skill location.
   test -f "$test_home/.claude/commands/ai-new.md"
@@ -48,8 +50,10 @@ for mode in copy symlink; do
   test -f "$test_home/.gemini/config/skills/ai-resume/SKILL.md"
   if [[ "$mode" == symlink ]]; then
     test -L "$test_home/.config/pa2s/recall"
+    test -L "$test_home/.config/opencode/skills/recall"
   else
     test ! -L "$test_home/.config/pa2s/recall"
+    test ! -L "$test_home/.config/opencode/skills/recall"
   fi
   test ! -e "$test_home/.config/pa2s/memory.on"
   test ! -e "$test_home/.claude/settings.json"
@@ -63,6 +67,8 @@ for mode in copy symlink; do
   HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
   test ! -e "$test_home/.config/pa2s/recall"
   test ! -L "$test_home/.config/pa2s/recall"
+  test ! -e "$test_home/.config/opencode/skills/recall"
+  test ! -L "$test_home/.config/opencode/skills/recall"
   for legacy_root in .config/mrcall-ai-kit .local/state/mrcall-ai-kit .local/share/mrcall-ai-kit; do
     test ! -e "$test_home/$legacy_root"
     test ! -L "$test_home/$legacy_root"
@@ -164,6 +170,7 @@ test ! -e "$test_home/.agents/skills/ai-new"
 test ! -e "$test_home/.agents/skills/ai-resume"
 test ! -e "$test_home/.config/opencode/commands/ai-new.md"
 test ! -e "$test_home/.config/opencode/commands/ai-resume.md"
+test ! -e "$test_home/.config/opencode/skills/recall"
 test ! -e "$test_home/.gemini/config/skills/recall"
 test ! -e "$test_home/.gemini/config/skills/ai-new"
 test ! -e "$test_home/.gemini/config/skills/ai-resume"
