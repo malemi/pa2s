@@ -23,9 +23,11 @@ status: active
 - M6: independently approved, integrated commit `4592f09`. The combined
   installer and concise summary, actual launcher-based dashboard status,
   installed copy/symlink and user-facing guidance pass focused integration and
-  browser checks. Final code integration at `408e0f0` uses the exact
-  [Linux/macOS CI run](https://github.com/malemi/pa2s/actions/runs/52350044042)
-  and [Pages deployment](https://github.com/malemi/pa2s/actions/runs/52350042174)
+  browser checks. The integrated [Pages deployment](https://github.com/malemi/pa2s/actions/runs/52350042174)
+  passes exact public HTML and real browser copy checks. The later P0 summary
+  report repair and P1 semantic guide corrections preserve the native paths
+  and site bytes. Final code integration `78f84b5` uses the exact
+  [Linux/macOS CI run](https://github.com/malemi/pa2s/actions/runs/52351731089)
   for the independent final gate. The private milestone evidence and actual
   review reports are retained under Git metadata `doc-completion/ux-conversational-continuity/`.
 

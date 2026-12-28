@@ -34,7 +34,8 @@ status: active
   (9 passed, 2 root-only skips); the integrated default bootstrap is 18 lines,
   verbose 133, active 22, and all-dormant 34. Installed launcher and inventory
   bytes, help, status and version checks pass. M5 requires the exact corrected
-  integration CI before its reviewer can approve.
+  [integration CI](https://github.com/malemi/pa2s/actions/runs/52351731089)
+  at `78f84b5` before its reviewer can approve.
 
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.

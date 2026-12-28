@@ -32,7 +32,10 @@ status: active
   106,020 HTML bytes, and ten real browser copy controls and the adjacent
   prerequisite/fallback pass on desktop and two mobile widths. The subsequent
   installer report repair and guide corrections preserve the tested HTML and
-  model-facing workflow bytes.
+  model-facing workflow bytes. The exact final code [integration CI](https://github.com/malemi/pa2s/actions/runs/52351731089)
+  at `78f84b5` is an input to the independent final gate. Raw reviews and
+  concise verification results are retained under Git metadata
+  `doc-completion/ux-conversational-lifecycle/`.
 
 [Approved brief](../briefs/2026-12-28-conversational-documentation-lifecycle.md),
 commit `690326e`. Claude Code, Antigravity CLI and the Codex lead approved the
