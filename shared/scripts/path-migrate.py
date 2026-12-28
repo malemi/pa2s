@@ -482,8 +482,8 @@ def brand_changes(installed: Path, source: Path) -> bool:
     return False
 
 
-def retained_brand_inventory(budget: str):
-    """Refresh only installed, unchanged assets that carry a changed old name.
+def retained_brand_inventory(budget: str, *, supervision_selected: bool = False):
+    """Refresh installed name changes and their verified required companions.
 
     Reuse the full installer inventory and manifest ownership rules; unlike a
     layout move, absent and unrelated unselected features remain untouched.
@@ -497,6 +497,7 @@ def retained_brand_inventory(budget: str):
     if not valid_budget:
         print(f'  retain budgeted client agents: unknown budget in {NEW_CONFIG / "budget"}', file=sys.stderr)
     containers = {path for path, entry in latest.items() if entry[1] != 'retired' and path.is_dir()}
+    retained = {}
     for path, entry in latest.items():
         source = sources.get(path)
         if entry[1] == 'retired' or source is None or not exists(path) or not source.exists():
@@ -513,7 +514,36 @@ def retained_brand_inventory(budget: str):
         if not unchanged(path, entry):
             print(f'  retain {path}: locally modified or unverifiable ownership; predecessor names require reconciliation', file=sys.stderr)
             continue
-        print(f'PA2S-RETAINED\t{source}\t{path}\t{entry[1]}')
+        retained[path] = (source, entry[1])
+
+    # The current control imports the resolver from store. The launcher also
+    # needs to load its actual installed siblings when it is a symlink.
+    # Refresh the dependency first, which is compatible with the older importer.
+    supervision = NEW_CONFIG / 'supervision'
+    group = tuple(supervision / name for name in ('store.py', 'control.py', 'cli.py'))
+    installed_group = any(path in latest and latest[path][1] != 'retired'
+                          for path in (*group, supervision / 'cron.py'))
+    if not supervision_selected and installed_group:
+        unavailable = []
+        for path in group:
+            entry = latest.get(path)
+            source = sources.get(path)
+            if (not entry or not path.is_file() or path.lstat().st_uid != os.getuid()
+                    or not unchanged(path, entry) or source is None or not source.is_file()):
+                unavailable.append(path)
+        if unavailable:
+            for path in list(retained):
+                if path.is_relative_to(supervision) or retained[path][0] in (
+                        SOURCE / 'claude/skills/supervisor', SOURCE / 'codex/skills/supervisor'):
+                    del retained[path]
+            for path in unavailable:
+                print(f'  retain supervision: required companion {path} is missing, changed, or unverifiable; '
+                      'reinstall supervision with --on-exist backup or overwrite after resolving ownership.', file=sys.stderr)
+            print('PA2S-RETAINED-SUPERVISION-HELD')
+        elif any(path in retained for path in group):
+            retained = {path: (sources[path], latest[path][1]) for path in group} | retained
+    for path, (source, mode) in retained.items():
+        print(f'PA2S-RETAINED\t{source}\t{path}\t{mode}')
     roster = load_module('pa2s_current_roster', SOURCE / 'codex/scripts/agent-roster.py')
     for runtime, target in (('codex', HOME / '.codex/AGENTS.md'), ('agy', HOME / '.gemini/config/AGENTS.md')):
         if not target.is_file():
@@ -1147,11 +1177,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('inspect', 'apply', 'retained-brand-inventory'))
     parser.add_argument('--mode', choices=('copy', 'symlink'), required=True)
+    parser.add_argument('--supervision-selected', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.supervision_selected and args.action != 'retained-brand-inventory':
+        parser.error('--supervision-selected applies only to retained inventory')
     try:
         if args.action == 'retained-brand-inventory':
             budget = NEW_CONFIG / 'budget'
-            retained_brand_inventory(budget.read_text().strip() if budget.is_file() else 'medium')
+            retained_brand_inventory(budget.read_text().strip() if budget.is_file() else 'medium',
+                                     supervision_selected=args.supervision_selected)
             return 0
         if not exists(JOURNAL_DIR) and not any(exists(old) for old, _ in root_pairs()):
             return 0
