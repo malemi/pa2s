@@ -31,6 +31,12 @@ parallel, disjoint work areas follow the reviewed brief.
    and prior uninstall ownership. Cover copy and symlink modes, fresh and
    upgrade paths, refusal on conflicts and no duplicate active hooks. Keep
    migration metadata and exact historical match strings where required.
+   Enforce mutual exclusion with predecessor cron writers: acquire the old
+   and canonical lock addresses in a fixed order (or retain the old address
+   solely as a transitional compatibility guard), and verify that a predecessor
+   process holding the lock makes a current mutation refuse. Preserve the
+   installed protected root service and its unit binding; a user-level
+   installer must not modify root-owned state or silently relocate it.
 3. **User journey**: own docs/index.html, README.md, docs/user-guide.md,
    shared/skills/pa2s-tutorial/SKILL.md, and site assets only as needed. Put
    copyable, natural-language session requests first for tutorial, handoff,
@@ -73,5 +79,10 @@ Use existing manifest/digest and transactional migration protections. Do not
 rewrite or invalidate stored transcript history. Preserve historical parser
 inputs and migration fixtures. Refuse ambiguous ownership, keep the old paths
 readable until successful migration, and retain prior rollback facilities.
+Quiesce incompatible old router/wait processes, hook writers and goal service
+before activation of changed emitters, or demonstrate coexistence through an
+explicit compatibility check; restart coding clients after refreshing their
+loaded hooks and plugins. Preserve in-flight inputs and warn/refuse where
+quiescence is required; do not activate a stale writer over migrated state.
 Source changes are reversible via Git; exercise recovery in isolated homes.
 No external service changes except ordinary authorized release/site publication.
