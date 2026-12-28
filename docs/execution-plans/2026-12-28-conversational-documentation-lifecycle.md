@@ -32,8 +32,9 @@ status: active
   106,020 HTML bytes, and ten real browser copy controls and the adjacent
   prerequisite/fallback pass on desktop and two mobile widths. The subsequent
   installer report repair and guide corrections preserve the tested HTML and
-  model-facing workflow bytes. The exact final code [integration CI](https://github.com/malemi/pa2s/actions/runs/52351731089)
-  at `78f84b5` is an input to the independent final gate. Raw reviews and
+  model-facing workflow bytes. The exact final code [integration CI](https://github.com/malemi/pa2s/actions/runs/52360907801)
+  at `49cfb29` is an input to the independent final gate after two unallocated
+  Intel macOS jobs on the previous corrected commit. Raw reviews and
   concise verification results are retained under Git metadata
   `doc-completion/ux-conversational-lifecycle/`.
 

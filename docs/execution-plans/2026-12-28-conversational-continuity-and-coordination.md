@@ -26,9 +26,11 @@ status: active
   browser checks. The integrated [Pages deployment](https://github.com/malemi/pa2s/actions/runs/52350042174)
   passes exact public HTML and real browser copy checks. The later P0 summary
   report repair and P1 semantic guide corrections preserve the native paths
-  and site bytes. Final code integration `78f84b5` uses the exact
-  [Linux/macOS CI run](https://github.com/malemi/pa2s/actions/runs/52351731089)
-  for the independent final gate. The private milestone evidence and actual
+  and site bytes. Linux CI at `78f84b5` passes; two macOS jobs never acquire
+  a hosted Intel runner. Renewed M4/M6 integration review approves the
+  corrected dashboard summary and current guide at `49cfb29`. The exact
+  [Linux/macOS CI run](https://github.com/malemi/pa2s/actions/runs/52360907801)
+  uses the alternate hosted Mac pool for the independent final gate. The private milestone evidence and actual
   review reports are retained under Git metadata `doc-completion/ux-conversational-continuity/`.
 
 [Approved brief](../briefs/2026-12-28-conversational-continuity-and-coordination.md)

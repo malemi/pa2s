@@ -22,8 +22,10 @@ status: active
   activation and summary selection checks pass. The local browser controls
   and installed presentation pass.
 - M5: the final installed update and first-upgrade/symlink fixtures pass;
-  a real supported default tutorial completes lessons 0–5 hands-on and presents
-  the absent optional board in lesson 6. The actual published page matches
+  a real supported default tutorial on `581b79f` completes lessons 0–5 hands-on
+  and presents the absent optional board in lesson 6. The later P1/P2 tutorial
+  changes have separate native and installed-path evidence; the complete revised
+  tutorial was not repeated as one native journey. The actual published page matches
   tested bytes. The [CI run for `baac511`](https://github.com/malemi/pa2s/actions/runs/52345552220)
   passes all macOS steps and Linux shell tests, with three Linux Python summary
   text assertion failures (1193 passed, 28 skipped). No installer state or
@@ -33,9 +35,20 @@ status: active
   without changing prior test assertions. Both affected Python test files pass
   (9 passed, 2 root-only skips); the integrated default bootstrap is 18 lines,
   verbose 133, active 22, and all-dormant 34. Installed launcher and inventory
-  bytes, help, status and version checks pass. M5 requires the exact corrected
-  [integration CI](https://github.com/malemi/pa2s/actions/runs/52351731089)
-  at `78f84b5` before its reviewer can approve.
+  bytes, help, status and version checks pass. The [corrected CI at `78f84b5`](https://github.com/malemi/pa2s/actions/runs/52351731089)
+  passes Linux (23 shell tests, 1212 Python tests, 737 subtests). Two macOS
+  jobs are canceled before any step because GitHub cannot allocate the Intel
+  runner; this leaves M5 unapproved.
+- Renewed M4: independently approved, commit `49cfb29`. The report now shows
+  enrolled dashboard clients and shared components accurately; three focused
+  tests pass. The actual uneven copy update retains 21 target-owned asset paths,
+  selections, activation, foreign data and local data; default/all-dormant counts
+  remain 18/34. The original published-predecessor bootstrap and symlink
+  procedure were exercised at `baac511`; subsequent preserving copy updates
+  use the integrated launcher-bearing fixtures. The macOS workflow selects
+  the alternate ARM64 hosted pool (`b6e5d9d`) with every Apple toolchain check
+  and test step intact. M5 requires the exact [final CI](https://github.com/malemi/pa2s/actions/runs/52360907801)
+  at `49cfb29` before its reviewer can approve.
 
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.
