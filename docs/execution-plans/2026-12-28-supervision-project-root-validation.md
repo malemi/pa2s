@@ -232,24 +232,39 @@ existing supervision helpers if an equivalent smaller compatibility repair
 proves correct. The failure occurs in `retained_brand_inventory`, which selects
 an earlier manifest-owned `control.py` for predecessor identifier refresh even
 when `supervision` is omitted from the requested features. The current module
-imports helpers moved into the current `store.py`, so refreshing just this file
-against v9.27.1 leaves a package that cannot import at uninstall. Compare the
-actual import dependencies and both old/new module directions across
-`control.py`, `store.py` and the logical-entry `cli.py` adjustment. Reuse the
-existing resolver and retained refresh mechanism. Choose the smallest proven
+imports helpers moved into the current `store.py`, so a retained refresh
+against v9.27.1 leaves a package that cannot import at uninstall. The amendment
+review also runs `brand_changes` against the genuine v9.28.0 tagged sources,
+the currently published predecessor. Its supervision package is already
+canonically named, but moving `_load_board_store_module` removes the legacy
+`MRCALL_KIT_HOME` fallback from `control.py`, which the name-change rule sees
+as a refresh. It selects only `control.py` from that package, leaving `store.py`
+and `cli.py` old. The v9.27.1 rule selects `control.py` and `cli.py` among its
+15 supervision assets while retaining the old `store.py`. The v9.28.0 symlink
+CLI may also import old checkout siblings and conceal a mixed installed
+package. These are source-rule observations, with actual installed acceptance
+required for both tags. Compare the actual import dependencies and both old/new
+module directions across `control.py`, `store.py` and the logical-entry `cli.py`
+adjustment. Reuse the existing resolver and retained refresh mechanism.
+Choose the smallest proven
 compatible implementation without a duplicate resolver or circular import.
 
 If the retained refresh needs companion assets, derive the necessary closure
 for that retained package through the existing installer inventory and manifest
 last-row/digest/link ownership rules. Before any member is replaced, verify the
 complete required group, its sources and each retained member's recorded mode
-(including the actual copy/symlink exceptions). An absent, locally changed,
-foreign or otherwise unverifiable dependency refuses the affected retained
-refresh with the exact path and explicit safe recovery instructions, before any
-partial group refresh or other affected name/registration change. Preserve the
-ordinary explicit-selected-feature installer policy and `--on-exist skip`
-behavior. Keep the existing rechecks before writing. Order or otherwise protect
-compatible dependency replacement so an interrupted or refused refresh does
+(including the actual copy/symlink exceptions). A board-only installation with
+its retained ledger and transport helpers but no supervision package is not an
+incomplete supervision group. An absent, locally changed, foreign or otherwise
+unverifiable required companion preserves the entire retained group, with no
+partial member replacement or related registration/name change. Report the
+exact path and explicit safe recovery instructions. Where the existing
+installer can safely continue unrelated selections, clearly report that the
+retained group remains unrefreshed. Preserve any applicable existing refusal of
+the operation, the ordinary explicit-selected-feature policy and
+`--on-exist skip` behavior. Do not claim a coherent updated package unless the
+actual retained dependency closure is verified. Keep the existing rechecks
+before writing. Order or otherwise protect compatible dependency replacement so an interrupted or refused refresh does
 not strand a newer importer with an older missing dependency. Verify the
 chosen compatibility boundary in real mixed-version packages; no broad
 unselected-feature upgrades, schema changes, foreign-file replacement, lost
@@ -280,9 +295,16 @@ and the dashboard test above. Add focused regression cases for the retained
 package's necessary ownership/dependency closure, including a modified or
 missing companion with no partial refresh, preservation of member modes and
 manifest records, and any mixed-version ordering the solution depends on.
-Use the actual predecessor-tag installation and partial-feature update, verify
-retained feature selections, registrations, foreign assets and user data, and
-exercise supervision's real installed status and uninstaller. Run the full
+Install genuine tagged v9.27.1 and v9.28.0 archives in isolated copy and symlink
+homes (four cases), then run the actual partial-feature update omitting
+supervision. Verify retained feature selections, registrations, foreign assets
+and user data. In each case import the actual installed supervision package
+through the dashboard package loader or equivalent logical installed-package
+entry, as well as running real installed status and uninstall. Record loaded
+`control.py`, `store.py` and `cli.py` paths, resolved source identities/hashes and
+manifest modes. A successful old symlink CLI that loads checkout siblings does
+not alone establish installed-package compatibility. Verify the board-only
+ledger/transport case remains valid. Run the full
 affected `tests/test_kit_path_migration.py`,
 `tests/test_kit_path_migration_integration.py` and `tests/test_dashboard_server.py`
 suites. The original unchanged default `/tmp` VETO test must still pass with
