@@ -130,3 +130,14 @@ No external service changes except ordinary authorized release/site publication.
   board router and dashboard were refused safely prior to a writer upgrade.
 - Integrated review, closure, release, actual maintainer upgrade and public
   site verification remain pending.
+
+The first integration review returned REVISE after reproducing two mixed-version
+failures and a stale tutorial claim. The repair recognizes the four distinct
+published predecessor Codex blocks by exact embedded fingerprints even in a
+no-Git download; the test upgrades an in-place symlink source from an independent
+archive, preserves surrounding bytes, and retains edited blocks with a diagnostic.
+Automatic-av registry mutation takes both lock files in a fixed order even when
+the predecessor file is initially absent. The independent subprocess regression
+proves neither lock can be taken concurrently, and both are reacquirable after
+release. The targeted archive case and all 44 auto-av helper/retired/installed
+cases pass. The tutorial now records the measured native board prompt exchange.

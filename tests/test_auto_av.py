@@ -321,6 +321,28 @@ class AutoAvTests(unittest.TestCase):
                 path.read_bytes() if path.is_file() else None)
                 for path in self.base.rglob('*')}
 
+    def test_registry_lock_excludes_predecessor_when_its_lock_is_initially_absent(self):
+        registry = self.base / '.codex/hooks.json'
+        registry.parent.mkdir()
+        legacy = registry.with_name('.mrcall-auto-av.lock')
+        canonical = registry.with_name('.pa2s-auto-av.lock')
+        self.assertFalse(legacy.exists())
+        self.assertFalse(canonical.exists())
+        acquire = (
+            'import fcntl, os, sys\n'
+            'with os.fdopen(os.open(sys.argv[1], os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "w") as lock:\n'
+            '    try:\n'
+            '        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n'
+            '    except BlockingIOError:\n'
+            '        sys.exit(17)\n'
+        )
+        with av.registry_lock(registry):
+            for path in (legacy, canonical):
+                result = subprocess.run([sys.executable, '-c', acquire, str(path)], timeout=5)
+                self.assertEqual(result.returncode, 17)
+        for path in (legacy, canonical):
+            subprocess.run([sys.executable, '-c', acquire, str(path)], check=True, timeout=5)
+
     def test_registration_absent_status_dry_runs_and_off_do_not_write(self):
         self.native('opencode', "print('opencode v2.0.32')\n")
         for runtime in ('claude', 'codex', 'opencode'):

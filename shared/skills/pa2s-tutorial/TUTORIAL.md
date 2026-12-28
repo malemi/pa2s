@@ -198,8 +198,9 @@ before sending the question.
 confirms receipt. The agents handle the IDs and wait cursor. The shell uses
 no model tokens while blocked. If the repository lacks a retry test, the
 answer can identify that gap. The installed CLI exchange and receipts have
-been verified on Linux with isolated client identities; the natural-language
-prompts themselves have not been independently exercised with real models.
+been verified on Linux with isolated client identities. The exact two prompts
+also completed a board-only exchange with real Codex 0.180.0 and Claude Code
+2.1.357 headless sessions and two delivery receipts.
 
 **Optional next exercises (when requested):**
 

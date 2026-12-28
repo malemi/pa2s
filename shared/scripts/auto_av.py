@@ -399,12 +399,12 @@ def runs(definition, arguments):
 
 @contextlib.contextmanager
 def registry_lock(registry):
-    # A predecessor lock can still protect an old writer during an upgrade.
+    # A predecessor writer may create its lock after this writer starts. Always
+    # acquire both paths in this order to preserve exclusion across versions.
     legacy = registry.with_name('.mrcall-auto-av.lock')
     canonical = registry.with_name('.pa2s-auto-av.lock')
-    paths = (legacy, canonical) if legacy.exists() or legacy.is_symlink() else (canonical,)
     with contextlib.ExitStack() as stack:
-        for path in paths:
+        for path in (legacy, canonical):
             fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             handle = stack.enter_context(os.fdopen(fd, 'w'))
             fcntl.flock(handle, fcntl.LOCK_EX)

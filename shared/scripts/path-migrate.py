@@ -31,6 +31,18 @@ LOCK = OLD_CONFIG.parent / '.pa2s-migration.lock'
 LEGACY_NAME = 'mrcall-ai-kit'
 NEW_NAME = 'pa2s'
 
+# Exact published Codex lead blocks under the predecessor marker. Hash the
+# managed bytes through the end marker (excluding the final newline), as the
+# roster does. Keep the fingerprints in the archive itself: a downloaded
+# installer has no Git history, and a symlinked template may already expose
+# the new block while its global AGENTS.md still contains the old one.
+CODEX_PREDECESSOR_BLOCK_DIGESTS = frozenset({
+    '73d010c17c8fa319a3f3ae8c89ffb58d65c4862b37dd72c9ff10c95ae10c7d71',  # v9.0.0–v9.2.0
+    '4170b269d494d9b37b738c096a50baeac828e791f4712d5f40031de9a5aa109a',  # v9.3.0
+    'c99f7fdbdf57f68ab0a6b8f4ac66dbbae82b81bad5f5343092697eea68c3888b',  # v9.3.1–v9.6.0
+    'de897d8df31bf6a6a77d1ae5c5bbae87a617b4da2e608a66f998be3446dca50c',  # v9.7.0–v9.27.1
+})
+
 
 class Refusal(RuntimeError):
     pass
@@ -526,12 +538,7 @@ def retained_brand_inventory(budget: str):
             digest = NEW_CONFIG / 'agy-AGENTS.block.sha256'
             known = digest in latest and unchanged(digest, latest[digest]) and digest.read_text().strip() == roster.block_digest(block)
         else:
-            known = block == template.read_text().rstrip('\n')
-            # In symlink mode the template can already have changed with its checkout.
-            if not known:
-                previous = subprocess.run(['git', '-C', str(SOURCE), 'show', 'v9.27.1:codex/AGENTS.block.md'],
-                                          capture_output=True, text=True)
-                known = previous.returncode == 0 and block == previous.stdout.rstrip('\n')
+            known = roster.block_digest(block) in CODEX_PREDECESSOR_BLOCK_DIGESTS
         if known:
             print(f'PA2S-RETAINED-BLOCK\t{runtime}')
         else:

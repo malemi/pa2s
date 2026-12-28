@@ -544,3 +544,66 @@ print(message.splitlines()[0])
     assert not (kit / 'board').exists() and not (kit / 'supervision/control.py').exists()
     assert not any((plugins / f'pa2s-{feature}.ts').is_symlink()
                    for feature in ('memory', 'scope-guard', 'verification-warnings'))
+
+
+
+def test_retained_codex_block_renamed_by_downloaded_archive_after_symlink_source_update(tmp_path):
+    import shutil
+    import tarfile
+
+    previous_archive = tmp_path / 'previous.tar'
+    subprocess.run(['git', 'archive', '-o', str(previous_archive), 'v9.27.1'], cwd=ROOT, check=True)
+    source = tmp_path / 'persistent-source'
+    source.mkdir()
+    with tarfile.open(previous_archive) as previous:
+        previous.extractall(source)
+    root = tmp_path / 'home'
+    root.mkdir()
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('PA2S_', 'MRCALL_', 'XDG_', 'CLAUDE', 'CODEX', 'OPENCODE', 'ANTIGRAVITY', 'GIT_'))}
+    env.update(HOME=str(root), XDG_STATE_HOME=str(root / 'state'), PYTHONDONTWRITEBYTECODE='1')
+
+    def install(installer, runtime, features, mode):
+        proc = subprocess.run(['bash', str(installer), '--environment', runtime, '--features', features,
+                               '--mode', mode, '--on-exist', 'backup', '--yes'], env=env,
+                              text=True, capture_output=True, timeout=120)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return proc
+
+    install(source / 'install.sh', 'codex', 'doc-harness', 'symlink')
+    kit = root / '.config/pa2s'
+    target = root / '.codex/AGENTS.md'
+    previous_block = target.read_bytes().rstrip(b'\n')
+    assert previous_block.startswith(b'<!-- mrcall-ai-kit:codex-agents:start -->')
+    prefix = b'# Original operator prefix\n\n'
+    suffix = b'\n\n# Original operator suffix\n'
+    target.write_bytes(prefix + previous_block + suffix)
+
+    current_archive = tmp_path / 'downloaded.tar'
+    tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\x00')
+    with tarfile.open(current_archive, 'w') as archive:
+        for name in tracked:
+            if name:
+                archive.add(ROOT / name, arcname=name, recursive=False)
+    downloaded = tmp_path / 'downloaded-source'
+    downloaded.mkdir()
+    with tarfile.open(current_archive) as archive:
+        archive.extractall(downloaded)
+    shutil.copytree(downloaded, source, dirs_exist_ok=True, symlinks=True)
+    assert not (downloaded / '.git').exists() and not (source / '.git').exists()
+    assert (kit / 'codex-AGENTS.block.md').is_symlink()
+    canonical = (downloaded / 'codex/AGENTS.block.md').read_bytes().rstrip(b'\n')
+    assert (kit / 'codex-AGENTS.block.md').read_bytes().rstrip(b'\n') == canonical
+
+    install(downloaded / 'install.sh', 'claude', 'shortcuts', 'copy')
+    assert target.read_bytes() == prefix + canonical + suffix
+
+    # An edited old block does not match the published predecessor fingerprint,
+    # even with the same verified template/roster installation records.
+    edited = previous_block.replace(b'<!-- mrcall-ai-kit:codex-agents:end -->',
+                                    b'Operator customization.\n<!-- mrcall-ai-kit:codex-agents:end -->')
+    custom = prefix + edited + suffix
+    target.write_bytes(custom)
+    proc = install(downloaded / 'install.sh', 'claude', 'shortcuts', 'copy')
+    assert target.read_bytes() == custom
+    assert 'predecessor block differs from the verified installed template' in proc.stderr
