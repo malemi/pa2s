@@ -1,15 +1,17 @@
 ---
 name: ai-resume
-description: Resume an earlier session when the operator invokes $ai-resume, names the skill, or explicitly asks to continue work from another or previous session. Resolve the requested task without a copied ID. Do not trigger for current-session continuation.
+description: Resume work from an earlier task or another session when the operator invokes $ai-resume, names the skill, or asks to continue earlier work (for example, "Continue the earlier report-export work; honor the decision we made"). Also use for a combined resume-and-decision request, even without the word session or an ID. Do not trigger for current-session continuation.
 ---
 
 # ai-resume — continue another session's work, by name or by recency
 
 Use this skill only for the operator's explicit $ai-resume invocation, a request to use the skill
-by name, or an unambiguous request to continue work from a different or earlier session. Current
-session continuation, an ordinary new task and a question about a recorded decision alone are
-not resume intent. Never self-trigger. For explicit invocations, take the text after the command
-as its argument (one quoted name or ID, even if it has spaces), or pass no argument.
+by name, or an unambiguous request to continue work from an earlier task or a different session,
+including a task-specific request that does not name a session. If the operator asks to continue
+that earlier work and also asks what was decided, restore the earlier session before answering
+or acting. Current-session continuation, an ordinary new task and a question about a recorded
+decision alone are not resume intent. Never self-trigger. For explicit invocations, take the text
+after the command as its argument (one quoted name or ID, even if it has spaces), or pass no argument.
 If running in Muse Code, explain that the kit has no Muse session reader; never claim that a Muse
 session was recorded or resumed.
 
@@ -46,10 +48,11 @@ uses the existing recency rules. Otherwise:
    supply the missing information. Do not act on an unresolved choice.
    If the selected full ID occurs under more than one client, the existing explicit ID lookup
    cannot distinguish them. Report that ambiguity instead of resuming an arbitrary record.
-3. Run the existing resume helper with the full selected ID as a quoted shell argument, then
-   follow its output as described below. An exact choice is made only when supported by the
-   available records. A request to recover a remembered decision rather than continue its work
-   belongs to `recall search --operator`, not resume.
+3. Run `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume ID` with the full selected ID as
+   a quoted shell argument, then follow its output as described below. Search is only selection
+   evidence; read the actual restored hand-off and operator messages before acting. An exact choice
+   is made only when supported by the available records. A request to recover a remembered decision
+   rather than continue its work belongs to `recall search --operator`, not resume.
 
 If the selected resume itself reports an incomplete import, explain that evidence gap and retry
 where useful before following the hand-off. Do not infer missing constraints or decisions.
