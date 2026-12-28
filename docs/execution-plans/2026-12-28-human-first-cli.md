@@ -10,9 +10,13 @@ status: active
   development branch. The installed helper probes passed and the memory
   worker reports 186 focused tests passed. Recheck installed integration
   after M2.
-- M2: implementation and test evidence exist; review returned `REVISE` on
-  the target-retirement preflight. Repair and repeat the same review before
-  M3. M3–M5 remain pending.
+- M2: independently approved after retirement and interrupted-receipt repair;
+  implementation commit `64b636b`. The exact final installed inventory suite
+  passes eight cases.
+- M3: independently approved after issue/recovery and mode-aware correction;
+  implementation commit `f15be9c`. Installed launcher cases, local HTTP update,
+  published-predecessor bootstrap and symlink procedure pass in isolated
+  fixtures. M4 installer output and M5 final integration remain pending.
 
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.
