@@ -135,17 +135,17 @@ jobs:
         run: |
           profile="$RUNNER_TEMP/pa2s-env-profile.sh"
           cat > "$profile" <<'EOF'
-          export PA2S_MEMORY_SLICE_TIMEOUT=20
-          (( PA2S_MEMORY_SLICE_TIMEOUT > 0 ))
+          export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=20
+          (( MRCALL_KIT_MEMORY_SLICE_TIMEOUT > 0 ))
           EOF
           bash -eu "$profile"
           python3 ~/.config/pa2s/env-migrate.py --apply "$profile"
           bash -eu "$profile"
           grep -q '^export PA2S_MEMORY_SLICE_TIMEOUT=20$' "$profile"
-          export PA2S_MEMORY_SLICE_TIMEOUT=20
+          export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=20
           eval "$(python3 ~/.config/pa2s/env-migrate.py --shell)"
           test "$PA2S_MEMORY_SLICE_TIMEOUT" = 20
-          test -z "${PA2S_MEMORY_SLICE_TIMEOUT+x}"
+          test -z "${MRCALL_KIT_MEMORY_SLICE_TIMEOUT+x}"
           rm "$profile"
 
       - name: recall status answers
