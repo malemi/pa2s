@@ -196,9 +196,10 @@ predecessor environment overrides recognized for compatibility.
 - **Trust boundary**: Attribution helps cooperative sessions running under the
   same OS account avoid collisions; it is not cryptographic authentication across
   sessions sharing the same UID. Global CLI flags (`--board-home`, `--project`,
-  `--all-projects`, `--runtime`, `--session-id`, `--json`) must appear before the
-  subcommand. Never copy private board contents or endpoint secrets into public
-  repository files.
+  `--all-projects`, `--runtime`, `--session-id`, `--json`) appear before the
+  subcommand; `board status --json` also accepts `--json` after `status`.
+  Never copy private board contents or endpoint secrets into public repository
+  files.
 
 ## Local PA²S operator dashboard (`dashboard`)
 
