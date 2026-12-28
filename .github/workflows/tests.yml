@@ -120,7 +120,11 @@ jobs:
         env:
           PA2S_SOURCE_DIR: ${{ github.workspace }}
         run: |
-          cat get.sh | sh -s -- --clients all --activate-memory --yes
+          cat get.sh | sh -s -- --clients all --activate-memory --yes > "$RUNNER_TEMP/pa2s-install.txt" || {
+            cat "$RUNNER_TEMP/pa2s-install.txt"; exit 1;
+          }
+          cat "$RUNNER_TEMP/pa2s-install.txt"
+          grep -qF 'no suitable durable PATH entry' "$RUNNER_TEMP/pa2s-install.txt"
           cd ~
           for f in $HOOK_FILES; do
             if [ "$f" = .config/opencode/plugins/pa2s-memory.ts ]; then
@@ -130,6 +134,58 @@ jobs:
               grep -qF "$HOME/.config/pa2s/recall" "$f" || { echo "::error::no kit hook in ~/$f"; exit 1; }
             fi
           done
+
+      - name: Installed maintenance launcher with system PATH and a durable user PATH
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil, subprocess, tempfile
+          from pathlib import Path
+
+          home = Path.home()
+          kit = home / '.config/pa2s'
+          launcher = kit / 'pa2s'
+          alias = home / '.local/bin/pa2s'
+          manifest = kit / 'installed.tsv'
+          offline = dict(os.environ)
+          for name in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'):
+              offline[name] = 'http://127.0.0.1:1'
+          offline.update(NO_PROXY='', no_proxy='')
+
+          def entries():
+              return {Path(row.split('\t')[2]): row.split('\t')[1] for row in manifest.read_text().splitlines()}
+
+          def check_cli(command, env, cwd):
+              before = manifest.read_bytes()
+              version = subprocess.check_output([str(command), '--version'], env=env, cwd=cwd, text=True).strip()
+              help_text = subprocess.check_output([str(command), 'help'], env=env, cwd=cwd, text=True)
+              result = subprocess.check_output([str(command), 'status', '--json'], env=env, cwd=cwd, text=True)
+              observed = json.loads(result)
+              assert 'I want to do a pa2s tutorial' in help_text
+              assert observed['installation']['version'] == version
+              assert observed['installation']['mode'] == 'copy'
+              assert set(observed['installation']['clients']) == {'claude', 'codex', 'opencode', 'agy'}
+              assert observed['project']['state'] == 'not applicable'
+              assert manifest.read_bytes() == before
+              print(f'{command}: version={version}, help and offline JSON status passed', flush=True)
+
+          with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as cwd:
+              assert subprocess.run(['git', 'rev-parse', '--is-inside-work-tree'], cwd=cwd, capture_output=True).returncode != 0
+              assert launcher.is_file() and os.access(launcher, os.X_OK)
+              assert entries().get(launcher) == 'copy' and alias not in entries()
+              assert not alias.exists() and not alias.is_symlink()
+              check_cli(launcher, offline, cwd)
+
+              # The documented reinstall after making ~/.local/bin a durable PATH entry.
+              alias.parent.mkdir(parents=True, exist_ok=True)
+              durable = dict(offline, PATH=f'{alias.parent}{os.pathsep}{offline["PATH"]}')
+              subprocess.run([str(Path(os.environ['GITHUB_WORKSPACE']) / 'install.sh'), '--environment', 'codex',
+                              '--features', 'memory', '--mode', 'copy', '--on-exist', 'skip', '--yes'],
+                             env=durable, cwd=cwd, check=True)
+              assert alias.is_symlink() and alias.resolve() == launcher.resolve()
+              assert entries().get(launcher) == 'copy' and entries().get(alias) == 'symlink'
+              assert shutil.which('pa2s', path=durable['PATH']) == str(alias)
+              check_cli('pa2s', durable, cwd)
+          PY
 
       - name: Migrate a shell profile with the installed environment utility
         run: |
@@ -198,6 +254,10 @@ jobs:
         run: |
           cat uninstall.sh | bash -s -- --yes
           cd ~
+          test ! -e "$HOME/.config/pa2s/pa2s"
+          test ! -L "$HOME/.config/pa2s/pa2s"
+          test ! -e "$HOME/.local/bin/pa2s"
+          test ! -L "$HOME/.local/bin/pa2s"
           for f in $HOOK_FILES; do
             if [ -L "$f" ] || grep -qsF "/pa2s/" "$f"; then
               echo "::error::~/$f still runs the kit"; exit 1
