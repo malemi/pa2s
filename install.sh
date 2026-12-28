@@ -439,6 +439,8 @@ if docs:
     if 'codex' in docs:
         forms.append('$doc-create (Codex)')
     optional.append(f"Project docs, inside a repository: {' or '.join(forms)}.")
+    if any(c in docs for c in ('claude', 'codex', 'opencode')):
+        optional.append('Automatic av: owned registrations are retired when management assets are trusted; foreign registrations are preserved.')
 handoff = {'claude': '/ai-new, /clear, /ai-resume', 'codex': '$ai-new, /new, $ai-resume',
            'opencode': '/ai-new, new session, /ai-resume', 'agy': '/ai-new, new session, /ai-resume'}
 if having('memory'):
@@ -449,8 +451,8 @@ if having('reread'):
     forms = {'claude': '/sc <question> or /sc on', 'codex': 'the $sc skill', 'opencode': '/sc <question>'}
     optional.append('Re-read pass: ' + '; '.join(f'{NAMES[c]}: {forms[c]}' for c in having('reread')) + '.')
 if having('supervision'):
-    optional.append('Supervision (dormant): invoke the supervisor skill to set up and activate it; protected '
-                    'goals need separate root goal_setup.py provisioning.')
+    optional.append('Supervision (dormant by default): no goal service was activated by installation; invoke the '
+                    'supervisor skill to set up and activate it. Protected goals need separate root goal_setup.py provisioning.')
 if having('shortcuts'):
     forms = {'claude': '/nr and /av', 'codex': 'ask for the nr or av skill', 'opencode': '/nr and /av'}
     optional.append('Shortcuts: ' + '; '.join(f'{NAMES[c]}: {forms[c]}' for c in having('shortcuts')) + '.')
@@ -1971,7 +1973,7 @@ if [[ $SKIPPED -gt 0 ]]; then
   echo "  Left unchanged: $SKIPPED existing item(s) were not installed over (--on-exist skip; --verbose lists them)."
 fi
 $DRY_RUN && $AGENTS_PLANNED && note "  Agents: Claude Code/OpenCode read the $BUDGET budget's renderings ($BUDGET_FROM)."
-$DO_DOC && note "  Automatic av: owned registrations are retired when management assets are trusted; foreign registrations are preserved. Loaded plugins may require a session restart."
+$DRY_RUN && $DO_DOC && note "  Automatic av: owned registrations are retired when management assets are trusted; foreign registrations are preserved. Loaded plugins may require a session restart."
 $DO_DOC && $WANT_CODEX && note "  Codex agents: roles inherit the session model; /ai-budget does not switch them."
 $DO_DOC && $WANT_AGY && note "  Antigravity agents: roles inherit the session model; /ai-budget does not switch them."
 if [[ -n "${ACTIVE_MEMORY_CLIENTS:-}" ]]; then
