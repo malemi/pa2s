@@ -96,10 +96,21 @@ older than the ledger is of unknown origin. Neither can be cited.
   supports `"operator_channel": {"kind": "dashboard"}` (launched via the local
   PA²S dashboard), in which case `operator_session_id` must not name a chat
   session and park questions wait for a dashboard reply.
-- Optional `"board_project"` (schema 3): canonical project path checked
-  read-only against the local `board` SQLite store (`veto` markers block
-  `intervene` and convergence-review interventions until lifted). Fallback reads
-  `harness.repo` when set.
+- Optional `"board_project"` (schema 3) is the project path checked read-only
+  against the local `board` SQLite store (`veto` markers block `intervene`
+  and convergence-review interventions until lifted). If absent, the check uses
+  `harness.repo` when set. Preview, creation and explicit project updates use
+  the effective installed board's canonical resolver, or the Git-validated
+  standalone fallback when board is absent. An invalid ancestor `.git` marker
+  cannot redirect the task. Standard linked worktrees share their main root;
+  the memory-backed board can use a separate metadata identity, while the
+  memory-free board and standalone fallback use the checkout root for custom
+  Git metadata. Supply a repository directory for a repository-wide VETO.
+  An explicit file, non-repository or missing path remains its resolved path. Optional
+  package detection follows the actual installation in copy and symlink modes.
+  The check creates no absent board database and refuses unsafe or unreadable
+  board state. Spend-ceiling safety interrupts and one-time notices remain
+  outside the VETO gate.
 - `acceptance` items get the identifiers `A1`, `A2`, … in the result. In a
   completion task each names its owner among the targets.
 - `limits.spend` is required for a completion task; omitted there, it takes
@@ -292,8 +303,25 @@ usage and starts a fresh period for each added target and its workers.
 Late counter updates can affect attribution in either direction.
 
 `task-update` takes `id`, `revision`, `changes`; changes invalidate old
-assessments. A changed limit needs citations like a new one. `task-state` takes
-`id`, `revision`, `action`, `reason`:
+assessments. A changed limit needs citations like a new one. An unrelated
+update preserves the stored `board_project`. To correct a previously wrong
+project, obtain the intended path from the operator and the current revision
+from `status --id TASK`, then update the nonterminal task on an active binding.
+Substitute the actual values in the following JSON input for `task-update`.
+
+```json
+{"id":"work","revision":5,"changes":{"board_project":"/absolute/intended/project"}}
+```
+
+The explicit project is normalized by the current resolver. `null` clears
+`board_project`, and the `harness.repo` fallback still applies when set. Confirm the
+returned identity and use a fresh assessment. There is no inferred original
+path or automatic migration of a wrongly stored ancestor. Check that the board
+VETO is recorded against the intended current identity as well. If a board-only
+symlink installation previously used the separate Git metadata path, correct
+old markers with the operator using the [board reference](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md#shared-local-coordination-board-board).
+
+`task-state` takes `id`, `revision`, `action`, `reason`:
 
 - `pause` preserves an open park and releases target claims. `resume`
   reclaims them. For a session park, cite a newer operator message in

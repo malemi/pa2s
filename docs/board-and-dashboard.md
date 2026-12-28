@@ -57,17 +57,34 @@ predecessor environment overrides recognized for compatibility.
     identities remain available for reconciliation. Stop old router and wait
     processes and let any in-flight sends finish before updating. An older
     writer cannot safely use migrated router state.
-- **Project normalization**: By default `--project` resolves to the canonical
-  Git repository root through `shared/memory/paths.py:project_root()` (or a
-  `git rev-parse` fallback when `memory` is absent, collapsing standard `.git`
-  linked worktrees to the main worktree root while keeping `--show-toplevel`
-  for external or custom-named Git directories). Read commands (`feed`,
-  `active`, `status`, `wait`, `deliveries`, `presence list`) accept
-  `--all-projects`. `feed`, `active`, `status`, `deliveries`, `router status`,
-  and `presence list` (without `--persist`) create zero state files when stores
-  are absent; `board wait` creates the `0700` board directory to attach its OS
-  watcher, and `board wait --for-me` or `presence list --persist` initializes
-  `router.sqlite3`.
+- **Project normalization.** Without `--project`, the board resolves the
+  current directory's Git project. Explicit paths resolve through
+  `shared/memory/paths.py:project_root()` when memory is installed, or a
+  `git rev-parse` fallback when it is absent. An invalid `.git` directory or
+  pointer file cannot establish a repository. Standard linked worktrees share
+  the main root. With external or custom-named Git metadata, memory uses its
+  existing metadata-aware identity and may select the separate metadata
+  directory; the fallback keeps `--show-toplevel` for the checkout. Explicit
+  non-repository, missing and regular file paths retain their resolved path.
+  Use the repository directory to address a repository-wide VETO. With no Git
+  project, supply `--project PATH` explicitly or use `--all-projects` for an
+  applicable read command. Read commands (`feed`, `active`, `status`, `wait`,
+  `deliveries`, `presence list`) accept `--all-projects`. `feed`, `active`,
+  `status`, `deliveries`, `router status`, and `presence list` (without
+  `--persist`) create zero state files when stores are absent. `board wait`
+  creates the `0700` board directory to attach its OS watcher.
+  `board wait --for-me` or `presence list --persist` initializes `router.sqlite3`.
+
+  Copy and symlink installations use the optional memory package installed
+  in the effective kit. A board-only symlink installation with a separate
+  Git directory now uses the checkout root, including when its source tree
+  happens to contain memory. If earlier board entries were recorded against
+  that separate metadata path, they remain there. Inspect active markers across
+  projects with `board --json --all-projects active`. When the operator confirms
+  the intended checkout, record the required VETO against that checkout and lift
+  the obsolete marker by ID if appropriate. Review the current supervision
+  tasks and use the [explicit project recovery](supervision.md#board-project-identity-and-recovery)
+  for a wrong stored identity. Existing entries are not reassigned automatically.
 - **Entry kinds and workflow**:
   - `post` (`message`), `claim` / `release`: active claims refuse competing
     claims on the same scope key unless `--force --reason` is supplied.

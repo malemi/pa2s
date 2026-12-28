@@ -17,6 +17,8 @@ Release, after an optional first line naming the commit.
 
 - **Ordinary tasks with the documentation harness.** With managed repository instructions loaded, describe the task directly. Explicit setup and lifecycle invocations remain available for recovery. The verified substantial journey uses Claude Code 2.1.357 interactive Fable 5.2, with separate measured Codex and Antigravity request scopes. Closure retains exact approved artifacts and reports in private Git metadata, requires milestone approval before substantial closure, and checks finalization before any metadata-only commit.
 
+- **Supervision project identity and VETO enforcement.** Task preview, creation and explicit project updates share the board's Git-validated project resolver or the standalone fallback. Invalid ancestor Git markers cannot redirect a task to the wrong board project. Symlink installations use their selected optional packages, and existing incorrectly stored task projects can be corrected through the revision-checked task update while retaining the read-only VETO gate.
+
 ## v9.28.0 — 2026-12-28
 
 - **PA²S naming.** Current messages, handoff delimiters, memory wrappers, managed instructions, plugins, environment override names and user-facing help use PA²S. Historical messages and checkpoints retain their provenance and readability. Existing manifest-owned releases, including retained optional features and archive-based symlink upgrades, migrate verified identifiers while preserving custom files and local state. Stop active board wait/router, dashboard and supervision writers before updating and restart clients afterward.

@@ -288,8 +288,10 @@ new state root. New schema 3 roots support:
   `harness.repo`), `control.admit()` and convergence-review intervention
   delivery (`review.deliver()`) check the local `board` SQLite store read-only
   before sending and refuse while an active `veto` exists on that project
-  (failing closed if the board store is symlinked or unreadable). Spend-ceiling
-  safety interrupts and one-time notices remain outside the project `veto` gate.
+  (failing closed if the board store is symlinked, unsafe or unreadable). A
+  missing board database stays absent. Spend-ceiling safety interrupts and
+  one-time notices remain outside the project `veto` gate. See
+  [board project identity and recovery](#board-project-identity-and-recovery).
 - **Dashboard operator channel**: tasks may bind
   `operator_channel: {"kind": "dashboard"}` (when launched from the local
   dashboard) so park questions wait for a local dashboard operator reply via
@@ -310,6 +312,45 @@ binding changes with incomplete ledger cleanup. External crontab writers
 do not share the lock. An uncertain send is
 reconciled against queue and history and never resent. Codex responses have a
 64 MiB receive ceiling; a larger frame fails explicitly.
+
+### Board project identity and recovery
+
+Task preview, creation and an explicit `board_project` update use the installed
+board's [project normalization](board-and-dashboard.md#shared-local-coordination-board-board)
+when available. Standalone supervision uses the same Git-validated fallback as
+its read-only VETO check; it needs neither board nor memory installed. Copy and
+symlink installations discover their installed optional packages. An invalid
+ancestor `.git` directory or pointer file cannot establish a project root.
+Standard linked worktrees share the main repository's identity. With separate
+or custom Git metadata, the memory-backed board uses its existing metadata-aware
+identity, while the memory-free board and standalone fallback use the checkout
+root. Explicit non-repository or missing paths retain their resolved path. Use a
+repository directory for a repository-wide VETO, because an explicit regular
+file remains its own path even inside a repository.
+
+An unrelated task update preserves the stored `board_project`. If an existing
+task holds the wrong project, for example an ancestor selected from an invalid
+Git marker, the stored value alone cannot identify the intended child. No
+automatic migration occurs. Check `status --id TASK`, confirm the intended
+project with the operator, and use the explicit `task-update` route for a
+nonterminal task on an active binding. Substitute your state root, task ID,
+current revision and intended project in the following commands.
+
+```sh
+kit_root="${PA2S_HOME:-$HOME/.config/pa2s}"
+state_root=/absolute/state-root
+python3 "$kit_root/supervision/runtime.py" run --state-dir "$state_root" status --id work
+python3 "$kit_root/supervision/runtime.py" run --state-dir "$state_root" task-update <<'JSON'
+{"id":"work","revision":5,"changes":{"board_project":"/absolute/intended/project"}}
+JSON
+```
+
+The update invalidates prior assessments and pending convergence reviews. Check
+the returned project, then use a fresh assessment for subsequent interventions.
+Verify active VETO markers against that project as well. If a board-only symlink
+installation previously associated a separate-Git-directory project with its
+metadata path, markers under that old identity require the explicit operator
+correction described in the [board reference](board-and-dashboard.md#shared-local-coordination-board-board).
 
 ## Claude Code adapter
 
