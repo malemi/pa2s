@@ -1,3 +1,7 @@
+## 2026-12-28 — Dashboard process identity before the continuity program
+
+- `watchdog-cli` and `watchdog.py` find no worker on OpenCode 2, and `dashboard stop` leaves the server running where `/proc` is missing, as on macOS ([backlog](harness-backlog.md)).
+
 ## 2026-12-27 — Installed path migration state before canonical identifier closure
 
 The canonical environment overrides use `PA2S_*`, with legacy alias fallback and a [migration utility](user-guide.md#8-commands-update-troubleshoot--uninstall) for shell profiles, current shell values and verified kit cron assignments. The exact predecessor v9 managed block with current paths remains compatible. The kit uses the `pa2s` configuration, state and data roots ([upgrade contract](user-guide.md#8-commands-update-troubleshoot--uninstall)). A verified prior-installation upgrade preserves the local databases, ownership and backup records, settings and hook registrations. The old default roots are absent on the maintainer’s machine, and the 12 canonical downstream repositories use the new path ([results](execution-plans/2026-12-27-installed-path-migration.md#results)). The copy bootstrap can also convert verified source-backed legacy symlink assets, including omitted retained features, to standalone copies, as verified by the [archive upgrade test](execution-plans/2026-12-27-legacy-symlink-bootstrap-and-upgrade-guidance.md#verified-results). Existing Codex hooks require the client’s normal re-trust flow for their changed commands.

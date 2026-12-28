@@ -16,7 +16,16 @@ status: active
 - M3: independently approved after issue/recovery and mode-aware correction;
   implementation commit `f15be9c`. Installed launcher cases, local HTTP update,
   published-predecessor bootstrap and symlink procedure pass in isolated
-  fixtures. M4 installer output and M5 final integration remain pending.
+  fixtures.
+- M4: independently approved, commit `581b79f`. The default Codex bootstrap
+  transcript falls from 137 to 17 lines in the isolated comparison; optional
+  activation and summary selection checks pass. The local browser controls
+  and installed presentation pass.
+- M5: the final installed update and first-upgrade/symlink fixtures pass;
+  a real supported default tutorial completes lessons 0–5 hands-on and presents
+  the absent optional board in lesson 6. The actual published page matches
+  tested bytes. The exact CI run for `baac511` includes new macOS launcher
+  assertions and is pending completion. M5 and closure remain open.
 
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.

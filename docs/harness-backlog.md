@@ -87,19 +87,6 @@ without new rows, so there workers are missed without an error. On OpenCode
 tried on OpenCode 2. Closing it: read `session_v2` and try those endpoints
 against a version 2 server, or retire the watchdog.
 
-## OPEN — without `/proc`, `dashboard stop` leaves the server running
-
-**Logged**: 2026-12-24. The dashboard recognises its own server by the start time
-that `/proc/<pid>/stat` gives (`_is_live_server` in `shared/dashboard/server.py`).
-On a system without `/proc`, such as macOS, that time is never known and every
-running server looks like a leftover record. `dashboard stop` then prints
-`cleaned stale server.json`, deletes the record and leaves the server running; a
-second `stop` prints `already stopped`. `dashboard status` says `stopped` while the
-server runs, and `dashboard start` opens another one beside it. Read in the code,
-not run on a Mac; the documents say that the dashboard needs Linux. Closing it:
-take the start time from a source that macOS has too, such as `ps`, or refuse to
-start where `/proc` is missing.
-
 ## Oversized docs — reviewed
 
 One line per document the gate's oversized advisory has named, with the verdict
@@ -161,3 +148,15 @@ that settled it. A document listed here is never asked about again.
 - `docs/execution-plans/2026-12-27-installed-path-migration.md` — **keep whole**,
   402 lines, 2026-12-28. The dated migration plan holds one installation
   transaction's dependencies, recovery invariants and verification results.
+- `docs/execution-plans/2026-12-28-human-first-cli.md` — **keep whole**, 405
+  lines, 2026-12-28. Read by milestone; the installer, ownership, maintenance
+  and installed-journey acceptance share reviewed dependencies.
+- `docs/execution-plans/2026-12-28-conversational-continuity-and-coordination.md` —
+  **keep whole**, 448 lines, 2026-12-28. One reviewed sequence links continuity,
+  board, dashboard, feature ownership and native-user acceptance.
+- `docs/execution-plans/2026-12-28-conversational-documentation-lifecycle.md` —
+  **keep whole**, 430 lines, 2026-12-28. The native matrix, correction and
+  approved retry boundaries depend on the same recorded evidence.
+- `docs/board-and-dashboard.md` — **keep whole**, 492 lines, 2026-12-28.
+  The local board and dashboard share the same coordination state, delivery
+  receipts, identity and operator-facing boundaries; the sections route by capability.

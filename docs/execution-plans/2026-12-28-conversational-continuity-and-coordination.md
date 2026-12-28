@@ -19,8 +19,11 @@ status: active
   delegation. Four natural handoffs and their outcomes pass; a renewed M1
   review and targeted native reruns close the two initial Codex routing
   failures. The continuous dashboard restart/login and two-token check
-  passes after an earlier incomplete probe. M6 shared guidance and final
-  integration remain pending.
+  passes after an earlier incomplete probe.
+- M6: independently approved, integrated commit `4592f09`. The combined
+  installer and concise summary, actual launcher-based dashboard status,
+  installed copy/symlink and user-facing guidance pass focused integration and
+  browser checks. Final integration CI and documentation closure remain open.
 
 [Approved brief](../briefs/2026-12-28-conversational-continuity-and-coordination.md)
 

@@ -83,7 +83,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Unresolved
 
-- `watchdog-cli` and `watchdog.py` find no worker on OpenCode 2, and `dashboard stop` leaves the server running where `/proc` is missing, as on macOS ([backlog](harness-backlog.md)).
+- `watchdog-cli` and `watchdog.py` find no worker on OpenCode 2 ([backlog](harness-backlog.md)). The dashboard requires Linux process identity; unsafe start, restart and live/unprobeable stop refuse, and macOS dashboard runtime is unverified ([platform register](platforms.md)).
 - Muse Code loads the kit's shared skills, `board` included; none has been tried there, and it has no session reader or runtime hooks ([platform register](platforms.md)).
 - The server-default compaction point and long-session behavior on agy remain unverified.
 - Live mixed-runtime supervision peer turns, native board write pushes against running external Claude/Codex/OpenCode/`agy` client daemons, macOS `kqueue` `board wait` execution, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
@@ -97,6 +97,8 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 - Whether sessions follow the lead reminder is unmeasured; only use in real sessions can show it.
 
 ## Next
+
+- Complete the reviewed human-first UX program ([maintenance](execution-plans/2026-12-28-human-first-cli.md), [continuity](execution-plans/2026-12-28-conversational-continuity-and-coordination.md), [lifecycle](execution-plans/2026-12-28-conversational-documentation-lifecycle.md)). The reviewed maintenance implementation is on `main`; native journeys and source integration are recorded in the plans. Final integration, independent closure reviews and release remain open (op-8307f7d995).
 
 - The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) has M3 and M4 pending for the session-model roles on Codex and Antigravity CLI.
 
