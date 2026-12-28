@@ -447,5 +447,4 @@ The plan does not establish real-model OpenCode handoffs, live external native
 push, macOS kqueue execution or dashboard identity/restart support, Muse
 workflow success, deterministic natural-language recognition, novice
 usability, or new supervisor/autonomous-launch capabilities. Report precisely
-measured conditions. This plan has no implementation or runtime acceptance
-result yet.
+measured conditions.
