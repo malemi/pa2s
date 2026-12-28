@@ -237,6 +237,15 @@ class InstallInventoryTests(unittest.TestCase):
         receipt.unlink()
         manifest.write_text(''.join(line for line in manifest.read_text().splitlines(keepends=True)
                                     if line.split('\t')[2] != str(receipt)))
+        # Current dashboard skills establish client selection without metadata.
+        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard'), ('codex', 'memory')])
+        # Simulate the older global-only dashboard install: no skill and no
+        # receipt means there is no evidence for the selected dashboard client.
+        legacy_skill = self.home / '.claude/skills/dashboard'
+        (legacy_skill / 'SKILL.md').unlink()
+        legacy_skill.rmdir()
+        manifest.write_text(''.join(line for line in manifest.read_text().splitlines(keepends=True)
+                                    if line.split('\t')[2] != str(legacy_skill)))
         old = manifest.read_bytes()
         output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes', expected=1)
         self.assertIn('selection is inconclusive', output)

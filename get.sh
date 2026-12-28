@@ -613,24 +613,29 @@ for c in $CLIENTS_SPACE; do
       features_has memory && check_path "$HOME/.claude/commands/ai-resume.md"
       features_has doc-harness && check_path "$HOME/.claude/commands/doc-start.md"
       features_has board && check_path "$HOME/.claude/skills/board/SKILL.md"
+      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.claude/skills/dashboard/SKILL.md"
       ;;
     codex)
       features_has memory && check_path "$HOME/.agents/skills/ai-new/SKILL.md"
       features_has memory && check_path "$HOME/.agents/skills/ai-resume/SKILL.md"
       features_has doc-harness && check_path "$HOME/.agents/skills/doc-start/SKILL.md"
       features_has board && check_path "$HOME/.agents/skills/board/SKILL.md"
+      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.agents/skills/dashboard/SKILL.md"
       ;;
     opencode)
       features_has memory && check_path "$HOME/.config/opencode/commands/ai-new.md"
       features_has memory && check_path "$HOME/.config/opencode/commands/ai-resume.md"
+      features_has memory && [ -f "$SRC_DIR/opencode/skills/recall/SKILL.md" ] && check_path "$HOME/.config/opencode/skills/recall/SKILL.md"
       features_has doc-harness && check_path "$HOME/.config/opencode/commands/doc-start.md"
       features_has board && check_path "$HOME/.config/opencode/skills/board/SKILL.md"
+      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.config/opencode/skills/dashboard/SKILL.md"
       ;;
     agy)
       features_has memory && check_path "$HOME/.gemini/config/skills/ai-new/SKILL.md"
       features_has memory && check_path "$HOME/.gemini/config/skills/ai-resume/SKILL.md"
       features_has doc-harness && check_path "$HOME/.gemini/config/skills/doc-start/SKILL.md"
       features_has board && check_path "$HOME/.gemini/config/skills/board/SKILL.md"
+      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.gemini/config/skills/dashboard/SKILL.md"
       ;;
   esac
 done

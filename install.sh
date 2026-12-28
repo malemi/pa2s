@@ -195,7 +195,7 @@ EOF
   echo
   echo "  memory         [cross-tool -> every selected runtime; dormant until \`recall on\`]"
   echo "     installs:   the recall entry point, the memory store/readers, a recall skill for"
-  echo "                 Claude Code, Codex, and Antigravity CLI, the OpenCode plugin and command,"
+  echo "                 Claude Code, Codex, Antigravity CLI and OpenCode, the OpenCode plugin and command,"
   echo "                 and ai-new/ai-resume (a command, a Codex skill, an OpenCode command, and an"
   echo "                 Antigravity CLI skill each) to checkpoint a session now and resume another one"
   echo "                 with no session id -- confirmed with a real model on Claude Code, Codex,"
@@ -212,7 +212,7 @@ EOF
   echo "                 Creates no state directory or database until first CLI write."
   echo
   echo "  dashboard      [GLOBAL; opt-in local-only PA²S operator dashboard; dormant]"
-  echo "     installs:   $KIT_GLOBAL/dashboard CLI/server + dashboard_app module"
+  echo "     installs:   $KIT_GLOBAL/dashboard CLI/server + dashboard_app module + dashboard skill for selected clients"
   echo "                 Binds 127.0.0.1 only when explicitly started; installs no cron or running process."
   echo "Destinations: Claude Code -> ~/.claude/{commands,skills,agents}/ ; Codex -> ~/.agents/skills/ + ~/.codex/{agents,AGENTS.md} ; OpenCode -> ~/.config/opencode/{commands,skills,agents}/ ; Antigravity CLI -> ~/.gemini/config/{skills,agents,AGENTS.md}"
   echo "Agents: Claude Code and OpenCode agents are rendered once per budget (low, medium, high),"
@@ -835,6 +835,7 @@ AGY_MEM_CHECK
     fi
   fi
   if $WANT_OC; then
+    add_one "$SCRIPT_DIR/opencode/skills/recall" "$OC_DIR/skills/recall"
     add_one "$SCRIPT_DIR/opencode/commands/recall.md" "$OC_DIR/commands/recall.md"
     add_one "$SCRIPT_DIR/opencode/commands/ai-new.md" "$OC_DIR/commands/ai-new.md"
     add_one "$SCRIPT_DIR/opencode/commands/ai-resume.md" "$OC_DIR/commands/ai-resume.md"
@@ -870,6 +871,10 @@ fi
 if $DO_DASHBOARD; then
   add_one "$SCRIPT_DIR/shared/scripts/dashboard.py" "$KIT_GLOBAL/dashboard"
   add_one "$SCRIPT_DIR/shared/dashboard" "$KIT_GLOBAL/dashboard_app"
+  $WANT_CC    && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$CC_DIR/skills/dashboard"
+  $WANT_CODEX && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$CODEX_SKILLS_DIR/dashboard"
+  $WANT_AGY   && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$AGY_SKILLS_DIR/dashboard"
+  $WANT_OC    && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$OC_DIR/skills/dashboard"
 fi
 if $DO_SCOPE; then
   add_one "$SCRIPT_DIR/shared/scripts/scope_guard.py" "$KIT_GLOBAL/scope-guard/scope_guard.py"
@@ -1744,5 +1749,5 @@ if $DO_MEMORY; then
 fi
 $DO_SHORTCUTS && echo "  Shortcuts installed: /nr and /av on Claude Code/OpenCode; on Codex, ask for the nr or av skill by name."
 $DO_BOARD && echo "  Shared board installed: use $KIT_GLOBAL/board (or the board skill); creates state on demand under ~/.local/state/pa2s/board/."
-$DO_DASHBOARD && echo "  Local dashboard installed (dormant): run $KIT_GLOBAL/dashboard start to serve on 127.0.0.1 only."
+$DO_DASHBOARD && echo "  Local dashboard installed (dormant): ask your coding agent to open it. For first sign-in, run $KIT_GLOBAL/dashboard start in your own ordinary terminal."
 $DRY_RUN || echo "  Install log: $MANIFEST  (run ./uninstall.sh to undo exactly these)."

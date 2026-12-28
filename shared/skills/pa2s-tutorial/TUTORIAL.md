@@ -204,13 +204,17 @@ also completed a board-only exchange with real Codex 0.180.0 and Claude Code
 
 **Optional next exercises (when requested):**
 
-- **Dashboard** (Linux, feature `dashboard`): ask your agent to start the
-  local PA²S dashboard and tell you how to sign in. If the feature is missing,
-  show the installer with `--features doc-harness,memory,board,dashboard --yes`
-  and restart the client. Open the returned local URL using its startup token.
-  If the agent cannot start a background
-  process, use the normal terminal startup steps in the
-  [dashboard guide](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
+- **Dashboard** (Linux, feature `dashboard`): ask your agent:
+  `Open the PA²S dashboard.` The dashboard skill checks credential-free status
+  and returns the verified local URL if the dashboard is running. If stopped,
+  run the exact start command it supplies in your own ordinary terminal. Enter
+  the token displayed in that terminal directly in the browser login form. For
+  a lost token, ask the agent for the recovery command and run it in your own
+  terminal; restarting ends existing browser sessions. Never send the token to
+  the agent. If the dashboard skill is missing for this client, even when the
+  dashboard CLI is already installed, select `dashboard` for this client with
+  the published installer, retain your desired features, and restart the client.
+  See the [dashboard guide](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
 - **Supervision** (experimental, Linux, feature `supervision`): in a separate
   Claude Code or Codex session, ask:
 

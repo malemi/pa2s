@@ -72,6 +72,8 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertFalse((kit / 'board_app').exists())
         self.assertFalse((kit / 'dashboard').exists())
         self.assertFalse((kit / 'dashboard_app').exists())
+        for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config'):
+            self.assertFalse((self.home / runtime / 'skills/dashboard').exists())
         for skill_dir in (
             self.home / '.claude/skills/board',
             self.home / '.agents/skills/board',
@@ -102,6 +104,8 @@ class BoardDashboardInstallTests(unittest.TestCase):
         for skill in skills:
             self.assertTrue(skill.is_symlink(), skill)
         self.assertFalse((kit / 'dashboard').exists())
+        for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config'):
+            self.assertFalse((self.home / runtime / 'skills/dashboard').exists())
         self.assertFalse((self.home / '.local/state/pa2s').exists())
 
         clean_env = self._clean_runtime_env()
@@ -139,6 +143,161 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertTrue((kit / 'board').is_file())
         self.assertTrue((kit / 'dashboard').is_file())
         self.assertTrue((self.home / '.agents/skills/board/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/dashboard/SKILL.md').is_file())
+        for runtime in ('.claude', '.config/opencode', '.gemini/config'):
+            self.assertFalse((self.home / runtime / 'skills/dashboard').exists())
+
+    def test_dashboard_and_memory_skill_update_from_launcher_bearing_archive(self):
+        # The reviewed P0 installer already records dashboard client selections,
+        # before the optional dashboard skill and OpenCode recall skill existed.
+        previous = '64b636b7338e83ba77ef1e4d1c6168a4f5e75c7b'
+        base = Path(self.tmp.name)
+        earlier = base / 'earlier.tar.gz'
+        subprocess.run(['git', 'archive', '--format=tar.gz', '--prefix=earlier/',
+                        '-o', str(earlier), previous], cwd=ROOT, check=True)
+        candidate = base / 'candidate.tar.gz'
+        names = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
+        with tarfile.open(candidate, 'w:gz', compresslevel=1) as archive:
+            for name in names:
+                if name and os.path.lexists(ROOT / name):
+                    archive.add(ROOT / name, 'candidate/' + name, recursive=False)
+        env = self._clean_runtime_env({
+            'CLAUDE_CONFIG_DIR': str(self.home / '.claude'), 'CODEX_HOME': str(self.home / '.codex'),
+            'XDG_DATA_HOME': str(self.home / '.local/share'), 'XDG_CONFIG_HOME': str(self.home / '.config'),
+            'PYTHONDONTWRITEBYTECODE': '1',
+        })
+        for name in ('PA2S_SOURCE_DIR', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID',
+                     'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_ROOT_CONVERSATION_ID'):
+            env.pop(name, None)
+
+        def run(*command, archive=None, cwd=ROOT):
+            command_env = dict(env)
+            if archive is not None:
+                command_env['PA2S_ARCHIVE_URL'] = archive.as_uri()
+            result = subprocess.run([str(x) for x in command], cwd=cwd,
+                                    env=command_env, capture_output=True, text=True, timeout=COMMAND_LIMIT)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout
+
+        bootstrap = ('sh', ROOT / 'get.sh')
+        run(*bootstrap, '--clients', 'codex,agy', '--features', 'dashboard', '--yes', archive=earlier)
+        run(*bootstrap, '--clients', 'claude,opencode', '--features', 'doc-harness,memory,board', '--yes', archive=earlier)
+        kit = self.home / '.config/pa2s'
+        self.assertTrue((kit / 'pa2s').is_file())
+        previous_selection = json.loads(run(sys.executable, kit / 'install_inventory.py', 'observe'))
+        self.assertEqual(previous_selection['dashboard_clients'], ['agy', 'codex'])
+        self.assertFalse((self.home / '.agents/skills/dashboard').exists())
+        self.assertFalse((self.home / '.config/opencode/skills/recall').exists())
+        self.assertFalse((self.home / '.local/state/pa2s').exists())
+        manifest = kit / 'installed.tsv'
+        before = manifest.read_bytes()
+        run(*bootstrap, '--preserve-installed', '--yes', '--dry-run', archive=candidate)
+        self.assertEqual(manifest.read_bytes(), before)
+        self.assertFalse((self.home / '.agents/skills/dashboard').exists())
+        run(*bootstrap, '--preserve-installed', '--yes', archive=candidate)
+        current = json.loads(run(sys.executable, kit / 'install_inventory.py', 'observe'))
+        self.assertTrue(current['selection_known'])
+        self.assertEqual(current['dashboard_clients'], ['agy', 'codex'])
+        self.assertEqual(current['pairs'], {
+            'claude': ['board', 'doc-harness', 'memory'], 'opencode': ['board', 'doc-harness', 'memory'],
+            'codex': ['dashboard'], 'agy': ['dashboard'],
+        })
+        selected = (self.home / '.agents/skills/dashboard', self.home / '.gemini/config/skills/dashboard')
+        for skill in selected:
+            text = (skill / 'SKILL.md').read_text()
+            self.assertEqual(text, (ROOT / 'shared/skills/dashboard/SKILL.md').read_text())
+            self.assertIn('Never run either token-printing command from the coding session', text)
+            self.assertIn('own ordinary terminal', text)
+        for runtime in ('.claude', '.config/opencode'):
+            self.assertFalse((self.home / runtime / 'skills/dashboard').exists())
+        oc_recall = self.home / '.config/opencode/skills/recall/SKILL.md'
+        self.assertEqual(oc_recall.read_bytes(), (ROOT / 'opencode/skills/recall/SKILL.md').read_bytes())
+        self.assertFalse((self.home / '.agents/skills/recall').exists())
+        self.assertFalse((self.home / '.gemini/config/skills/recall').exists())
+        self.assertFalse((kit / 'memory.on').exists())
+        self.assertFalse((self.home / '.codex/hooks.json').exists())
+        self.assertFalse((self.home / '.gemini/config/hooks.json').exists())
+        self.assertFalse((self.home / '.config/opencode/plugins/pa2s-memory.ts').exists())
+        self.assertFalse((self.home / '.claude/settings.json').exists())
+        self.assertFalse((self.home / '.local/state/pa2s').exists())
+
+        # Updated skill markers can establish exact client selections even if
+        # the installation predates receipt provenance or that receipt is absent.
+        receipt = kit / 'installation.json'
+        receipt_bytes, manifest_bytes = receipt.read_bytes(), manifest.read_bytes()
+        receipt.unlink()
+        manifest.write_bytes(b''.join(line for line in manifest_bytes.splitlines(keepends=True)
+                                     if line.split(b'\t')[2] != os.fsencode(receipt)))
+        inferred = json.loads(run(sys.executable, kit / 'install_inventory.py', 'observe'))
+        self.assertTrue(inferred['selection_known'])
+        self.assertEqual(inferred['pairs'], current['pairs'])
+        self.assertEqual(inferred['dashboard_clients'], current['dashboard_clients'])
+        receipt.write_bytes(receipt_bytes)
+        receipt.chmod(0o600)
+        manifest.write_bytes(manifest_bytes)
+
+        # Actual installed read paths: no dashboard start, token or state
+        # initialization. Board status accepts both JSON flag spellings.
+        status = json.loads(run(kit / 'dashboard', '--json', 'status'))
+        self.assertFalse(status['running'])
+        self.assertNotIn('token', status)
+        project = base / 'fixture-project'
+        project.mkdir()
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        left = json.loads(run(kit / 'board', '--project', project, '--json', 'status'))
+        right = json.loads(run(kit / 'board', '--project', project, 'status', '--json'))
+        self.assertEqual(left, right)
+        json.loads(run(kit / 'board', '--project', project, '--json', 'presence', 'list', '--runtime-filter', 'muse'))
+        self.assertFalse((self.home / '.local/state/pa2s').exists())
+        help_text = run(sys.executable, kit / 'recall', '--help')
+        self.assertIn('resume', help_text)
+        self.assertIn('search', help_text)
+        for runtime in ('.claude', '.config/opencode'):
+            entry = self.home / runtime / 'commands/ai-new.md'
+            self.assertIn('===PA2S-CHECKPOINT-BEGIN===', entry.read_text())
+            self.assertTrue((self.home / runtime / 'commands/ai-resume.md').is_file())
+            tutorial = (self.home / runtime / 'skills/pa2s-tutorial/TUTORIAL.md').read_text()
+            self.assertIn('Open the PA²S dashboard.', tutorial)
+            self.assertIn('own ordinary terminal', tutorial)
+        text = run('bash', kit / 'ai-tutorial.sh', 'dashboard')
+        self.assertIn('Open the PA²S dashboard.', text)
+        self.assertIn('never run the', text)
+
+        # A local invented transcript exercises the installed memory CLI, not a
+        # native model. It carries a complete valid hand-off for this project.
+        sessions = self.home / '.claude/projects/fixture-project'
+        sessions.mkdir(parents=True)
+        session_id = '11111111-2222-4333-8444-555555555555'
+        checkpoint = ('===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: Fixture goal\n'
+                      '- Constraints: Keep fixture\n- Decided: Fixture decision\n- Rejected: None\n'
+                      '- State: Ready\n- Next: Fixture next action\n- Ask: None\n===PA2S-CHECKPOINT-END===')
+        records = [
+            {'type': 'user', 'uuid': 'fixture-user', 'sessionId': session_id,
+             'timestamp': '2026-01-01T00:00:00Z', 'cwd': str(project), 'entrypoint': 'cli',
+             'origin': {'kind': 'human'}, 'promptSource': 'typed', 'turnOrigin': True,
+             'turnPosition': {'turnIndex': 0}, 'message': {'role': 'user', 'content': '/ai-new'}},
+            {'type': 'assistant', 'uuid': 'fixture-assistant', 'sessionId': session_id,
+             'timestamp': '2026-01-01T00:00:01Z', 'message': {'role': 'assistant', 'model': 'fixture',
+              'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': checkpoint}]}},
+        ]
+        (sessions / f'{session_id}.jsonl').write_text(''.join(json.dumps(record) + '\n' for record in records))
+        candidates = json.loads(run(sys.executable, kit / 'recall', 'resume', '--candidates', '--json', cwd=project))
+        selected_record = next(row for row in candidates['candidates'] if row['session_id'] == session_id)
+        self.assertTrue(selected_record['has_checkpoint'])
+        self.assertIn('Fixture next action', json.dumps(json.loads(run(sys.executable, kit / 'recall', '--json', 'resume', session_id, cwd=project))))
+        run(kit / 'board', '--project', project, '--runtime', 'claude', '--session-id', session_id, 'post', 'Keep fixture state')
+        state = self.home / '.local/state/pa2s'
+        board_db = state / 'board/board.sqlite3'
+        memory_dbs = list((state / 'memory/projects').rglob('*.sqlite'))
+        self.assertTrue(board_db.is_file())
+        self.assertTrue(memory_dbs)
+        run('bash', ROOT / 'uninstall.sh', '--yes')
+        for skill in (*selected, oc_recall.parent):
+            self.assertFalse(skill.exists() or skill.is_symlink())
+        self.assertFalse((kit / 'dashboard').exists())
+        self.assertFalse((kit / 'recall').exists())
+        self.assertTrue(board_db.is_file())
+        self.assertTrue(all(path.is_file() for path in memory_dbs))
 
     def test_opt_in_dashboard_uninstall_safety_dry_run_foreign_stop_failure_and_state_preservation(self):
         # One runtime: stopping the server belongs to none of them, and each of the four uninstalls below
@@ -149,6 +308,7 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertTrue((kit / 'dashboard').is_file())
         self.assertTrue((kit / 'dashboard_app/server.py').is_file())
         self.assertTrue((self.home / '.agents/skills/board/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/dashboard/SKILL.md').is_file())
         self.assertFalse((self.home / '.local/state/pa2s').exists())
 
         proj = Path(self.tmp.name) / 'proj'
@@ -186,6 +346,9 @@ class BoardDashboardInstallTests(unittest.TestCase):
         tut = subprocess.run(['bash', str(kit / 'ai-tutorial.sh'), 'dashboard'], env=clean_env, capture_output=True, text=True)
         self.assertEqual(tut.returncode, 0, tut.stdout + tut.stderr)
         self.assertIn('PA²S operator dashboard', tut.stdout)
+        self.assertIn('Open the PA²S dashboard.', tut.stdout)
+        self.assertIn('own ordinary terminal', tut.stdout)
+        self.assertNotIn('Start the local PA²S dashboard and tell me how to sign in.', tut.stdout)
 
         # uninstall.sh --dry-run keeps dashboard running and prints status
         dry_uninst = subprocess.run(['bash', str(ROOT / 'uninstall.sh'), '--dry-run'], cwd=ROOT, env=self.env, capture_output=True, text=True)
@@ -222,6 +385,7 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertFalse((kit / 'dashboard').exists())
         self.assertFalse((kit / 'board').exists())
         self.assertFalse((self.home / '.agents/skills/board').exists())
+        self.assertFalse((self.home / '.agents/skills/dashboard').exists())
         self.assertTrue(board_db.is_file())
 
         deadline = time.monotonic() + 30
@@ -261,9 +425,22 @@ else:
                 home = self.home / mode
                 home.mkdir(mode=0o700)
                 self.env.update(HOME=str(home), XDG_STATE_HOME=str(home / '.local/state'))
-                result = self._run_install(environment='codex', features='dashboard', mode=mode)
+                result = self._run_install(environment='all', features='dashboard', mode=mode)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                entry = home / '.config/pa2s/dashboard'
+                kit = home / '.config/pa2s'
+                skills = [home / runtime / 'skills/dashboard' for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config')]
+                for skill in skills:
+                    self.assertEqual(skill.is_symlink(), mode == 'symlink')
+                    self.assertEqual((skill / 'SKILL.md').read_bytes(), (ROOT / 'shared/skills/dashboard/SKILL.md').read_bytes())
+                for package in ('recall', 'board', 'board_app', 'memory', 'supervision'):
+                    self.assertFalse((kit / package).exists())
+                self.assertFalse((home / '.local/state/pa2s').exists())
+                self.assertFalse((home / '.config/opencode/skills/recall').exists())
+                repeat = self._run_install(environment='codex', features='dashboard', mode=mode)
+                self.assertEqual(repeat.returncode, 0, repeat.stderr)
+                self.assertTrue(all((skill / 'SKILL.md').is_file() for skill in skills))
+                self.assertFalse((home / '.local/state/pa2s').exists())
+                entry = kit / 'dashboard'
                 probe(entry, False, self.env)
                 probe(entry, True, dict(self.env, PA2S_HOME=str(ROOT / 'shared')))
                 info = json.loads(subprocess.check_output([str(entry), 'start', '--json'], env=self.env, timeout=15))
@@ -285,6 +462,9 @@ else:
                             conn.close()
                 finally:
                     subprocess.run([str(entry), 'stop'], env=self.env, check=True, capture_output=True, timeout=15)
+                uninst = subprocess.run(['bash', str(ROOT / 'uninstall.sh'), '--yes'], cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=COMMAND_LIMIT)
+                self.assertEqual(uninst.returncode, 0, uninst.stderr)
+                self.assertTrue(all(not skill.exists() and not skill.is_symlink() for skill in skills))
 
     def test_symlink_dashboard_plus_copy_supervision_and_standalone_dashboard(self):
         # Mix install: supervision in copy mode, dashboard in symlink mode

@@ -21,19 +21,19 @@ ROOTS = {'claude': '.claude', 'codex': '.agents', 'opencode': '.config/opencode'
 # Shared dependencies (for example doc-check.py shipped by supervision) are not.
 MARKERS = {
     'claude': {'doc-harness': 'commands/doc-start.md', 'memory': 'commands/ai-new.md',
-               'board': 'skills/board', 'router': 'commands/router.md', 'reread': 'commands/sc.md',
+               'board': 'skills/board', 'dashboard': 'skills/dashboard', 'router': 'commands/router.md', 'reread': 'commands/sc.md',
                'scope-guard': 'commands/scope-guard.md', 'verification-warnings': 'commands/verification-warnings.md',
                'supervision': 'skills/supervisor', 'shortcuts': 'commands/nr.md'},
-    'codex': {'doc-harness': 'skills/doc-start', 'memory': 'skills/ai-new', 'board': 'skills/board',
+    'codex': {'doc-harness': 'skills/doc-start', 'memory': 'skills/ai-new', 'board': 'skills/board', 'dashboard': 'skills/dashboard',
               'reread': 'skills/sc', 'scope-guard': 'skills/scope-guard',
               'verification-warnings': 'skills/verification-warnings', 'supervision': 'skills/supervisor',
               'shortcuts': 'skills/nr'},
     'opencode': {'doc-harness': 'commands/doc-start.md', 'memory': 'commands/ai-new.md',
-                 'board': 'skills/board', 'reread': 'commands/sc.md', 'scope-guard': 'commands/scope-guard.md',
+                 'board': 'skills/board', 'dashboard': 'skills/dashboard', 'reread': 'commands/sc.md', 'scope-guard': 'commands/scope-guard.md',
                  'verification-warnings': 'commands/verification-warnings.md', 'shortcuts': 'commands/nr.md',
                  'workers': 'agents/execute.md', 'orchestration': 'commands/orchestrator.md',
                  'migrate': 'commands/migrate-check.md'},
-    'agy': {'doc-harness': 'skills/doc-start', 'memory': 'skills/ai-new', 'board': 'skills/board'},
+    'agy': {'doc-harness': 'skills/doc-start', 'memory': 'skills/ai-new', 'board': 'skills/board', 'dashboard': 'skills/dashboard'},
 }
 GLOBAL_MARKERS = {'dashboard': 'dashboard'}
 RECEIPT = 'installation.json'
@@ -199,11 +199,13 @@ def observe(home: Path, kit: Path | None = None) -> dict:
             raise Refusal('Manifest contains an unrecognized destination outside the installation home')
         pairs = declared_pairs(home, active)
         globals_ = sorted(feature for feature, rel in GLOBAL_MARKERS.items() if kit / rel in active)
-        # A dashboard-only install has no client asset in releases that predate
-        # its optional skill. Retain the explicitly selected clients where known.
-        dashboard_clients = receipt.get('dashboard_clients', []) if 'dashboard' in globals_ else []
-        if any(client not in CLIENTS for client in dashboard_clients):
-            dashboard_clients = []
+        # Older dashboard releases installed only global assets. Their verified
+        # receipt can establish the intended clients even before a skill exists.
+        recorded_clients = receipt.get('dashboard_clients', []) if 'dashboard' in globals_ else []
+        if any(client not in CLIENTS for client in recorded_clients):
+            recorded_clients = []
+        dashboard_clients = sorted(client for client in CLIENTS
+                                   if client in recorded_clients or 'dashboard' in pairs[client])
         result.update(pairs=pairs, global_features=globals_, dashboard_clients=dashboard_clients,
                       clients=[c for c in CLIENTS if pairs[c] or c in dashboard_clients],
                       features=sorted(set(globals_).union(*(set(f) for f in pairs.values()))))
