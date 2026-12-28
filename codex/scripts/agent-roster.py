@@ -95,25 +95,36 @@ def _write_digest_atomic(digest_file: pathlib.Path, digest: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("on", "off", "check"))
+    parser.add_argument("action", choices=("on", "off", "check", "check-owned"))
     parser.add_argument("--home", type=pathlib.Path, default=pathlib.Path.home())
     parser.add_argument("--target", default=".codex/AGENTS.md")
     parser.add_argument("--marker", default="codex-agents")
     parser.add_argument("--block", type=pathlib.Path)
     parser.add_argument("--digest-file", type=pathlib.Path)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--expected-old-digest")
     parser.add_argument("--on-exist", choices=("skip", "overwrite", "backup"), default="overwrite")
     args = parser.parse_args()
     target = args.home / args.target
     raw_current = target.read_bytes() if target.exists() else b""
     current = raw_current.decode("utf-8")
-    block = args.block.read_bytes().decode("utf-8") if args.block else ""
+    block = args.block.read_bytes().decode("utf-8") if args.block and args.block.exists() else ""
     if args.action == "on":
         block_start, block_end = existing_markers(block, args.marker)
         if not block.startswith(block_start) or not block.rstrip().endswith(block_end):
             parser.error("--block must contain the complete kit block")
     start, end = existing_markers(current, args.marker)
     try:
+        validate_all_markers(current)
+        installed = start + current.split(start, 1)[1].split(end, 1)[0] + end if start in current else ""
+        observed_digest = block_digest(installed) if installed else "absent"
+        if args.action == "check-owned":
+            if installed and installed != block.rstrip("\n"):
+                raise ValueError(f"owned update refused: modified or foreign block in {args.target}")
+            print(observed_digest)
+            return 0
+        if args.expected_old_digest is not None and observed_digest != args.expected_old_digest:
+            raise ValueError(f"owned update refused: block in {args.target} changed after preview")
         new = changed(current, block, "on" if args.action == "check" else args.action, args.marker)
     except ValueError as error:
         if args.action == "off":

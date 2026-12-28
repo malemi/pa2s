@@ -22,6 +22,8 @@ import sys
 import tempfile
 from typing import Callable, NamedTuple
 
+sys.dont_write_bytecode = True
+
 from budget_cron import BudgetBusy, CronError, auto_status, budget_lock, set_auto
 
 BUDGETS = ("low", "medium", "high")
@@ -582,6 +584,21 @@ def main(argv: list[str]) -> int:
 
     def failed(code: int) -> int:
         return 0 if report else code
+
+    if argv in (["-h"], ["--help"], ["refresh", "-h"], ["refresh", "--help"],
+                ["auto", "-h"], ["auto", "--help"]):
+        print("""usage: ai-budget [low|medium|high|refresh [--if-stale]|auto on|off|-h|--help]
+Show or manage the Claude Code and OpenCode role-model budget.
+  (no argument)      Show the budget, selected models and automatic refresh state.
+  low|medium|high    Switch the installed model budget.
+  refresh            Refresh model selections for a copy installation.
+  refresh --if-stale Refresh only if the saved selection needs updating.
+  auto on|off        Enable or disable daily refresh.
+  -h, --help         Show this help.
+Terminal example: python3 ~/.config/pa2s/ai-budget.py medium
+In Claude Code and OpenCode: /ai-budget medium
+Codex and Antigravity CLI roles inherit the session model.""")
+        return 0
 
     if argv in (["refresh"], ["refresh", "--if-stale"]):
         return failed(run_refresh("--if-stale" in argv, errors))

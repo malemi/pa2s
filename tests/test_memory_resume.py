@@ -237,8 +237,15 @@ class CmdResumeCLITests(unittest.TestCase):
         self.assertEqual((data['session_id'], data['import_incomplete']), (wanted, True))
         self.assertIsNone(data['checkpoint'])
 
-    def test_no_other_session_says_so_in_one_line(self):
-        self.assertEqual(self.run_cli('resume').stdout, 'No other session of this project exists yet.\n')
+    def test_no_other_session_explains_handoff_recovery_without_changing_json(self):
+        output = self.run_cli('resume').stdout
+        self.assertIn('No other session of this project exists yet.', output)
+        self.assertIn('Save a handoff', output)
+        self.assertIn('/ai-new ($ai-new in Codex)', output)
+        self.assertEqual(self.resumed(), {
+            'found': False, 'message': 'No other session of this project exists yet.',
+            'import_incomplete': False,
+        })
 
     def test_the_word_resume_can_be_searched(self):
         # The collision rule every subcommand name follows (docs/memory.md, "Commands").
@@ -332,7 +339,9 @@ class CmdResumeCLITests(unittest.TestCase):
                 self.assertEqual(self.resumed(*words)['session_id'], chosen)
         # Seven characters are too few for an id, so they are read as a name nobody has.
         out = self.run_cli('resume', 'fxr-fir')
-        self.assertEqual(out.stdout, "No other session of this project is named 'fxr-fir'.\n")
+        self.assertIn("No other session of this project is named 'fxr-fir'.", out.stdout)
+        self.assertIn('Check the session name or ID, or run `recall resume`', out.stdout)
+        self.assertEqual(self.resumed('fxr-fir')['message'], "No other session of this project is named 'fxr-fir'.")
         ambiguous = self.run_cli('resume', 'fxr-other', exits=1)
         self.assertIn('fxr-other-0001', ambiguous.stderr)
         self.assertIn('fxr-other-0002', ambiguous.stderr)

@@ -7,6 +7,32 @@
 # Argument: empty for the runtime this is running in, `all` for every runtime.
 set -uo pipefail
 
+here="Codex"
+help_cmd='~/.config/pa2s/ai-help.sh'
+[ -n "${CLAUDECODE:-}" ] && here="Claude Code" && help_cmd='/ai-help'
+[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && help_cmd='/ai-help'
+[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI" && help_cmd='~/.config/pa2s/ai-help.sh'
+
+if [ "$#" -gt 1 ] || { [ -n "${1:-}" ] && [[ "$1" != all && "$1" != -h && "$1" != --help ]]; }; then
+  if [ "$help_cmd" = /ai-help ]; then
+    printf 'ai-help accepts only all or --help. Try %s --help.\n' "$help_cmd"
+  else
+    printf 'ai-help accepts only all or --help. Try %s --help.\n' "$help_cmd" >&2
+  fi
+  exit 2
+fi
+case "${1:-}" in
+  -h|--help)
+    printf '%s\n' 'Usage: ai-help.sh [all|-h|--help]' \
+      'List installed commands, skills and agents.' \
+      '  (no argument)  Show the current runtime.' \
+      '  all            Show every runtime.' \
+      '  -h, --help     Show this help.' \
+      "Examples for $here:" "  $help_cmd" "  $help_cmd all"
+    exit 0 ;;
+  all) here=all ;;
+esac
+
 one_line() { # first sentence of the frontmatter description, capped
   awk -F'description: ' '/^description:/{print $2; exit}' "$1" \
     | sed 's/[.!?] .*/./; s/^\(.\{110\}\).*/\1…/'
@@ -31,12 +57,6 @@ except ImportError:
 print("| {} | {} | {} |".format(agent.get("name", "(unnamed)"), agent.get("model", "inherits session model"), agent.get("description", "")))
 PY
 }
-
-here="Codex"
-[ -n "${CLAUDECODE:-}" ] && here="Claude Code"
-[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode"
-[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI"
-[ "${1:-}" = all ] && here=all
 
 show() { [ "$here" = all ] || [ "$here" = "$1" ]; }
 head2() { printf '\n**%s**\n\n| name | what it is |\n|---|---|\n' "$1"; }
@@ -142,4 +162,4 @@ if [ -e "$HOME/.config/pa2s/dashboard" ]; then
     "$(PYTHONDONTWRITEBYTECODE=1 "$HOME/.config/pa2s/dashboard" status 2>/dev/null || echo 'status unavailable')"
 fi
 
-[ "$here" = all ] || printf '\nShowing %s only. `/ai-help all` for every runtime.\n' "$here"
+[ "$here" = all ] || printf '\nShowing %s only. `%s all` for every runtime.\n' "$here" "$help_cmd"

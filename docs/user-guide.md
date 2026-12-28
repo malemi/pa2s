@@ -33,6 +33,14 @@ This installs the latest release. The installer:
 
 Restart the installed clients. If you enabled Codex hooks, trust them in `/hooks`. Then open a Git project and [try the interactive tutorial](#2-interactive-tutorial-inside-your-agent). The options below add features.
 
+Run `pa2s help` to discover the terminal maintenance commands or `pa2s status`
+to inspect your installation. If the short command is unavailable, run
+`~/.config/pa2s/pa2s status`. The installer links the launcher into a safe,
+user-owned `~/.local/bin` already on PATH, without replacing an earlier or
+foreign `pa2s` executable. To enable the short command, put a safe
+`~/.local/bin` on PATH and reinstall with your chosen clients and features.
+Resolve a conflicting executable explicitly before retrying.
+
 ### Common installer flags
 
 Pass flags after `sh -s --`:
@@ -43,6 +51,7 @@ Pass flags after `sh -s --`:
 - `--yes` — non-interactive install (keeps hooks dormant on a fresh install unless `--activate-memory` is also set; preserves existing active hooks on re-install).
 - `--dry-run` — downloads the kit to a temporary directory and runs its installer in report-only
   mode: it executes the downloaded code and writes nothing to your configuration.
+- `--verbose` — list per-file installation details and verification output.
 - `--ref REF` — install another tag or branch instead of the release that `get.sh` came with. `--ref main` is the development version. A ref older than `agy` support refuses `--clients agy`, and refuses to install `memory` over active `agy` hooks until you run `recall off agy`.
 
 To install one exact version, download `get.sh` from that release:
@@ -491,11 +500,62 @@ Pick the workflow for your client and task:
 - **Full command reference:** see [`commands.md`](https://github.com/malemi/pa2s/blob/main/docs/commands.md) for every
   command, skill, role, and opt-in feature (`router`, `shortcuts`, `reread`,
   `scope-guard`, `verification-warnings`, `migrate`).
-- **Update:** re-run `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
-  after closing older coding sessions and quiescing any incompatible running
-  board router, wait commands, dashboard or supervision writers. Restart your clients
-  afterward; if hook definitions changed, Codex users should check `/hooks`.
-  An update moves the default predecessor configuration, state and kit-owned
+- **Inspect:** use `pa2s status` from any directory. It reports the locally
+  established release or source revision, installation mode and selections,
+  memory registration, board and dashboard availability, and mechanical
+  project/documentation health when applicable. It works offline and does not
+  open session databases, import transcripts, start services or change settings.
+  A mixed or unknown version is a genuine lack of verified release provenance.
+  An unavailable reading stays unknown. A stored Codex trust entry does not
+  establish that it matches the current hook definition; review `/hooks` in Codex.
+  `pa2s status --json` provides the same safe observations in structured form.
+  `pa2s --version` reports the same locally established version.
+- **Update a copy installation:** close older coding sessions and quiesce
+  incompatible running board router, wait commands, dashboard or supervision
+  writers. Preview, then apply:
+
+  ```sh
+  pa2s update --dry-run
+  pa2s update
+  ```
+
+  The updater downloads the release bootstrap and preserves the verified
+  installed client/feature groups, including different feature selections for
+  different clients. It keeps existing activation settings and does not add
+  new client or feature selections merely because they are defaults. Use
+  `--ref REF` for a selected Git ref and `--yes` for non-interactive use.
+  A failed download leaves the installation untouched. An inconclusive
+  inventory, conflicting asset or unsupported target refuses the preserving
+  update; follow the reported recovery instructions. A target that omits an
+  owned asset prints a preview command with `--retire-asset PATH` (one option
+  per asset). Review the preview before repeating it without `--dry-run`.
+  Unchanged retired assets are backed up; resolve modified or foreign assets
+  separately. Restart clients after updating and review Codex `/hooks` when
+  definitions change.
+- **Update a symlink installation:** `pa2s update` prints the checkout and
+  reinstall steps for the verified selections. It does not modify the source
+  checkout. Resolve local changes, close affected clients and stop incompatible
+  kit services before following the procedure. If the source or selections
+  cannot be established, restore or confirm them before reinstalling in symlink
+  mode.
+- **First upgrade from an installation without `pa2s`:** use the bootstrap
+  with your actual retained clients and features. For example, an existing
+  Codex installation with only the default features uses:
+
+  ```sh
+  curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+    sh -s -- --clients codex --features doc-harness,memory --yes
+  ```
+
+  Adapt both choices to what is installed. If different clients have different
+  features, run the explicit selection for each group. Preserve source-backed
+  installations with their local checkout procedure above. Restart clients
+  afterward. The current bootstrap also accepts `--preserve-installed` for
+  verified copy selections; if it refuses, resolve the reported ambiguity
+  before using explicit selections. For a first installation or update preview
+  through the bootstrap, `--dry-run` lists changes and `--verbose` gives the
+  per-file output.
+- **Upgrade predecessor layouts:** a bootstrap update moves the default predecessor configuration, state and kit-owned
   data roots to their corresponding `pa2s` directories. The migration retains
   installed features, client hooks and activation settings, budget, ownership
   records, backups and local data. An update of an existing PA²S installation
@@ -524,8 +584,9 @@ Pick the workflow for your client and task:
   use the router stop command (`~/.config/pa2s/board router stop`) from a normal
   terminal. The next writer upgrades the router database from schema 1 to 2.
   Restart the router with its usual options when needed.
-  Session workflows report the same update command when a kit helper is missing
-  or too old. Select the needed feature, restart the client and retry. A
+  Session workflows report a bootstrap recovery command when a kit helper is missing
+  or too old. Select the needed feature along with your retained selections,
+  restart the client and retry. A
   repository with an older supported documentation profile still requires an
   explicit `doc-create` upgrade.
   Repositories still carrying the old v9 managed block can be upgraded with the
@@ -560,10 +621,11 @@ Pick the workflow for your client and task:
 Check PA²S memory health and tell me if any action is needed.
 ```
 
-The agent can inspect `recall status` to check activation, outstanding actions
-(like Codex `/hooks` trust), and recent hook errors. On Python older than 3.11,
-the helper cannot read Codex's trust record and says so. Full troubleshooting
-lives in [memory.md](memory.md).
+The agent can inspect `pa2s status` for a read-only summary, including activation,
+Codex `/hooks` actions and recent hook errors. For detailed recording history,
+use `recall status` in a Git project; it can initialize the project store and
+import sessions. On Python older than 3.11 the trust record is unavailable.
+Full troubleshooting lives in [memory.md](memory.md).
 
 - **Uninstall:** remove unchanged kit-installed files and kit hook
   registrations (locally modified files, foreign configs, and your local `recall`
@@ -574,3 +636,5 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/uninstall.sh 
 ```
 
 Replace `--yes` with `--dry-run` to preview what would be removed first.
+The uninstaller removes the unchanged kit-owned maintenance launcher and PATH
+link with the other owned assets, preserving foreign commands.

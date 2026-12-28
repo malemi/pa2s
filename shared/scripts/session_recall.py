@@ -537,6 +537,11 @@ def cmd_resume(args, importer, mpaths, mstore):
                 print(message)
                 if import_incomplete:
                     print("(the import behind this answer is incomplete; the next run picks up the rest.)")
+                if name:
+                    print("Check the session name or ID, or run `recall resume` to select the latest other session.")
+                else:
+                    print("Save a handoff in a coding session with /ai-new ($ai-new in Codex), "
+                          "then open a fresh session in this project and retry.")
                 if adopting_client:
                     print(f"({adoption_note})")
             return
@@ -804,15 +809,71 @@ def cmd_status(args, importer, mpaths, mstore):
                   "after_compaction_deliveries": after_compaction_deliveries, "activation": activation,
                   "last_import_at": last_import_at, "hook_log": hook_log,
                   "checkpoints": checkpoint_counts}
-        print(json.dumps(result, indent=2) if args.json else
-              f"Store: {result['store']} ({result['size_bytes']} bytes)\nCounts: {counts}\n"
-              f"Findings: {len(findings)}\nCompactions recorded: {len(compactions)}\n"
-              f"After-compaction deliveries: {after_compaction_deliveries}\nActivation: {activation}\n"
-              f"Last import: {last_import_at}\nHook log: {hook_log}\n"
-              f"Checkpoints: {checkpoint_counts}")
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            _print_status(result)
     finally:
         conn.close()
         catalog.close()
+
+
+def _print_status(result):
+    print(f"Store: {result['store']} ({result['size_bytes']} bytes)")
+    print("\nMessages by client, origin and state:")
+    if not result["counts"]:
+        print("  No messages recorded.")
+    for client, origins in sorted(result["counts"].items()):
+        print(f"  {client}")
+        for origin, states in sorted(origins.items()):
+            for state, count in sorted(states.items()):
+                print(f"    {origin} / {state}: {count}")
+    print(f"\nFindings: {len(result['findings'])} (machine-wide)")
+    if result["findings"]:
+        print("  Run `recall status --json` for details.")
+    print(f"Compactions recorded: {len(result['compactions'])}")
+    for label, counts in (("After-compaction deliveries", result["after_compaction_deliveries"]),
+                          ("Valid checkpoints", result["checkpoints"])):
+        summary = ", ".join(f"{client}: {count}" for client, count in sorted(counts.items()))
+        print(f"{label}: {summary or 'none recorded'}")
+
+    print("\nAutomatic memory registration:")
+    activation = result["activation"]
+    if "error" in activation:
+        print(f"  Unknown: {activation['error']}")
+    else:
+        print(f"  Activation flag: {activation['activation_flag'] or 'not set'}")
+        for client, state in activation.items():
+            if client == "activation_flag":
+                continue
+            installed = "installed" if state["installed"] else "not installed"
+            enabled = "enabled" if state["enabled"] else "not fully enabled"
+            print(f"  {client}: {installed}; {enabled}")
+            if "registered_events" in state:
+                registered = ", ".join(state["registered_events"]) or "none"
+                expected = ", ".join(state["expected_events"])
+                print(f"    Registered events: {registered}")
+                print(f"    Expected events: {expected}")
+            retention = state["retention"]
+            if retention["deletes_sessions"]:
+                default = " (default)" if retention["default"] else ""
+                print(f"    Retention: {retention['cleanup_period_days']} days{default}")
+            else:
+                print("    Retention: no automatic session-file deletion reported")
+            for action in state["todo"]:
+                print(f"    {action}")
+            if state["installed"] and not state["enabled"] and not state["todo"]:
+                print(f"    To enable automatic recording, run `recall on {client}`.")
+
+    last_import = result["last_import_at"]
+    print(f"\nLast import: {_readable_time(last_import) if last_import is not None else 'no session files imported yet'}")
+    hook_log = result["hook_log"]
+    print(f"Hook log: {hook_log['failure_count']} failures recorded")
+    print(f"  Recent failures (past 24 hours): {hook_log['recent_failures']}")
+    if hook_log["recent"]:
+        print("  Last entries:")
+        for line in hook_log["recent"]:
+            print(f"    {line}")
 
 
 def cmd_on_off(args, importer, mpaths, mstore):
@@ -1182,7 +1243,7 @@ def _emergency_hook_log(detail):
 
 def recall_main(argv):
     global slices, register
-    if argv and argv[0] == "hook":
+    if argv and argv[0] == "hook" and not any(token in ("-h", "--help") for token in argv[1:]):
         try:
             importer, mpaths, mstore, slices, register = _load_memory()
         except Exception as exc:
@@ -1190,83 +1251,101 @@ def recall_main(argv):
             return
         run_hook_entry(argv[1:], importer, mpaths, mstore)
         return
-    importer, mpaths, mstore, slices, register = _load_memory()
     # Two parents for the same three flags, so --project/--all-projects/--json work both before
     # and after the subcommand name (the contract and the generated docs use both orders). The
     # subparser copy defaults to SUPPRESS: argparse reparses the shared namespace at the
     # subparser, and a plain `default=None` there would silently overwrite a value the main
     # parser already set from a flag given before the subcommand.
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--project")
-    common.add_argument("--all-projects", action="store_true")
-    common.add_argument("--json", action="store_true")
+    common.add_argument("--project", metavar="PATH", help="Use the Git repository at PATH.")
+    common.add_argument("--all-projects", action="store_true", help="Search all recorded projects.")
+    common.add_argument("--json", action="store_true", help="Return structured output where supported.")
     common_sub = argparse.ArgumentParser(add_help=False)
-    common_sub.add_argument("--project", default=argparse.SUPPRESS)
-    common_sub.add_argument("--all-projects", action="store_true", default=argparse.SUPPRESS)
-    common_sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    common_sub.add_argument("--project", metavar="PATH", default=argparse.SUPPRESS,
+                            help="Use the Git repository at PATH.")
+    common_sub.add_argument("--all-projects", action="store_true", default=argparse.SUPPRESS,
+                            help="Search all recorded projects.")
+    common_sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                            help="Return structured output where supported.")
 
-    parser = argparse.ArgumentParser(prog="recall", description="Search and manage the session-memory store.",
-                                     parents=[common])
-    sub = parser.add_subparsers(dest="command")
+    parser = argparse.ArgumentParser(
+        prog="recall", description="Work with the session-memory store of a Git project.",
+        parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='Examples:\n  recall "retry handling"\n  recall search help\n'
+               '  recall resume\n  recall status\n\n'
+               'Run `recall COMMAND --help` for command-specific options.')
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+    clients = ("claude", "codex", "opencode", "agy")
 
-    search_p = sub.add_parser("search", parents=[common_sub])
-    search_p.add_argument("--operator", action="store_true")
-    search_p.add_argument("--session")
-    search_p.add_argument("--context", type=int, default=0)
-    search_p.add_argument("query", nargs="*")
+    def command_parser(name, summary, example):
+        return sub.add_parser(name, parents=[common_sub], help=summary,
+                              description=summary, epilog=f"Example: recall {example}")
 
-    session_p = sub.add_parser("session", parents=[common_sub])
-    session_p.add_argument("id", nargs="?")
+    search_p = command_parser("search", "Search recorded sessions for words or phrases.",
+                              'search --operator "retry handling"')
+    search_p.add_argument("--operator", action="store_true", help="Show only operator messages.")
+    search_p.add_argument("--session", metavar="ID", help="Search only this session.")
+    search_p.add_argument("--context", type=int, default=0, help="Include this many surrounding turns.")
+    search_p.add_argument("query", nargs="*", help="Terms to search for (including command names).")
 
-    resume_p = sub.add_parser("resume", parents=[common_sub])
+    session_p = command_parser("session", "List a session's operator messages.", "session")
+    session_p.add_argument("id", nargs="?", help="Session ID; defaults to the most recent session.")
+
+    resume_p = command_parser("resume", "Recover the latest other session, or one by name or ID.",
+                              'resume "my plan"')
     # Milestone review 1, finding 2: a name is one or more words (Claude Code's own rename
     # accepts a sentence, e.g. "my plan"); `nargs="*"` collects every token, joined with a
     # single space in `cmd_resume`, rather than `nargs="?"`'s single token, which rejected
     # `recall resume my plan` outright as an unrecognised extra argument.
-    resume_p.add_argument("name", nargs="*")
+    resume_p.add_argument("name", nargs="*", help="Optional session name, ID, or unambiguous ID prefix (8+ characters).")
     # The adopting client is named, never guessed from the environment (`_ADOPTING_SESSION_VARIABLE`).
-    resume_p.add_argument("--adopt", choices=sorted(_ADOPTING_SESSION_VARIABLE), default=None)
+    resume_p.add_argument("--adopt", choices=sorted(_ADOPTING_SESSION_VARIABLE), default=None,
+                          help="Record the selected session for after-compaction recovery in this client.")
 
-    show_p = sub.add_parser("show", parents=[common_sub])
-    show_p.add_argument("ref")
+    show_p = command_parser("show", "Read one operator message and its turn.", "show op-123456789abc")
+    show_p.add_argument("ref", help="Operator message reference (op-...).")
 
-    open_p = sub.add_parser("open", parents=[common_sub])
+    open_p = command_parser("open", "List open operator messages.", "open --existing")
     open_p.add_argument("--session", help="only this session's messages")
     open_p.add_argument("--since", metavar="DATE", help="only messages from this ISO date on")
     open_p.add_argument("--existing", action="store_true",
                         help="answer nothing (null with --json) instead of creating a store")
 
-    reconcile_p = sub.add_parser("reconcile", parents=[common_sub])
-    reconcile_p.add_argument("refs", nargs="+")
-    reconcile_p.add_argument("--to")
-    reconcile_p.add_argument("--nothing", action="store_true")
+    reconcile_p = command_parser("reconcile", "Record what happened to operator messages.",
+                                 "reconcile op-123456789abc --to docs/decisions.md")
+    reconcile_p.add_argument("refs", nargs="+", help="One or more operator message references.")
+    reconcile_p.add_argument("--to", metavar="PATH", help="Document the messages' destination.")
+    reconcile_p.add_argument("--nothing", action="store_true", help="Record that nothing durable was needed.")
 
-    sub.add_parser("status", parents=[common_sub])
+    command_parser("status", "Refresh the project's store and report memory health; creates the store if needed.",
+                   "status --json")
 
-    import_p = sub.add_parser("import", parents=[common_sub])
-    import_p.add_argument("--rebuild", action="store_true")
-    import_p.add_argument("--client", choices=("claude", "codex", "opencode", "agy"))
-    import_p.add_argument("--session")
-    import_p.add_argument("--budget", type=float)
+    import_p = command_parser("import", "Import sessions into the current project's store.", "import --rebuild")
+    import_p.add_argument("--rebuild", action="store_true", help="Rebuild the store from its sources.")
+    import_p.add_argument("--client", choices=clients, help="Select a client when importing one session.")
+    import_p.add_argument("--session", help="Session ID for a client-specific import.")
+    import_p.add_argument("--budget", type=float, help="Import time budget in seconds.")
 
-    sub.add_parser("accounting", parents=[common_sub])
+    command_parser("accounting", "Report memory accounting for the current project.", "accounting --json")
 
-    forget_p = sub.add_parser("forget", parents=[common_sub])
-    forget_p.add_argument("--yes", action="store_true")
+    forget_p = command_parser("forget", "Remove the current project's memory store.", "forget --yes")
+    forget_p.add_argument("--yes", action="store_true", help="Confirm removal of the project store.")
 
-    hook_p = sub.add_parser("hook", parents=[common_sub])
+    hook_p = command_parser("hook", "Internal client hook entry point.", "hook Stop --client claude")
     hook_p.add_argument("event")
     hook_p.add_argument("--client", required=True, choices=("claude", "codex", "agy"))
 
-    slice_p = sub.add_parser("slice", parents=[common_sub])
+    slice_p = command_parser("slice", "Internal entry point for session and compaction context.", "slice startup --json")
     slice_p.add_argument("kind", choices=("startup", "after-compaction", "compacted"))
     slice_p.add_argument("--client")
     slice_p.add_argument("--session")
 
     for name in ("on", "off"):
-        on_off_p = sub.add_parser(name, parents=[common_sub])
-        on_off_p.add_argument("clients", nargs="*", choices=register.CLIENTS)
-        on_off_p.add_argument("--dry-run", action="store_true")
+        summary = "Enable automatic recording for selected clients." if name == "on" else "Disable automatic recording for selected clients."
+        on_off_p = command_parser(name, summary, f"{name} codex --dry-run")
+        on_off_p.add_argument("clients", nargs="*", choices=clients,
+                              help="Client names; enabling Codex requires naming it explicitly.")
+        on_off_p.add_argument("--dry-run", action="store_true", help="Preview without changing registrations.")
 
     # A bare query with no subcommand name is a search, unless it collides with a subcommand
     # word. The query can follow --project/--all-projects/--json given first, so the first
@@ -1285,15 +1364,20 @@ def recall_main(argv):
     while index < len(argv):
         token = argv[index]
         if token == "--project":
+            if index + 1 == len(argv):
+                parser.error("argument --project: expected one argument")
             index += 2
-        elif token in ("--all-projects", "--json"):
+        elif token.startswith("--project=") or token in ("--all-projects", "--json"):
             index += 1
         else:
             break
-    if index >= len(argv) or argv[index] not in sub.choices:
+    if argv[index:] == ["help"]:
+        argv = argv[:index] + ["--help"]
+    elif index >= len(argv) or (argv[index] not in sub.choices and argv[index] not in ("-h", "--help")):
         argv = argv[:index] + ["search"] + argv[index:]
 
     args = parser.parse_args(argv)
+    importer, mpaths, mstore, slices, register = _load_memory()
     os.umask(0o077)
     handlers = {"search": cmd_search, "session": cmd_session, "resume": cmd_resume, "show": cmd_show,
                 "open": cmd_open, "reconcile": cmd_reconcile, "status": cmd_status, "import": cmd_import,

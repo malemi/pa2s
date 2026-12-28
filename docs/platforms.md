@@ -30,6 +30,13 @@ the [user guide](user-guide.md#refresh-model-selections).
 
 ## Measured boundaries
 
+- **Terminal maintenance:** `pa2s help`, `pa2s status` and `pa2s update` are
+  independent of the coding client. The launcher installs under
+  `~/.config/pa2s/pa2s` and uses a safe, unshadowed user-owned `~/.local/bin`
+  PATH entry where available. Linux installed-copy and source-backed maintenance
+  checks cover read-only status, local release-shaped updates, legacy upgrades
+  and ownership refusals. Native macOS launcher execution remains unverified.
+  See the [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
 - **No cross-client hook parity**: Claude Code supports pre-delivery stop
   hooks. Hand-offs are manual across clients (`/ai-new`, `$ai-new` on Codex).
   Codex `Stop` and `SessionEnd` run at turn and session boundaries. `SessionStart` (`source=compact`)

@@ -294,6 +294,14 @@ carrying one complete recognized kit envelope (`origin.ENVELOPE_KINDS`) with no 
 
 ## Commands
 
+For a read-only health summary that works outside Git, use `pa2s status`
+(`pa2s status --json` for structured output). It inspects local registration,
+Codex trust, recent hook failures and database presence without opening SQLite
+stores or importing session files. A present trust record does not verify its
+current definition match; malformed or unreadable records are unknown.
+`recall status` remains the detailed project operation and can initialize the
+store and import sessions.
+
 Every form is invoked the same way in every client:
 
 ```sh
@@ -302,13 +310,14 @@ python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" ...
 
 | Form | Does |
 |---|---|
+| `recall -h` / `recall --help` / `recall help` | Lists available operations without importing or creating stores; `recall search help` searches for the word `help`. Individual subcommands accept `--help`. |
 | `recall [--operator] [--session ID] [--context N] TERM...` | Full-text search of the current project, newest first. `--operator` keeps operator messages only. `--context N` adds N surrounding turns with their final answers, files and commands. |
 | `recall session [ID]` | One session's operator messages in order, with no query; the most recent session when ID is omitted. |
 | `recall resume [ID-OR-NAME]` | The project's most recent OTHER session — ranked by time across all clients while skipping any Claude Code session confirmed still running when another candidate exists (Codex, OpenCode and Antigravity CLI carry no PID-liveness signal) — or, given an exact session id or an unambiguous prefix of it (at least 8 characters), that session directly, or, given a name (one or more words), the session the operator gave that name with the client's own rename command. Prints its latest valid checkpoint when it has one (otherwise says it has none), then its operator messages (after the checkpoint when it has one, every one of them when it does not) and its closing exchange with its own answer — the checkpoint never replaces these, only adds to them — and, when selecting by recency with no argument, up to four further recent sessions (client, name, last activity, `Next`). Needs no session identifier: the asking session is excluded through whichever of `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID`/`ANTIGRAVITY_CONVERSATION_ID` (and `ANTIGRAVITY_ROOT_CONVERSATION_ID`) the running client sets in the command's own environment (OpenCode has no self-exclusion variable wired in `session_recall.py`). With no other session at all, no session by that id or name, or an ambiguous prefix (which lists the matches instead), says so and exits nonzero for the ambiguous case. `--adopt claude` also records that the asking Claude Code session works from the session found ("After a compaction" below) and, unless the command is refused, adds one closing line saying whether that was recorded (`adopted` and `adoption_note` with `--json`); without the flag nothing is recorded and the output is unchanged. |
 | `recall show REF` | One operator message with its turn, by its `op-` reference. A hit that is not an operator message has no reference; `--context N` on the search shows its turn. |
 | `recall open [--session ID] [--since DATE]` | This project's open operator messages, of one session or since an ISO date (a bare date means local midnight; a message without a time is kept). The text output counts the ones a filter hides. `--existing` creates no store: with `--json` it prints `null` when there is none, and `{"unavailable": REASON}` when a sandbox keeps it read-only. |
 | `recall reconcile REF... --to PATH` / `--nothing` | Records where a message went, or that it carried nothing durable; needs exactly one of `--to`/`--nothing`. Refuses a reference that is not an operator message of this project, and changes nothing at all when it does. `doc-end` marks the messages of the session it closes ([documentation harness](documentation-harness.md#reconciliation-evidence-and-baseline)). |
-| `recall status` | Store path and size, counts by client/origin/state, the number of compactions recorded (with `--json`, each one's context size and model), after-compaction deliveries by client, each client's registration and retention of session files, time of the last import, findings, the hook log's own failure count with its most recent lines and the count still inside the startup health check's own 24-hour window, and the count of valid checkpoints per client. |
+| `recall status` | Refreshes the project's store, initializing it if necessary. Reports store path and size, counts by client/origin/state, the number of compactions recorded (with `--json`, each one's context size and model), after-compaction deliveries by client, each client's registration and retention of session files, time of the last import, findings, the hook log's own failure count with its most recent lines and the count still inside the startup health check's own 24-hour window, and the count of valid checkpoints per client. |
 | `recall import [--rebuild]` | Brings the store up to date; first use creates it. `--rebuild` drops and re-derives from disk while preserving store-only history for missing files plus after-compaction deliveries (except sessions now confirmed unrelated). `--client CLIENT --session ID` imports one session: `agy` resolves `conversation_summaries.db` and the transcript directly, exiting `1` with one line on stderr for an invalid or child subagent ID and exiting `0` (emitting `{"agy": {"files_unreadable": 1}}` under `--json`, empty stderr, and a catalog `unreadable` finding) when either is missing or unreadable; `opencode` returns `{"opencode": {}}` under `--json` when store creation is disallowed and otherwise opens `opencode.db` via `open_handle` (exiting `1` with one line on stderr when an existing path cannot be opened, e.g. a directory, or recording `unreadable` with `files_unreadable: 1` and exit `0` when the file is missing or `read_session` fails); `claude` and `codex` fall back to a tightly budgeted single-client `import_project` scan and exit `0`. |
 | `recall forget` | Removes this project's store and its adoptions, after confirmation (`--yes`). A later `recall import` then starts genuinely from scratch. |
 | `recall on [CLIENT...]` / `recall off [CLIENT...]` | Activation, described above. |
@@ -771,7 +780,7 @@ leaves Codex out by design (`register.py`'s `NAMED_ONLY`); Codex is activated on
 a registered hook definition is added or changes. When the Codex entry is absent
 from `memory-activated-clients.json`, a bare `recall on` runs `seed_activated_clients()`
 to initialize Codex from its actual current hook registration (`false` when absent
-or incomplete, `true` if already registered), while read-only `recall status` leaves
+or incomplete, `true` if already registered), while `recall status` leaves
 missing entries absent rather than populating them on read. On Codex, a trusted
 `SessionStart` (`compact`) hook can still return after-compaction text even if
 another expected event is missing from `hooks.json`; Codex receives no

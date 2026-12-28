@@ -136,6 +136,31 @@ resume_out="$(cd "$proj_dormant" && env -u MRCALL_KIT_HOME -u CODEX_HOME -u CODE
 grep -q "Test commas in names" <<<"$resume_out"
 echo "piped get.sh dormant default + non-git summary + on-demand resume: PASS"
 
+# 3b. The default transcript is one closing report: no per-file lines, raw helper records or second footer.
+[[ "$(wc -l <<<"$out_dormant")" -le 30 ]]
+must_not_match -E '^  (copy|ok|\[dry\]) |^\{|── (Plan|Installing|Done|Next Steps)' <<<"$out_dormant"
+[[ "$(grep -c '^Uninstall: ' <<<"$out_dormant")" -eq 1 ]]
+grep -qF 'I want to do a pa2s tutorial' <<<"$out_dormant"
+grep -qF '.config/pa2s/pa2s" help' <<<"$out_dormant"
+grep -qF 'trust them in Codex with /hooks' <<<"$out_dormant"
+h_detail="$TEST_ROOT/detail"
+mkdir -p "$h_detail"
+out_detail="$(env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_detail" PA2S_SOURCE_DIR="$KIT_DIR" sh "$KIT_DIR/get.sh" --clients codex --yes --verbose)"
+grep -q '^  copy ' <<<"$out_detail"
+grep -q '^  ok ' <<<"$out_detail"
+[[ "$(grep -c '^Uninstall: ' <<<"$out_detail")" -eq 1 ]]
+echo "piped get.sh concise default, detail with --verbose: PASS"
+
+# 3c. A run that preserves a conflicting file does not report success.
+h_partial="$TEST_ROOT/partial"
+mkdir -p "$h_partial/.agents/skills/doc-start"
+echo mine > "$h_partial/.agents/skills/doc-start/SKILL.md"
+out_partial="$(env -u CODEX_HOME HOME="$h_partial" "$KIT_DIR/install.sh" --environment codex --features doc-harness --mode copy --on-exist skip --yes)"
+grep -qF 'PA²S installation needs attention' <<<"$out_partial"
+grep -qF 'Left unchanged: 1 existing item(s)' <<<"$out_partial"
+must_not_match -E '── PA²S.* installed ──' <<<"$out_partial"
+echo "a preserved conflict is reported as needing attention: PASS"
+
 # 4. Piped get.sh with --clients claude,codex --activate-memory --yes.
 h_active="$TEST_ROOT/active"
 mkdir -p "$h_active"
@@ -378,6 +403,9 @@ tar -xzf "$tarball" -C "$TEST_ROOT/syn"
 cp "$KIT_DIR/install.sh" "$syn/install.sh"
 cp "$KIT_DIR/get.sh" "$syn/get.sh"
 cp "$KIT_DIR/shared/scripts/env-migrate.py" "$syn/shared/scripts/env-migrate.py"
+cp "$KIT_DIR/shared/scripts/install_inventory.py" "$syn/shared/scripts/install_inventory.py"
+cp "$KIT_DIR/shared/scripts/pa2s.py" "$syn/shared/scripts/pa2s.py"
+cp "$KIT_DIR/codex/scripts/agent-roster.py" "$syn/codex/scripts/agent-roster.py"
 tar -czf "$tarball" -C "$TEST_ROOT/syn" pa2s-test
 
 python3 - "$KIT_DIR/get.sh" "$tarball" "$h_url" <<'PY'

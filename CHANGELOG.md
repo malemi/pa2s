@@ -8,6 +8,9 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **One terminal command for maintenance.** `pa2s help`, `pa2s status` and `pa2s --version` discover and inspect an installation offline; `status --json` reports safe observations without importing sessions or opening stores. `pa2s update` preserves verified client and feature selections on copy installations, with explicit retirement previews and safe source-backed recovery instructions. The maintained launcher remains available when no suitable PATH entry exists.
+- **Concise installation and reliable help.** Default installer output summarizes actual selections and next actions; `--verbose` retains per-file detail. Discovery, tutorial, budget and recall commands have conventional help, unknown tutorial sections fail with recovery guidance, and board status accepts `--json` on either side of the subcommand. Detailed `recall status` retains its existing initialization and import behavior.
+
 ## v9.28.0 — 2026-12-28
 
 - **PA²S naming.** Current messages, handoff delimiters, memory wrappers, managed instructions, plugins, environment override names and user-facing help use PA²S. Historical messages and checkpoints retain their provenance and readability. Existing manifest-owned releases, including retained optional features and archive-based symlink upgrades, migrate verified identifiers while preserving custom files and local state. Stop active board wait/router, dashboard and supervision writers before updating and restart clients afterward.
