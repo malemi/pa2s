@@ -1,5 +1,5 @@
 ---
-status: completed
+status: active
 ---
 
 # Supervision project-root validation
@@ -43,6 +43,21 @@ non-repository child correctly. Keep the foreign `/tmp/.git` untouched.
   command reference matches its committed bytes. Raw reviews and verification
   references are retained under Git metadata
   `doc-completion/ux-supervision-project-root-validation/`.
+
+- M3 development closure and independent final approval complete at `e4a0e55`.
+  The release preparation baseline is rebound at `32cc5e3`. Previous approved
+  artifacts, verification and completion records remain historical evidence.
+- The exact [release-candidate CI](https://github.com/malemi/pa2s/actions/runs/52400528255)
+  at `32cc5e3` passes all 14 macOS steps on the Intel runner (macOS 15.8.3,
+  Apple Bash 3.2.57 and Python 3.9.6) and all 23 Linux shell tests. Linux
+  Python has 3 failures, 1212 passes, 28 skips and 748 passing subtests.
+  The two retained registration migration cases (copy and symlink) fail at
+  uninstall after name refresh imports the new supervision `control.py`
+  with the earlier `store.py`, which lacks its required helper. The dashboard
+  worktree/preview test fails because an overbroad process-spawn mock rejects
+  the resolver's read-only Git discovery. These regressions reopen the same
+  repair and require a fresh amendment review, renewed milestone checks and
+  scoped final approval. Release and publication remain pending.
 
 ## Milestones and ownership
 
@@ -202,10 +217,103 @@ to verify released source/identity and installed updated supervision bytes,
 completing the pending agreed release verification. Record the published
 result and remaining native-model limitations.
 
+## Release regression repair amendment
+
+The approved project-identity repair remains the scope. A fresh reviewer must
+approve this amendment before a worker changes source. Previously approved
+results stay in the evidence record and are reused where exact affected assets
+and paths remain valid.
+
+### Retained supervision dependency compatibility
+
+The installation worker owns the minimum necessary change in
+`shared/scripts/path-migrate.py` and its integration in `install.sh`, or the
+existing supervision helpers if an equivalent smaller compatibility repair
+proves correct. The failure occurs in `retained_brand_inventory`, which selects
+an earlier manifest-owned `control.py` for predecessor identifier refresh even
+when `supervision` is omitted from the requested features. The current module
+imports helpers moved into the current `store.py`, so refreshing just this file
+against v9.27.1 leaves a package that cannot import at uninstall. Compare the
+actual import dependencies and both old/new module directions across
+`control.py`, `store.py` and the logical-entry `cli.py` adjustment. Reuse the
+existing resolver and retained refresh mechanism. Choose the smallest proven
+compatible implementation without a duplicate resolver or circular import.
+
+If the retained refresh needs companion assets, derive the necessary closure
+for that retained package through the existing installer inventory and manifest
+last-row/digest/link ownership rules. Before any member is replaced, verify the
+complete required group, its sources and each retained member's recorded mode
+(including the actual copy/symlink exceptions). An absent, locally changed,
+foreign or otherwise unverifiable dependency refuses the affected retained
+refresh with the exact path and explicit safe recovery instructions, before any
+partial group refresh or other affected name/registration change. Preserve the
+ordinary explicit-selected-feature installer policy and `--on-exist skip`
+behavior. Keep the existing rechecks before writing. Order or otherwise protect
+compatible dependency replacement so an interrupted or refused refresh does
+not strand a newer importer with an older missing dependency. Verify the
+chosen compatibility boundary in real mixed-version packages; no broad
+unselected-feature upgrades, schema changes, foreign-file replacement, lost
+backups, activation changes or data/registration migration beyond the existing
+retained naming contract.
+
+### Dashboard test process boundary
+
+The worker also owns the focused dashboard test correction in
+`tests/test_dashboard_server.py`. In
+`test_recall_checkpoint_validity_worktree_filter_and_currency_worker_spend`,
+the global `subprocess.Popen` assertion forbids every executable although the
+actual contract forbids spawning coding-client binaries. Preserve the original
+real Git fixture and dashboard launch/preview, rollback, state absence, worktree
+filtering and spend assertions. Permit only the exact read-only Git discovery
+commands needed by the validated resolver (including core-worktree lookup if
+actually needed), using the original `Popen` against the known fixture paths.
+Continue rejecting client binaries, shell commands and any unrelated executable
+or Git mutation. Record the observed allowed calls and prove the guard still
+rejects a forbidden invocation. Do not bypass project validation in product code.
+
+### Renewed milestones and release verification
+
+Reproduce the original three CI failures locally and rerun their exact test
+entry points after repair, including both copy/symlink modes of
+`tests/test_kit_path_migration.py::test_current_root_rename_preserves_retained_registrations`
+and the dashboard test above. Add focused regression cases for the retained
+package's necessary ownership/dependency closure, including a modified or
+missing companion with no partial refresh, preservation of member modes and
+manifest records, and any mixed-version ordering the solution depends on.
+Use the actual predecessor-tag installation and partial-feature update, verify
+retained feature selections, registrations, foreign assets and user data, and
+exercise supervision's real installed status and uninstaller. Run the full
+affected `tests/test_kit_path_migration.py`,
+`tests/test_kit_path_migration_integration.py` and `tests/test_dashboard_server.py`
+suites. The original unchanged default `/tmp` VETO test must still pass with
+`TMPDIR`, `TMP` and `TEMP` unset and the foreign marker unchanged. Recheck
+additional supervision/board regressions if the source change touches their
+resolver or control path. Obtain the same M1 reviewer for renewed integration.
+
+For M2, retest the affected retained installed path, optional-feature selection,
+actual dashboard preview and command/source identities. Reuse the previously
+approved six installed root/VETO journeys only for the unaffected exact assets
+or re-exercise the affected cases. Reconcile affected durable installation,
+supervision/board and dashboard contract docs and the prepared release notes
+as needed, then obtain renewed M2 integration review of actual evidence.
+
+Repeat the scoped M3 documentation closure and separate fresh final reviewer
+for this repair, preserving the earlier finalized record. Once approved,
+finalize its renewed baseline, rebind the release-preparation completion evidence
+and freeze the new exact release commit. Run the actual complete Linux and
+macOS configured CI and normal full local release gates on that SHA, with
+unchanged Apple Bash 3.2/Python 3.9 preflight, exact-SHA runner recovery if
+needed, and default local temporary environment. No tag until both CI jobs
+and local gates actually pass. Record the previous CI failure and final results
+outside the frozen candidate. Complete actual attached-archive install checks
+after publication. Development review must use focused evidence before the
+single full release gate instead of duplicating broad suites.
+
 ## Failure and rollback
 
-The fix changes project resolution only. If a valid root or optional-path
-regression appears, repair it through the reviewed milestone before integration.
+The product fix changes project resolution and the minimal retained-package
+compatibility needed to deliver it. Repair a valid-root, optional-path or
+retained-package regression through the reviewed milestone before integration.
 Keep any already-recorded erroneous task path until the operator supplies the
 intended project via the existing task-update route. Do not disable the VETO
 gate as a rollback or publish a partial repair. The release remains pending if
