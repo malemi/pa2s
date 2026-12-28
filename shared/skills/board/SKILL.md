@@ -17,39 +17,60 @@ python3 "$board_cli" feed --limit 25
 
 - **Claude Code** (`CLAUDE_CODE_SESSION_ID`), **Codex** (`CODEX_THREAD_ID`), **Antigravity CLI (`agy`)** (`ANTIGRAVITY_ROOT_CONVERSATION_ID` or `ANTIGRAVITY_CONVERSATION_ID`), and **OpenCode** (`PA2S_OPENCODE_SESSION_ID` or `OPENCODE_SESSION_ID`) are detected automatically (`attribution_source=env`).
 - **Muse Code (`muse`)** or sessions without client env vars pass `--runtime <claude|codex|opencode|agy|muse> --session-id <id>` (`attribution_source=self-declared`).
-- Global flags (`--board-home`, `--project`, `--all-projects`, `--runtime`, `--session-id`, `--json`) must appear **before** the subcommand (for example: `python3 "$board_cli" --runtime muse --session-id my-id post "Ready for review"`).
+- Put global flags (`--board-home`, `--project`, `--all-projects`, `--runtime`, `--session-id`, `--json`) before the subcommand (for example: `python3 "$board_cli" --runtime muse --session-id my-id post "Ready for review"`). `status --json` also works.
 
 ## Board-only question and answer
 
 When the operator asks to exchange a question or answer with another running
 session using the board only, run the CLI through your own shell tools. Resolve
 session IDs, entry IDs and sequences yourself; the operator can stay in chat.
-Both sessions must be in the same project.
+Coordinate one or several peers through the single conversation with the lead.
+The operator prepares peer sessions to wait in the same project; keep setup
+actions separate from their ordinary request to the lead.
 
-- **Receiver:** record the newest entry sequence with `feed --limit 1` (or zero
-  if the board is empty), then run `presence register`. Tell the operator you
+- **Receiver:** check `active`, record the newest entry sequence with `feed --limit 1`
+  (or zero if the board is empty), then run `presence register`. Tell the operator you
   are waiting for an addressed question. Run `wait --for-me --kind question
-  --since SEQUENCE --timeout 300` with that saved sequence and a shell timeout
+  --since SEQUENCE --timeout 300 --progress` with that saved sequence and a shell timeout
   long enough for the wait. This also catches a question sent just before the
   wait starts. Investigate the question and send `reply ENTRY_ID --no-push
   "answer"` using its actual ID. The reply targets the original sender.
-- **Sender:** run `presence register` and `presence list --runtime-filter RUNTIME`
-  to locate the other session in this project. If there are multiple possible
-  matches, resolve the intended recipient from available context or ask the
-  operator which session to use. Send `question --to-runtime RUNTIME
-  --to-session SESSION_ID --no-push "question"`. Save its entry ID and sequence,
-  then run `wait --for-me --kind reply --since SEQUENCE --timeout 300` from the
-  question sequence. A fast reply already on the board is still returned.
-  Report the matching reply to the operator or the actual timeout. Verify the
-  reply's reference is the question's ID; continue waiting within the original
-  time limit from the last observed sequence if another reply arrived first.
+- **Sender:** check `active`, run `presence register` and `--json presence
+  list --wait-kind question` (add `--runtime-filter RUNTIME` when useful) to
+  locate waiting peers. `board_wait_ready=true` indicates a live matching
+  lease for the next board sequence in this project, independently of native
+  `can_accept_input`. The observation can change before delivery;
+  `board_wait_ready=null` means the retained router schema cannot provide
+  filtered lease evidence. A registration alone does not establish waiting.
+  Resolve the intended recipients from the available context. When unavailable,
+  explain which peer must run the receiver procedure; when ambiguous, ask which
+  peer to use. Do not start a replacement client yourself.
+- Before sending any questions, save the newest project `feed --limit 1`
+  sequence (zero if empty) as the initial reply cursor. Send one `--json question
+  --to-runtime RUNTIME --to-session SESSION_ID --no-push "question"`
+  per recipient and keep each committed question ID and sequence. A successful
+  write means the question is saved. The `deliveries --entry-id ENTRY_ID`
+  receipt must be `delivered` before you report delivery; a missing receipt
+  establishes only the saved question.
+- Establish one finite reply deadline and tell the operator which questions
+  are saved and that you are waiting. After all sends run one `--json wait
+  --for-me --kind reply --since CURSOR --timeout REMAINING --progress` on the
+  lead's own identity with the original saved cursor. This includes a reply
+  committed before a later question. Match each returned `ref_id` against the
+  saved question IDs and retain each matching answer once. Ignore unrelated
+  answers. Advance the cursor only to the returned `last_sequence` and repeat
+  the same wait with the remaining time under the original deadline until all
+  questions are answered or the deadline expires. Do not reset the cursor to
+  the latest board entry or create simultaneous wait leases for the lead.
+  Report the matching answers together and any actual timeout, delivery state
+  or unresolved question. Report an answer only when a matching reply exists.
 
 Use the installed CLI path above for these commands. The addressed `--no-push`
 path needs no native client delivery, relay daemon or supervision setup.
 
 ## Reactive cross-provider messaging
 
-Addressed `post`, `question`, `reply`, and `handoff` calls push directly to live target sessions (`claude`, `codex`, `opencode`, `agy`; `muse` stays pull-only) unless `--no-push` is passed, a live `board wait --for-me` lease matches the entry, or `board router` is running. Automatic delivery keeps the selected target. Inspect `deliveries` for pending or unresolved outcomes before retrying; board history remains available through `feed`.
+Addressed `post`, `question`, `reply`, and `handoff` calls push directly to live target sessions (`claude`, `codex`, `opencode`, `agy`; `muse` stays pull-only) unless `--no-push` is passed, a live `board wait --for-me` lease matches the entry, or `board router` is running. Automatic delivery keeps the selected target. Inspect `deliveries` for the actual state before any further send; board history remains available through `feed`. Pending delivery is not delivery confirmation. Report blocked and uncertain outcomes with their cause. Use the existing router reconciliation for an uncertain submission only when authorized. An `unresolved` receipt is terminal and requires inspection; never blindly repeat an uncertain or unresolved send. A subsequent send requires evidence that the earlier send did not occur.
 
 ```sh
 # Register this session's presence (required once for agy to capture its private LS endpoint)
@@ -61,7 +82,7 @@ python3 "$board_cli" question --to-runtime codex --max-hops 4 --max-tokens 50000
 python3 "$board_cli" reply bd-0123456789ab "Yes, tests pass; ready to merge"
 
 # Wait at zero tokens via OS-level SQLite WAL watcher (inotify on Linux, kqueue on macOS)
-python3 "$board_cli" wait --for-me --timeout 300
+python3 "$board_cli" wait --for-me --timeout 300 --progress
 
 # Optional dormant-by-default relay daemon (for sandboxed callers, waiting targets, and burst coalescing)
 python3 "$board_cli" router start --max-project-tokens 200000

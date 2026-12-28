@@ -507,7 +507,7 @@ class BoardMessagingM1Tests(unittest.TestCase):
                    PA2S_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
         waiter = subprocess.Popen(
             [sys.executable, str(CLI), '--runtime', 'codex', '--session-id', target,
-             '--json', 'wait', '--for-me', '--since', '0', '--kind', 'question', '--timeout', '1.5'],
+             '--json', 'wait', '--for-me', '--since', '0', '--kind', 'question', '--timeout', '1.5', '--progress'],
             cwd=self.repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         try:
@@ -531,6 +531,7 @@ class BoardMessagingM1Tests(unittest.TestCase):
                 waiter.wait()
         self.assertEqual(waiter.returncode, 0, out + err)
         self.assertTrue(json.loads(out)['result']['timed_out'])
+        self.assertIn('Waiting for board entries after #0', err)
         self.assertNotEqual(post['delivery']['state'], 'queued_for_waiter')
         with RouterStore(self.board_home, read_only=True) as rs:
             self.assertIsNotNone(rs.get_delivery_for(post['id'], 'codex', target))
@@ -608,6 +609,120 @@ class BoardMessagingM1Tests(unittest.TestCase):
             self.assertEqual(receipt['delivery_id'], initial['delivery_id'])
             self.assertEqual(receipt['target_session_id'], 'pull-reader')
         self.assertEqual(transport.sent, [])
+
+    def test_wait_readiness_and_progress_are_filtered_and_nonmutating(self):
+        proj = str(self.repo.resolve())
+        env = dict(self.env, CODEX_HOME=str(self.home / 'codex'),
+                   PA2S_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
+        readiness = ['--json', 'presence', 'list', '--runtime-filter', 'codex', '--wait-kind', 'question']
+        self.assertEqual(json.loads(self.run_cli(readiness, env=env).stdout)['result'], [])
+        self.assertFalse(self.board_home.exists())
+
+        with BoardStore(self.board_home) as store:
+            previous = store.post(proj + '-other', 'operator', 'fixture', 'Prior entry')
+        with RouterStore(self.board_home) as rs:
+            for name in ('stale', 'wrong-kind', 'wrong-project', 'future-cursor', 'expired', 'dead-pid'):
+                rs.upsert_presence('codex', name, proj)
+            rs.register_wait_lease('codex', 'wrong-kind', proj, 0, kind='reply')
+            rs.register_wait_lease('codex', 'wrong-project', proj + '-other', 0, kind='question')
+            rs.register_wait_lease('codex', 'future-cursor', proj, previous['sequence'] + 1, kind='question')
+            rs.register_wait_lease('codex', 'expired', proj, 0, ttl_seconds=-1, kind='question')
+            rs.register_wait_lease('codex', 'dead-pid', proj, 0, start_id='not-this-process', kind='question')
+            rs.register_wait_lease('codex', 'global-waiter', None, previous['sequence'], kind='question')
+
+        waiter = subprocess.Popen(
+            [sys.executable, str(CLI), '--runtime', 'codex', '--session-id', 'ready', '--json',
+             'wait', '--for-me', '--kind', 'question', '--timeout', '12', '--progress'],
+            cwd=self.repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            progress = waiter.stderr.readline()
+            self.assertIn(f"Waiting for board entries after #{previous['sequence']}", progress)
+            self.assertIn('kind=question, recipient=codex:ready, deadline in ', progress)
+            self.assertIsNone(waiter.poll())
+            with RouterStore(self.board_home, read_only=True) as rs:
+                before_presence = rs.list_presence()
+                before_leases = [tuple(row) for row in rs.conn.execute('SELECT * FROM wait_leases').fetchall()]
+            plain = json.loads(self.run_cli(readiness[:-2], env=env).stdout)['result']
+            observed = json.loads(self.run_cli(readiness, env=env).stdout)['result']
+            by_name = {item['session_id']: item for item in observed}
+            self.assertEqual({name for name, item in by_name.items() if item['board_wait_ready']},
+                             {'ready', 'global-waiter'})
+            self.assertEqual(by_name['ready']['board_wait_project'], proj)
+            self.assertIsNone(by_name['global-waiter']['board_wait_project'])
+            for item in plain:
+                self.assertEqual({key: by_name[item['session_id']][key] for key in item}, item)
+            self.assertFalse(by_name['ready']['can_accept_input'])
+            self.assertNotIn('waiter_pid', by_name['global-waiter'])
+            text = self.run_cli(readiness[1:], env=env).stdout
+            self.assertIn('board-wait=yes', text)
+            self.assertIn('board-wait=no', text)
+            with RouterStore(self.board_home, read_only=True) as rs:
+                self.assertEqual(rs.list_presence(), before_presence)
+                self.assertEqual([tuple(row) for row in rs.conn.execute('SELECT * FROM wait_leases').fetchall()],
+                                 before_leases)
+            question = json.loads(self.run_cli(
+                ['--runtime', 'operator', '--session-id', 'lead', '--json', 'question', '--to-runtime',
+                 'codex', '--to-session', 'ready', '--no-push', 'Ready question'], env=env).stdout)['result']
+            out, err = waiter.communicate(timeout=5)
+            self.assertEqual(waiter.returncode, 0, err)
+            result = json.loads(out)['result']
+            self.assertFalse(result['timed_out'])
+            self.assertEqual([item['id'] for item in result['entries']], [question['id']])
+            with RouterStore(self.board_home, read_only=True) as rs:
+                self.assertEqual(rs.get_delivery_for(question['id'], 'codex', 'ready')['state'], 'delivered')
+        finally:
+            if waiter.poll() is None:
+                waiter.kill()
+                waiter.wait()
+
+    def test_lead_reply_cursor_handles_early_and_unrelated_answers(self):
+        proj = str(self.repo.resolve())
+        env = dict(self.env, CODEX_HOME=str(self.home / 'codex'),
+                   PA2S_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
+        with BoardStore(self.board_home) as store:
+            unrelated = store.question(proj, 'codex', 'lead', 'Older question', target_runtime='claude',
+                                       target_session_id='unrelated', deliver='none')
+        feed = json.loads(self.run_cli(['--json', 'feed', '--limit', '1'], env=env).stdout)['result']
+        cursor = feed[0]['sequence']
+        with BoardStore(self.board_home) as store:
+            first = store.question(proj, 'codex', 'lead', 'First', target_runtime='claude',
+                                   target_session_id='peer-one', deliver='none')
+            early = store.reply('claude', 'peer-one', first['id'], 'First answer', deliver='none')
+            noise = store.reply('claude', 'unrelated', unrelated['id'], 'Older answer', deliver='none')
+            second = store.question(proj, 'codex', 'lead', 'Second', target_runtime='agy',
+                                    target_session_id='peer-two', deliver='none')
+        self.assertLess(early['sequence'], second['sequence'])
+        expected = {first['id'], second['id']}
+        answers = {}
+        deadline = time.monotonic() + 8
+
+        def wait_reply(since):
+            remaining = deadline - time.monotonic()
+            self.assertGreater(remaining, 0)
+            run = self.run_cli(['--runtime', 'codex', '--session-id', 'lead', '--json', 'wait', '--for-me',
+                                '--kind', 'reply', '--since', str(since), '--timeout', str(remaining), '--progress'],
+                               env=env)
+            self.assertIn(f'after #{since}', run.stderr)
+            result = json.loads(run.stdout)['result']
+            self.assertFalse(result['timed_out'])
+            for entry in result['entries']:
+                if entry['ref_id'] in expected:
+                    self.assertNotIn(entry['ref_id'], answers)
+                    answers[entry['ref_id']] = entry['id']
+            return result
+
+        initial = wait_reply(cursor)
+        self.assertEqual([entry['id'] for entry in initial['entries']], [early['id'], noise['id']])
+        self.assertEqual(answers, {first['id']: early['id']})
+        with BoardStore(self.board_home) as store:
+            later = store.reply('agy', 'peer-two', second['id'], 'Second answer', deliver='none')
+        final = wait_reply(initial['last_sequence'])
+        self.assertEqual([item['id'] for item in final['entries']], [later['id']])
+        self.assertEqual(answers, {first['id']: early['id'], second['id']: later['id']})
+        with RouterStore(self.board_home, read_only=True) as rs:
+            for answer in (early, noise, later):
+                self.assertEqual(rs.get_delivery_for(answer['id'], 'codex', 'lead')['state'], 'delivered')
 
     def test_wait_stdout_failure_and_recovery(self):
         proj = str(self.repo.resolve())
@@ -900,13 +1015,24 @@ deliver_entry_inline(home, during, transport_for=lambda _: Interrupted())
                 previous.claim_delivery('old-ambiguous', 3, proj, 'claude', 'a', 'codex', target,
                                         state='pending_relay')
             previous.register_wait_lease('codex', 'old-waiter', proj, 0)
+            previous.register_wait_lease('codex', 'old-lease-only', proj, 0)
+            previous.upsert_presence('codex', 'old-waiter', proj)
             with RouterStore(self.board_home, read_only=True) as reader:
                 self.assertEqual(reader.version, 1)
                 self.assertEqual(reader.get_delivery_for('old-claim', 'codex', 'b')['state'], 'claimed')
+            env = dict(self.env, CODEX_HOME=str(self.home / 'codex'),
+                       PA2S_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
+            items = json.loads(self.run_cli(
+                ['--json', 'presence', 'list', '--runtime-filter', 'codex', '--wait-kind', 'question'],
+                env=env).stdout)['result']
+            self.assertIsNone(next(item for item in items if item['session_id'] == 'old-waiter')['board_wait_ready'])
+            self.assertIsNone(next(item for item in items if item['session_id'] == 'old-lease-only')['board_wait_ready'])
+            self.assertEqual(previous.conn.execute('PRAGMA user_version').fetchone()[0], 1)
             self.assertTrue(dash_data.read_board(board_home=self.board_home, project=proj)['router_exists'])
             with self.assertRaisesRegex(BoardError, 'stop running board wait'):
                 RouterStore(self.board_home)
             previous.release_wait_lease('codex', 'old-waiter')
+            previous.release_wait_lease('codex', 'old-lease-only')
             with RouterStore(self.board_home) as updated:
                 self.assertEqual(updated.conn.execute('PRAGMA user_version').fetchone()[0], 2)
                 self.assertEqual(updated.get_delivery_for('old-claim', 'codex', 'b')['delivery_id'], claim['delivery_id'])

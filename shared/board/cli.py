@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 
 from .presence import discover_all, prune_stale, touch_caller
 from .router import (
@@ -109,12 +110,15 @@ def _build_parser():
     p_wait.add_argument('--for-me', action='store_true', help='Only match entries addressed to this session and register a wait lease')
     p_wait.add_argument('--kind', choices=KINDS, help='Filter by entry kind')
     p_wait.add_argument('--timeout', type=float, default=None, help='Optional timeout in seconds')
+    p_wait.add_argument('--progress', action='store_true', help='Report waiting scope and deadline on stderr')
 
     p_pres = sub.add_parser('presence', help='Inspect, register, or prune live session presence')
     p_pres.add_argument('action', nargs='?', default='list', choices=('list', 'register', 'prune'),
                         help='Presence action (default: list)')
     p_pres.add_argument('--runtime-filter', choices=AGENT_RUNTIMES, help='Filter presence listing by runtime')
     p_pres.add_argument('--persist', action='store_true', help='Persist discovered live sessions into router.sqlite3')
+    p_pres.add_argument('--wait-kind', choices=KINDS,
+                        help='For list, report board-only readiness for the next entry of this kind')
 
     p_router = sub.add_parser('router', help='Manage the optional local board relay daemon')
     rsub = p_router.add_subparsers(dest='router_action', required=True)
@@ -192,11 +196,15 @@ def _print_result(result, as_json, command, extra=None):
             print('(no live or registered sessions)')
             return
         for item in result:
+            wait = ''
+            if 'board_wait_ready' in item:
+                ready = item['board_wait_ready']
+                wait = ' board-wait=' + ('unavailable' if ready is None else 'yes' if ready else 'no')
             print(
                 f"{item['runtime']}:{item['session_id']} status={item.get('live_status') or item.get('state')} "
                 f"push={'yes' if item.get('can_accept_input') else 'no'} "
                 f"endpoint={'yes' if item.get('has_endpoint') else 'no'} "
-                f"project={item.get('project_root') or '-'}"
+                f"project={item.get('project_root') or '-'}{wait}"
             )
     elif command == 'router':
         if extra == 'status':
@@ -273,6 +281,13 @@ def _publish_wait_result(result, as_json):
         raise WaitOutputError(f'{detail}: {error}', partial=bool(sent)) from error
 
 
+def _wait_progress(cursor, deadline, project, runtime, session_id, kind):
+    remaining = 'no deadline' if deadline is None else f'deadline in {max(0.0, deadline - time.monotonic()):.3g}s'
+    recipient = f'{runtime}:{session_id}' if runtime else 'any'
+    print(f'Waiting for board entries after #{cursor} (project={project or "all"}, '
+          f'kind={kind or "any"}, recipient={recipient}, {remaining}).', file=sys.stderr, flush=True)
+
+
 def _maybe_touch_read_caller(board_home, args, project):
     """Refresh caller presence only when router.sqlite3 already exists (never creates files)."""
     if project is None:
@@ -335,6 +350,8 @@ def main(argv=None):
             return 0
 
         if args.command == 'presence':
+            if args.wait_kind is not None and args.action != 'list':
+                raise BoardError('--wait-kind is valid only for presence list')
             if args.action == 'prune':
                 result = prune_stale(args.board_home, install_root=_INSTALL_ROOT)
             elif args.action == 'register':
@@ -354,6 +371,7 @@ def main(argv=None):
                     runtime=args.runtime_filter,
                     install_root=_INSTALL_ROOT,
                     persist=bool(args.persist),
+                    wait_kind=args.wait_kind,
                 )
             _print_result(result, args.json, 'presence', extra=args.action)
             return 0
@@ -401,6 +419,8 @@ def main(argv=None):
                 kind=args.kind,
                 timeout=args.timeout,
                 publish=(lambda result: _publish_wait_result(result, args.json)) if args.for_me else None,
+                progress=(lambda cursor, deadline: _wait_progress(
+                    cursor, deadline, project, runtime, session_id, args.kind)) if args.progress else None,
             )
             if args.for_me and not result['timed_out']:
                 return 0
