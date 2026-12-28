@@ -14,12 +14,13 @@ status: active
   commit `bd0ad56`, 58 affected regressions pass.
 - M4: independently approved, commit `a7a2ee6`. Optional skill installation,
   preserving update and credential-safe tutorials pass installed checks.
-- M5: the native board-only exchange with two peers and single lead passes,
-  as does actual in-session worker delegation. All four native handoff user
-  outcomes and nine negative prompts pass; both Codex natural resume cases
-  used search instead of candidate/exact resume. Repair that routing gap and
-  repeat only the affected path. Dashboard browser acceptance and M6 remain
-  pending.
+- M5: independently approved on `ff5871d`. The native board-only exchange
+  with two peers and a single lead passes, as does actual in-session worker
+  delegation. Four natural handoffs and their outcomes pass; a renewed M1
+  review and targeted native reruns close the two initial Codex routing
+  failures. The continuous dashboard restart/login and two-token check
+  passes after an earlier incomplete probe. M6 shared guidance and final
+  integration remain pending.
 
 [Approved brief](../briefs/2026-12-28-conversational-continuity-and-coordination.md)
 
