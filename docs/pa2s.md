@@ -25,8 +25,8 @@ your machine across **Claude Code**, **Codex**, **Antigravity (`agy`)**, and
 What did we decide yesterday about duplicate checkout invoices, and what did I reject?
 ```
 
-Your agent invokes `recall` (a skill on Claude Code, Codex, and Antigravity
-CLI, and OpenCode, with `/recall` also available on OpenCode), searches your
+Your agent invokes `recall` (a skill on Claude Code, Codex, Antigravity CLI
+and OpenCode, with `/recall` also available on OpenCode), searches your
 recorded prompts, assistant answers and handoffs from imported sessions, and
 helps you recover prior decisions and rejections even after compaction. A
 decision-only question remains a search.

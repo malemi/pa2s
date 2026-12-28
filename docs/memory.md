@@ -632,7 +632,10 @@ acting on its handoff. Claude Code keeps `--adopt claude` on that actual resume 
 unrelated session does not match the specified task. Duplicate names, unnamed sessions and
 incomplete imports can require a recognizable choice from the operator. If the records cannot
 establish the requested work, the agent reports the evidence gap and any useful retry or save
-step. Explicit requests for the latest eligible session use the existing bare recency rules.
+step. Explicit natural-language requests for the latest eligible session use the existing bare
+recency rules on Claude Code, Codex and Antigravity CLI. OpenCode inspects candidates even for
+a natural request for the latest eligible session because the helper cannot exclude its own
+session. Its explicit `/ai-resume` command retains bare recency.
 
 `/ai-new` (a command on Claude Code and OpenCode; `$ai-new`, a skill, on Codex; `/ai-new` or
 `$ai-new`, a skill, on Antigravity CLI) tells the running session to write the delimited block above

@@ -381,7 +381,7 @@ python3 ~/.config/pa2s/board presence register
 python3 ~/.config/pa2s/board wait --for-me --kind question --since M --timeout 300 --progress
 ```
 
-`M` is the newest sequence from the first command, or zero for an empty board.
+`M` is the newest sequence from `feed --limit 1`, or zero for an empty board.
 Codex records the cursor before registering, so an addressed question arriving
 before the wait starts is still eligible. Let the shell tool run for the full
 timeout.
