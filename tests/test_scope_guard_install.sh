@@ -125,3 +125,65 @@ test -f "$test_home/.config/opencode/plugins/foreign.ts"
 test ! -e "$test_home/.config/opencode/plugins/pa2s-scope-guard.ts"
 test ! -e "$test_home/.config/pa2s/scope-guard/scope_guard_register.py"
 echo "scope guard uninstall preserves foreign registrations: PASS"
+
+# The closing report observes installed hook registrations, and summary-only
+# client selection uses the same shorthands as installation.
+test_home="$TEST_ROOT/closing-report"
+mkdir -p "$test_home"
+out="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment all \
+  --features doc-harness,memory,scope-guard,verification-warnings,shortcuts --mode copy --on-exist skip --yes)"
+grep -qF 'Scope guard: Claude Code: dormant (use /scope-guard on); Codex: dormant (use the scope-guard skill)' <<< "$out"
+grep -qF 'Verification warnings: Claude Code: dormant (use /verification-warnings); Codex: dormant (use the verification-warnings skill)' <<< "$out"
+must_not_match 'Required for Codex .* hooks:' <<< "$out"
+
+out="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment claude,codex \
+  --features scope-guard,verification-warnings,shortcuts --mode copy --on-exist skip --yes \
+  --activate-scope-guard claude,codex --activate-verification-warnings claude,codex)"
+grep -qF 'Scope guard: Claude Code: registered; Codex: registered (trust unverified)' <<< "$out"
+grep -qF 'Verification warnings: Claude Code: registered; Codex: registered (trust unverified)' <<< "$out"
+grep -qF 'Required for Codex scope guard, verification warnings hooks: open Codex, run /hooks' <<< "$out"
+grep -qFx '  - Shortcuts: Claude Code: /nr and /av; Codex: ask for the nr or av skill.' <<< "$out"
+for runtime in claude codex; do
+  HOME="$test_home" python3 "$test_home/.config/pa2s/scope-guard/scope_guard_register.py" "$runtime" status | \
+    grep -Eq 'enabled|registered; trust unverified'
+  HOME="$test_home" python3 "$test_home/.config/pa2s/verification-warnings/register.py" "$runtime" status | grep -q 'registered'
+done
+
+HOME="$test_home" python3 "$test_home/.config/pa2s/recall" on codex >/dev/null
+snapshot() {
+  python3 - "$test_home" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+for path in sorted(root.rglob('*')):
+    value = path.readlink() if path.is_symlink() else hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else 'directory'
+    print(path.relative_to(root), value)
+PY
+}
+before="$(snapshot)"
+summary() { HOME="$test_home" "$KIT_DIR/install.sh" --summary "$@"; }
+out_all="$(summary --environment all)"
+[[ "$out_all" == "$(summary --environment claude,codex,opencode,agy)" ]]
+grep -qF 'Restart open Claude Code, Codex, OpenCode, Antigravity CLI sessions' <<< "$out_all"
+grep -qF "Agents: Claude Code and OpenCode read the medium budget's renderings" <<< "$out_all"
+grep -qF 'Tutorial: in your client, say "I want to do a pa2s tutorial"' <<< "$out_all"
+grep -qF 'Required for Codex memory, scope guard, verification warnings hooks: open Codex, run /hooks' <<< "$out_all"
+[[ "$(grep -c 'Required for Codex .* hooks:' <<< "$out_all")" -eq 1 ]]
+
+out_both="$(summary --environment both)"
+[[ "$out_both" == "$(summary --environment claude,opencode)" ]]
+grep -qF 'Restart open Claude Code, OpenCode sessions' <<< "$out_both"
+grep -qFx '  - Shortcuts: Claude Code: /nr and /av; OpenCode: /nr and /av.' <<< "$out_both"
+grep -qF 'Scope guard: Claude Code: registered; OpenCode: dormant (use /scope-guard on)' <<< "$out_both"
+must_not_match 'Required for Codex .* hooks:' <<< "$out_both"
+out_codex="$(summary --environment codex)"
+grep -qFx '  - Shortcuts: Codex: ask for the nr or av skill.' <<< "$out_codex"
+if summary --environment bogus >"$TEST_ROOT/bogus-summary" 2>&1; then
+  echo 'FAIL: invalid summary environment succeeded' >&2
+  exit 1
+fi
+grep -qF -- '--environment must be' "$TEST_ROOT/bogus-summary"
+[[ "$(snapshot)" == "$before" ]]
+echo 'closing report reflects actual optional hook registrations, trust, and read-only client selection: PASS'

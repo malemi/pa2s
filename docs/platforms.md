@@ -14,10 +14,10 @@ rather than assumed uniform.
 
 | Platform | How it installs | Session handoffs & `recall` | Project workflow, roles & board | Budget & supervision support |
 |---|---|---|---|---|
-| **Claude Code** | `get.sh --clients claude` (`~/.claude/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`; `recall` skill + lifecycle hooks (`Stop`, `StopFailure`, `SessionStart`, `SessionEnd`, `PreCompact`). Real-model handoff verified. After a compaction a resumed session gets its handoff back, a `claude -p` session its prompts, and a subagent nothing of its lead ([contract and evidence](https://github.com/malemi/pa2s/blob/main/docs/memory.md#automatic-uses)). | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/router`. | Pre-rendered `/ai-budget` `.md` roles (`execute`, `verify`, `reviewer`, `debugger`); experimental `supervisor` (same or cross-runtime with Codex). |
-| **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$ai-new`, `$ai-resume`, `$recall`; hooks (`Stop`, `SessionStart`, `SessionEnd`) via per-definition `/hooks` trust (renewed when a definition changes). Real-model handoff verified. | `$doc-create`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `supervisor` (same or cross-runtime with Claude Code). |
-| **Antigravity (`agy`)** | `get.sh --clients agy` (`~/.gemini/config/{skills,agents,AGENTS.md}`; also discovers `~/.agents/skills`) | Skills `/ai-new`, `/ai-resume`, `/recall`; flat hooks (`PreInvocation`, `Stop`) in `~/.gemini/config/hooks.json`, same-turn `after-compaction` restore, turn-end import. [Manual hand-offs and ID-free resume](https://github.com/malemi/pa2s/blob/main/docs/memory.md#the-checkpoint) verified on `1.5.32` and `1.6.2`. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `test-prune`, `ai-update-features`, `pa2s-tutorial`, `board` skill. | Session-model Markdown roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`); no native `supervisor` transport (participates via `recall` and `board`). |
-| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume` (fixture-only; **unverified with a real model**), `/recall`, and `pa2s-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/orchestrator` (`doc-harness`/`workers` for roles) and `/migrate-check`. | Pre-rendered `/ai-budget` `.md` roles (`verify`, `debugger`; plus `orchestration`/`workers`); uses `/orchestrator` rather than `supervisor`. |
+| **Claude Code** | `get.sh --clients claude` (`~/.claude/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`; conversational handoff routing via `recall` skill + lifecycle hooks (`Stop`, `StopFailure`, `SessionStart`, `SessionEnd`, `PreCompact`). Real-model handoff verified. After a compaction a resumed session gets its handoff back, a `claude -p` session its prompts, and a subagent nothing of its lead ([contract and evidence](https://github.com/malemi/pa2s/blob/main/docs/memory.md#automatic-uses)). | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/router`. | Pre-rendered `/ai-budget` `.md` roles (`execute`, `verify`, `reviewer`, `debugger`); experimental `supervisor` (same or cross-runtime with Codex). |
+| **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$ai-new`, `$ai-resume`, `$recall`; earlier-task and explicit handoff routing; hooks (`Stop`, `SessionStart`, `SessionEnd`) via per-definition `/hooks` trust (renewed when a definition changes). Real-model handoff verified. | `$doc-create`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `supervisor` (same or cross-runtime with Claude Code). |
+| **Antigravity (`agy`)** | `get.sh --clients agy` (`~/.gemini/config/{skills,agents,AGENTS.md}`; also discovers `~/.agents/skills`) | Skills `/ai-new`, `/ai-resume`, `/recall`; conversational handoff routing; flat hooks (`PreInvocation`, `Stop`) in `~/.gemini/config/hooks.json`, same-turn `after-compaction` restore, turn-end import. [Manual hand-offs and ID-free resume](https://github.com/malemi/pa2s/blob/main/docs/memory.md#the-checkpoint) verified on `1.5.32` and `1.6.2`. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `test-prune`, `ai-update-features`, `pa2s-tutorial`, `board` skill. | Session-model Markdown roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`); no native `supervisor` transport (participates via `recall` and `board`). |
+| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume` (fixture-only; **unverified with a real model**), `/recall`, conversational `recall` skill, and `pa2s-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/orchestrator` (`doc-harness`/`workers` for roles) and `/migrate-check`. | Pre-rendered `/ai-budget` `.md` roles (`verify`, `debugger`; plus `orchestration`/`workers`); uses `/orchestrator` rather than `supervisor`. |
 | **Muse Code (`muse`)** | No target of its own. Loads `~/.agents/skills` (`get.sh --clients codex`) and `~/.claude/skills` (`get.sh --clients claude`). | No session reader or hooks: a handoff written in Muse is not saved, and `recall` does not find Muse sessions. | Loads every kit skill it finds; none has been tried ([list](#muse-code)). | No role agents. |
 
 On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
@@ -30,8 +30,22 @@ the [user guide](user-guide.md#refresh-model-selections).
 
 ## Measured boundaries
 
+- **Terminal maintenance:** `pa2s help`, `pa2s status` and `pa2s update` are
+  independent of the coding client. The launcher installs under
+  `~/.config/pa2s/pa2s` and uses a safe, unshadowed user-owned `~/.local/bin`
+  PATH entry where available. Linux installed-copy and source-backed maintenance
+  checks cover read-only status, local release-shaped updates, legacy upgrades
+  and ownership refusals. Native macOS launcher execution remains unverified.
+  See the [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
+- **Conversational continuity:** controlled native TUI trials on Claude Code 2.1.357,
+  Codex 0.180.0 and Antigravity CLI 1.6.4 cover save and earlier-task resume in both directions
+  through Codex, constraints, pending outputs, Claude adoption and negative ordinary-work
+  cases. The final Codex routing is verified through targeted native retries. The trial
+  uses natural prompts and installed explicit paths, with no native slash-command trial
+  or verified current hook-definition match. OpenCode and Muse retain their existing reader
+  and workflow limits. See the [measured handoff evidence](memory.md#the-checkpoint).
 - **No cross-client hook parity**: Claude Code supports pre-delivery stop
-  hooks. Hand-offs are manual across clients (`/ai-new`, `$ai-new` on Codex).
+  hooks. Hand-offs require an explicit save request across clients (`/ai-new`, `$ai-new` on Codex).
   Codex `Stop` and `SessionEnd` run at turn and session boundaries. `SessionStart` (`source=compact`)
   restores context in-turn after automatic compaction, and registered Codex
   hooks require per-definition `/hooks` trust (renewed whenever a registered
@@ -58,11 +72,18 @@ the [user guide](user-guide.md#refresh-model-selections).
   router` daemon. Real CLI `board wait` wakeup, `board router` lifecycle, and
   read-only local client discovery are verified on Linux; live write pushes
   against external client daemons and macOS `kqueue` runtime execution are
-  simulated-only. Optional `--features dashboard` installs
-  `$KIT_GLOBAL/dashboard` on `127.0.0.1` (`SameSite=Strict`, ephemeral token,
+  simulated-only. A headless Linux one-lead board-only trial uses Claude Code and two
+  Claude Code/Codex peers with matching waiters and four delivered receipts. Optional
+  `--features dashboard` installs `$KIT_GLOBAL/dashboard` and its skill for selected
+  clients. The Linux server binds to `127.0.0.1` (`SameSite=Strict`, ephemeral token,
   CSRF/Host/Origin checks), reading `board.sqlite3` and redacted
-  `router.sqlite3`/`router.json` status strictly read-only.
-  The dashboard alone can read existing supervision tasks and recorded spend.
+  `router.sqlite3`/`router.json` status strictly read-only. Dashboard startup and lost-token
+  recovery require an ordinary terminal; the agent checks credential-free status.
+  Controlled headless Claude Code and Chromium evidence covers repeated open, explicit
+  terminal restart, old-token and cookie invalidation, retained data and zero credential
+  matches in the native transcripts, tool output and imported recall store. Other clients'
+  native dashboard skill use remains unverified. The dashboard alone can read existing
+  supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature.
   Dashboard checks block remote and cross-origin browser access and establish
   provenance for well-behaved runs, not cryptographic isolation from a same-UID
@@ -77,9 +98,12 @@ the [user guide](user-guide.md#refresh-model-selections).
   the installer, the scripts behind `/ai-help` and `/ai-tutorial`, `recall on`,
   `recall status`, one Claude Code hook call, the documentation gate and the
   uninstaller there, with Apple's own bash 3.2 and Python 3.9. No command has
-  been run there from inside a client. The dashboard and supervision need
-  Linux: the dashboard recognises its own process through `/proc`, so on macOS
-  `dashboard stop` cannot stop it.
+  been run there from inside a client. Dashboard startup and supervision need
+  Linux. Dashboard status verifies process identity through `/proc`, and signaling a
+  live dashboard requires kernel/Python pidfd support. Without `/proc`, a provably dead
+  PID record can be inspected as stale and removed, including legacy null-start-tick records.
+  A live or unprobeable PID is refused. This off-Linux cleanup has simulated-platform
+  regression evidence, with live macOS dashboard operation unverified.
 
 ## Muse Code
 
@@ -89,7 +113,7 @@ been tried in a Muse session. Several are written for Codex and use its `$` synt
 
 - **Default features:** `ai-new`, `ai-resume`, `recall`, `doc-create`, `doc-start`,
   `doc-end`, `doc-critic`, `pa2s-tutorial`, `test-prune`, `ai-update-features`.
-- **Optional features:** `board`, `supervisor`, `nr`, `av`, `sc`, `scope-guard`,
+- **Optional features:** `board`, `dashboard`, `supervisor`, `nr`, `av`, `sc`, `scope-guard`,
   `verification-warnings`.
 
 To give Muse one skill without configuring another client, symlink it from a local

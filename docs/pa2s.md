@@ -26,9 +26,10 @@ What did we decide yesterday about duplicate checkout invoices, and what did I r
 ```
 
 Your agent invokes `recall` (a skill on Claude Code, Codex, and Antigravity
-CLI, `/recall` on OpenCode), searches your recorded prompts, assistant
-answers, and handoffs from imported sessions, and helps you recover prior
-decisions and rejections even after compaction.
+CLI, and OpenCode, with `/recall` also available on OpenCode), searches your
+recorded prompts, assistant answers and handoffs from imported sessions, and
+helps you recover prior decisions and rejections even after compaction. A
+decision-only question remains a search.
 
 [What gets stored and where](https://github.com/malemi/pa2s/blob/main/docs/memory.md)
 
@@ -37,8 +38,14 @@ decisions and rejections even after compaction.
 ## 02 · CONTINUITY — *“The test still fails. Good. We know where to start.”*
 
 Imagine a checkout service that sends two receipts whenever a payment request
-is retried. At the end of a debugging session in **Codex**, type `$ai-new`. The
-agent writes a seven-field handoff only when you ask. Here is an example.
+is retried. At the end of a debugging session in **Codex**, ask:
+
+```text
+Save this progress so I can finish it in a fresh session.
+```
+
+Name the destination if you want to switch clients. The agent writes a
+seven-field handoff when you ask it to preserve progress. Here is an example.
 
 - **Goal** — One payment produces one receipt, even on retry.
 - **Constraints** — Keep the payment gateway idempotency key untouched.
@@ -48,18 +55,25 @@ agent writes a seven-field handoff only when you ask. Here is an example.
 - **Next** — Check whether both requests enqueue a notification job.
 - **Ask** — None.
 
-Next morning, close Codex, open **Antigravity (`agy`)** or **Claude Code** in
-the same repository, and type `/ai-resume`. No session ID to paste to resume a
-project session (or pass an ID prefix or session name to target one
-explicitly): PA²S reads your local per-project store, selects among the
-project's other sessions (deprioritizing still-running Claude Code sessions when
-another candidate exists, so an older non-running candidate may be selected),
-loads its latest valid handoff when recorded and imported (falling back to
-available operator messages and the closing exchange when a session lacks a
-valid checkpoint or has an incomplete import), and helps you continue from
-`Next` or the available context.
+Next morning, close Codex and open **Antigravity (`agy`)** or **Claude Code** in
+the same repository. Ask:
 
-*(Claude Code, Codex, and Antigravity CLI handoffs are verified with a real model; OpenCode’s `/ai-new` and `/ai-resume` install the same way and are verified with a fixture provider only.)*
+```text
+Continue the earlier duplicate checkout receipt investigation; honor the decision we made.
+```
+
+PA²S provides the recorded candidates for the project. The agent finds the
+earlier task, restores its handoff, subsequent operator messages and closing
+exchange, and continues from the available context. When the evidence leaves
+several plausible candidates, it asks you which work to continue. You can also
+use the explicit `/ai-new` and `/ai-resume [ID-OR-NAME]` commands (`$` in Codex).
+Bare resume selects another session using the project's existing recency rules.
+
+Controlled native TUI trials cover four transitions through Claude Code, Codex
+and Antigravity CLI, including earlier-task selection, pending outputs and
+ordinary-work boundaries. OpenCode handoffs and conversational routing have
+installed and fixture evidence only. [Read the handoff contract and measured
+limits](memory.md#the-checkpoint).
 
 ---
 
@@ -128,7 +142,15 @@ repository to check whether the retry fix covers a duplicate payment request?
 With the optional board, ask Claude to register and wait for an addressed
 message. Codex sends the question, Claude receives it, investigates and replies
 on the board. Codex can wait for the answer at zero model tokens during the
-shell wait. See the [two-session walkthrough](user-guide.md#make-two-agents-talk).
+shell wait.
+
+To coordinate several peers, give the waiting prompt to two receiving sessions.
+Once both are ready, ask your lead to send each an independent question and
+return the combined answers using the board only. The lead handles addressing,
+matching replies and a finite deadline, and reports what is saved, delivered
+and answered. A controlled headless Linux trial records two questions, two
+matching answers and four delivered receipts across Claude Code and Codex.
+See the [walkthrough](user-guide.md#make-two-agents-talk).
 
 The board works on its own. Add the dashboard and experimental supervision
 on Linux with `--features doc-harness,memory,board,dashboard,supervision`
@@ -145,6 +167,11 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
   already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
 - **Local `127.0.0.1` operator dashboard (Linux, dormant by default):** an ephemeral-token
   browser control room showing `recall` handoffs and the live `board` feed.
+  Ask `Open the PA²S dashboard.` The agent checks credential-free status and
+  gives you the verified local URL if running. For first login or a lost token,
+  run the supplied start or recovery command in your own ordinary terminal and
+  enter the displayed token directly in your local browser. Recovery signs out
+  existing browser sessions and retains the verified configuration and local data.
   The dashboard alone can read existing supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. *(Inside a single OpenCode workspace, **`/orchestrator`**
   runs an in-session engineering lead directly.)*
@@ -159,8 +186,12 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
 curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
 ```
 
-Then open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`** — or run
-`/ai-new` → `/ai-resume` (Claude Code or Antigravity CLI; `$ai-new` → `$ai-resume`
-in Codex) right away.
+Then open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`**, or ask your agent to save your progress for a fresh session. Explicit `/ai-new` and `/ai-resume` commands (`$` in Codex) are available too.
+
+In your terminal, `pa2s help` lists maintenance commands, `pa2s status` checks
+installation and project health without importing sessions, and
+`pa2s update --dry-run` previews a preserving copy update. For older
+installations and source-backed checkouts, see the
+[maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
 
 To uninstall: `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/uninstall.sh | bash -s -- --yes` (`--dry-run` in place of `--yes` only lists what it would remove).

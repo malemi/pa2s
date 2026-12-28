@@ -1295,21 +1295,23 @@
         </div>
         <div class="hero-setup">
           <div class="install-box" id="installer" aria-label="One-line installer">
-            <h2 class="action-heading">1. Install in your terminal</h2>
-            <div class="install-tabs" role="group" aria-label="Install presets">
-              <button type="button" class="tab-btn active" aria-pressed="true" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh" data-note="Sets up the clients it finds: Claude Code, Codex, OpenCode, Antigravity (agy). Needs Linux or macOS, bash, Python 3.9+, and curl or wget. No sudo. Replaced files are backed up.">Default</button>
+            <h2 class="action-heading">1. Install or maintain in your terminal</h2>
+            <div class="install-tabs" role="group" aria-label="Install and maintenance commands">
+              <button type="button" class="tab-btn active" aria-pressed="true" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh" data-note="Sets up the clients it finds: Claude Code, Codex, OpenCode, Antigravity (agy). Memory hooks stay off unless enabled. Needs Linux or macOS, bash, Python 3.9+, tar, and curl or wget. No sudo.">Default</button>
               <button type="button" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --clients all --activate-memory --yes" data-note="Installs for all four clients without asking, and turns on hooks that record each turn and restore context after a compaction. In Codex, approve them in /hooks.">+ Auto Hooks</button>
               <button type="button" id="preset-board" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board --yes" data-note="Adds the local board for question and reply conversations, on Linux or macOS. Live macOS watcher execution is unverified. Restart open clients.">+ Board</button>
               <button type="button" id="preset-dashboard" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes" data-note="Adds the shared board and the local dashboard. The dashboard needs Linux.">+ Board &amp; Dashboard</button>
               <button type="button" id="preset-supervision" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --clients claude,codex --features doc-harness,memory,board,dashboard,supervision --yes" data-note="Adds experimental supervision for running Claude Code and Codex sessions, plus board and dashboard. Requires Linux.">+ Supervision</button>
               <button type="button" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --dry-run" data-note="Downloads the kit and runs its installer to show what it would change. Your configuration stays as it is.">Dry Run</button>
+              <button type="button" class="tab-btn" aria-pressed="false" data-cmd="pa2s status" data-note="Check installed clients, features, memory and project health offline. Creates no session store and imports no transcripts.">Status</button>
+              <button type="button" class="tab-btn" aria-pressed="false" data-cmd="pa2s update --dry-run" data-note="Preview an update of your verified installed selections. Repeat without --dry-run to apply on a copy installation. For a symlink installation, follow the printed checkout instructions.">Update preview</button>
             </div>
             <div class="cmd-row" id="cmd-row">
               <pre class="cmd-code" id="install-cmd">curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh</pre>
-              <button type="button" class="copy-btn" aria-label="Copy terminal install command" data-copy-target="install-cmd">Copy</button>
+              <button type="button" class="copy-btn" aria-label="Copy terminal command" data-copy-target="install-cmd">Copy</button>
             </div>
-            <p class="install-note" id="install-note">Sets up the clients it finds: Claude Code, Codex, OpenCode, Antigravity (agy). Needs Linux or macOS, bash, Python 3.9+, and curl or wget. No sudo. Replaced files are backed up.</p>
-            <p class="install-note">Already installed? <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#8-commands-update-troubleshoot--uninstall">Update and migration guide ↗</a></p>
+            <p class="install-note" id="install-note">Sets up the clients it finds: Claude Code, Codex, OpenCode, Antigravity (agy). Memory hooks stay off unless enabled. Needs Linux or macOS, bash, Python 3.9+, tar, and curl or wget. No sudo.</p>
+            <p class="install-note">After installation, run <code>pa2s help</code>. If the short command is unavailable, use <code>~/.config/pa2s/pa2s</code>. For an older installation without the launcher, follow the <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#8-commands-update-troubleshoot--uninstall">first upgrade and migration guide ↗</a>.</p>
           </div>
           <div class="first-action" id="tutorial">
             <h2 class="action-heading">2. Try it in your agent</h2>
@@ -1337,7 +1339,7 @@
               <div><span class="k">State:</span> Retry test reproduced 2 emails</div>
               <hr class="handoff-divider" />
               <div><span class="k">Next:</span> Check retry idempotency in queue</div>
-              <div><code>/ai-resume</code> or <code>$ai-resume</code> (zero session IDs)<span class="term-cursor" aria-hidden="true"></span></div>
+              <div>Continue the earlier checkout work.<span class="term-cursor" aria-hidden="true"></span></div>
             </div>
           </div>
           <div class="resumed-stamp">RESUMED ✓</div>
@@ -1389,7 +1391,7 @@
         <article class="pillar-card pillar-yellow reveal" style="--delay:0ms;">
           <div class="pillar-eyebrow">01 · Session Continuity</div>
           <h2>Beat compact.</h2>
-          <span class="pillar-pill">/ai-new → /ai-resume</span>
+          <span class="pillar-pill">Save → resume</span>
           <p>Save decisions before <code>compact</code>, or close one coding tool and resume in another.</p>
           <a href="#continuity" class="pillar-link">See how handoffs work ↓</a>
         </article>
@@ -1421,7 +1423,7 @@
         </div>
 
         <div class="scenario-card reveal">
-          <p>Save your current decisions before you start a fresh session or switch tools. Select your current client and type these short commands into its chat.</p>
+          <p>Ask your agent to save your decisions before you start a fresh session or switch tools. Select a client for the explicit command forms.</p>
 
           <div class="client-tabs" role="group" aria-label="Select coding client">
             <button type="button" class="client-btn active" aria-pressed="true" data-save="/ai-new" data-reset="/clear (or close &amp; switch)" data-resume="/ai-resume">Claude Code</button>
@@ -1434,6 +1436,8 @@
             <div class="step-card">
               <div class="step-num">Step 01 · Distill</div>
               <h3>Save Handoff</h3>
+              <div class="session-prompt"><span id="save-prompt">Save this progress so I can finish it in a fresh session.</span><button type="button" class="copy-btn" aria-label="Copy save handoff prompt" data-copy-target="save-prompt">Copy</button></div>
+              <p>Or use the explicit command:</p>
               <div class="session-prompt"><code id="c-save">/ai-new</code><button type="button" class="copy-btn" aria-label="Copy save handoff command" data-copy-target="c-save">Copy</button></div>
               <p>Writes <code>Goal</code>, <code>Constraints</code>, <code>Decided</code>, <code>Rejected</code>, <code>State</code>, <code>Next</code>, and <code>Ask</code>.</p>
             </div>
@@ -1441,13 +1445,15 @@
               <div class="step-num">Step 02 · Clean Window</div>
               <h3>Reset or Switch</h3>
               <span class="step-cmd" id="c-reset">/clear (or close &amp; switch)</span>
-              <p>Start a new session in the same repository. If you switch clients, select your new client here before copying the resume command.</p>
+              <p>Start a new session in the same repository. To switch tools, name the destination when you save the handoff. Select your new client here if you use the explicit resume command.</p>
             </div>
             <div class="step-card">
               <div class="step-num">Step 03 · Build Clean</div>
               <h3>Resume Cleanly</h3>
+              <div class="session-prompt"><span id="resume-prompt">Continue the earlier report-export work; honor the decision we made.</span><button type="button" class="copy-btn" aria-label="Copy earlier task resume prompt" data-copy-target="resume-prompt">Copy</button></div>
+              <p>Replace the task description with your own. Or use the explicit command:</p>
               <div class="session-prompt"><code id="c-resume">/ai-resume</code><button type="button" class="copy-btn" aria-label="Copy resume command" data-copy-target="c-resume">Copy</button></div>
-              <p>Finds an earlier session in this project and loads its handoff, what you wrote after it and the closing exchange. To choose the session yourself, add its ID or name.</p>
+              <p>The agent finds the matching earlier task and loads its handoff and recorded messages. It asks which task to continue if the evidence is ambiguous. Explicit bare resume uses recency.</p>
             </div>
           </div>
         </div>
@@ -1455,13 +1461,13 @@
         <div class="tutorial-banner">
           <div>
             <h3>Recover a past decision</h3>
-            <p>Ask in your current session. PA²S searches its local record of this project across supported clients.</p>
+            <p>Ask in your current session. A decision-only question searches the local record without resuming earlier work.</p>
           </div>
           <div class="session-prompt">
             <span id="recall-phrase">Use recall to find what we decided in our last session, including the constraints and rejected approaches.</span>
             <button type="button" class="copy-btn" aria-label="Copy recall prompt" data-copy-target="recall-phrase">Copy</button>
           </div>
-          <p>Handoffs have been exercised with real models on Claude Code, Codex and Antigravity. OpenCode handoffs have fixture coverage. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#3-save-resume-and-switch-clients">Handoff and recall guide ↗</a></p>
+          <p>Controlled real-client trials cover conversational handoffs between Claude Code, Codex and Antigravity, including earlier-task selection. OpenCode handoffs have installed and fixture evidence only. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#3-save-resume-and-switch-clients">Handoff and recall guide ↗</a></p>
         </div>
         <details class="advanced-guide">
           <summary>Watch an example handoff</summary>
@@ -1570,8 +1576,12 @@
             </div>
           </div>
           <p class="workflow-result"><strong>Success:</strong> Codex investigates and replies. Claude shows you the answer, and both can check their delivery receipts. The agents handle the session IDs and board commands.</p>
+          <h3>One lead, more peers</h3>
+          <p>Prepare two receiving sessions with the waiting prompt above. Once both are waiting, give your lead two independent questions:</p>
+          <div class="session-prompt"><span id="board-lead">Ask our two waiting agents independently about the questions below, then give me their combined answers. Use the board only.</span><button type="button" class="copy-btn" aria-label="Copy single lead board prompt" data-copy-target="board-lead">Copy</button></div>
+          <p>The lead finds ready waiters and reports which questions are saved, delivered and answered. Waiting is bounded; the agents handle addressing and matching replies.</p>
         </div>
-        <p>These two prompts completed a question-and-reply exchange between real Codex and Claude Code sessions on Linux (headless clients). Both delivery receipts were recorded.</p>
+        <p>Headless Linux trials cover the two-prompt exchange and a single Claude Code lead coordinating two Claude Code/Codex peers. The latter records two questions, two matching answers and four delivered receipts.</p>
         <details class="advanced-guide">
           <summary>Native delivery, relay and technical reference</summary>
           <p>An addressed message can also be delivered directly to a receptive Claude Code, Codex, Antigravity or OpenCode session. Native delivery may trigger model work and its usual cost. An optional relay can retry eligible deliveries when needed. Muse Code pulls messages.</p>
@@ -1592,8 +1602,10 @@
           <article class="step-card">
             <h3>See your sessions in a browser</h3>
             <p>Install with <a class="text-link" href="#installer" data-install-preset="preset-dashboard">+ Board &amp; Dashboard</a> and restart your client.</p>
-            <div class="session-prompt"><span id="dashboard-prompt">Start the local PA²S dashboard and tell me how to sign in.</span><button type="button" class="copy-btn" aria-label="Copy dashboard prompt" data-copy-target="dashboard-prompt">Copy</button></div>
-            <p>Open the local URL and sign in with the startup token. If your client cannot launch a local background process, use the terminal instructions in the <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md">dashboard guide</a>.</p>
+            <div class="session-prompt"><span id="dashboard-prompt">Open the PA²S dashboard.</span><button type="button" class="copy-btn" aria-label="Copy dashboard prompt" data-copy-target="dashboard-prompt">Copy</button></div>
+            <p>The agent checks status and gives you the local URL when running. For first sign-in, run its exact start command in your own ordinary terminal. Enter the displayed token directly into the browser login form.</p>
+            <div class="session-prompt"><span id="dashboard-recover-prompt">I opened the PA²S dashboard in a fresh browser but lost the login token. How can I sign in?</span><button type="button" class="copy-btn" aria-label="Copy dashboard recovery prompt" data-copy-target="dashboard-recover-prompt">Copy</button></div>
+            <p>Run the recovery command in your own terminal. Restart signs out existing browser sessions and preserves the verified configuration and local data. Keep tokens out of chat. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md">Dashboard guide ↗</a></p>
           </article>
           <article class="step-card">
             <h3>Supervise a running session</h3>
@@ -1801,17 +1813,18 @@
             </thead>
             <tbody id="cmd-tbody">
               <tr data-cat="continuity"><td><strong>ai-new</strong></td><td><code>/ai-new</code></td><td><code>$ai-new</code></td><td><code>/ai-new</code></td><td><code>/ai-new</code></td><td>Save a handoff before <code>compact</code> or switching clients.</td><td><code>memory</code></td></tr>
-              <tr data-cat="continuity"><td><strong>ai-resume</strong></td><td><code>/ai-resume</code></td><td><code>$ai-resume</code></td><td><code>/ai-resume</code></td><td><code>/ai-resume</code></td><td>Continue from an earlier session in this project. Add an ID or name to choose which.</td><td><code>memory</code></td></tr>
+              <tr data-cat="continuity"><td><strong>ai-resume</strong></td><td><code>/ai-resume</code></td><td><code>$ai-resume</code></td><td><code>/ai-resume</code></td><td><code>/ai-resume</code></td><td>Ask to continue an earlier task. The explicit command also accepts an ID or name.</td><td><code>memory</code></td></tr>
               <tr data-cat="continuity"><td><strong>recall</strong></td><td><code>recall</code> skill</td><td><code>$recall</code></td><td><code>/recall</code></td><td><code>/recall</code></td><td>Search this project’s session history in plain language.</td><td><code>memory</code></td></tr>
               <tr data-cat="tutorial"><td><strong>pa2s-tutorial</strong></td><td>Ask <code>"I want to do a pa2s tutorial"</code></td><td>Ask or <code>$pa2s-tutorial</code></td><td>Ask or <code>/pa2s-tutorial</code></td><td>Ask <code>"I want to do a pa2s tutorial"</code></td><td>Interactive, step-by-step hands-on tutorial.</td><td><code>doc-harness</code></td></tr>
               <tr data-cat="tutorial"><td><strong>ai-help / ai-tutorial</strong></td><td><code>/ai-help</code>, <code>/ai-tutorial</code></td><td>Ask which PA²S skills are installed</td><td>Ask which PA²S skills are installed</td><td><code>/ai-help</code>, <code>/ai-tutorial</code></td><td>List what is installed and explain what each part is for.</td><td><code>doc-harness</code></td></tr>
+              <tr data-cat="tutorial"><td><strong>Terminal maintenance</strong></td><td colspan="4"><code>pa2s help</code>, <code>pa2s status</code>, <code>pa2s update</code></td><td>Discover commands, inspect health offline, and update verified installed selections.</td><td>All installations</td></tr>
               <tr data-cat="harness"><td><strong>doc-create</strong></td><td><code>/doc-create</code></td><td><code>$doc-create</code></td><td><code>/doc-create</code></td><td><code>/doc-create</code></td><td>Bootstrap <code>AGENTS.md</code>, <code>docs/</code>, briefs, and execution plans.</td><td><code>doc-harness</code></td></tr>
               <tr data-cat="harness"><td><strong>doc-start</strong></td><td><code>/doc-start</code></td><td><code>$doc-start</code></td><td><code>/doc-start</code></td><td><code>/doc-start</code></td><td>Load the project’s current state and show open plans and requests.</td><td><code>doc-harness</code></td></tr>
               <tr data-cat="harness"><td><strong>doc-end &amp; doc-critic</strong></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>$doc-end</code>, <code>$doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td>Update the docs when work closes, check them and compare them with the code.</td><td><code>doc-harness</code></td></tr>
               <tr data-cat="roles"><td><strong>ai-budget</strong></td><td><code>/ai-budget</code></td><td>—</td><td>—</td><td><code>/ai-budget</code></td><td>Show or set the role budget (<code>low</code>, <code>medium</code>, <code>high</code>), <code>refresh</code> model choices or switch automatic refresh <code>auto on</code>/<code>auto off</code>.</td><td><code>doc-harness</code></td></tr>
               <tr data-cat="roles"><td><strong>Role agents</strong></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code>, <code>build</code>, <code>orchestrator</code></td><td>Agents with one job each. On OpenCode, <code>execute</code> needs <code>workers</code>, and <code>plan</code>, <code>reviewer</code>, <code>build</code> and <code>orchestrator</code> need <code>orchestration</code>.</td><td><code>doc-harness</code> / <code>workers</code> / <code>orchestration</code></td></tr>
               <tr data-cat="collab"><td><strong>board</strong></td><td><code>board</code> skill</td><td><code>$board</code></td><td><code>board</code> skill</td><td><code>board</code> skill</td><td>Exchange addressed questions and replies, wait for messages, and share work claims. Optional native delivery and relay. <a href="#board" style="text-decoration:underline;color:var(--blue);">Try it</a>.</td><td><code>board</code></td></tr>
-              <tr data-cat="collab"><td><strong>dashboard</strong></td><td colspan="4">Ask your agent to start the local dashboard</td><td>Local web page for handoffs, board activity and supervised tasks. Linux only.</td><td><code>dashboard</code></td></tr>
+              <tr data-cat="collab"><td><strong>dashboard</strong></td><td colspan="4">Ask <code>Open the PA²S dashboard.</code></td><td>Credential-free status, local browser view and operator-terminal login and recovery. Linux only.</td><td><code>dashboard</code></td></tr>
               <tr data-cat="collab"><td><strong>supervisor</strong></td><td><code>supervisor</code> skill</td><td><code>$supervisor</code></td><td>—</td><td>—</td><td>Follow the progress of open Claude Code and Codex sessions. Experimental, Linux only.</td><td><code>supervision</code></td></tr>
               <tr data-cat="collab"><td><strong>/orchestrator</strong></td><td>—</td><td>—</td><td>—</td><td><code>/orchestrator</code></td><td>Lead a task inside OpenCode and delegate it to the role agents.</td><td><code>orchestration</code> + <code>workers</code></td></tr>
               <tr data-cat="extras"><td><strong>ai-update-features</strong></td><td>Skill</td><td><code>$ai-update-features</code></td><td>Skill</td><td>Skill</td><td>Build or refresh customer feature catalogs from local Git history.</td><td><code>doc-harness</code></td></tr>

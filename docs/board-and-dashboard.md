@@ -99,12 +99,16 @@ predecessor environment overrides recognized for compatibility.
   `--runtime <claude|codex|opencode|agy|muse|dashboard|operator> --session-id <id>`
   (`self-declared`, 1–128 printable non-whitespace characters).
 - **Zero-token OS cursor watcher (`board wait`)**:
-  - `board wait [--for-me] [--since N] [--kind KIND] [--timeout SEC]` blocks at
-    zero tokens using Linux `ctypes` `inotify` on the board directory
+  - `board wait [--for-me] [--since N] [--kind KIND] [--timeout SEC] [--progress]`
+    blocks at zero tokens using Linux `ctypes` `inotify` on the board directory
     (filtering `board.sqlite3*` events), macOS `select.kqueue` watching both
     the board directory and `board.sqlite3-wal`, or a bounded portable fallback.
     Every read checks `PRAGMA data_version` and closes SQLite cursors and
-    connections before sleeping.
+    connections before sleeping. `--progress` writes and flushes the current
+    cursor, project, recipient, kind and remaining deadline (or no deadline)
+    to stderr before blocking. Without `--timeout` the wait remains indefinite.
+    JSON stdout stays machine-readable, with `timed_out`, `last_sequence` and
+    returned `entries` on completion.
   - `--for-me` registers an owned `wait_leases` row with its initial cursor,
     project filter and kind. Delivery and the waiter arbitrate ownership
     transactionally. A sender yields only to a matching live lease, records
@@ -113,6 +117,31 @@ predecessor environment overrides recognized for compatibility.
     and flushed. A proven zero-byte output failure restores pending work for
     a subsequent waiter; partial or interrupted output leaves an explicit
     unresolved receipt and preserves the board entry for inspection.
+- **Board-only readiness.** `board presence list --wait-kind KIND` adds
+  `board_wait_ready` to each result, with `board_wait_project` for a matching
+  lease (null for an all-projects lease). Combine it with `--runtime-filter`
+  and the usual project selection. Readiness requires a live process identity,
+  an unexpired lease, matching project and kind, and a cursor below the next
+  board sequence. Matching waiters appear even when native discovery fails.
+  Registration and native `can_accept_input` are independent of waiter readiness.
+  Schema 1 reports `board_wait_ready: null` because it lacks filtered lease
+  evidence. Transactional receipt arbitration remains authoritative. Without
+  `--persist`, the read creates no stores or leases. A retained WAL with
+  missing SHM yields a diagnostic to retry after writer recovery or closure.
+- **One lead, several prepared peers.** Ask the lead to distribute independent
+  questions to agents already waiting in the same project and return their
+  combined answers. The [board skill](../shared/skills/board/SKILL.md) checks
+  active claims and HOLD/VETO markers, discovers ready peers and resolves their
+  identities. It saves the newest project cursor before
+  sending any addressed `--no-push` question, then records each committed entry
+  ID and sequence. A committed question is saved, a `delivered` receipt confirms
+  delivery, and only a matching reply confirms an answer. One lead wait lease
+  uses the original cursor and a finite deadline after all sends, so an early
+  reply is included. Later waits advance to the returned `last_sequence` and
+  use only the remaining time. The lead matches replies by `ref_id`, keeps each
+  answer once, ignores unrelated replies, and reports timeouts or missing peers.
+  The operator prepares existing receivers to register and wait. The lead
+  reports missing prerequisites or ambiguous recipients.
 - **Reactive four-client delivery, presence, and `board router`**:
   - Addressed `post`, `question`, `reply`, and `handoff` commands with explicit
     automatic metadata push directly via `shared/board/transports/` unless
@@ -123,7 +152,11 @@ predecessor environment overrides recognized for compatibility.
     waiting targets record `pending_relay` without failing the committed board
     write. A process-owned claim reserves its submission identifier before
     potential native mutation. Recovery of an abandoned claim retries only
-    a proven unsent attempt; an uncertain outcome requires reconciliation.
+    a proven unsent attempt. `uncertain` requires reconciliation through the
+    existing router. `unresolved` is terminal and requires inspection before
+    any subsequent send. Pending, blocked, or missing receipts do not confirm
+    delivery. A further send after either uncertain or unresolved submission
+    requires evidence that the earlier send did not occur.
   - **Transports**:
     - **Claude Code**: wraps `claude/supervision/transport.py` (`AF_UNIX`
       `SO_PEERCRED` inbox socket), gating `native_status in ('idle', 'shell',
@@ -188,36 +221,55 @@ predecessor environment overrides recognized for compatibility.
     wakeup (`<200ms`), live `board router` start/status/stop, dashboard
     read-only secret redaction, `uninstall.sh` live-router shutdown, and
     non-destructive read-only discovery probes against local `claude`, `codex`,
-    `opencode`, and `agy` installations. The current two-prompt user-guide
-    example also completed a board-only exchange with two receipts in real
-    headless Codex 0.180.0 and Claude Code 2.1.357 sessions on Linux. Live write pushes into real external
-    client daemons and macOS `kqueue` runtime execution are covered by
-    simulated transport and unit suites only (unverified live).
+    `opencode`, and `agy` installations. Headless Linux native evidence with
+    Codex 0.180.0 and Claude Code 2.1.357 includes the two-prompt walkthrough
+    and the [single-lead journey](execution-plans/2026-12-28-conversational-continuity-and-coordination.md).
+    The latter has a Claude Code lead, two waiting Claude Code/Codex peers,
+    one operator request after setup, two questions, two matching answers and
+    four delivered receipts. A separate Claude Code Agent-tool trial exercises
+    in-session worker delegation. Live write pushes into external client
+    daemons and macOS `kqueue` execution have
+    simulated transport and unit coverage only. The interactive TUI and novice
+    usability remain unverified.
 - **Trust boundary**: Attribution helps cooperative sessions running under the
   same OS account avoid collisions; it is not cryptographic authentication across
   sessions sharing the same UID. Global CLI flags (`--board-home`, `--project`,
-  `--all-projects`, `--runtime`, `--session-id`, `--json`) must appear before the
-  subcommand. Never copy private board contents or endpoint secrets into public
-  repository files.
+  `--all-projects`, `--runtime`, `--session-id`, `--json`) appear before the
+  subcommand. `board status --json` also works. Keep private board contents
+  and endpoint secrets out of public repository files.
 
 ## Local PA²S operator dashboard (`dashboard`)
+
+Ask your coding agent to open the PA²S dashboard. The
+[dashboard skill](../shared/skills/dashboard/SKILL.md) checks credential-free
+status, returns the verified local URL if the dashboard is running, and gives
+one ordinary-terminal command when a startup or login recovery is needed.
+Repeated open requests preserve the running instance and existing browser
+sessions. Run `start` and `restart` in your own ordinary terminal, and enter the
+printed login token directly in your local browser's login form. Keep tokens out
+of coding chat, URLs and command arguments.
 
 ```sh
 ./install.sh --environment codex --features dashboard --mode copy --on-exist backup --yes
 dash_cli="${PA2S_HOME:-$HOME/.config/pa2s}/dashboard"
+python3 "$dash_cli" --json status
+# In your own terminal, when stopped:
 python3 "$dash_cli" start
-python3 "$dash_cli" status
+# In your own terminal, if the running dashboard's login token is lost:
+python3 "$dash_cli" restart
+# Stop when finished:
 python3 "$dash_cli" stop
 ```
 
 The `dashboard` feature installs `$KIT_GLOBAL/dashboard`
 (`shared/scripts/dashboard.py` + `shared/dashboard/`) using Python's standard
-library HTTP server (`ThreadingHTTPServer`). It unifies project views from three
-local sources: `recall` (`shared/memory/`), `board` (`shared/board/`), and
-`supervision` (`shared/supervision/`). Because Muse Code (`muse`) currently has
-no `recall` readers or hooks, it participates in board coordination and
-visibility without `recall` history rows; Antigravity (`agy`) participates in
-both `recall` history and `board` coordination.
+library HTTP server (`ThreadingHTTPServer`), and the `dashboard` skill for
+selected Claude Code, Codex, OpenCode and Antigravity CLI clients. It unifies
+project views from `recall` (`shared/memory/`), `board` (`shared/board/`), and
+`supervision` (`shared/supervision/`). Muse Code (`muse`) shares skill discovery
+with Codex but has no verified dashboard skill trial or `recall` reader. It
+participates in board coordination and visibility without session history rows.
+Antigravity (`agy`) participates in both `recall` history and board coordination.
 
 The dashboard reads board and `router.sqlite3`/`router.json` data with the
 standard library alone (stripping all endpoint secrets from `presence` and
@@ -228,8 +280,40 @@ Running `shared/scripts/dashboard.py` directly from a checkout uses packages
 under `shared/`. In either case, an explicit `PA2S_HOME` takes precedence for
 each optional package it provides.
 
-A per-instance lock prevents duplicate starts in the same dashboard home.
-Stop checks both the PID and process start time.
+### Process identity and login recovery
+
+- Dashboard startup requires Linux `/proc`. A read-only `status` creates no
+  files and verifies the owner, PID and start ticks, launcher path and
+  arguments, dashboard home, and actual loopback listener before reporting a
+  running instance. A per-instance lock prevents duplicate starts. The state
+  directory belongs to the current user, normally mode `0700`. A pre-created
+  directory must already deny group and other access. Metadata and lock files
+  must be owner-only regular files without symbolic or hard links.
+- `restart` is an explicit login recovery operation. It requires interactive
+  stdin and stdout, refuses `--json`, and preserves the instance's actual port
+  even when initially ephemeral, dashboard and board homes, supervision roots,
+  and effective startup routing even when the current terminal environment
+  differs. Supply the original `--dashboard-home` if custom. Other startup
+  options come from the verified live instance. The old token and browser
+  sessions expire, and the new token appears in the operator's terminal.
+- Recovery preflights the configuration and verifies the same instance under
+  the lock. Signaling requires Linux kernel and Python pidfd support and a
+  final identity check, which prevents signaling a reused PID. A timeout starts no
+  replacement, and an instance started concurrently is left running. If start
+  fails after a successful stop, the diagnostic gives the original retry
+  configuration without credentials. For older metadata with no startup
+  options, recovery privately resolves the verified launcher's arguments and
+  allowlisted environment paths. If configuration cannot be established,
+  recovery refuses before stopping and asks the operator to confirm the
+  original explicit startup options and routing environment for manual stop
+  and start.
+- Without `/proc`, a signal-0 existence probe identifies a dead legacy PID as
+  stale, including records with null start ticks. `status` returns
+  `startup_supported: false` for an absent or stale record in that environment,
+  and `stop` may remove the stale record. Existing or unprobeable PIDs are
+  refused without stopping them or removing their records. The same stale
+  cleanup rule applies to null start ticks on Linux. Startup and restart remain
+  unsupported without Linux `/proc`.
 
 ### Monitor two repositories from one dashboard
 
@@ -243,8 +327,9 @@ Stop checks both the PID and process start time.
    `~/.local/state/web-sup` for the web supervision state. Keep the same
    account ledger so both supervisors see target claims. Separate state
    directories organize task history without providing access isolation.
-3. Start one dashboard with both directories and sign in at the printed
-   URL using the startup token.
+3. In your own ordinary terminal, start one dashboard with both directories.
+   Open the printed local URL and enter the startup token in the browser login
+   form.
 
 ```sh
 ~/.config/pa2s/dashboard start \
@@ -266,13 +351,20 @@ tab. Slow reads can extend the interval. Use **Refresh** for a manual update.
 
 - **Loopback only**: The server binds exclusively to `127.0.0.1` (non-loopback
   `--host` values are rejected with an error) on an ephemeral port by default.
-- **Ephemeral token**: Each `start` generates a fresh random token kept only in
-  process RAM and printed once on startup. `server.json` in the resolved
-  dashboard state directory (`${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard`
-  by default, overridable with `--dashboard-home` or `PA2S_DASHBOARD_HOME`)
-  (`0700` dir, `0600` file, symlink-checked) records only `pid`, `start_ticks`,
-  `host`, `port`, `started_at`, and allowlisted `supervision_state_dirs`—never
-  the bearer token.
+- **Ephemeral token and private metadata.** Each start or recovery creates a
+  random bearer token in process RAM, printed once. Direct `start --json`
+  retains token-bearing output for terminal consumers, and the dashboard skill
+  uses only credential-free `status`. `server.json` (owner-only `0600`,
+  single link, symlink-checked) records `pid`, `start_ticks`, `host`, `port`, `started_at`,
+  explicit `supervision_state_dirs` and `startup_options` in the dashboard home
+  (`${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard` by default, overridable
+  by `--dashboard-home` or `PA2S_DASHBOARD_HOME`). The startup options contain
+  the normalized dashboard and board homes plus allowlisted routing paths
+  (`HOME`, `XDG_STATE_HOME`, `PA2S_HOME`, `PA2S_BOARD_HOME`, `PA2S_MEMORY_HOME`,
+  `PA2S_SUPERVISION_LEDGER`, `PA2S_SUPERVISION_RUNTIME`, `CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR`, `XDG_DATA_HOME`, `PATH`). Legacy path overrides resolve
+  to canonical values. The file holds neither tokens, cookies nor arbitrary
+  environment dumps.
 - **Session and CSRF protection**: Submitting query parameters named `token`,
   `auth_token`, `access_token`, or `bearer` is rejected (`400`). `Host` is
   verified against `127.0.0.1:<port>` and `localhost:<port>` on both `GET` and
@@ -289,6 +381,18 @@ tab. Slow reads can extend the interval. Use **Refresh** for a manual update.
   'none'; base-uri 'none'`), `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`. Dynamic text in
   the browser UI uses DOM `textContent` nodes rather than HTML injection.
+- **Verification boundary.** The installed skill's
+  [controlled native and browser journey](execution-plans/2026-12-28-conversational-continuity-and-coordination.md)
+  uses headless Claude Code 2.1.357 and real Chromium on Linux. Stopped requests
+  leave the dashboard stopped. Both repeated live requests retain the process
+  and authenticated session. A continuous recovery trial uses status calls
+  only, executes the agent's exact restart command in a private terminal, and
+  verifies the same URL, routing and data, fresh login and rejection of the old
+  token and session. Neither actual token appears in the three native turns,
+  tool output, imported `recall` records, URLs, process arguments or environment.
+  Off-Linux stale cleanup has simulated-platform regression coverage. Native
+  use of this skill in other clients, macOS operation and novice human usability
+  remain unverified.
 
 ### Read paths, controlled actions, and non-spawning launcher
 
@@ -377,8 +481,10 @@ running dashboard process at the `--dashboard-home` resolved from its own
 environment (`PA2S_DASHBOARD_HOME` / `XDG_STATE_HOME`) via `dashboard stop`
 (removing stale or stopped `server.json` safely; instances started with a
 different explicit `--dashboard-home` remain running until stopped with that
-path). It then separately verifies ownership and presence of
-`$KIT_GLOBAL/board` and `$KIT_GLOBAL/board_app` before stopping any running
+path). Unverifiable live identity refuses uninstall, while a provably dead
+legacy PID permits stale cleanup. The optional dashboard skill follows the
+same installed-asset ownership rules. Uninstall then verifies ownership and
+presence of `$KIT_GLOBAL/board` and `$KIT_GLOBAL/board_app` before stopping any running
 board router daemon (`board router stop`, guarded on `board_app/router.py` for
 pre-router installs and honoring `PA2S_BOARD_HOME`). A missing or modified owned
 helper aborts non-zero before removing installed files. Uninstall preserves

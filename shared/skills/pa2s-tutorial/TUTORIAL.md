@@ -30,6 +30,12 @@ have `/ai-help`; Codex and Antigravity (`agy`) can run the installed
 `ai-help.sh` helper through their shell tools. In Muse Code, check
 `~/.agents/skills/` directly.
 
+For terminal maintenance, `pa2s help` lists the available operations and
+`pa2s status` checks local installation, hook and project health without
+importing sessions. If the short command is unavailable, use
+`~/.config/pa2s/pa2s status`. Follow any reported recovery action before
+claiming a capability is ready.
+
 **What to remember:**
 - Codex invokes skills with `$name` (`$ai-new`, `$ai-resume`, `$doc-start`).
 - Claude Code, `agy`, and OpenCode use `/name` (`/ai-new`, `/ai-resume`, `/doc-start`; note `ai-help.sh`/`ai-tutorial.sh` are global scripts on Codex and `agy`).
@@ -51,11 +57,11 @@ have `/ai-help`; Codex and Antigravity (`agy`) can run the installed
 
 **Try it now:**
 1. Pick a real task or constraint you are thinking about (or ask the agent to summarize your current repo goal without editing files).
-2. Run `/ai-new` (or `$ai-new` in Codex) to capture the 7-field handoff. *(On OpenCode, `/ai-new` and `/ai-resume` install with `memory` and pass fixture tests, and remain unverified with a real model.)*
+2. Ask the agent `Save this progress so I can finish it in a fresh session.`
 3. Open a fresh session (`/clear` in Claude Code, `/new` in Codex, or start a new session in `agy` / OpenCode).
-4. Run `/ai-resume` (or `$ai-resume` in Codex) **with no session ID** (or pass `<ID-OR-NAME>` to target a specific session).
+4. Ask it to continue the earlier task, for example `Continue the earlier report-export work; honor the decision we made.` Replace the task description with the one from step 1.
 
-**What just happened:** Without arguments, PA²S selected among the project's sessions automatically on Claude Code, Codex, and `agy` (excluding the asking session by ID and deprioritizing still-running Claude Code sessions when another candidate exists; OpenCode has no session-ID self-exclusion wired, so it can select its own session if already indexed), loaded the latest valid handoff (when recorded), subsequent operator messages, and the closing exchange, and started building in a clean context from `Next` when a valid checkpoint exists (or from the available operator messages and closing exchange when none exists).
+**What just happened:** PA²S inspects candidate records for the requested earlier task before restoring the selected handoff, subsequent operator messages and the closing exchange. If the record is ambiguous or incomplete, the agent reports what it knows and any choice or recovery needed. You can also use the explicit `/ai-new` and `/ai-resume [ID-OR-NAME]` commands (`$` in Codex). Bare resume follows the project's existing recency rules and excludes the asking session on Claude Code, Codex and `agy`. OpenCode has no session-ID self-exclusion wired, and its handoff commands and routing have installed/fixture evidence only.
 
 *Tell me how it went, or reply `next` for Lesson 2.*
 
@@ -66,13 +72,13 @@ have `/ai-help`; Codex and Antigravity (`agy`) can run the installed
 **Goal:** Start work in one tool, close it, and continue seamlessly in another. *(Requires `--features memory` on both clients; OpenCode `/ai-new`/`/ai-resume` remain fixture-verified only.)*
 
 **Try it now:**
-1. In **Codex**, save your work with `$ai-new` and close Codex.
-2. Open **Antigravity (`agy`)**, **Claude Code**, or **OpenCode** in the **same Git repository**.
-3. Run `/ai-resume` (no ID needed).
+1. In **Codex**, ask `Save this progress so I can finish it in Claude Code.` Follow the saved handoff's next-client instructions, then close Codex.
+2. Open **Claude Code** in the **same Git repository**. You can also choose Antigravity (`agy`) or OpenCode in step 1.
+3. Ask to continue the earlier task by its description. The agent selects the matching recorded session without requiring an ID.
 
 **Why it works:**
 - PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) of a repository into **one local per-project store** on your machine (`~/.local/state/pa2s/memory/` by default; overridable via `XDG_STATE_HOME` / `PA2S_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported readers within the import budget even when hooks are off).
-- Want to target a specific older session instead of the latest? Pass an 8+ character ID prefix or a session name: `/ai-resume <ID-OR-NAME>`.
+- Explicit `$ai-new`, `/ai-new` and `/ai-resume` or `$ai-resume` remain available. Target a named or identified session with the explicit form. For a natural task-specific request, the agent uses the available recorded evidence and asks which session only if several match.
 
 *Reply `next` for Lesson 3, or ask a question about switching clients.*
 
@@ -87,7 +93,7 @@ Ask your agent in plain language:
 ```text
 Use recall to find what we decided in our last session, including the constraints and rejected approaches.
 ```
-Your agent uses `recall` to search your local history across supported clients (`claude`, `codex`, `opencode`, `agy` — refreshing from supported readers within the import budget even when automatic hooks are off) for prompts, assistant answers, and handoffs.
+A decision-only question uses search. The agent uses `recall` to search your local history across supported clients (`claude`, `codex`, `opencode`, `agy` — refreshing from supported readers within the import budget even when automatic hooks are off) for prompts, assistant answers, and handoffs.
 
 **Privacy rule to keep clear:**
 - **Private on your machine:** session transcripts, `recall` index, and local handoffs never enter Git.
@@ -194,8 +200,8 @@ before sending the question.
    Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
    ```
 
-**Success:** Codex investigates and replies; Claude presents the answer and
-confirms receipt. The agents handle the IDs and wait cursor. The shell uses
+**Success:** Codex investigates and replies. Claude presents the answer and
+can distinguish the saved question, delivered receipt and matching answer. The agents handle the IDs and wait cursor. The shell uses
 no model tokens while blocked. If the repository lacks a retry test, the
 answer can identify that gap. The installed CLI exchange and receipts have
 been verified on Linux with isolated client identities. The exact two prompts
@@ -204,6 +210,7 @@ also completed a board-only exchange with real Codex 0.180.0 and Claude Code
 
 **Optional next exercises (when requested):**
 
+- **Coordinate two peers through one lead:** ask the user to prepare two existing receiving sessions with the waiting prompt above. Once both are waiting, the user interacts with one lead session. Ask it to distribute two independent questions and return both answers using the board only. It discovers ready waiters and uses a finite reply deadline. The headless Claude Code/Codex trial verifies two questions, two matching answers and four delivered receipts.
 - **Dashboard** (Linux, feature `dashboard`): ask your agent:
   `Open the PA²S dashboard.` The dashboard skill checks credential-free status
   and returns the verified local URL if the dashboard is running. If stopped,

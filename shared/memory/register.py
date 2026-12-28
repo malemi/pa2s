@@ -204,17 +204,20 @@ def codex_hooks_path() -> Path:
     return codex_home() / "hooks.json"
 
 
-def _codex_trust_table() -> "dict[str, object] | None":
+def _codex_trust_table(*, strict=False) -> "dict[str, object] | None":
     """The raw `[hooks.state]` table of Codex's own `~/.codex/config.toml`, read read-only and
     never written by this module (docs/memory.md, "Install and activate": "The kit never writes
     Codex's own hook-trust state"). `{}` when the file is absent, unreadable, or carries no such
     table at all -- advisory only, so a missing or foreign file is silently nothing to report,
     never a raised error. `None` when the file is there and this Python cannot parse it: `tomllib`
-    came with Python 3.11, and the kit runs from 3.9."""
+    came with Python 3.11, and the kit runs from 3.9. Strict inspection also returns `None`
+    when an existing file cannot be read or parsed, distinguishing that from an absent record."""
     try:
         text = (codex_home() / "config.toml").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except FileNotFoundError:
         return {}
+    except (OSError, UnicodeDecodeError):
+        return None if strict else {}
     try:
         import tomllib
     except ImportError:
@@ -222,7 +225,7 @@ def _codex_trust_table() -> "dict[str, object] | None":
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
-        return {}
+        return None if strict else {}
     hooks = data.get("hooks")
     if not isinstance(hooks, dict):
         return {}
@@ -260,7 +263,7 @@ def _owned_hook_location(runtime: str, event: str) -> "tuple[int, int] | None":
     return None
 
 
-def codex_trust(events_to_check: "tuple[str, ...] | None" = None) -> dict[str, object]:
+def codex_trust(events_to_check: "tuple[str, ...] | None" = None, *, strict=False) -> dict[str, object]:
     """Whether the operator has trusted the kit's own Codex hook definitions, read from Codex's
     own `config.toml` (never written here). The kit's own hook's actual position within its own
     event -- never assumed to be group 0, hook 0 -- is located first (`_owned_hook_location`,
@@ -279,7 +282,7 @@ def codex_trust(events_to_check: "tuple[str, ...] | None" = None) -> dict[str, o
     explicitly sets `enabled = false`, confirming the field is genuinely per-entry rather than
     file-wide)."""
     events_to_check = events_to_check if events_to_check is not None else CODEX_EVENTS
-    table = _codex_trust_table()
+    table = _codex_trust_table(strict=strict)
     hooks_path = str(codex_hooks_path())
     entries: dict[str, object] = {}
     missing: list[str] = []

@@ -69,6 +69,12 @@ CLI (with `~/.config/pa2s/ai-tutorial.sh` for printed capability notes).
 For a guided, step-by-step hands-on walkthrough across any client, ask your
 agent *"I want to do a pa2s tutorial"* to invoke the `pa2s-tutorial` skill.
 
+In a terminal, `pa2s help` discovers maintenance commands. `pa2s status`
+reports local installation, hook and project health without creating a store
+or importing sessions. If the short command is unavailable, use
+`~/.config/pa2s/pa2s status`. The discovery and tutorial helpers support
+`-h` and `--help` for their own syntax.
+
 Reach for it when you cannot remember whether something is installed here or on
 the other machine, or after an install, to see what landed. It reports the
 Claude router's persistent flag and registration state. When the re-read hook
@@ -308,6 +314,9 @@ OpenCode, and Antigravity CLI clients while leaving Codex in its existing state
 (whether off or already enabled): to activate Codex, name it explicitly
 (`python3 ~/.config/pa2s/recall on codex`) and then trust the
 registered hooks inside Codex's `/hooks` view.
+
+Use `pa2s status` for a read-only health summary. Detailed `recall status`
+can initialize a project store and refresh its session history.
 Run `python3 ~/.config/pa2s/recall` with `TERM...` to search newest
 first; `session`, `show`, `open`, and `status` (with `--json` for per-file
 finding details) cover a session's own messages, one message's context, this
@@ -320,8 +329,9 @@ itself for a full search, another session or another project. A message is `oper
 everything else is marked `kit`, `client`, `inter-agent` or `unknown`, and is
 never read back as the maintainer's own words.
 
-Run `/ai-new` (Claude Code or Antigravity CLI) or `$ai-new` (Codex) to save a
-hand-off. The kit requests one only when you ask. All three clients have
+Ask `Save this progress so I can finish it in Codex.` Name your actual next client, or ask for a fresh session in your current client. The agent routes the explicit save request through `ai-new`. Open the fresh session in the same project and ask to continue the earlier task by its description. The agent inspects `recall resume --candidates --json` and restores the selected session once its recorded evidence matches. A decision-only question uses search. Ordinary current-task continuation, file saving and new work request no checkpoint.
+
+The explicit `/ai-new` (Claude Code, Antigravity CLI or OpenCode) or `$ai-new` (Codex) command also saves a hand-off. Claude Code, Codex and Antigravity CLI have
 native round-trip evidence. The agent writes a delimited block and tells you to
 start a new session and resume there — filling in its own id on Claude Code
 and Codex (`/ai-resume <ID>`, `$ai-resume <ID>`), instructing bare
@@ -405,7 +415,7 @@ Use the board skill. Find the registered Codex session in this project, ask it w
 ```
 
 Claude presents the answer. The agents handle the IDs and cursor, and can
-inspect the delivery receipts. See the [two-session walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
+inspect the delivery receipts. For two independent questions, prepare two receiving sessions with the waiting prompt above, then ask a single lead to distribute the questions and return both answers using the board only. The lead checks ready waiters (`presence list --wait-kind question`), keeps one finite reply deadline, and reports saved questions, delivered receipts and matching answers. See the [walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
 
 <!-- capability: dashboard | proof: scripts/dashboard.py | covers: dashboard -->
 ## Local PA²S operator dashboard (`dashboard`)

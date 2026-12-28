@@ -5,14 +5,22 @@ status: active
 
 ## Progress
 
-- M1: candidate and skill changes pass the installed fixture and 225 memory
-  tests. Review returned `REVISE` on the legacy Codex checkpoint replay.
+- M1: independently approved after legacy Codex replay correction; commit
+  `00bc5ee`, 229 focused memory tests pass.
 - M2: independently approved; implementation commit `6960f87` on the UX
   development branch. Installed waiting and reply-cursor checks pass. Native
   multi-peer verification remains M5.
-- M3: dashboard lifecycle and security checks pass, including 56 regression
-  tests. Review returned `REVISE` on dead-PID metadata recovery without Linux
-  `/proc`. M4–M6 remain pending.
+- M3: independently approved after dead-PID metadata recovery correction;
+  commit `bd0ad56`, 58 affected regressions pass.
+- M4: independently approved, commit `a7a2ee6`. Optional skill installation,
+  preserving update and credential-safe tutorials pass installed checks.
+- M5: independently approved on `ff5871d`. The native board-only exchange
+  with two peers and a single lead passes, as does actual in-session worker
+  delegation. Four natural handoffs and their outcomes pass; a renewed M1
+  review and targeted native reruns close the two initial Codex routing
+  failures. The continuous dashboard restart/login and two-token check
+  passes after an earlier incomplete probe. M6 shared guidance and final
+  integration remain pending.
 
 [Approved brief](../briefs/2026-12-28-conversational-continuity-and-coordination.md)
 

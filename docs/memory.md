@@ -35,8 +35,9 @@ because it was deleted, renamed or folded into the repository around it. "Limits
 happens to a turn without a record.
 
 The record carries a model-written checkpoint, a delimited hand-off written only when the
-operator runs `ai-new` ("The checkpoint" below); nothing in the kit asks a session for one on
-its own, and it does not yet carry an automatic closure run. `recall` covers full-text search and
+operator invokes `ai-new` or explicitly asks to save progress for a fresh session or another
+client ("The checkpoint" below); handoffs require that explicit request, and the record does
+not yet carry an automatic closure run. `recall` covers full-text search and
 management of what is already stored.
 
 ## Install and activate
@@ -47,7 +48,7 @@ management of what is already stored.
 
 Installation places the `recall` entry point, the store/reader package,
 the `recall` skill plus `ai-new`/`ai-resume` commands on Claude Code, `recall`/`ai-new`/`ai-resume`
-skills on Codex and Antigravity CLI, and the OpenCode plugin and commands. It creates no flag, no hook, no store.
+skills on Codex and Antigravity CLI, and the OpenCode plugin, commands and `recall` skill. It creates no flag, no hook, no store.
 The Codex reader needs the `zstd` program to read a rollout the client has compressed.
 
 ```sh
@@ -294,6 +295,14 @@ carrying one complete recognized kit envelope (`origin.ENVELOPE_KINDS`) with no 
 
 ## Commands
 
+For a read-only health summary that works outside Git, use `pa2s status`
+(`pa2s status --json` for structured output). It inspects local registration,
+Codex trust, recent hook failures and database presence without opening SQLite
+stores or importing session files. A present trust record does not verify its
+current definition match; malformed or unreadable records are unknown.
+`recall status` remains the detailed project operation and can initialize the
+store and import sessions.
+
 Every form is invoked the same way in every client:
 
 ```sh
@@ -302,13 +311,15 @@ python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" ...
 
 | Form | Does |
 |---|---|
+| `recall -h` / `recall --help` / `recall help` | Lists available operations without importing or creating stores; `recall search help` searches for the word `help`. Individual subcommands accept `--help`. |
 | `recall [--operator] [--session ID] [--context N] TERM...` | Full-text search of the current project, newest first. `--operator` keeps operator messages only. `--context N` adds N surrounding turns with their final answers, files and commands. |
 | `recall session [ID]` | One session's operator messages in order, with no query; the most recent session when ID is omitted. |
 | `recall resume [ID-OR-NAME]` | The project's most recent OTHER session — ranked by time across all clients while skipping any Claude Code session confirmed still running when another candidate exists (Codex, OpenCode and Antigravity CLI carry no PID-liveness signal) — or, given an exact session id or an unambiguous prefix of it (at least 8 characters), that session directly, or, given a name (one or more words), the session the operator gave that name with the client's own rename command. Prints its latest valid checkpoint when it has one (otherwise says it has none), then its operator messages (after the checkpoint when it has one, every one of them when it does not) and its closing exchange with its own answer — the checkpoint never replaces these, only adds to them — and, when selecting by recency with no argument, up to four further recent sessions (client, name, last activity, `Next`). Needs no session identifier: the asking session is excluded through whichever of `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID`/`ANTIGRAVITY_CONVERSATION_ID` (and `ANTIGRAVITY_ROOT_CONVERSATION_ID`) the running client sets in the command's own environment (OpenCode has no self-exclusion variable wired in `session_recall.py`). With no other session at all, no session by that id or name, or an ambiguous prefix (which lists the matches instead), says so and exits nonzero for the ambiguous case. `--adopt claude` also records that the asking Claude Code session works from the session found ("After a compaction" below) and, unless the command is refused, adds one closing line saying whether that was recorded (`adopted` and `adoption_note` with `--json`); without the flag nothing is recorded and the output is unchanged. |
+| `recall resume --candidates [--json]` | Inspect all eligible recorded sessions of the current project, without resuming or recording adoption. The JSON result has `candidates`, `import_incomplete` and `unreadable_files`; each candidate has client/session identity, name and last activity when available, checkpoint presence/time, bounded Goal and Next excerpts, latest attributed operator message and per-record import completeness. It refreshes records within the import budget and replays legacy Codex checkpoint fields as necessary. A reported incomplete or unreadable import limits the available evidence. The inspection excludes the asking session where wired, like resume. |
 | `recall show REF` | One operator message with its turn, by its `op-` reference. A hit that is not an operator message has no reference; `--context N` on the search shows its turn. |
 | `recall open [--session ID] [--since DATE]` | This project's open operator messages, of one session or since an ISO date (a bare date means local midnight; a message without a time is kept). The text output counts the ones a filter hides. `--existing` creates no store: with `--json` it prints `null` when there is none, and `{"unavailable": REASON}` when a sandbox keeps it read-only. |
 | `recall reconcile REF... --to PATH` / `--nothing` | Records where a message went, or that it carried nothing durable; needs exactly one of `--to`/`--nothing`. Refuses a reference that is not an operator message of this project, and changes nothing at all when it does. `doc-end` marks the messages of the session it closes ([documentation harness](documentation-harness.md#reconciliation-evidence-and-baseline)). |
-| `recall status` | Store path and size, counts by client/origin/state, the number of compactions recorded (with `--json`, each one's context size and model), after-compaction deliveries by client, each client's registration and retention of session files, time of the last import, findings, the hook log's own failure count with its most recent lines and the count still inside the startup health check's own 24-hour window, and the count of valid checkpoints per client. |
+| `recall status` | Refreshes the project's store, initializing it if necessary. Reports store path and size, counts by client/origin/state, the number of compactions recorded (with `--json`, each one's context size and model), after-compaction deliveries by client, each client's registration and retention of session files, time of the last import, findings, the hook log's own failure count with its most recent lines and the count still inside the startup health check's own 24-hour window, and the count of valid checkpoints per client. |
 | `recall import [--rebuild]` | Brings the store up to date; first use creates it. `--rebuild` drops and re-derives from disk while preserving store-only history for missing files plus after-compaction deliveries (except sessions now confirmed unrelated). `--client CLIENT --session ID` imports one session: `agy` resolves `conversation_summaries.db` and the transcript directly, exiting `1` with one line on stderr for an invalid or child subagent ID and exiting `0` (emitting `{"agy": {"files_unreadable": 1}}` under `--json`, empty stderr, and a catalog `unreadable` finding) when either is missing or unreadable; `opencode` returns `{"opencode": {}}` under `--json` when store creation is disallowed and otherwise opens `opencode.db` via `open_handle` (exiting `1` with one line on stderr when an existing path cannot be opened, e.g. a directory, or recording `unreadable` with `files_unreadable: 1` and exit `0` when the file is missing or `read_session` fails); `claude` and `codex` fall back to a tightly budgeted single-client `import_project` scan and exit `0`. |
 | `recall forget` | Removes this project's store and its adoptions, after confirmation (`--yes`). A later `recall import` then starts genuinely from scratch. |
 | `recall on [CLIENT...]` / `recall off [CLIENT...]` | Activation, described above. |
@@ -546,10 +557,9 @@ worker's hook call imports nothing (above).
 
 ## The checkpoint
 
-A hand-off is a delimited block the operator asks the running session to write, through `ai-new`
-("`/ai-new` and `recall resume`" below); nothing in the kit asks a session for one on its own, on
-any client. The
-block is filled in with real content for every field, in the router's own fixed hand-off format
+A hand-off is a delimited block the operator explicitly asks the running session to write
+through `ai-new` or a natural-language request to save progress for a fresh session or another
+client. The block is filled in with real content for every field, in the router's own fixed hand-off format
 ([`docs/model-router.md`](model-router.md), "The hand-off"), inside the current exact delimiter pair:
 
 ```
@@ -607,9 +617,22 @@ copies of the real stores this machine holds (deleted after counting): 42 checkp
 valid, 3 rejected — all three are 81-byte rows from one session, every one of the seven fields
 genuinely empty; the rule rejects 0 real hand-offs.
 
-**`/ai-new` and `recall resume` — a checkpoint on request, and continuing from it with no session
-id.** Both commands are available now without requiring a session identifier or automatic startup
-continuity delivery.
+**Conversational handoff and explicit commands.** Installed workflows on Claude Code, Codex,
+Antigravity CLI and OpenCode route an unambiguous save-for-new-session request to `ai-new`
+and a request to continue an earlier task to `ai-resume`. A decision-only question uses
+`recall search`, while a combined earlier-task continuation and decision question restores the
+requested work before answering. Ordinary current-session continuation, file saving and new
+work do not request a handoff. Claude Code and OpenCode route through the `recall` skill and
+existing command definitions. Codex and Antigravity CLI expose the handoff skills directly.
+
+For task-specific resumption, the agent inspects `recall resume --candidates --json` and may
+use search or session records to identify the task. Candidate excerpts are selection evidence.
+The agent restores the selected full session ID through the existing `recall resume` before
+acting on its handoff. Claude Code keeps `--adopt claude` on that actual resume only. A newer
+unrelated session does not match the specified task. Duplicate names, unnamed sessions and
+incomplete imports can require a recognizable choice from the operator. If the records cannot
+establish the requested work, the agent reports the evidence gap and any useful retry or save
+step. Explicit requests for the latest eligible session use the existing bare recency rules.
 
 `/ai-new` (a command on Claude Code and OpenCode; `$ai-new`, a skill, on Codex; `/ai-new` or
 `$ai-new`, a skill, on Antigravity CLI) tells the running session to write the delimited block above
@@ -737,6 +760,19 @@ In a separate session, the first ordinary turn produced no checkpoint. Explicit
 `recall resume` without a session ID and recovered the original constraint.
 The probe does not exercise a non-empty operator decision in `Ask`.
 
+The [conversational workflow evidence](execution-plans/2026-12-28-conversational-continuity-and-coordination.md)
+uses native TUI sessions with Claude Code 2.1.357, Codex 0.180.0 and Antigravity CLI 1.6.4 in a
+disposable project. It covers four cross-client transitions (Claude Code → Codex → Antigravity CLI
+→ Codex → Claude Code), valid stored handoffs, exact pending outputs, original constraints,
+Claude Code adoption, an older task selected despite newer unrelated work, and ordinary-work
+negative cases. Targeted native Codex retries with the current routing instructions restore both
+exact source handoffs after candidate inspection, including combined decision requests, and
+keep a decision-only query and three negative prompts outside the resume workflow. The plan
+records the initial routing failures and Antigravity permission-driver interruptions. This
+trial uses natural-language prompts and verifies installed explicit paths and low-level resume;
+it does not exercise native slash commands or establish current Codex hook-definition trust.
+OpenCode has installed and fixture evidence for this workflow, with no paid native model trial.
+
 ## Measured support
 
 Observed against the versions named, on the maintainer's machine in December 2026. "Native"
@@ -771,7 +807,7 @@ leaves Codex out by design (`register.py`'s `NAMED_ONLY`); Codex is activated on
 a registered hook definition is added or changes. When the Codex entry is absent
 from `memory-activated-clients.json`, a bare `recall on` runs `seed_activated_clients()`
 to initialize Codex from its actual current hook registration (`false` when absent
-or incomplete, `true` if already registered), while read-only `recall status` leaves
+or incomplete, `true` if already registered), while `recall status` leaves
 missing entries absent rather than populating them on read. On Codex, a trusted
 `SessionStart` (`compact`) hook can still return after-compaction text even if
 another expected event is missing from `hooks.json`; Codex receives no
