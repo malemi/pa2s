@@ -5,8 +5,11 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
+import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -147,6 +150,35 @@ class MaintenanceCliTests(unittest.TestCase):
             self.assertEqual(self.snapshot(), before)
         conn.close()
 
+    @unittest.skipUnless(sys.platform.startswith('linux') and hasattr(os, 'pidfd_open')
+                         and hasattr(signal, 'pidfd_send_signal'), 'verified dashboard identity uses Linux /proc and pidfd')
+    def test_running_dashboard_status_preserves_files_and_credentials(self):
+        for mode in ('copy', 'symlink'):
+            with self.subTest(mode=mode):
+                self.install('codex', 'dashboard', mode)
+                dashboard = self.kit / 'dashboard'
+                start = subprocess.run([sys.executable, '-B', str(dashboard), 'start', '--json'], cwd=self.base,
+                                       env=self.env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(start.returncode, 0)
+                started = json.loads(start.stdout)
+                token = started['token']
+                try:
+                    before = self.snapshot()
+                    direct = self.run_command(sys.executable, '-B', dashboard, '--json', 'status')
+                    verified = json.loads(direct.stdout)
+                    self.assertTrue(verified['running'])
+                    self.assertEqual(verified['pid'], started['pid'])
+                    status = self.run_command('pa2s', 'status', '--json')
+                    self.assertEqual(json.loads(status.stdout)['dashboard']['state'], 'ready')
+                    human = self.run_command('pa2s', 'status')
+                    self.assertIn('Dashboard: ready', human.stdout)
+                    for result in (direct, status, human):
+                        self.assertTrue(token not in result.stdout + result.stderr)
+                    self.assertEqual(self.snapshot(), before)
+                finally:
+                    self.run_command(sys.executable, '-B', dashboard, 'stop')
+                self.run_command(ROOT / 'uninstall.sh', '--yes')
+
     def test_copy_update_and_symlink_instructions(self):
         self.install('codex', 'memory,board')
         self.install('claude', 'memory,dashboard')
@@ -221,8 +253,13 @@ class MaintenanceCliTests(unittest.TestCase):
         receipt = self.kit / 'installation.json'
         receipt.unlink()
         manifest = self.kit / 'installed.tsv'
+        dashboard_skill = self.home / '.claude/skills/dashboard'
+        self.assertTrue((dashboard_skill / 'SKILL.md').is_file())
+        shutil.rmtree(dashboard_skill)
         manifest.write_text(''.join(line for line in manifest.read_text().splitlines(keepends=True)
-                                    if line.split('\t')[2] != str(receipt)))
+                                    if line.split('\t')[2] not in (str(receipt), str(dashboard_skill))))
+        # A predecessor dashboard had only global assets, without a verified
+        # per-client skill or an installation receipt naming the client.
         # A previous source-backed installation can leave old nested records
         # after copy-mode replacement of the containing skill directory.
         spec = importlib.util.spec_from_file_location('fixture_inventory', ROOT / 'shared/scripts/install_inventory.py')

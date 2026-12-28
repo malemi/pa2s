@@ -1,8 +1,13 @@
+import contextlib
+import errno
 import http.client
+import io
 import importlib.util
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
 import sqlite3
 import stat
@@ -10,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import venv
@@ -544,6 +550,278 @@ console.log(true);
         self.assertEqual(stale_stop.returncode, 0)
         self.assertTrue(json.loads(stale_stop.stdout)['stale_cleaned'])
         self.assertFalse(srv_json.exists())
+
+    def _dashboard_terminal(self, args, env):
+        """Use a real private PTY; never echo a token into test output."""
+        master, slave = pty.openpty()
+        try:
+            proc = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, env=env)
+        finally:
+            os.close(slave)
+        try:
+            chunks = []
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
+                    break
+                try:
+                    data = os.read(master, 8192)
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+                    break
+                if not data:
+                    break
+                chunks.append(data)
+            return proc.wait(timeout=2), b''.join(chunks).decode()
+        finally:
+            os.close(master)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=2)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'dashboard identity verification uses Linux /proc')
+    def test_terminal_restart_preserves_routing_and_invalidates_credentials(self):
+        entry = ROOT / 'shared/scripts/dashboard.py'
+        dashboard_home = Path(self.tmp.name) / 'custom-dashboard'
+        board_home = Path(self.tmp.name) / 'custom-board'
+        roots = [self.home / 'sup-one', self.home / 'sup-two']
+        for root in roots:
+            root.mkdir()
+            with sqlite3.connect(root / 'state.sqlite3'):
+                pass
+        env = dict(os.environ, PA2S_MEMORY_HOME=str(self.home / 'custom-memory'),
+                   PA2S_SUPERVISION_LEDGER=str(self.home / 'custom-ledger/ledger.sqlite3'),
+                   PA2S_SUPERVISION_RUNTIME=str(self.home / 'custom-runtime'),
+                   PA2S_HOME=str(ROOT / 'shared'),
+                   PA2S_BOARD_HOME=str(self.home / 'env-board'),
+                   CODEX_HOME=str(self.home / 'codex-config'), CLAUDE_CONFIG_DIR=str(self.home / 'claude-config'),
+                   P1_M3_SENTINEL='synthetic-unrelated-environment')
+        changed_env = dict(env, HOME=str(self.home / 'different-home'), XDG_STATE_HOME=str(self.home / 'other-state'),
+                           PA2S_MEMORY_HOME=str(self.home / 'other-memory'), PA2S_HOME=str(self.home / 'other-kit'),
+                           PA2S_BOARD_HOME=str(self.home / 'other-board'), PA2S_SUPERVISION_LEDGER=str(self.home / 'other-ledger'),
+                           PA2S_SUPERVISION_RUNTIME=str(self.home / 'other-runtime'),
+                           CODEX_HOME=str(self.home / 'other-codex'), CLAUDE_CONFIG_DIR=str(self.home / 'other-claude'),
+                           PATH=str(self.home / 'other-bin') + os.pathsep + env['PATH'])
+        cli = [str(entry), '--dashboard-home', str(dashboard_home)]
+        self.addCleanup(lambda: subprocess.run(cli + ['stop'], env=changed_env, capture_output=True, timeout=10))
+        def status():
+            result = subprocess.run(cli + ['--json', 'status'], env=changed_env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0)
+            return json.loads(result.stdout), result.stdout
+        def terminal_token(command, environment):
+            code, output = self._dashboard_terminal(command, environment)
+            self.assertEqual(code, 0, 'dashboard terminal command failed')
+            token_lines = [line for line in output.splitlines() if line.startswith('Ephemeral token ')]
+            self.assertEqual(len(token_lines), 1)
+            return token_lines[0].split(': ', 1)[1]
+        start = cli + ['start', '--board-home', str(board_home)]
+        for root in roots:
+            start += ['--supervision-state-dir', str(root)]
+        token = terminal_token(start, env)
+        original, output = status()
+        self.assertTrue(original['running'])
+        self.assertTrue(token not in output)
+        port, old_pid = original['port'], original['pid']
+        info_path = dashboard_home / 'server.json'
+        initial = json.loads(info_path.read_text())
+        original_routing = initial['startup_options']['routing']
+        self.assertNotIn(env['P1_M3_SENTINEL'], info_path.read_text())
+        wrong_port = dict(initial, port=port + 1 if port < 65535 else port - 1)
+        info_path.write_text(json.dumps(wrong_port))
+        forged = subprocess.run(cli + ['status'], env=changed_env, capture_output=True, timeout=10)
+        self.assertEqual(forged.returncode, 1)
+        self.assertIn(b'loopback listener', forged.stderr)
+        info_path.write_text(json.dumps(initial))
+        self.assertEqual(initial['supervision_state_dirs'], [str(root) for root in roots])
+        self.assertEqual(initial['startup_options']['board_home'], str(board_home))
+        auth = {'Authorization': f'Bearer {token}'}
+        result, _, _ = _raw_http(port, 'POST', '/api/board/post', headers=auth,
+                                 body=json.dumps({'project_root': self.tmp.name, 'kind': 'message', 'body': 'restart marker'}))
+        self.assertEqual(result, 200)
+        result, headers, _ = _raw_http(port, 'POST', '/login', body=json.dumps({'token': token}))
+        self.assertEqual(result, 200)
+        cookie = next(value.split(';', 1)[0] for name, value in headers if name == 'Set-Cookie')
+        repeated, _ = status()
+        self.assertEqual(repeated['pid'], old_pid)
+        self.assertEqual(_raw_http(port, 'GET', '/api/overview', headers={'Cookie': cookie})[0], 200)
+        refused = subprocess.run(cli + ['restart'], env=changed_env, capture_output=True, timeout=10)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn(b'interactive terminal', refused.stderr)
+        self.assertEqual(status()[0]['pid'], old_pid)
+
+        # A partial new record is not silently interpreted as an old record.
+        broken = json.loads(info_path.read_text())
+        del broken['startup_options']['routing']['PA2S_MEMORY_HOME']
+        info_path.write_text(json.dumps(broken))
+        code, refused_output = self._dashboard_terminal(cli + ['restart'], changed_env)
+        self.assertEqual(code, 1)
+        self.assertTrue('Dashboard was not stopped' in refused_output)
+        self.assertEqual(status()[0]['pid'], old_pid)
+        info_path.write_text(json.dumps(initial))
+
+        new_token = terminal_token(cli + ['restart'], changed_env)
+        restarted, output = status()
+        self.assertEqual(restarted['port'], port)
+        self.assertNotEqual(restarted['pid'], old_pid)
+        self.assertTrue(new_token != token)
+        self.assertEqual(_raw_http(port, 'GET', '/api/overview', headers=auth)[0], 401)
+        self.assertEqual(_raw_http(port, 'GET', '/api/overview', headers={'Cookie': cookie})[0], 401)
+        self.assertEqual(_raw_http(port, 'POST', '/login', body=json.dumps({'token': token}))[0], 401)
+        new_auth = {'Authorization': f'Bearer {new_token}'}
+        result, _, raw = _raw_http(port, 'GET', '/api/overview', headers=new_auth)
+        self.assertEqual(result, 200)
+        overview = json.loads(raw)['result']
+        self.assertTrue('restart marker' in raw)
+        self.assertEqual(overview['recall']['memory_home'], env['PA2S_MEMORY_HOME'])
+        self.assertEqual({root['state_dir'] for root in overview['supervision']['roots']}, {str(root) for root in roots})
+        self.assertTrue((board_home / 'board.sqlite3').exists())
+        self.assertFalse(Path(changed_env['PA2S_BOARD_HOME']).exists())
+        current = json.loads(info_path.read_text())
+        self.assertEqual(current['startup_options']['routing'], original_routing)
+        self.assertEqual(current['supervision_state_dirs'], [str(root) for root in roots])
+        for payload in (info_path.read_bytes(), output.encode(), Path(f"/proc/{restarted['pid']}/cmdline").read_bytes(),
+                        Path(f"/proc/{restarted['pid']}/environ").read_bytes()):
+            self.assertTrue(token.encode() not in payload and new_token.encode() not in payload)
+
+        # Predecessor metadata uses the verified launcher's argv and private
+        # allowlisted environment rather than the recovery terminal's paths.
+        del current['startup_options']
+        info_path.write_text(json.dumps(current))
+        fake_output = io.StringIO()
+        fake_output.isatty = lambda: True
+        with mock.patch.object(dash_server, '_ENTRY_PATH', str(entry)), mock.patch.object(sys.stdin, 'isatty', return_value=True), contextlib.redirect_stdout(fake_output), mock.patch.object(dash_server, '_process_environment', side_effect=dash_data.DashboardError('cannot read startup routing')):
+            with self.assertRaisesRegex(dash_data.DashboardError, 'Dashboard was not stopped'):
+                dash_server.restart_dashboard(dash_home=dashboard_home)
+        self.assertEqual(status()[0]['pid'], restarted['pid'])
+        legacy_token = terminal_token(cli + ['restart'], changed_env)
+        recovered, _ = status()
+        self.assertNotEqual(recovered['pid'], restarted['pid'])
+        self.assertEqual(recovered['port'], port)
+        self.assertTrue(legacy_token != new_token)
+        self.assertEqual(json.loads(info_path.read_text())['startup_options']['routing'], original_routing)
+        self.assertEqual(_raw_http(port, 'GET', '/api/overview', headers=new_auth)[0], 401)
+        self.assertEqual(_raw_http(port, 'GET', '/api/board', headers={'Authorization': f'Bearer {legacy_token}'})[0], 200)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'dashboard identity verification uses Linux /proc')
+    def test_unrelated_current_pid_and_unsupported_identity_are_refused(self):
+        dashboard_home = self.home / 'wrong-process'
+        dashboard_home.mkdir(mode=0o700)
+        info_path = dashboard_home / 'server.json'
+        entry = ROOT / 'shared/scripts/dashboard.py'
+        cmd = [str(entry), '--dashboard-home', str(dashboard_home)]
+        with subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)']) as foreign:
+            self.addCleanup(lambda: foreign.terminate() if foreign.poll() is None else None)
+            try:
+                info = {'pid': foreign.pid, 'start_ticks': dash_server._proc_start_ticks(foreign.pid),
+                        'host': '127.0.0.1', 'port': 12345}
+                info_path.write_text(json.dumps(info))
+                info_path.chmod(0o600)
+                for operation in ('status', 'stop', 'start'):
+                    result = subprocess.run(cmd + [operation], capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(b'launcher identity', result.stderr)
+                code, output = self._dashboard_terminal(cmd + ['restart'], os.environ.copy())
+                self.assertEqual(code, 1)
+                self.assertTrue('launcher identity' in output)
+                self.assertIsNone(foreign.poll())
+                self.assertEqual(json.loads(info_path.read_text()), info)
+                with mock.patch.object(dash_server.sys, 'platform', 'darwin'):
+                    for action in (dash_server.status_dashboard, dash_server.stop_dashboard):
+                        with self.assertRaisesRegex(dash_data.DashboardError, 'Linux /proc'):
+                            action(dash_home=dashboard_home)
+                    self.assertEqual(json.loads(info_path.read_text()), info)
+            finally:
+                foreign.terminate()
+
+    def test_no_proc_dead_legacy_pid_is_stale_but_live_or_unprobeable_pid_is_refused(self):
+        dashboard_home = self.home / 'legacy-dashboard'
+        dashboard_home.mkdir(mode=0o700)
+        info_path = dashboard_home / 'server.json'
+        reaped = subprocess.Popen([sys.executable, '-c', 'pass'])
+        reaped.wait(timeout=10)
+        fake_output = io.StringIO()
+        fake_output.isatty = lambda: True
+        with mock.patch.object(dash_server.sys, 'platform', 'darwin'), mock.patch.object(sys.stdin, 'isatty', return_value=True), contextlib.redirect_stdout(fake_output):
+            for ticks in (1234, None):
+                # Older off-Linux foreground launchers wrote null start ticks.
+                info = {'pid': reaped.pid, 'start_ticks': ticks, 'host': '127.0.0.1', 'port': 12345}
+                info_path.write_text(json.dumps(info))
+                info_path.chmod(0o600)
+                with mock.patch.object(dash_server.os, 'kill', wraps=os.kill) as probe:
+                    status = dash_server.status_dashboard(dash_home=dashboard_home)
+                    self.assertFalse(status['running'])
+                    self.assertTrue(status['stale'])
+                    self.assertFalse(status['startup_supported'])
+                    self.assertEqual(status['pid'], reaped.pid)
+                    self.assertEqual(json.loads(info_path.read_text()), info)
+                    for action in (dash_server.start_daemon, dash_server.restart_dashboard):
+                        with self.assertRaisesRegex(dash_data.DashboardError, 'Linux /proc'):
+                            action(dash_home=dashboard_home)
+                        self.assertEqual(json.loads(info_path.read_text()), info)
+                    result = dash_server.stop_dashboard(dash_home=dashboard_home)
+                    self.assertTrue(result['stale_cleaned'])
+                    self.assertFalse(info_path.exists())
+                    self.assertFalse(dash_server.status_dashboard(dash_home=dashboard_home)['startup_supported'])
+                    self.assertEqual(probe.call_args_list, [mock.call(reaped.pid, 0), mock.call(reaped.pid, 0)])
+
+            # A live or inaccessible PID is not evidence that the file is stale.
+            info = {'pid': os.getpid(), 'start_ticks': None, 'host': '127.0.0.1', 'port': 12345}
+            info_path.write_text(json.dumps(info))
+            info_path.chmod(0o600)
+            with mock.patch.object(dash_server.os, 'kill', wraps=os.kill) as probe:
+                for action in (dash_server.status_dashboard, dash_server.stop_dashboard):
+                    with self.assertRaisesRegex(dash_data.DashboardError, 'Linux /proc'):
+                        action(dash_home=dashboard_home)
+                    self.assertEqual(json.loads(info_path.read_text()), info)
+                self.assertEqual(probe.call_args_list, [mock.call(info['pid'], 0), mock.call(info['pid'], 0)])
+            with mock.patch.object(dash_server.os, 'kill', side_effect=PermissionError) as probe:
+                for action in (dash_server.status_dashboard, dash_server.stop_dashboard):
+                    with self.assertRaisesRegex(dash_data.DashboardError, 'PID probe failed'):
+                        action(dash_home=dashboard_home)
+                    self.assertEqual(json.loads(info_path.read_text()), info)
+                self.assertEqual(probe.call_args_list, [mock.call(info['pid'], 0), mock.call(info['pid'], 0)])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'dashboard identity verification uses Linux /proc')
+    def test_restart_failure_keeps_configuration_and_never_stops_concurrent_winner(self):
+        entry = ROOT / 'shared/scripts/dashboard.py'
+        dashboard_home = self.home / 'recovery-dashboard'
+        board_home = self.home / 'recovery-board'
+        root = self.home / 'recovery-supervision'
+        cli = [str(entry), '--dashboard-home', str(dashboard_home)]
+        start = cli + ['start', '--board-home', str(board_home), '--supervision-state-dir', str(root), '--json']
+        def launch():
+            res = subprocess.run(start, capture_output=True, text=True, timeout=10)
+            self.assertEqual(res.returncode, 0)
+            value = json.loads(res.stdout)
+            return value['pid'], value['port']
+        pid, port = launch()
+        self.addCleanup(lambda: subprocess.run(cli + ['stop'], capture_output=True, timeout=10))
+        fake_output = io.StringIO()
+        fake_output.isatty = lambda: True
+        with mock.patch.object(dash_server, '_ENTRY_PATH', str(entry)), mock.patch.object(sys.stdin, 'isatty', return_value=True), contextlib.redirect_stdout(fake_output):
+            with mock.patch.object(dash_server, '_signal_owned_server'), mock.patch.object(dash_server, 'start_daemon') as start_after_timeout:
+                with self.assertRaisesRegex(dash_data.DashboardError, 'no replacement was started'):
+                    dash_server.restart_dashboard(dash_home=dashboard_home, timeout=0.01)
+                start_after_timeout.assert_not_called()
+                self.assertEqual(dash_server.status_dashboard(dash_home=dashboard_home)['pid'], pid)
+            with mock.patch.object(dash_server, 'start_daemon', side_effect=dash_data.DashboardError('injected start failure')):
+                with self.assertRaises(dash_data.DashboardError) as failure:
+                    dash_server.restart_dashboard(dash_home=dashboard_home)
+                error = str(failure.exception)
+                self.assertIn('dashboard stopped but restart failed', error)
+                for value in (str(dashboard_home), str(board_home), str(root), str(port)):
+                    self.assertIn(value, error)
+                self.assertFalse(dash_server.status_dashboard(dash_home=dashboard_home)['running'])
+            launch()
+            winner = []
+            def concurrent_start(**options):
+                winner.append(launch()[0])
+                raise dash_data.DashboardError('another process won the start lock')
+            with mock.patch.object(dash_server, 'start_daemon', side_effect=concurrent_start):
+                with self.assertRaisesRegex(dash_data.DashboardError, 'left running'):
+                    dash_server.restart_dashboard(dash_home=dashboard_home)
+                self.assertEqual(dash_server.status_dashboard(dash_home=dashboard_home)['pid'], winner[0])
 
     def test_recall_checkpoint_validity_worktree_filter_and_currency_worker_spend(self):
         # Create real git repo + linked worktree to test project canonicalization across recall, board, supervision

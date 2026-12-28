@@ -200,20 +200,27 @@ def service_status(inventory, feature):
                     f'{feature.capitalize()} feature not recorded')
     if not (RUNTIME_KIT / feature).is_file():
         return fact(ATTENTION, 'Recorded feature entry point unavailable', FEATURE_RECOVERY)
-    if feature == 'board':
-        module, function = 'board_app.router', 'status_router'
-    else:
-        module, function = 'dashboard_app.server', 'status_dashboard'
     try:
-        result = getattr(provider(module), function)()
+        if feature == 'board':
+            result = provider('board_app.router').status_router()
+        else:
+            # The dashboard's verified process identity is tied to its actual
+            # installed launcher. Use its credential-free, read-only CLI.
+            probe = subprocess.run([sys.executable, '-B', str(RUNTIME_KIT / 'dashboard'), '--json', 'status'],
+                                   capture_output=True, text=True, timeout=30)
+            if probe.returncode:
+                raise ValueError('dashboard status failed')
+            result = json.loads(probe.stdout)
         if not isinstance(result, dict):
             raise ValueError('invalid service status record')
-    except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
         return fact(UNKNOWN, 'Service record invalid or unreadable', f'Ask your agent to inspect {feature} status.')
     if result.get('running'):
         runtime = fact(READY, 'Running')
     elif result.get('stale'):
         runtime = fact(ATTENTION, 'Stale service record', f'Ask your agent to inspect {feature} status.')
+    elif result.get('startup_supported') is False:
+        runtime = fact(DISABLED, 'Stopped (startup requires Linux /proc)')
     else:
         runtime = fact(DISABLED, 'Stopped')
     if feature == 'board':

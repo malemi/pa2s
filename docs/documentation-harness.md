@@ -88,9 +88,10 @@ migration change; no decomposition or delegation; and one focused real check
 that establishes the result. Every other development request is substantial.
 
 Substantial work follows brief → fresh reviewer APPROVED → plan → fresh
-reviewer APPROVED → implementation → milestone review before dependent work →
-separate final review through the final-user path. A `REVISE` finding blocks the
-next stage until repaired and re-reviewed by that reviewer. `FAST_PATH` requires
+reviewer APPROVED → implementation → milestone review before dependent work
+and before entering `doc-end` → reconciliation and documentation checks →
+separate final review through the final-user path → baseline finalization.
+A `REVISE` finding blocks the next stage until repaired and re-reviewed by that reviewer. `FAST_PATH` requires
 proof of every criterion. `BLOCKED` identifies something only the operator holds:
 a credential, a payment, or a choice the operator explicitly reserved. These are internal gates, not
 routine requests for human permission. Without fresh-review capability, make a
@@ -390,27 +391,43 @@ decisions, corrections, and rejected approaches, then reconciles living docs.
 Configured session memory is read only when this session's exact file is known;
 do not glob unrelated sessions to reconstruct a history.
 
-Order is lead reconciliation → mechanical and affected-document semantic
-checks → explicit completion check and applicable final review → baseline
-finalization → release. A documentation-only change still
+Substantial work enters closure after its milestone approvals. Order is lead
+reconciliation → authorized owned-content commit → mechanical and affected-document
+semantic checks → completion pre-review check and applicable final review →
+completion check → baseline finalization → immediate completion check →
+authorized metadata-only commit → release. A documentation-only change still
 needs explicit completion even without a development reviewer. Missing or stale
 required evidence blocks closure. Changed code, docs, instructions, or reviewed
-artifacts require the affected results to be refreshed; a receipt cannot restore
+artifacts require affected results to be refreshed; a receipt cannot restore
 knowledge lost from the lead's context.
 
 `doc_baseline_commit` must be a real ancestor of HEAD. It means the last reviewed
 repository commit, never the hypothetical commit containing current dirty work.
 Documentation/index-only commits do not create content drift; dirty changes are
-reported separately. Advance the baseline only after mechanical success, zero
-STALE findings, valid living-context shape, and all applicable reviews. Narrow
-baseline/status finalization is distinct from changing reviewed prose.
+reported separately. Where commits are authorized, commit verified owned content
+by explicit path before Phase 4 and its snapshots, including any needed repairs.
+Finalize binds the existing HEAD. Advance the baseline only after mechanical
+success, zero STALE findings, valid living-context shape, and all applicable
+reviews. Run `check`, `finalize`, then `check` again before another commit.
+Commit only the finalized baseline/status metadata afterward, verify retained
+artifact hashes and valid startup baseline with no new content drift. The
+completion snapshot binds HEAD and the index, so a later metadata commit can
+make the historical task's snapshot stale. Keep its recorded evidence and verify
+its hashes and startup facts after that commit without rebinding the historical
+review.
 
 The closing session states its evidence as flags of `doc-check.py --completion
 ACTION` (`--completion ACTION --help` lists them). The checker fills in the
 schema version, the repository binding, the installed workflow paths, the scope
 digest and the file hashes, and stores each result beside its record under
-`<git-dir>/doc-completion/`. It never fills in a judgment: outcome, producer,
-report, reviewed documents, shape, deferrals, version comparisons, and the
+`<git-dir>/doc-completion/`. Keep actual raw reports and exact approved versions
+in the existing private task directory `<git-dir>/doc-completion/<task>/`,
+copying them byte-for-byte before registering `dc result`. Preserve the approved
+version saved at its gate and never rebuild it from later text. Retain every
+recorded path and hash after finalization, including when caller scratch is
+removed. The checker binds the referenced files by hash. It cannot authenticate
+the judgment in the contents. Outcome, producer, report, reviewed documents,
+shape, deferrals, version comparisons, and the
 snapshot and evidence digest a reviewer was given are the caller's, and a stale
 digest is refused. `--input FILE` still accepts the same data as JSON.
 

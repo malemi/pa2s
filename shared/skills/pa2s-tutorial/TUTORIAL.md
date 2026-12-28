@@ -57,11 +57,11 @@ claiming a capability is ready.
 
 **Try it now:**
 1. Pick a real task or constraint you are thinking about (or ask the agent to summarize your current repo goal without editing files).
-2. Run `/ai-new` (or `$ai-new` in Codex) to capture the 7-field handoff. *(On OpenCode, `/ai-new` and `/ai-resume` install with `memory` and pass fixture tests, and remain unverified with a real model.)*
+2. Ask the agent `Save this progress so I can finish it in a fresh session.`
 3. Open a fresh session (`/clear` in Claude Code, `/new` in Codex, or start a new session in `agy` / OpenCode).
-4. Run `/ai-resume` (or `$ai-resume` in Codex) **with no session ID** (or pass `<ID-OR-NAME>` to target a specific session).
+4. Ask it to continue the earlier task, for example `Continue the earlier report-export work; honor the decision we made.` Replace the task description with the one from step 1.
 
-**What just happened:** Without arguments, PA²S selected among the project's sessions automatically on Claude Code, Codex, and `agy` (excluding the asking session by ID and deprioritizing still-running Claude Code sessions when another candidate exists; OpenCode has no session-ID self-exclusion wired, so it can select its own session if already indexed), loaded the latest valid handoff (when recorded), subsequent operator messages, and the closing exchange, and started building in a clean context from `Next` when a valid checkpoint exists (or from the available operator messages and closing exchange when none exists).
+**What just happened:** PA²S inspects candidate records for the requested earlier task before restoring the selected handoff, subsequent operator messages and the closing exchange. If the record is ambiguous or incomplete, the agent reports what it knows and any choice or recovery needed. You can also use the explicit `/ai-new` and `/ai-resume [ID-OR-NAME]` commands (`$` in Codex). Bare resume follows the project's existing recency rules and excludes the asking session on Claude Code, Codex and `agy`. OpenCode has no session-ID self-exclusion wired, and its handoff commands and routing have installed/fixture evidence only.
 
 *Tell me how it went, or reply `next` for Lesson 2.*
 
@@ -72,13 +72,13 @@ claiming a capability is ready.
 **Goal:** Start work in one tool, close it, and continue seamlessly in another. *(Requires `--features memory` on both clients; OpenCode `/ai-new`/`/ai-resume` remain fixture-verified only.)*
 
 **Try it now:**
-1. In **Codex**, save your work with `$ai-new` and close Codex.
-2. Open **Antigravity (`agy`)**, **Claude Code**, or **OpenCode** in the **same Git repository**.
-3. Run `/ai-resume` (no ID needed).
+1. In **Codex**, ask `Save this progress so I can finish it in Claude Code.` Follow the saved handoff's next-client instructions, then close Codex.
+2. Open **Claude Code** in the **same Git repository**. You can also choose Antigravity (`agy`) or OpenCode in step 1.
+3. Ask to continue the earlier task by its description. The agent selects the matching recorded session without requiring an ID.
 
 **Why it works:**
 - PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) of a repository into **one local per-project store** on your machine (`~/.local/state/pa2s/memory/` by default; overridable via `XDG_STATE_HOME` / `PA2S_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported readers within the import budget even when hooks are off).
-- Want to target a specific older session instead of the latest? Pass an 8+ character ID prefix or a session name: `/ai-resume <ID-OR-NAME>`.
+- Explicit `$ai-new`, `/ai-new` and `/ai-resume` or `$ai-resume` remain available. Target a named or identified session with the explicit form. For a natural task-specific request, the agent uses the available recorded evidence and asks which session only if several match.
 
 *Reply `next` for Lesson 3, or ask a question about switching clients.*
 
@@ -93,7 +93,7 @@ Ask your agent in plain language:
 ```text
 Use recall to find what we decided in our last session, including the constraints and rejected approaches.
 ```
-Your agent uses `recall` to search your local history across supported clients (`claude`, `codex`, `opencode`, `agy` — refreshing from supported readers within the import budget even when automatic hooks are off) for prompts, assistant answers, and handoffs.
+A decision-only question uses search. The agent uses `recall` to search your local history across supported clients (`claude`, `codex`, `opencode`, `agy` — refreshing from supported readers within the import budget even when automatic hooks are off) for prompts, assistant answers, and handoffs.
 
 **Privacy rule to keep clear:**
 - **Private on your machine:** session transcripts, `recall` index, and local handoffs never enter Git.
@@ -105,9 +105,22 @@ Your agent uses `recall` to search your local history across supported clients (
 
 ## Lesson 4 — Harness-style docs & team memory (`doc-*`)
 
-**Goal:** Give every agent documents to read before the work, and check them after it.
+**Goal:** Give the coding agent project documents to read before work, and checks for applicable closure.
 
 **Why it matters:** Stale docs make coding agents hallucinate dead flags, miss constraints, and repeat solved mistakes. At the end of the work, `doc-check.py`, a script, checks links, metadata and structure, and `doc-critic`, a model, compares the documents affected by the work with the code.
+
+When this project has the v9 harness and the client loads its managed root
+`AGENTS.md` instructions, ask for the work itself. For example, in a project
+with an existing report command:
+
+```text
+Add a command that exports the current project's report as JSON. Make sure it works and finish the work.
+```
+
+This complete substantial example passed on Claude Code 2.1.357 (Fable 5.2,
+medium effort, interactive auto). Codex and `agy` have distinct limited-scope
+results in the [runtime evidence](https://github.com/malemi/pa2s/blob/main/docs/harness-runtime-support.md#ordinary-task-evidence).
+A model can still omit the workflow. Normal tool permissions can require input.
 
 **Try it now (optional, in a test or working repo):**
 
@@ -115,19 +128,22 @@ Your agent uses `recall` to search your local history across supported clients (
 Set up this Git project with doc-create, then load its current state with doc-start.
 ```
 
-The agent bootstraps the index, living snapshot, briefs and plans, then loads
-the project context. For your next real task, ask:
+This creates the index, living snapshot, briefs and plans, then loads project
+context. Use `pa2s status` to inspect setup. If instruction loading is uncertain
+or the agent skips orientation, run `/doc-start` (`$doc-start` in Codex),
+confirm it loaded the project instructions and then ask for the task. Explicit
+`/doc-create` and `/doc-end` (`$doc-create` and `$doc-end` in Codex) remain
+available for setup and applicable closure. Follow any reported version or
+missing-workflow recovery before work.
 
-```text
-Use doc-start before working on my task, follow the project’s review workflow, and run doc-end when finished.
-```
-
-In Muse Code, ask for the same skills by name, then continue to Lesson 6.
+In Muse Code, the skills can be requested by name. Native invocation has not
+been tested there. Continue to Lesson 6 if using Muse.
 
 **Two speeds of work:**
 
 - **Fast path** (local, obvious, reversible fix): implement, run one real check, state doc impact.
-- **Substantial change**: `brief` → fresh `reviewer` (`APPROVED`) → `execution plan` → fresh `reviewer` (`APPROVED`) → milestone checks → `/doc-end` (`$doc-end`) + `doc-critic`.
+- **Substantial change**: `brief` → fresh `reviewer` (`APPROVED`) → `execution plan` → fresh `reviewer` (`APPROVED`) → milestone approval → `/doc-end` (`$doc-end`) with `doc-critic` and a separate final review before baseline finalization.
+- **Other scopes:** explanations, brief-only and review-only stay at the requested result. Documentation-only changes use documentation closure without a development review chain.
 
 *Reply `next` for Lesson 5.*
 
@@ -200,8 +216,8 @@ before sending the question.
    Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
    ```
 
-**Success:** Codex investigates and replies; Claude presents the answer and
-confirms receipt. The agents handle the IDs and wait cursor. The shell uses
+**Success:** Codex investigates and replies. Claude presents the answer and
+can distinguish the saved question, delivered receipt and matching answer. The agents handle the IDs and wait cursor. The shell uses
 no model tokens while blocked. If the repository lacks a retry test, the
 answer can identify that gap. The installed CLI exchange and receipts have
 been verified on Linux with isolated client identities. The exact two prompts
@@ -210,13 +226,18 @@ also completed a board-only exchange with real Codex 0.180.0 and Claude Code
 
 **Optional next exercises (when requested):**
 
-- **Dashboard** (Linux, feature `dashboard`): ask your agent to start the
-  local PA²S dashboard and tell you how to sign in. If the feature is missing,
-  show the installer with `--features doc-harness,memory,board,dashboard --yes`
-  and restart the client. Open the returned local URL using its startup token.
-  If the agent cannot start a background
-  process, use the normal terminal startup steps in the
-  [dashboard guide](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
+- **Coordinate two peers through one lead:** ask the user to prepare two existing receiving sessions with the waiting prompt above. Once both are waiting, the user interacts with one lead session. Ask it to distribute two independent questions and return both answers using the board only. It discovers ready waiters and uses a finite reply deadline. The headless Claude Code/Codex trial verifies two questions, two matching answers and four delivered receipts.
+- **Dashboard** (Linux, feature `dashboard`): ask your agent:
+  `Open the PA²S dashboard.` The dashboard skill checks credential-free status
+  and returns the verified local URL if the dashboard is running. If stopped,
+  run the exact start command it supplies in your own ordinary terminal. Enter
+  the token displayed in that terminal directly in the browser login form. For
+  a lost token, ask the agent for the recovery command and run it in your own
+  terminal; restarting ends existing browser sessions. Never send the token to
+  the agent. If the dashboard skill is missing for this client, even when the
+  dashboard CLI is already installed, select `dashboard` for this client with
+  the published installer, retain your desired features, and restart the client.
+  See the [dashboard guide](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
 - **Supervision** (experimental, Linux, feature `supervision`): in a separate
   Claude Code or Codex session, ask:
 

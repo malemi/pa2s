@@ -10,19 +10,27 @@
 <!-- capability: doc-harness | proof: commands/doc-start.md | covers: doc-start doc-create doc-end doc-critic -->
 ## The documentation harness
 
-Keeps a repository's `docs/` honest across sessions, so the next session starts
-from what is true rather than from what was true in June.
+Keeps a repository's documentation current across sessions. With the v9 harness
+set up and the client loading its managed root `AGENTS.md`, state your actual
+task. For example:
 
-To set up a project, ask your agent: “Set up this Git project with doc-create.”
-For subsequent work, include “Use doc-start before working on my task, follow
-the project’s review workflow, and run doc-end when finished” in your request.
+```text
+Add a command that exports the current project's report as JSON. Make sure it works and finish the work.
+```
 
-`/doc-start` opens a session: it loads the smallest useful context and reports
-mechanical integrity, working-tree state, and how far commits have moved since
-the baseline. `/doc-end` closes one: it reconciles the docs against what actually
-changed, runs `doc-critic` to check semantic drift against the code, and advances
-the baseline commit. `/doc-create` bootstraps the whole structure in a repository
-that has none.
+The full substantial example passed on Claude Code 2.1.357, Fable 5.2 medium,
+interactive auto. Codex and Antigravity have separately measured limited scopes
+([runtime evidence](https://github.com/malemi/pa2s/blob/main/docs/harness-runtime-support.md#ordinary-task-evidence)).
+
+For an unmanaged repository, ask “Set up this Git project with doc-create.”
+Inspect setup with `pa2s status`. If loading is uncertain or orientation was
+omitted, explicitly invoke `doc-start`, confirm loaded instructions, then ask for
+your task. The explicit entries are `/doc-create`, `/doc-start`, `/doc-end` in
+Claude Code, Antigravity and OpenCode. In Codex use `$doc-create`, `$doc-start`
+and `$doc-end`. Follow the reported recovery for a missing workflow or incompatible
+profile before work. `doc-start` reports mechanical integrity, working-tree
+state, and drift. `doc-end` reconciles applicable docs, runs `doc-critic`,
+retains gate evidence, and advances the baseline after passing checks.
 
 Reach for it when you are about to do real work in a repository you will come
 back to. The pay-off is not the writing; it is that six weeks later nobody has
@@ -329,8 +337,9 @@ itself for a full search, another session or another project. A message is `oper
 everything else is marked `kit`, `client`, `inter-agent` or `unknown`, and is
 never read back as the maintainer's own words.
 
-Run `/ai-new` (Claude Code or Antigravity CLI) or `$ai-new` (Codex) to save a
-hand-off. The kit requests one only when you ask. All three clients have
+Ask `Save this progress so I can finish it in Codex.` Name your actual next client, or ask for a fresh session in your current client. The agent routes the explicit save request through `ai-new`. Open the fresh session in the same project and ask to continue the earlier task by its description. The agent inspects `recall resume --candidates --json` and restores the selected session once its recorded evidence matches. A decision-only question uses search. Ordinary current-task continuation, file saving and new work request no checkpoint.
+
+The explicit `/ai-new` (Claude Code, Antigravity CLI or OpenCode) or `$ai-new` (Codex) command also saves a hand-off. Claude Code, Codex and Antigravity CLI have
 native round-trip evidence. The agent writes a delimited block and tells you to
 start a new session and resume there — filling in its own id on Claude Code
 and Codex (`/ai-resume <ID>`, `$ai-resume <ID>`), instructing bare
@@ -414,7 +423,7 @@ Use the board skill. Find the registered Codex session in this project, ask it w
 ```
 
 Claude presents the answer. The agents handle the IDs and cursor, and can
-inspect the delivery receipts. See the [two-session walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
+inspect the delivery receipts. For two independent questions, prepare two receiving sessions with the waiting prompt above, then ask a single lead to distribute the questions and return both answers using the board only. The lead checks ready waiters (`presence list --wait-kind question`), keeps one finite reply deadline, and reports saved questions, delivered receipts and matching answers. See the [walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
 
 <!-- capability: dashboard | proof: scripts/dashboard.py | covers: dashboard -->
 ## Local PA²S operator dashboard (`dashboard`)
@@ -428,12 +437,29 @@ the separate `supervision` feature. Install with `--features dashboard`, restart
 your client and ask:
 
 ```text
-Start the local PA²S dashboard and tell me how to sign in.
+Open the PA²S dashboard.
 ```
 
-Open its local URL and sign in with the startup token. If the agent cannot
-start a local background process, run `~/.config/pa2s/dashboard start` in a
-regular terminal.
+With the dashboard skill installed for this client, the agent checks
+credential-free status and returns the verified local URL if it is running.
+If the skill is missing, select `dashboard` for this client with the installer
+and retain your other desired features. The CLI remains usable directly. If
+stopped, run the supplied command in your own ordinary terminal:
+
+```sh
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/dashboard" start
+```
+
+Enter the terminal's login token directly into the local browser login form.
+For a lost token, run the recovery command in your own terminal:
+
+```sh
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/dashboard" restart
+```
+
+Restart ends existing browser sessions, invalidates the old token and issues
+a fresh one. Enter it directly in the browser. The agent must never run the
+token-printing start or recovery command or receive the token.
 
 **Advanced: two repositories in one dashboard**
 
@@ -446,7 +472,7 @@ and `~/.local/state/web-sup`, respectively). Both use the same account
 ledger for target claims. Separate directories organize tasks without
 isolating access.
 
-Start one dashboard for both sets of tasks. It opens no client chats.
+In your own ordinary terminal, start one dashboard for both sets of tasks. It opens no client chats.
 
 ```bash
 ~/.config/pa2s/dashboard start \
@@ -454,6 +480,6 @@ Start one dashboard for both sets of tasks. It opens no client chats.
   --supervision-state-dir "$HOME/.local/state/web-sup"
 ```
 
-Open the printed URL and sign in with the startup token. The combined
+Open the printed URL and enter the terminal token directly in the browser login form. The combined
 overview refreshes about every five seconds. **Project Root** sets the
 destination of a board post. Both projects remain visible.

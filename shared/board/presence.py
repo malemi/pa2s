@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from .router_store import RouterStore, proc_start_id, redact_endpoint
-from .store import AGENT_RUNTIMES, BoardError, default_board_home
+from .store import AGENT_RUNTIMES, KINDS, BoardError, BoardStore, default_board_home
 from .transports import TransportError, get_transport
 from .transports.agy import _assert_loopback_address
 from .transports.opencode import has_fresh_registration
@@ -112,12 +112,19 @@ def touch_caller(board_home, runtime, session_id, project_root, *, cwd=None,
 
 
 def discover_all(board_home=None, project_root=None, *, runtime=None, env=None,
-                 install_root=None, transport_for=None, persist=False):
+                 install_root=None, transport_for=None, persist=False, wait_kind=None):
     """Discover live sessions across runtimes and merge with redacted presence records."""
     env = os.environ if env is None else env
     root = Path(board_home or default_board_home(env)).expanduser().absolute()
     if runtime is not None and runtime not in AGENT_RUNTIMES:
         raise BoardError(f'runtime filter must be an agent runtime in {AGENT_RUNTIMES}; got {runtime!r}')
+    if wait_kind is not None and wait_kind not in KINDS:
+        raise BoardError(f'wait kind must be one of {KINDS}; got {wait_kind!r}')
+    if wait_kind is not None and not persist:
+        for filename in ('board.sqlite3', 'router.sqlite3'):
+            if (root / f'{filename}-wal').exists() and not (root / f'{filename}-shm').exists():
+                raise BoardError(f'cannot inspect waiter readiness without creating SQLite sidecars for {filename}; '
+                                 'retry after the active writer has recovered or closed')
 
     runtimes_to_probe = [runtime] if runtime in PUSH_RUNTIMES else ([] if runtime == 'muse' else list(PUSH_RUNTIMES))
     by_key = {}
@@ -178,6 +185,28 @@ def discover_all(board_home=None, project_root=None, *, runtime=None, env=None,
                 if 'has_endpoint' not in merged:
                     merged['has_endpoint'] = rt != 'agy' or merged.get('can_accept_input', False)
                 by_key[key] = merged
+
+        if wait_kind is not None:
+            ready = {}
+            if rstore.version == 1:
+                leases = rstore.matching_waiter_details(project_root, None, None, runtime=runtime)
+            else:
+                with BoardStore(root, read_only=True, env=env) as bstore:
+                    sequence = bstore.max_sequence() + 1
+                leases = rstore.matching_waiter_details(project_root, sequence, wait_kind, runtime=runtime)
+            for lease in leases:
+                key = (lease['runtime'], lease['session_id'])
+                ready[key] = lease['project_root']
+                if key not in by_key:
+                    by_key[key] = {
+                        'runtime': lease['runtime'], 'session_id': lease['session_id'],
+                        'project_root': lease['project_root'] or project_root,
+                        'live_status': 'waiting', 'can_accept_input': False, 'has_endpoint': False,
+                    }
+            for key, item in by_key.items():
+                item['board_wait_ready'] = None if rstore.version == 1 else key in ready
+                if key in ready:
+                    item['board_wait_project'] = ready[key]
 
     return sorted(by_key.values(), key=lambda x: (x['runtime'], x['session_id']))
 

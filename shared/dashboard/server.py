@@ -5,10 +5,13 @@ import fcntl
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
+import io
 import json
 import os
+import pwd
 from pathlib import Path
 import secrets
+import shlex
 import select
 import signal
 import sqlite3
@@ -43,6 +46,21 @@ SECURITY_HEADERS = {
 
 _ENTRY_PATH = None
 
+# Only local routing paths used by dashboard data and its optional packages.
+# The process environment may contain credentials, so never serialize it.
+_ROUTING_ALIASES = {
+    'PA2S_HOME': 'MRCALL_KIT_HOME',
+    'PA2S_MEMORY_HOME': 'MRCALL_KIT_MEMORY_HOME',
+    'PA2S_BOARD_HOME': 'MRCALL_KIT_BOARD_HOME',
+    'PA2S_SUPERVISION_LEDGER': 'MRCALL_SUPERVISION_LEDGER',
+    'PA2S_SUPERVISION_RUNTIME': 'MRCALL_SUPERVISION_RUNTIME',
+}
+_ROUTING_KEYS = frozenset((*_ROUTING_ALIASES, 'HOME', 'XDG_STATE_HOME',
+                           'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_DATA_HOME', 'PATH'))
+_PROC_ENV_KEYS = _ROUTING_KEYS | set(_ROUTING_ALIASES.values()) | {
+    'PA2S_DASHBOARD_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
+}
+
 
 def _safe_token_eq(a, b):
     if not isinstance(a, str) or not isinstance(b, str):
@@ -73,34 +91,44 @@ def _instance_lock(dash_home):
         os.close(fd)
 
 
+def _proc_identity_available():
+    return sys.platform.startswith('linux') and Path('/proc/self/stat').is_file()
+
+
 def _proc_start_ticks(pid):
     """Return process starttime ticks from /proc/<pid>/stat when alive and non-zombie, else None."""
     if not isinstance(pid, int) or pid <= 0:
         return None
+    if not _proc_identity_available():
+        raise dash_data.DashboardError('dashboard process identity cannot be verified without Linux /proc')
     stat_path = Path(f'/proc/{pid}/stat')
     try:
         raw = stat_path.read_text(encoding='utf-8', errors='replace')
-    except OSError:
+    except (FileNotFoundError, ProcessLookupError):
         return None
+    except OSError:
+        raise dash_data.DashboardError('dashboard process identity cannot be verified') from None
     idx = raw.rfind(')')
     if idx == -1:
-        return None
+        raise dash_data.DashboardError('unreadable dashboard process identity')
     rest = raw[idx + 1:].strip().split()
-    if len(rest) <= 19 or rest[0] == 'Z':
+    if len(rest) <= 19:
+        raise dash_data.DashboardError('unreadable dashboard process identity')
+    if rest[0] == 'Z':
         return None
     try:
         return int(rest[19])
     except ValueError:
-        return None
+        raise dash_data.DashboardError('unreadable dashboard process identity') from None
 
 
 def _ensure_private_dir(path):
     p = dash_data.assert_no_symlinks(path)
     p.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = p.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-        raise dash_data.DashboardError(f'unsafe directory ownership or type: {p}')
-    os.chmod(p, 0o700)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or (stat.S_IMODE(info.st_mode) & 0o077)):
+        raise dash_data.DashboardError(f'unsafe directory ownership, type or permissions: {p}')
     return p
 
 
@@ -114,14 +142,16 @@ def _read_server_info(dash_home):
     info_path = home / 'server.json'
     if info_path.is_symlink():
         raise dash_data.DashboardError(f'symlink server.json refused: {info_path}')
-    if not info_path.is_file():
+    if not info_path.exists():
         return None
     try:
         st = info_path.lstat()
         if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
                 or st.st_uid != os.getuid() or (stat.S_IMODE(st.st_mode) & 0o077)):
             raise dash_data.DashboardError(f'unsafe server.json ownership, links or permissions: {info_path}')
-        return json.loads(info_path.read_text(encoding='utf-8'))
+        payload = json.loads(info_path.read_text(encoding='utf-8'))
+        _validate_server_info(payload)
+        return payload
     except (OSError, ValueError) as error:
         raise dash_data.DashboardError(f'unreadable server.json: {error}') from None
 
@@ -149,14 +179,231 @@ def _write_server_info(dash_home, payload):
         raise
 
 
-def _is_live_server(info):
-    if not isinstance(info, dict):
+def _validate_server_info(info):
+    if (not isinstance(info, dict)
+            or type(info.get('pid')) is not int or info['pid'] <= 0
+            or 'start_ticks' not in info
+            or (info['start_ticks'] is not None
+                and (type(info['start_ticks']) is not int or info['start_ticks'] <= 0))
+            or info.get('host') != '127.0.0.1'
+            or type(info.get('port')) is not int or not 1 <= info['port'] <= 65535):
+        raise dash_data.DashboardError('malformed dashboard process identity in server.json')
+
+
+def _absolute_path(raw, *, cwd, user_home):
+    raw = str(raw)
+    if raw == '~' or raw.startswith('~/'):
+        raw = str(user_home) + raw[1:]
+    elif raw.startswith('~'):
+        raw = os.path.expanduser(raw)
+        if raw.startswith('~'):
+            raise dash_data.DashboardError('cannot resolve dashboard startup path')
+    return str(Path(os.path.abspath(Path(cwd) / raw)))
+
+
+def _routing_environment(env, cwd):
+    account_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    user_home = _absolute_path(env.get('HOME') or account_home, cwd=cwd, user_home=account_home)
+    path = lambda raw: _absolute_path(raw, cwd=cwd, user_home=user_home)
+    state = path(env.get('XDG_STATE_HOME') or Path(user_home) / '.local/state')
+    base = Path(state) / 'pa2s'
+    defaults = {
+        'PA2S_HOME': None,
+        'PA2S_MEMORY_HOME': base / 'memory',
+        'PA2S_BOARD_HOME': base / 'board',
+        'PA2S_SUPERVISION_LEDGER': base / 'ledger/ledger.sqlite3',
+        'PA2S_SUPERVISION_RUNTIME': base / 'supervision/runtime',
+    }
+    routing = {'HOME': user_home, 'XDG_STATE_HOME': state}
+    for key, alias in _ROUTING_ALIASES.items():
+        value = env.get(key) or env.get(alias) or defaults[key]
+        if key in ('PA2S_HOME', 'PA2S_BOARD_HOME'):
+            value = (env.get(key) or '').strip() or (env.get(alias) or '').strip() or defaults[key]
+        routing[key] = path(value) if value is not None else None
+    for key in ('CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_DATA_HOME'):
+        routing[key] = path(env[key]) if env.get(key) else None
+    routing['PATH'] = os.pathsep.join(path(part or '.') for part in env.get('PATH', os.defpath).split(os.pathsep))
+    return routing
+
+
+def _process_environment(pid):
+    try:
+        values = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+    except OSError:
+        raise dash_data.DashboardError('cannot read the verified dashboard startup routing; recovery refused') from None
+    env = {}
+    for value in values:
+        key, sep, raw = value.partition(b'=')
+        name = os.fsdecode(key)
+        if sep and name in _PROC_ENV_KEYS:
+            env[name] = os.fsdecode(raw)
+    return env
+
+
+def _process_launcher(info, home):
+    """Verify the same owned dashboard launcher and its startup arguments via /proc."""
+    pid = info['pid']
+    proc = Path(f'/proc/{pid}')
+    try:
+        if proc.stat().st_uid != os.getuid():
+            raise dash_data.DashboardError('dashboard process belongs to another user')
+        cwd = proc.joinpath('cwd').readlink()
+        argv = [os.fsdecode(value) for value in proc.joinpath('cmdline').read_bytes().split(b'\0') if value]
+        interpreter = proc.joinpath('exe').readlink().name
+    except OSError:
+        raise dash_data.DashboardError('cannot verify dashboard launcher identity') from None
+    entry = Path(_ENTRY_PATH or os.path.abspath(__file__))
+    index = 1
+    while index < len(argv) and argv[index] in ('-B', '-u', '-E', '-I', '-s', '-S'):
+        index += 1
+    if (len(argv) <= index or not interpreter.startswith('python')
+            or Path(os.path.abspath(cwd / argv[index])) != entry):
+        raise dash_data.DashboardError('cannot verify dashboard launcher identity; process was not signaled')
+    try:
+        # Do not expose malformed foreign argv in status errors.
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            args = _build_parser().parse_args(argv[index + 1:])
+    except SystemExit:
+        raise dash_data.DashboardError('cannot verify dashboard launcher arguments') from None
+    if (args.command != 'start' or not args.foreground or getattr(args, 'host', '127.0.0.1') != info['host']
+            or getattr(args, 'port', 0) not in (0, info['port'])):
+        raise dash_data.DashboardError('cannot verify dashboard launcher arguments')
+    dash_home = getattr(args, 'dashboard_home', None)
+    if dash_home is None or dash_home.startswith('~'):
+        env = _process_environment(pid)
+        routing = _routing_environment(env, cwd)
+        user_home = routing['HOME']
+        dash_home = (dash_home or env.get('PA2S_DASHBOARD_HOME') or env.get('MRCALL_KIT_DASHBOARD_HOME')
+                     or Path(routing['XDG_STATE_HOME']) / 'pa2s/dashboard')
+    else:
+        user_home = Path.home()
+    if Path(_absolute_path(dash_home, cwd=cwd, user_home=user_home)) != home:
+        raise dash_data.DashboardError('dashboard launcher state directory does not match server.json')
+    return args, cwd
+
+
+def _verify_listener(info):
+    # The listener is IPv4 loopback by contract. Verify the recorded actual
+    # port even when the launcher requested an ephemeral port (argv port 0).
+    proc = Path(f"/proc/{info['pid']}")
+    try:
+        inodes = set()
+        for fd in proc.joinpath('fd').iterdir():
+            try:
+                target = str(fd.readlink())
+            except FileNotFoundError:
+                continue
+            if target.startswith('socket:[') and target.endswith(']'):
+                inodes.add(target[8:-1])
+        expected = f"0100007F:{info['port']:04X}"
+        for line in proc.joinpath('net/tcp').read_text(encoding='ascii').splitlines()[1:]:
+            fields = line.split()
+            if len(fields) > 9 and fields[1] == expected and fields[3] == '0A' and fields[9] in inodes:
+                return
+    except OSError:
+        pass
+    raise dash_data.DashboardError('cannot verify the recorded dashboard loopback listener')
+
+
+def _is_live_server(info, home):
+    if info is None:
         return False
-    pid = info.get('pid')
-    expected_ticks = info.get('start_ticks')
-    if not isinstance(pid, int) or not isinstance(expected_ticks, int):
+    _validate_server_info(info)
+    if not _proc_identity_available() or info['start_ticks'] is None:
+        # A dead PID is stale even when /proc is unavailable. Some older
+        # dashboard versions recorded null start ticks on those platforms.
+        # Signal 0 can prove absence, but cannot prove a live process's identity.
+        try:
+            os.kill(info['pid'], 0)
+        except ProcessLookupError:
+            return False
+        except (OSError, OverflowError):
+            raise dash_data.DashboardError('dashboard process identity cannot be verified; PID probe failed') from None
+        if not _proc_identity_available():
+            raise dash_data.DashboardError('dashboard process identity cannot be verified without Linux /proc')
+        raise dash_data.DashboardError('dashboard process start identity missing; process was not signaled')
+    if _proc_start_ticks(info['pid']) != info['start_ticks']:
         return False
-    return _proc_start_ticks(pid) == expected_ticks
+    _process_launcher(info, home)
+    _verify_listener(info)
+    if _proc_start_ticks(info['pid']) != info['start_ticks']:
+        raise dash_data.DashboardError('dashboard process changed during identity verification')
+    return True
+
+
+def _same_process(info):
+    return _proc_start_ticks(info['pid']) == info['start_ticks']
+
+
+def _recovery_options(info, home):
+    args, cwd = _process_launcher(info, home)
+    if 'startup_options' not in info:
+        # Older metadata has no routing fields. Resolve only the allowlisted
+        # variables from the verified live launcher, never print its environment.
+        routing = _routing_environment(_process_environment(info['pid']), cwd)
+        recorded = None
+    else:
+        recorded = info['startup_options']
+        if not isinstance(recorded, dict) or set(recorded) != {'dashboard_home', 'board_home', 'routing'}:
+            raise dash_data.DashboardError('invalid recorded dashboard startup options; recovery refused')
+        routing = recorded['routing']
+        if (not isinstance(routing, dict) or set(routing) != _ROUTING_KEYS
+                or any(value is not None and (not isinstance(value, str) or '\0' in value) for value in routing.values())
+                or any(not routing[key] for key in ('HOME', 'XDG_STATE_HOME', 'PA2S_BOARD_HOME', 'PA2S_MEMORY_HOME',
+                                                    'PA2S_SUPERVISION_LEDGER', 'PA2S_SUPERVISION_RUNTIME'))
+                or recorded['dashboard_home'] != str(home)):
+            raise dash_data.DashboardError('invalid recorded dashboard routing; recovery refused')
+    user_home = routing['HOME']
+    board_arg = getattr(args, 'board_home', None)
+    board = (_absolute_path(board_arg, cwd=cwd, user_home=user_home)
+             if board_arg is not None else routing['PA2S_BOARD_HOME'])
+    roots = [_absolute_path(root, cwd=cwd, user_home=user_home)
+             for root in getattr(args, 'supervision_state_dir', [])]
+    if recorded is not None and recorded['board_home'] != board:
+        raise dash_data.DashboardError('recorded board home differs from dashboard launcher; recovery refused')
+    if not isinstance(routing['PATH'], str) or any(not Path(part).is_absolute() for part in routing['PATH'].split(os.pathsep)):
+        raise dash_data.DashboardError('invalid dashboard executable search path; recovery refused')
+    if roots != info.get('supervision_state_dirs', []):
+        raise dash_data.DashboardError('cannot establish dashboard supervision roots; recovery refused')
+    for value in [board, *roots, *(value for key, value in routing.items() if key != 'PATH' and value is not None)]:
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            raise dash_data.DashboardError('invalid dashboard startup path; recovery refused')
+    board = str(dash_data.assert_no_symlinks(board))
+    roots = [str(dash_data.assert_no_symlinks(root)) for root in roots]
+    return {'dash_home': home, 'host': info['host'], 'port': info['port'],
+            'board_home': board, 'supervision_state_dirs': roots, 'routing': routing}
+
+
+def _recovery_environment(routing):
+    env = dict(os.environ)
+    for key in _ROUTING_KEYS | set(_ROUTING_ALIASES.values()):
+        env.pop(key, None)
+    env.update({key: value for key, value in routing.items() if value is not None})
+    return env
+
+
+def _signal_owned_server(info, home):
+    # Hold a kernel reference to the original process across the final identity
+    # check, so a reused PID cannot receive the shutdown signal.
+    if not hasattr(os, 'pidfd_open') or not hasattr(signal, 'pidfd_send_signal'):
+        raise dash_data.DashboardError('safe dashboard shutdown requires Linux pidfd support')
+    try:
+        fd = os.pidfd_open(info['pid'])
+    except ProcessLookupError:
+        return
+    except OSError:
+        raise dash_data.DashboardError('cannot obtain a Linux pidfd for safe dashboard shutdown; process was not signaled') from None
+    try:
+        current = _read_server_info(home)
+        if current != info:
+            raise dash_data.DashboardError('dashboard record changed before signaling; recovery refused')
+        if not _is_live_server(info, home):
+            return
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    finally:
+        os.close(fd)
 
 
 class DashboardState:
@@ -460,9 +707,10 @@ def create_server(*, host='127.0.0.1', port=0, auth_token=None, board_home=None,
 def status_dashboard(*, dash_home=None, env=None):
     home = dash_data.assert_no_symlinks(dash_data.default_dashboard_home(env) if dash_home is None else dash_home)
     info = _read_server_info(home)
+    unsupported = {} if _proc_identity_available() else {'startup_supported': False}
     if info is None:
-        return {'running': False, 'stale': False, 'dashboard_home': str(home), 'server_json': str(home / 'server.json')}
-    if _is_live_server(info):
+        return {'running': False, 'stale': False, 'dashboard_home': str(home), 'server_json': str(home / 'server.json'), **unsupported}
+    if _is_live_server(info, home):
         return {
             'running': True,
             'stale': False,
@@ -480,6 +728,7 @@ def status_dashboard(*, dash_home=None, env=None):
         'pid': info.get('pid'),
         'dashboard_home': str(home),
         'server_json': str(home / 'server.json'),
+        **unsupported,
     }
 
 
@@ -492,29 +741,84 @@ def stop_dashboard(*, dash_home=None, timeout=5.0, env=None):
         info_path = home / 'server.json'
         if info is None:
             return {'stopped': False, 'already_stopped': True, 'stale_cleaned': False}
-        if not _is_live_server(info):
+        if not _is_live_server(info, home):
             info_path.unlink(missing_ok=True)
             return {'stopped': False, 'already_stopped': True, 'stale_cleaned': True}
-        pid = info['pid']
-        expected_ticks = info.get('start_ticks')
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            current = _read_server_info(home)
-            if current and current.get('pid') == pid and current.get('start_ticks') == expected_ticks:
-                info_path.unlink(missing_ok=True)
-            return {'stopped': True, 'pid': pid, 'already_stopped': False}
+        _signal_owned_server(info, home)
+    return _wait_stopped(info, home, timeout)
 
+
+def _wait_stopped(info, home, timeout):
+    pid = info['pid']
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if not _is_live_server(info):
+        if not _same_process(info):
             with _instance_lock(home):
                 current = _read_server_info(home)
-                if current and current.get('pid') == pid and current.get('start_ticks') == expected_ticks:
-                    info_path.unlink(missing_ok=True)
+                if current and current.get('pid') == pid and current.get('start_ticks') == info['start_ticks']:
+                    (home / 'server.json').unlink(missing_ok=True)
             return {'stopped': True, 'pid': pid}
         time.sleep(0.05)
-    raise dash_data.DashboardError(f'dashboard process {pid} did not exit within {timeout}s')
+    raise dash_data.DashboardError(f'dashboard process {pid} did not exit within {timeout}s; no replacement was started')
+
+
+def _retry_command(options, routing):
+    command = ['env']
+    for key in sorted(_ROUTING_KEYS | set(_ROUTING_ALIASES.values())):
+        if routing.get(key) is None:
+            command.extend(['-u', key])
+    command.extend(f'{key}={value}' for key, value in sorted(routing.items()) if value is not None)
+    command.extend([sys.executable, _ENTRY_PATH or os.path.abspath(__file__),
+                    'start', '--dashboard-home', str(options['dash_home']),
+                    '--board-home', options['board_home'], '--port', str(options['port'])])
+    for root in options['supervision_state_dirs']:
+        command.extend(['--supervision-state-dir', root])
+    return shlex.join(command)
+
+
+def restart_dashboard(*, dash_home=None, timeout=5.0):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise dash_data.DashboardError('dashboard restart prints a fresh login token; run it in your own interactive terminal')
+    _proc_start_ticks(os.getpid())
+    home = dash_data.assert_no_symlinks(dash_data.default_dashboard_home() if dash_home is None else dash_home)
+    initial = _read_server_info(home)
+    if initial is None:
+        raise dash_data.DashboardError('dashboard is stopped; run dashboard start in your own terminal')
+    with _instance_lock(home):
+        info = _read_server_info(home)
+        if info != initial:
+            raise dash_data.DashboardError('dashboard record changed before recovery; repeat status in your own terminal')
+        if not _is_live_server(info, home):
+            raise dash_data.DashboardError('dashboard is stopped; run dashboard start in your own terminal')
+        try:
+            options = _recovery_options(info, home)
+        except dash_data.DashboardError as error:
+            raise dash_data.DashboardError(
+                f'{error}. Dashboard was not stopped. Confirm the original startup paths in your own terminal; '
+                'then use dashboard stop and dashboard start with the original --dashboard-home, --board-home, '
+                '--port and --supervision-state-dir options and routing environment.'
+            ) from None
+        routing = options.pop('routing')
+        print('Restarting the local dashboard; existing browser sessions and login token will expire.', flush=True)
+        _signal_owned_server(info, home)
+    _wait_stopped(info, home, timeout)
+    try:
+        return start_daemon(**options, env=_recovery_environment(routing))
+    except (dash_data.DashboardError, OSError) as error:
+        try:
+            current = status_dashboard(dash_home=home)
+        except (dash_data.DashboardError, OSError):
+            raise dash_data.DashboardError(
+                'original dashboard stopped but replacement status cannot be verified; inspect dashboard status before retrying. '
+                f'If stopped, retry in your own terminal:\n{_retry_command(options, routing)}'
+            ) from None
+        if current['running']:
+            raise dash_data.DashboardError(
+                f"another dashboard is already running at {current['url']} (pid {current['pid']}); it was left running"
+            ) from None
+        raise dash_data.DashboardError(
+            f'dashboard stopped but restart failed: {error}. Retry in your own terminal:\n{_retry_command(options, routing)}'
+        ) from None
 
 
 def _serve_foreground(*, host, port, dash_home, board_home=None, supervision_state_dirs=None, ready_fd=None, json_mode=False):
@@ -522,11 +826,14 @@ def _serve_foreground(*, host, port, dash_home, board_home=None, supervision_sta
     sdirs = [str(dash_data.assert_no_symlinks(d)) for d in (supervision_state_dirs or [])]
     pid = os.getpid()
     ticks = _proc_start_ticks(pid)
+    if ticks is None:
+        raise dash_data.DashboardError('cannot establish dashboard startup process identity')
+    routing = _routing_environment(os.environ, Path.cwd())
     srv = None
     try:
         with _instance_lock(dash_home):
             existing = _read_server_info(dash_home)
-            if _is_live_server(existing):
+            if _is_live_server(existing, dash_home):
                 raise dash_data.DashboardError(
                     f"dashboard server is already running (pid {existing['pid']} at http://{existing['host']}:{existing['port']}/)"
                 )
@@ -540,6 +847,11 @@ def _serve_foreground(*, host, port, dash_home, board_home=None, supervision_sta
                 'port': srv.actual_port,
                 'started_at': time.time(),
                 'supervision_state_dirs': sdirs,
+                'startup_options': {
+                    'dashboard_home': str(dash_home),
+                    'board_home': str(board_home) if board_home is not None else routing['PA2S_BOARD_HOME'],
+                    'routing': routing,
+                },
             }
             _write_server_info(dash_home, info)
     except Exception as error:
@@ -593,12 +905,13 @@ def _serve_foreground(*, host, port, dash_home, board_home=None, supervision_sta
     return 0
 
 
-def start_daemon(*, host='127.0.0.1', port=0, dash_home=None, board_home=None, supervision_state_dirs=None, json_mode=False):
+def start_daemon(*, host='127.0.0.1', port=0, dash_home=None, board_home=None, supervision_state_dirs=None, json_mode=False, env=None):
     if host != '127.0.0.1':
         raise dash_data.DashboardError(f'dashboard binds 127.0.0.1 only, refused {host!r}')
     home = dash_data.assert_no_symlinks(dash_data.default_dashboard_home() if dash_home is None else dash_home)
+    _proc_start_ticks(os.getpid())
     existing = _read_server_info(home)
-    if _is_live_server(existing):
+    if _is_live_server(existing, home):
         raise dash_data.DashboardError(
             f"dashboard server is already running (pid {existing['pid']} at http://{existing['host']}:{existing['port']}/)"
         )
@@ -620,6 +933,7 @@ def start_daemon(*, host='127.0.0.1', port=0, dash_home=None, board_home=None, s
             stderr=subprocess.DEVNULL,
             start_new_session=True,
             pass_fds=(w_fd,),
+            env=env,
         )
     except Exception:
         os.close(r_fd)
@@ -675,7 +989,7 @@ def _build_common_parser():
     return common
 
 
-def main(argv=None):
+def _build_parser():
     common = _build_common_parser()
     parser = argparse.ArgumentParser(description='PA2S local-only operator dashboard server', parents=[common])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -687,8 +1001,12 @@ def main(argv=None):
 
     sub.add_parser('status', parents=[common], help='Show dashboard server status without creating files')
     sub.add_parser('stop', parents=[common], help='Stop the running dashboard server cleanly')
+    sub.add_parser('restart', parents=[common], help='Recover login in your own terminal and invalidate existing sessions')
+    return parser
 
-    args = parser.parse_args(argv)
+
+def main(argv=None):
+    args = _build_parser().parse_args(argv)
     dash_home_arg = getattr(args, 'dashboard_home', None)
     board_home_arg = getattr(args, 'board_home', None)
     host_arg = getattr(args, 'host', '127.0.0.1')
@@ -730,8 +1048,13 @@ def main(argv=None):
                 if st['running']:
                     print(f"running pid={st['pid']} url={st['url']}")
                 else:
-                    print('stopped' + (' (stale server.json detected)' if st.get('stale') else ''))
+                    print('stopped' + (' (stale server.json detected)' if st.get('stale') else '')
+                          + (' (startup requires Linux /proc)' if st.get('startup_supported') is False else ''))
             return 0
+        if args.command == 'restart':
+            if json_mode or any(hasattr(args, field) for field in ('board_home', 'host', 'port', 'supervision_state_dir')):
+                raise dash_data.DashboardError('restart uses the existing dashboard configuration and interactive terminal output; supply only --dashboard-home if needed')
+            return restart_dashboard(dash_home=home)
         if args.command == 'stop':
             res = stop_dashboard(dash_home=home)
             if json_mode:

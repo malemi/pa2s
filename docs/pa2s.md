@@ -26,9 +26,10 @@ What did we decide yesterday about duplicate checkout invoices, and what did I r
 ```
 
 Your agent invokes `recall` (a skill on Claude Code, Codex, and Antigravity
-CLI, `/recall` on OpenCode), searches your recorded prompts, assistant
-answers, and handoffs from imported sessions, and helps you recover prior
-decisions and rejections even after compaction.
+CLI, and OpenCode, with `/recall` also available on OpenCode), searches your
+recorded prompts, assistant answers and handoffs from imported sessions, and
+helps you recover prior decisions and rejections even after compaction. A
+decision-only question remains a search.
 
 [What gets stored and where](https://github.com/malemi/pa2s/blob/main/docs/memory.md)
 
@@ -37,8 +38,14 @@ decisions and rejections even after compaction.
 ## 02 · CONTINUITY — *“The test still fails. Good. We know where to start.”*
 
 Imagine a checkout service that sends two receipts whenever a payment request
-is retried. At the end of a debugging session in **Codex**, type `$ai-new`. The
-agent writes a seven-field handoff only when you ask. Here is an example.
+is retried. At the end of a debugging session in **Codex**, ask:
+
+```text
+Save this progress so I can finish it in a fresh session.
+```
+
+Name the destination if you want to switch clients. The agent writes a
+seven-field handoff when you ask it to preserve progress. Here is an example.
 
 - **Goal** — One payment produces one receipt, even on retry.
 - **Constraints** — Keep the payment gateway idempotency key untouched.
@@ -48,18 +55,25 @@ agent writes a seven-field handoff only when you ask. Here is an example.
 - **Next** — Check whether both requests enqueue a notification job.
 - **Ask** — None.
 
-Next morning, close Codex, open **Antigravity (`agy`)** or **Claude Code** in
-the same repository, and type `/ai-resume`. No session ID to paste to resume a
-project session (or pass an ID prefix or session name to target one
-explicitly): PA²S reads your local per-project store, selects among the
-project's other sessions (deprioritizing still-running Claude Code sessions when
-another candidate exists, so an older non-running candidate may be selected),
-loads its latest valid handoff when recorded and imported (falling back to
-available operator messages and the closing exchange when a session lacks a
-valid checkpoint or has an incomplete import), and helps you continue from
-`Next` or the available context.
+Next morning, close Codex and open **Antigravity (`agy`)** or **Claude Code** in
+the same repository. Ask:
 
-*(Claude Code, Codex, and Antigravity CLI handoffs are verified with a real model; OpenCode’s `/ai-new` and `/ai-resume` install the same way and are verified with a fixture provider only.)*
+```text
+Continue the earlier duplicate checkout receipt investigation; honor the decision we made.
+```
+
+PA²S provides the recorded candidates for the project. The agent finds the
+earlier task, restores its handoff, subsequent operator messages and closing
+exchange, and continues from the available context. When the evidence leaves
+several plausible candidates, it asks you which work to continue. You can also
+use the explicit `/ai-new` and `/ai-resume [ID-OR-NAME]` commands (`$` in Codex).
+Bare resume selects another session using the project's existing recency rules.
+
+Controlled native TUI trials cover four transitions through Claude Code, Codex
+and Antigravity CLI, including earlier-task selection, pending outputs and
+ordinary-work boundaries. OpenCode handoffs and conversational routing have
+installed and fixture evidence only. [Read the handoff contract and measured
+limits](memory.md#the-checkpoint).
 
 ---
 
@@ -93,30 +107,39 @@ What your teammate gets on `git pull` is the signal you chose to commit:
 - The architectural decision to enforce idempotency on the notification queue
 - The current state in `docs/active-context.md`
 
-When their agent starts in the repo, `doc-start` loads those documents in one
-step so nobody re-debates settled choices.
+If their client loads the managed root `AGENTS.md` instructions of the v9
+harness, those instructions guide `doc-start` before source investigation.
+Use `pa2s status` to inspect setup. If instruction loading is uncertain or
+orientation is omitted, explicitly invoke `/doc-start` (`$doc-start` in Codex)
+and confirm the project state before giving the agent the task. Use
+`/doc-create` (`$doc-create` in Codex) if the repository has no harness.
 
 ---
 
 ## 05 · DISCIPLINE — *“All tests passed.” Which ones?*
 
-Before writing a line of code for a substantial change, an independent
-**reviewer** checks the brief and plan for hidden gaps. During implementation,
-**debugger**, **execute**, and **verify** keep diagnosis separate from fixes.
+For a substantial change, the harness calls for independent **reviewer** gates
+on the brief and plan before implementation. During implementation, the agent
+can use **debugger**, **execute**, and **verify** for bounded, independent work.
 
 Claude Code and OpenCode use role models selected by `/ai-budget`. Switch tiers
 offline, refresh model choices from the free catalogue with `/ai-budget refresh`,
 or opt into automatic refresh with `/ai-budget auto on` on a copy installation.
 Codex and Antigravity (`agy`) roles inherit the session model. On OpenCode,
 `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and
-`orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. Meanwhile, the
-harness-style docs loop — a thin `AGENTS.md`
-index plus a living `docs/active-context.md` snapshot — keeps every fresh session
-grounded. When work wraps up, `doc-end` runs a script that checks links, metadata
-and structure, and `doc-critic`, a model that compares the documents affected by
-the work with the code. The workflow asks for a check through the path your user
-takes, not only unit tests.
+`orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
+With the managed instructions loaded, ask for the checkout fix in your own
+words. The thin `AGENTS.md` index and living `docs/active-context.md` snapshot
+provide context for orientation. For substantial work, approved milestones
+precede `doc-end`. Applicable closure runs a mechanical check of links, metadata
+and structure, `doc-critic` to compare affected documents with the code, and a
+separate final development review before advancing the baseline. The workflow
+asks for a check through the path your user takes. Explicit `/doc-end`
+(`$doc-end` in Codex) remains available when closure is needed. A client can
+still omit a workflow.
+
+[Measured request scopes and setup fallback](user-guide.md#verified-ordinary-request-scopes) ·
 [Follow the full lifecycle](https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md)
 
 ---
@@ -128,7 +151,15 @@ repository to check whether the retry fix covers a duplicate payment request?
 With the optional board, ask Claude to register and wait for an addressed
 message. Codex sends the question, Claude receives it, investigates and replies
 on the board. Codex can wait for the answer at zero model tokens during the
-shell wait. See the [two-session walkthrough](user-guide.md#make-two-agents-talk).
+shell wait.
+
+To coordinate several peers, give the waiting prompt to two receiving sessions.
+Once both are ready, ask your lead to send each an independent question and
+return the combined answers using the board only. The lead handles addressing,
+matching replies and a finite deadline, and reports what is saved, delivered
+and answered. A controlled headless Linux trial records two questions, two
+matching answers and four delivered receipts across Claude Code and Codex.
+See the [walkthrough](user-guide.md#make-two-agents-talk).
 
 The board works on its own. Add the dashboard and experimental supervision
 on Linux with `--features doc-harness,memory,board,dashboard,supervision`
@@ -145,6 +176,11 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
   already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
 - **Local `127.0.0.1` operator dashboard (Linux, dormant by default):** an ephemeral-token
   browser control room showing `recall` handoffs and the live `board` feed.
+  Ask `Open the PA²S dashboard.` The agent checks credential-free status and
+  gives you the verified local URL if running. For first login or a lost token,
+  run the supplied start or recovery command in your own ordinary terminal and
+  enter the displayed token directly in your local browser. Recovery signs out
+  existing browser sessions and retains the verified configuration and local data.
   The dashboard alone can read existing supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. *(Inside a single OpenCode workspace, **`/orchestrator`**
   runs an in-session engineering lead directly.)*
@@ -159,9 +195,7 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
 curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
 ```
 
-Then open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`** — or run
-`/ai-new` → `/ai-resume` (Claude Code or Antigravity CLI; `$ai-new` → `$ai-resume`
-in Codex) right away.
+Then open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`**, or ask your agent to save your progress for a fresh session. Explicit `/ai-new` and `/ai-resume` commands (`$` in Codex) are available too.
 
 In your terminal, `pa2s help` lists maintenance commands, `pa2s status` checks
 installation and project health without importing sessions, and

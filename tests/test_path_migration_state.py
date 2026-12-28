@@ -403,6 +403,40 @@ def test_running_dashboard_relocated_with_explicit_roots(roots, monkeypatch):
                 migration.dashboard_control({'cli': str(location / 'dashboard'), 'home': str(state / 'dashboard'), 'port': port}, False)
 
 
+def test_dashboard_plan_skips_dead_predecessor_pid_without_proc(roots, monkeypatch):
+    monkeypatch.delenv('PA2S_DASHBOARD_HOME', raising=False)
+    monkeypatch.delenv('MRCALL_KIT_DASHBOARD_HOME', raising=False)
+    _, old, _, _ = roots
+    dashboard_home = old / 'dashboard'
+    dashboard_home.mkdir(mode=0o700)
+    record = dashboard_home / 'server.json'
+    dead = subprocess.Popen([sys.executable, '-c', 'pass'])
+    dead.wait(timeout=10)
+    # The predecessor wrote null start ticks on macOS, where /proc is absent.
+    info = {'pid': dead.pid, 'start_ticks': None, 'host': '127.0.0.1', 'port': 12345}
+    record.write_text(json.dumps(info))
+    record.chmod(0o600)
+    cli = ROOT / 'shared/scripts/dashboard.py'
+    run = subprocess.run
+    simulated = ("import runpy, sys; module = runpy.run_path(sys.argv[1]); "
+                 "server = module['_load_dashboard_pkg'](); sys.platform = 'darwin'; "
+                 "raise SystemExit(server.main(sys.argv[2:]))")
+
+    def run_without_proc(argv, **kwargs):
+        assert argv[:3] == [sys.executable, '-B', str(cli)]
+        return run([sys.executable, '-B', '-c', simulated, *argv[2:]], **kwargs)
+
+    monkeypatch.setattr(migration.subprocess, 'run', run_without_proc)
+    monkeypatch.setattr(migration.sys, 'platform', 'darwin')
+    assert migration.dashboard_plan([old], cli, []) == []
+    assert json.loads(record.read_text()) == info
+    info['pid'] = os.getpid()
+    record.write_text(json.dumps(info))
+    with pytest.raises(ValueError, match='cannot establish dashboard status'):
+        migration.dashboard_plan([old], cli, [])
+    assert json.loads(record.read_text()) == info
+
+
 @pytest.mark.parametrize('kind', ['catalog', 'ledger', 'goals', 'state', 'external-state'])
 def test_late_structured_rows_and_databases_refused_before_move(roots, kind):
     home, old, new, config = roots

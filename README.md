@@ -20,8 +20,8 @@ PA²S walks you through short hands-on lessons in your own client. The installer
 
 You get two features:
 
-- **Handoffs and recall.** `/ai-new` writes down what the session decided and what comes next. `/ai-resume` continues from there in a fresh session, in the same client or another one. `recall` searches the project's earlier sessions. The record stays on your machine, outside Git.
-- **Project documents.** `/doc-create` gives a repository a short index and a snapshot of its current state. Agents read them first with `/doc-start`, then update and check them with `/doc-end`.
+- **Handoffs and recall.** Ask your agent to save your progress for a fresh session or another client, then ask the new session to continue the earlier work. `ai-new` records the handoff, `ai-resume` restores it, and `recall` searches past decisions. The record stays on your machine, outside Git.
+- **Project documents.** Set up a shared index and current-state snapshot with `doc-create`. In a client that loads the managed `AGENTS.md` instructions, describe your task normally and the harness guides orientation, reviews and applicable closure.
 
 In Codex, type `$` in place of `/`.
 
@@ -116,7 +116,21 @@ This removes the files and hooks that the kit installed. It keeps files you have
 
 Picture this: you got carried away discussing a feature with your agent for an hour — refining requirements, ruling out dead ends, locking down constraints — and the context window is nearly full. Now the agent finally understands what to build, **but you know the next auto-`compact` is about to hit and silently flatten an hour of decisions.**
 
-Instead of gambling on compaction, hand off to a clean session in the same Git repository:
+Ask your agent to save the progress you want to carry forward:
+
+```text
+Save this progress so I can finish it in Codex.
+```
+
+Name the client you actually want to use, then open a fresh session in the same Git repository. Ask it to continue the earlier task:
+
+```text
+Continue the earlier report-export work; honor the decision we made.
+```
+
+Replace the task description with your own. The agent inspects recorded candidates and restores the matching session. If the evidence leaves several plausible matches, it asks you which work to continue using recognizable task descriptions. A question about a past decision alone uses recall search.
+
+The explicit commands are available too:
 
 | Step | Claude Code | Codex | Antigravity (`agy`) | OpenCode¹ |
 |---|---|---|---|---|
@@ -124,9 +138,9 @@ Instead of gambling on compaction, hand off to a clean session in the same Git r
 | **2. Fresh context / switch** | `/clear` or close | `/new` or close | New session or close | New session or close |
 | **3. Resume from `Next`** | `/ai-resume` | `$ai-resume` | `/ai-resume` | `/ai-resume` |
 
-The handoff has seven fields: `Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next` and `Ask`. `/ai-resume` finds the project's most recent other session, so there is no session ID to copy. It loads that session's latest handoff, what you said after it and the closing exchange. If the session has no handoff, it loads your messages instead.
+The handoff has seven fields: `Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next` and `Ask`. Bare `/ai-resume` selects another session using the project's recency rules. It loads that session's latest handoff, what you said after it and the closing exchange. If the session has no handoff, it loads your messages instead.
 
-*(¹ The OpenCode handoff commands pass fixture tests and have not been tried with a real model.)*
+*(¹ Controlled real-client trials cover both directions through Codex between Claude Code and Antigravity, including task-specific selection and ordinary-work boundaries. OpenCode handoffs have fixture coverage only. See the [measured limits](docs/platforms.md).)*
 
 To recover a past decision without starting a new session, ask:
 
@@ -171,32 +185,31 @@ Codex investigates and replies. Claude gives you the answer, and both can
 check their delivery receipts. The agents handle the IDs and shell commands.
 Waiting on the board uses no model tokens while the shell is blocked.
 
-The [two-session walkthrough](docs/user-guide.md#make-two-agents-talk) covers
-this flow, optional native delivery and technical troubleshooting.
+To coordinate two workers, prepare both receiving sessions with the first prompt. Then tell the lead which independent questions to ask and request the combined answers. Once the peers are waiting, the operator talks only to the lead. A controlled Claude Code lead and Claude Code/Codex peer trial records two questions, two matching answers and four delivered receipts.
+
+The [walkthrough](docs/user-guide.md#make-two-agents-talk) covers both flows, optional native delivery and recovery.
 
 ---
 
 ## Harness-Style Docs — Why Your Agent Needs Them
 
-Coding agents break down when they rely on stale Markdown or jump straight into editing without alignment. Set up your repository by asking your agent:
+In a Git repository with the v9 documentation harness and the client loading its managed root `AGENTS.md` instructions, describe your actual task. For example:
 
 ```text
-Set up this Git project with doc-create.
+Add a command that exports the current project's report as JSON. Make sure it works and finish the work.
 ```
 
-Then include this in a task request:
+A complete run of this substantial example passed on Claude Code 2.1.357 (Fable 5.2, medium effort, interactive auto mode). Codex and Antigravity have narrower [verified request scopes](docs/harness-runtime-support.md#ordinary-task-evidence). The lifecycle depends on instruction loading and model compliance. Host permission prompts can still occur.
 
-```text
-Use doc-start before working on my task, follow the project’s review workflow, and run doc-end when finished.
-```
+For a repository without the harness, ask `Set up this Git project with doc-create.` Run `pa2s status` to inspect setup. If instruction loading is uncertain or the agent skips orientation, invoke `/doc-start` explicitly (`$doc-start` in Codex), confirm the current state, then ask for your task. `/doc-create` and `/doc-end` (`$doc-create` and `$doc-end` in Codex) remain available for setup and applicable closure. Resolve any version or missing-workflow diagnostic before work.
 
-Harness-style docs give agents something to read before they start and to check before they stop.
+Harness-style docs give the agent context to read before work and evidence to check before closing it.
 
 <div align="center">
   <img src="docs/assets/pa2s-harness.svg" alt="Harness-style docs loop: /doc-create, /doc-start, brief/review/plan/build, /doc-end + doc-critic" width="100%" />
 </div>
 
-- **High-signal context without bloat:** a thin root `AGENTS.md` index and a living snapshot (`docs/active-context.md`) give every fresh session, and every teammate on `git pull`, the current state without the history.
+- **High-signal context without bloat:** a thin root `AGENTS.md` index and living snapshot (`docs/active-context.md`) give oriented sessions and teammates the current state without the history.
 - **Catch bad framing before writing code:** substantial work starts with a written brief and a plan, each checked by an independent `reviewer`. Small reversible fixes stay on a lightweight fast path.
 - **Two different checks at the end:** `doc-check.py`, a script, checks links, metadata and structure. `doc-critic`, a model, compares the documents affected by the work with the code and reports what does not match, such as dead code documented as live. Being a model, it can miss a mismatch.
 - **Tool-agnostic team memory:** it is plain Markdown in Git, so any agent and any teammate can read it.
@@ -213,7 +226,7 @@ Harness-style docs give agents something to read before they start and to check 
 
 - **Shared local `board` (`--features board`):** an owner-only SQLite board where sessions post updates, claim scopes, link handoffs, raise or lift `HOLD` / `VETO` markers, and address questions and replies to peers.
 - **Reactive communication:** Claude Code, Codex, OpenCode and `agy` support addressed peer delivery, with hop and spend guards for native pushes, an optional relay (`board router`, off by default), and recorded delivery receipts. All five clients can pull from the board. Linux CLI wakeup, router lifecycle and read-only client discovery are verified. Live sends into real client daemons and macOS watcher execution have simulated coverage only.
-- **Local dashboard (`--features dashboard`, Linux):** a browser page over handoffs, the live board and recorded spend. Ask your agent to start the local PA²S dashboard and tell you how to sign in.
+- **Local dashboard (`--features dashboard`, Linux):** a browser page over handoffs, the live board and recorded spend. Ask your agent `Open the PA²S dashboard.` It checks status and returns the local URL when running. For first sign-in or a lost token, run the supplied start or recovery command in your own ordinary terminal and enter its token directly in your browser.
 - **Cross-runtime `supervisor` (`--features supervision`, experimental, Linux):** checks progress and board vetoes over running Claude Code and Codex sessions. Give your supervisor the target session, task, success criteria and token limit. For example, “Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.”
 
 See [`docs/board-and-dashboard.md`](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md) and [`docs/supervision.md`](https://github.com/malemi/pa2s/blob/main/docs/supervision.md).
@@ -226,7 +239,7 @@ Ask your agent for the role you need. For example, “Ask an independent reviewe
 
 | Category | Commands & Skills | Purpose |
 |---|---|---|
-| **Continuity & memory** | `ai-new`, `ai-resume`, `recall` | Save a handoff, resume the latest session or one you name, search the project's history. |
+| **Continuity & memory** | `ai-new`, `ai-resume`, `recall` | Ask to save work, continue an earlier task or recover recorded decisions. Explicit commands remain available. |
 | **Tutorial & discovery** | `pa2s-tutorial`, `ai-help`, `ai-tutorial` | Walk through the kit, list what is installed, explain it. |
 | **Terminal maintenance** | `pa2s help`, `pa2s status`, `pa2s update` | Discover the kit, inspect health, and update verified installed selections. |
 | **Project documents** | `doc-create`, `doc-start`, `doc-end`, `doc-critic` | Set up `docs/`, read the current state, close the work, compare documents with code. |
