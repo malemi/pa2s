@@ -566,8 +566,13 @@ exactly once.
 
 GitHub runs the same shell and Python tests on Linux for every pull request and
 every push to `main`. On macOS it installs, uses and removes the kit with Apple's
-own bash and Python (`.github/workflows/tests.yml`). `release.sh` does not read
-those results: check that both jobs passed on the commit before releasing it.
+own bash and Python (`.github/workflows/tests.yml`). Manual dispatch can select
+a standard hosted macOS runner. Its default runs both jobs. Use `macos_only=true`
+for allocation recovery after verifying an actual successful Linux job on the
+same release commit. The workflow preserves the Apple Bash and Python preflight
+on every runner. `release.sh` does not read CI results. Before release, the lead
+checks both actual successful job conclusions on the exact commit, including
+when they come from separate runs. Skipped and unallocated jobs supply no pass.
 
 An explicit operator request to defer tests permits `--skip-tests`; the script
 reports shell/Python testing as deferred and retains all other release checks.

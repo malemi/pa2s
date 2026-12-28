@@ -66,7 +66,12 @@ status: completed
   after the second failure. This does not establish a general outage or current
   availability of another pool. The completed development gates remain valid at
   `49cfb29`; prior macOS success does not satisfy the exact release commit gate.
-  The release-only CI recovery amendment below requires a fresh plan review.
+  The release-only CI recovery amendment below is independently approved at
+  `c932087`. The workflow implementation at `42ad2f9` is independently approved:
+  Actionlint, 14 shell blocks and 15 event/input scheduling cases pass. The
+  workflow recovery preserves every test step and enables an explicit standard
+  macOS pool choice for same-commit allocation recovery. Actual release CI and
+  archive checks remain required.
 
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.

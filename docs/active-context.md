@@ -102,7 +102,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Next
 
-- Publish the coordinated v9.29.0 human-first UX release ([maintenance](execution-plans/2026-12-28-human-first-cli.md), [continuity](execution-plans/2026-12-28-conversational-continuity-and-coordination.md), [lifecycle](execution-plans/2026-12-28-conversational-documentation-lifecycle.md)). Exact integrated CI, published-page checks and all three independent closures pass. Release-commit CI, publication and actual attached-archive verification remain (op-8307f7d995).
+- Publish the coordinated v9.29.0 human-first UX release ([maintenance](execution-plans/2026-12-28-human-first-cli.md), [continuity](execution-plans/2026-12-28-conversational-continuity-and-coordination.md), [lifecycle](execution-plans/2026-12-28-conversational-documentation-lifecycle.md)). Exact integrated CI, published-page checks and all three independent closures pass. The reviewed CI allocation recovery allows a standard macOS runner choice and a diagnostic macOS-only run after Linux has passed on the same release commit. Exact release-commit CI, publication and actual attached-archive verification remain (op-8307f7d995).
 
 - The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) has M3 and M4 pending for the session-model roles on Codex and Antigravity CLI.
 
