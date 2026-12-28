@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 
 # Human-first discovery, maintenance and health
