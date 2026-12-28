@@ -16,7 +16,14 @@ status: active
   installed-content/fixture evidence only.
 - M3 first pass: independent verdict `REVISE`. Three rows pass and four
   fail; see the first-pass table and amended repair/retry sequence below.
-  M4 and closure remain pending; ordinary substantial delivery is unproved.
+- Renewed M2: independently approved, commit `3436d49`; the size-neutral
+  `doc-end` retention/order repair passes 19 focused checks and installed
+  copy/symlink identity. The managed block and `doc-start` stay unchanged.
+- M3: independently approved after renewed Claude full and Codex
+  documentation-only passes, then the Antigravity interactive single-model
+  fast-path pass. The previous Orchestrator/permission-denied attempts and
+  failed review-only row remain recorded limitations. M4 public guidance
+  and closure remain pending; the observed client-specific paths pass.
 
 [Approved brief](../briefs/2026-12-28-conversational-documentation-lifecycle.md),
 commit `690326e`. Claude Code, Antigravity CLI and the Codex lead approved the

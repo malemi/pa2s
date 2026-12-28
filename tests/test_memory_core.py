@@ -886,6 +886,40 @@ class CommandOutputTests(MemoryCase):
         self.assertIn('2026-01-02', out)
         self.assertNotIn('1767', out)
 
+    def test_help_routes_do_not_load_memory_or_create_a_store(self):
+        installed = self.kit_home / 'recall'
+        shutil.copyfile(CLI, installed)
+        commands = ('search', 'session', 'resume', 'show', 'open', 'reconcile', 'status',
+                    'import', 'accounting', 'forget', 'hook', 'slice', 'on', 'off')
+        top_level = [('-h',), ('--help',), ('help',), ('--json', 'help'),
+                     (f'--project={self.repo}', '--help')]
+        for args in top_level:
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, str(installed), *args], cwd=self.base,
+                                        text=True, capture_output=True, env=self.env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, '')
+                for command in commands:
+                    self.assertIn(command, result.stdout)
+                self.assertIn('recall search help', result.stdout)
+        for command in commands:
+            for flag in ('-h', '--help'):
+                with self.subTest(command=command, flag=flag):
+                    result = subprocess.run([sys.executable, str(installed), command, flag], cwd=self.base,
+                                            text=True, capture_output=True, env=self.env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, '')
+                    self.assertIn(f'usage: recall {command}', result.stdout)
+                    self.assertIn('Example: recall', result.stdout)
+        self.assertEqual(list(self.kit_home.iterdir()), [installed])
+        self.assertFalse(self.store_root.exists())
+
+    def test_explicit_search_help_still_searches_and_multiword_implicit_search_is_retained(self):
+        self.write(self.user('u2', 'help me find the prior direction'), mode='a')
+        self.assertIn('help me find the prior direction', self.cli_out('search', 'help'))
+        self.assertIn('help me find the prior direction', self.cli_out('help', 'direction'))
+        self.assertIn('help me find the prior direction', self.cli_out(f'--project={self.repo}', 'search', 'help'))
+
     def test_usage_errors_are_refused(self):
         self.assertEqual(self.cli().returncode, 2)
         result = self.cli('search', '--context', '-1', 'FXCITE')
@@ -911,6 +945,27 @@ class RecallStatusDeliverableTests(MemoryCase):
         self.assertIsNotNone(payload['last_import_at'])
         self.assertEqual(payload['hook_log']['failure_count'], 2)
         self.assertEqual(payload['hook_log']['recent'], ['claude Stop boom-1', 'claude Stop boom-2'])
+
+    def test_human_status_formats_counts_and_actions_without_raw_dictionaries(self):
+        self.write(self.user('u1', 'FXSTATUS hello'))
+        (self.kit_home / 'recall').touch()
+        self.store_root.mkdir()
+        (self.store_root / 'hook.log').write_text('claude Stop boom-1\nclaude Stop boom-2\n')
+        output = self.cli_out('status')
+        self.assertIn('Messages by client, origin and state:', output)
+        self.assertIn('operator / imported: 1', output)
+        self.assertIn('Findings: 0', output)
+        self.assertIn('Valid checkpoints: none recorded', output)
+        self.assertIn('Automatic memory registration:', output)
+        self.assertIn('claude: installed; not fully enabled', output)
+        self.assertIn('Retention: 30 days (default)', output)
+        self.assertIn('recall on claude', output)
+        self.assertIn('Hook log: 2 failures recorded', output)
+        self.assertIn('claude Stop boom-2', output)
+        self.assertIn('Last import: 20', output)
+        self.assertNotIn("{'", output)
+        self.assertNotIn('FXSTATUS hello', output)
+        self.assertEqual(self.status()['counts'], {'claude': {'operator': {'imported': 1}}})
 
     def test_retention_reads_a_configured_cleanup_period_not_the_default(self):
         (self.base / 'home/.claude').mkdir()

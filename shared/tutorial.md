@@ -69,6 +69,12 @@ CLI (with `~/.config/pa2s/ai-tutorial.sh` for printed capability notes).
 For a guided, step-by-step hands-on walkthrough across any client, ask your
 agent *"I want to do a pa2s tutorial"* to invoke the `pa2s-tutorial` skill.
 
+In a terminal, `pa2s help` discovers maintenance commands. `pa2s status`
+reports local installation, hook and project health without creating a store
+or importing sessions. If the short command is unavailable, use
+`~/.config/pa2s/pa2s status`. The discovery and tutorial helpers support
+`-h` and `--help` for their own syntax.
+
 Reach for it when you cannot remember whether something is installed here or on
 the other machine, or after an install, to see what landed. It reports the
 Claude router's persistent flag and registration state. When the re-read hook
@@ -308,6 +314,9 @@ OpenCode, and Antigravity CLI clients while leaving Codex in its existing state
 (whether off or already enabled): to activate Codex, name it explicitly
 (`python3 ~/.config/pa2s/recall on codex`) and then trust the
 registered hooks inside Codex's `/hooks` view.
+
+Use `pa2s status` for a read-only health summary. Detailed `recall status`
+can initialize a project store and refresh its session history.
 Run `python3 ~/.config/pa2s/recall` with `TERM...` to search newest
 first; `session`, `show`, `open`, and `status` (with `--json` for per-file
 finding details) cover a session's own messages, one message's context, this

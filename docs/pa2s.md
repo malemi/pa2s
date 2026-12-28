@@ -163,4 +163,10 @@ Then open a client with the tutorial skill and type **`"I want to do a pa2s tuto
 `/ai-new` → `/ai-resume` (Claude Code or Antigravity CLI; `$ai-new` → `$ai-resume`
 in Codex) right away.
 
+In your terminal, `pa2s help` lists maintenance commands, `pa2s status` checks
+installation and project health without importing sessions, and
+`pa2s update --dry-run` previews a preserving copy update. For older
+installations and source-backed checkouts, see the
+[maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
+
 To uninstall: `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/uninstall.sh | bash -s -- --yes` (`--dry-run` in place of `--yes` only lists what it would remove).
