@@ -24,8 +24,17 @@ status: active
 - M5: the final installed update and first-upgrade/symlink fixtures pass;
   a real supported default tutorial completes lessons 0–5 hands-on and presents
   the absent optional board in lesson 6. The actual published page matches
-  tested bytes. The exact CI run for `baac511` includes new macOS launcher
-  assertions and is pending completion. M5 and closure remain open.
+  tested bytes. The [CI run for `baac511`](https://github.com/malemi/pa2s/actions/runs/52345552220)
+  passes all macOS steps and Linux shell tests, with three Linux Python summary
+  text assertion failures (1193 passed, 28 skipped). No installer state or
+  ownership assertion fails. The M5 reviewer returns `REVISE`.
+- Renewed M4: independently approved, commit `af43c7b`. The informative
+  automatic-av retirement and dormant supervision statements are restored
+  without changing prior test assertions. Both affected Python test files pass
+  (9 passed, 2 root-only skips); the integrated default bootstrap is 18 lines,
+  verbose 133, active 22, and all-dormant 34. Installed launcher and inventory
+  bytes, help, status and version checks pass. M5 requires the exact corrected
+  integration CI before its reviewer can approve.
 
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.

@@ -27,8 +27,12 @@ status: active
 - M4: independently approved, commit `860ea6b`, integrated on `main` at
   `408e0f0`. The exact installed tutorial and discovery on all four clients,
   local Chromium copy/prerequisite at 1440/390/320 px, and unchanged workflow
-  bytes and prior P0/P1 copy controls pass. Public deployment, exact final
-  integration CI, closure and release remain pending.
+  bytes and prior P0/P1 copy controls pass. The [Pages deployment](https://github.com/malemi/pa2s/actions/runs/52350042174)
+  succeeds on the integrated commit. The live HTTPS response matches all
+  106,020 HTML bytes, and ten real browser copy controls and the adjacent
+  prerequisite/fallback pass on desktop and two mobile widths. The subsequent
+  installer report repair and guide corrections preserve the tested HTML and
+  model-facing workflow bytes.
 
 [Approved brief](../briefs/2026-12-28-conversational-documentation-lifecycle.md),
 commit `690326e`. Claude Code, Antigravity CLI and the Codex lead approved the
