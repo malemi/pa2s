@@ -1,4 +1,4 @@
-<!-- mrcall-ai-kit:codex-agents:start -->
+<!-- pa2s:codex-agents:start -->
 If you are the lead Codex session in a repository with `docs/.doc-profile`,
 follow the managed lifecycle block in that repository's `AGENTS.md`. Before
 source investigation for any repository request, personally run the applicable
@@ -26,4 +26,4 @@ for decided work. Do not treat `docs/.doc-profile` as an
 agent profile. If the custom agents are absent, report that limitation rather
 than claim a kit review occurred.
 {{MANDATE_COMPLETION}}
-<!-- mrcall-ai-kit:codex-agents:end -->
+<!-- pa2s:codex-agents:end -->

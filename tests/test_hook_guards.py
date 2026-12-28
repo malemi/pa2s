@@ -22,7 +22,7 @@ def load(path):
 
 
 def at_home(home):
-    clean = {name: value for name, value in os.environ.items() if name not in ('MRCALL_KIT_HOME', 'CODEX_HOME')}
+    clean = {name: value for name, value in os.environ.items() if name not in ('PA2S_HOME', 'MRCALL_KIT_HOME', 'CODEX_HOME')}
     return mock.patch.dict(os.environ, {**clean, 'HOME': str(home)}, clear=True)
 
 

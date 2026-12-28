@@ -91,7 +91,7 @@ completed=subprocess.run([sys.executable,sys.argv[1],'hook','--runtime',sys.argv
 try:
  data=json.loads(payload)
  result=json.loads(completed.stdout)
- state=Path(os.environ['MRCALL_KIT_HOME'])/'auto-av/state'/(hashlib.sha256((sys.argv[2]+'\0'+data.get('session_id','')).encode()).hexdigest()+'.json')
+ state=Path(os.environ['PA2S_HOME'])/'auto-av/state'/(hashlib.sha256((sys.argv[2]+'\0'+data.get('session_id','')).encode()).hexdigest()+'.json')
  record={'payload':data,'result':result,'exit':completed.returncode,'routing_state':json.loads(state.read_text()) if state.is_file() else None}
  line=(json.dumps(record)+'\n').encode()
  events=Path(sys.argv[3])
@@ -199,7 +199,8 @@ def run_trial(directory, runtime, positive, *, upstream, budget, native_home=Non
     hooks = {'hooks': {event: [{'hooks': [{'type': 'command', 'command': command,
               'timeout': 35 if event == 'Stop' else 3}]}]
               for event in ('UserPromptSubmit', 'Stop', 'SessionEnd')}}
-    env = dict(os.environ, MRCALL_KIT_HOME=str(kit), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+    env = dict(os.environ, PA2S_HOME=str(kit), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+    env.pop('PA2S_AUTO_AV_SELECTOR', None)
     env.pop('MRCALL_AUTO_AV_SELECTOR', None)
     env.pop('CLAUDECODE', None)
     relay = Relay(upstream, budget=budget, case_limit=6 if positive else 2,

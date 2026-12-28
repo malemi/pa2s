@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-CLI = os.environ.get('AI_KIT_SUPERVISION_TEST_CLI', str(ROOT / 'shared/supervision/cli.py'))
+CLI = os.environ.get('PA2S_SUPERVISION_TEST_CLI', str(ROOT / 'shared/supervision/cli.py'))
 MANDATE = 'Supervise the lead until the report exists. Spend at most 50000 tokens.'
 
 
@@ -28,7 +28,7 @@ def isolate(case):
     temp = tempfile.TemporaryDirectory()
     case.addCleanup(temp.cleanup)
     root = Path(temp.name)
-    saved = {key: os.environ.get(key) for key in ('MRCALL_SUPERVISION_LEDGER', 'MRCALL_KIT_HOME', 'MRCALL_SUPERVISION_REVIEW_COMMAND')}
+    saved = {key: os.environ.get(key) for key in ('PA2S_SUPERVISION_LEDGER', 'PA2S_HOME', 'PA2S_SUPERVISION_REVIEW_COMMAND')}
 
     def restore():
         for key, value in saved.items():
@@ -37,11 +37,11 @@ def isolate(case):
             else:
                 os.environ[key] = value
     case.addCleanup(restore)
-    os.environ['MRCALL_SUPERVISION_LEDGER'] = str(root / 'ledger.sqlite3')
-    os.environ['MRCALL_KIT_HOME'] = str(root / 'kit')
+    os.environ['PA2S_SUPERVISION_LEDGER'] = str(root / 'ledger.sqlite3')
+    os.environ['PA2S_HOME'] = str(root / 'kit')
     # No test may launch the native reviewer: by default a review run ends at once with no verdict, which is
     # the unavailable outcome. A test that needs a verdict sets its own stub command.
-    os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = json.dumps([sys.executable, '-c', 'pass'])
+    os.environ['PA2S_SUPERVISION_REVIEW_COMMAND'] = json.dumps([sys.executable, '-c', 'pass'])
     (root / 'kit').mkdir()
     return root
 

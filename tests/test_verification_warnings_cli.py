@@ -30,21 +30,21 @@ class AdvisoryTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.root = self.fixture.root
         self.state = self.fixture.base / "state"
-        self.environment = dict(os.environ, MRCALL_VERIFICATION_WARNINGS_STATE=str(self.state))
-        self.old_state = os.environ.get("MRCALL_VERIFICATION_WARNINGS_STATE")
-        os.environ["MRCALL_VERIFICATION_WARNINGS_STATE"] = str(self.state)
+        self.environment = dict(os.environ, PA2S_VERIFICATION_WARNINGS_STATE=str(self.state))
+        self.old_state = os.environ.get("PA2S_VERIFICATION_WARNINGS_STATE")
+        os.environ["PA2S_VERIFICATION_WARNINGS_STATE"] = str(self.state)
         self.addCleanup(self.restore_environment)
 
     def restore_environment(self):
         if self.old_state is None:
-            os.environ.pop("MRCALL_VERIFICATION_WARNINGS_STATE", None)
+            os.environ.pop("PA2S_VERIFICATION_WARNINGS_STATE", None)
         else:
-            os.environ["MRCALL_VERIFICATION_WARNINGS_STATE"] = self.old_state
+            os.environ["PA2S_VERIFICATION_WARNINGS_STATE"] = self.old_state
 
     def cli(self, *args, expected=0):
         argv = [sys.executable, str(BACKEND), *args]
         result = subprocess.run(argv, capture_output=True, text=True, env=self.environment)
-        log = os.environ.get("MRCALL_WARNINGS_TEST_LOG")
+        log = os.environ.get("PA2S_WARNINGS_TEST_LOG")
         if log:
             with open(log, "a") as handle:
                 handle.write(json.dumps({"test": self.id(), "argv": argv, "exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr}) + "\n")

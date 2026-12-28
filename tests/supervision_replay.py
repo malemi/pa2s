@@ -380,9 +380,9 @@ def load_sends(db_paths):
 class Replay:
     def __init__(self):
         self.tmp = tempfile.mkdtemp(prefix='supervision-replay-')
-        os.environ['MRCALL_SUPERVISION_LEDGER'] = str(Path(self.tmp) / 'ledger.sqlite3')
-        os.environ['MRCALL_KIT_HOME'] = str(Path(self.tmp) / 'kit')
-        os.environ.pop('MRCALL_SUPERVISION_REVIEW_COMMAND', None)
+        os.environ['PA2S_SUPERVISION_LEDGER'] = str(Path(self.tmp) / 'ledger.sqlite3')
+        os.environ['PA2S_HOME'] = str(Path(self.tmp) / 'kit')
+        os.environ.pop('PA2S_SUPERVISION_REVIEW_COMMAND', None)
         (Path(self.tmp) / 'kit').mkdir(parents=True, exist_ok=True)
         (Path(self.tmp) / 'kit/supervision.json').write_text(json.dumps(
             {'default_spend_limit': {'unit': 'tokens', 'target': 10**12, 'ceiling': 10**12}}))

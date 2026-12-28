@@ -156,7 +156,7 @@ def main():
 
 def run_checks():
     global PROJECT
-    with tempfile.TemporaryDirectory(prefix='mrcall_memory_opencode_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='pa2s_memory_opencode_') as tmp:
         root = Path(tmp)
         env = _db_env(root)
         for key, value in env.items():

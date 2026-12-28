@@ -62,7 +62,7 @@ class ReviewTests(unittest.TestCase):
         stub.write_text(STUB)
         self.plan.write_text('{}')
         self.log.write_text('')
-        os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = json.dumps([sys.executable, str(stub), str(self.plan), str(self.log)])
+        os.environ['PA2S_SUPERVISION_REVIEW_COMMAND'] = json.dumps([sys.executable, str(stub), str(self.plan), str(self.log)])
         serving = self.native.serving()
         serving.__enter__()
         self.addCleanup(lambda: serving.__exit__(None, None, None))
@@ -107,7 +107,7 @@ class ReviewTests(unittest.TestCase):
         and each reading moves it 2 ms, which keeps events in order at the milliseconds the native server
         reports: no limit depends on the machine's speed. SQLite skips fsync, because what a power cut would
         leave on the disk is not in question here."""
-        if 'AI_KIT_SUPERVISION_TEST_CLI' in os.environ:
+        if 'PA2S_SUPERVISION_TEST_CLI' in os.environ:
             return               # an installed copy is under test, and only its own process runs that one
         self.ahead, start, readings, connect = 0, time.time(), itertools.count(), sqlite3.connect
 
@@ -167,7 +167,7 @@ class ReviewTests(unittest.TestCase):
         return [Path(directory) for name, directory in lines if kind is None or name == kind]
 
     def to_operator(self):
-        return [entry for entry in self.native.accepted if entry['threadId'] == self.supervisor and 'AI_KIT_OPERATOR_QUESTION' in entry['input'][0]['text']]
+        return [entry for entry in self.native.accepted if entry['threadId'] == self.supervisor and 'PA2S_OPERATOR_QUESTION' in entry['input'][0]['text']]
 
     # ---- the challenge ----
 
@@ -259,7 +259,7 @@ class ReviewTests(unittest.TestCase):
         self.cli('tick')
         directory = self.launches('challenge')[0]
         text = (directory / 'input.json').read_text()
-        for absent in ('MEMORY-MARKER-7731', 'SUMMARY-MARKER-4419', 'AI_KIT_SUPERVISOR_EVENT'):
+        for absent in ('MEMORY-MARKER-7731', 'SUMMARY-MARKER-4419', 'PA2S_SUPERVISOR_EVENT'):
             self.assertNotIn(absent, text)
         for present in ('MATTER-MARKER-2206', MANDATE, 'making a payment'):
             self.assertIn(present, text)
@@ -320,7 +320,7 @@ class ReviewTests(unittest.TestCase):
         text = sent[0]['input'][0]['text']
         self.assertIn('FROM THE CONVERGENCE REVIEW — NOT THE OPERATOR\'S WORDS', text)
         self.assertIn('Stop the survey and write the report.', text)
-        ledger = sqlite3.connect(os.environ['MRCALL_SUPERVISION_LEDGER'])
+        ledger = sqlite3.connect(os.environ['PA2S_SUPERVISION_LEDGER'])
         self.assertEqual(ledger.execute("SELECT kind,session_id FROM messages WHERE client_id=?", (sent[0]['clientUserMessageId'],)).fetchone(), ('review', self.lead))
         memory = self.cli('memory-query', {'supervisor_id': 'team', 'task_id': 'task'})
         self.assertIn('Stop the survey and write the report.', [entry['content'].splitlines()[0] for entry in memory if entry['kind'] == 'intervention'])

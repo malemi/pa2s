@@ -1,4 +1,4 @@
-<!-- mrcall-ai-kit:delivery:start -->
+<!-- pa2s:delivery:start -->
 ## Documentation lifecycle (harness v9)
 This repository's managed protocol lives here in AGENTS.md; no CLAUDE.md read is
 required. Use this v9 entry instead of any older kit instruction to load CLAUDE.md.
@@ -6,7 +6,7 @@ Resolve skills from their exact current catalog paths, expanding only declared
 root aliases. For doc-start/doc-end/doc-critic, prefer each repository
 `.agents/skills/<name>/SKILL.md` only if that file exists; otherwise use its
 declared installed source. A directory or CS-workflow symlink proves no entry.
-Use `python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/skill-path.py"
+Use `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/skill-path.py"
 --declared <catalog-path>` with `--local <entry>` only for a required override.
 Resolve every input before batching reads; nonzero exit or partial output is
 not a completed read. Missing declared sources require a clear diagnostic,
@@ -65,7 +65,7 @@ must REVISE missing/stale required evidence. For applicable closure, use
 Fast-path no-impact closure stays proportionate.
 Keep actual result references and pending obligations across delegation/resumption;
 attestations and mechanical success alone do not prove semantic or runtime enforcement.
-<!-- mrcall-ai-kit:delivery:end -->
+<!-- pa2s:delivery:end -->
 
 # Project operating rules
 

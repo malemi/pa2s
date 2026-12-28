@@ -9,14 +9,19 @@ import pathlib
 import re
 import tempfile
 
-MARKER_RE = re.compile(r"<!-- mrcall-ai-kit:([a-z0-9-]+):(start|end) -->")
+MARKER_RE = re.compile(r"<!-- (pa2s|mrcall-ai-kit):([a-z0-9-]+):(start|end) -->")
 
 
-def markers(name: str) -> tuple[str, str]:
-    return (
-        f"<!-- mrcall-ai-kit:{name}:start -->",
-        f"<!-- mrcall-ai-kit:{name}:end -->",
-    )
+def markers(name: str, prefix="pa2s") -> tuple[str, str]:
+    return (f"<!-- {prefix}:{name}:start -->", f"<!-- {prefix}:{name}:end -->")
+
+
+def existing_markers(current: str, name: str) -> tuple[str, str]:
+    for prefix in ("pa2s", "mrcall-ai-kit"):
+        start, end = markers(name, prefix)
+        if start in current:
+            return start, end
+    return markers(name)
 
 
 def block_digest(text: str) -> str:
@@ -24,10 +29,10 @@ def block_digest(text: str) -> str:
 
 
 def validate_all_markers(current: str) -> None:
-    open_marker: str | None = None
+    open_marker: tuple[str, str] | None = None
     seen_closed: set[str] = set()
     for match in MARKER_RE.finditer(current):
-        name, kind = match.group(1), match.group(2)
+        prefix, name, kind = match.groups()
         if kind == "start":
             if open_marker is not None:
                 raise ValueError(
@@ -35,9 +40,9 @@ def validate_all_markers(current: str) -> None:
                 )
             if name in seen_closed:
                 raise ValueError(f"global AGENTS.md has duplicate kit markers for {name}")
-            open_marker = name
+            open_marker = (prefix, name)
         else:
-            if open_marker != name:
+            if open_marker != (prefix, name):
                 raise ValueError(
                     f"global AGENTS.md has incomplete or mismatched kit markers for {name}"
                 )
@@ -61,7 +66,7 @@ def _next_backup_path(real_target: pathlib.Path) -> pathlib.Path:
 
 def changed(current: str, block: str, action: str, marker: str = "codex-agents") -> str:
     validate_all_markers(current)
-    start, end = markers(marker)
+    start, end = existing_markers(current, marker)
     if start not in current:
         return block + current if action == "on" else current
     before, rest = current.split(start, 1)
@@ -99,13 +104,15 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--on-exist", choices=("skip", "overwrite", "backup"), default="overwrite")
     args = parser.parse_args()
-    start, end = markers(args.marker)
     target = args.home / args.target
     raw_current = target.read_bytes() if target.exists() else b""
     current = raw_current.decode("utf-8")
     block = args.block.read_bytes().decode("utf-8") if args.block else ""
-    if args.action == "on" and (not block.startswith(start) or not block.rstrip().endswith(end)):
-        parser.error("--block must contain the complete kit block")
+    if args.action == "on":
+        block_start, block_end = existing_markers(block, args.marker)
+        if not block.startswith(block_start) or not block.rstrip().endswith(block_end):
+            parser.error("--block must contain the complete kit block")
+    start, end = existing_markers(current, args.marker)
     try:
         new = changed(current, block, "on" if args.action == "check" else args.action, args.marker)
     except ValueError as error:

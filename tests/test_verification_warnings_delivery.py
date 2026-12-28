@@ -18,7 +18,7 @@ class DeliveryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
-        self.env = dict(os.environ, HOME=str(self.home), MRCALL_VERIFICATION_WARNINGS_STATE=str(self.home / 'state'))
+        self.env = dict(os.environ, HOME=str(self.home), PA2S_VERIFICATION_WARNINGS_STATE=str(self.home / 'state'))
         self.kit = self.home / '.config/pa2s'
         self.register = self.kit / 'verification-warnings/register.py'
         self.backend = self.kit / 'verification-warnings/verification_warnings.py'
@@ -33,7 +33,7 @@ class DeliveryTests(unittest.TestCase):
 
     def run_cli(self, argv, stdin=None, expected=0):
         result = subprocess.run([str(x) for x in argv], input=stdin, env=self.env, capture_output=True, text=True, cwd=ROOT)
-        log = os.environ.get('MRCALL_WARNINGS_DELIVERY_LOG')
+        log = os.environ.get('PA2S_WARNINGS_DELIVERY_LOG')
         if log:
             with open(log, 'a') as h:
                 h.write(json.dumps({'test': self.id(), 'argv': [str(x) for x in argv], 'exit': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}) + '\n')
@@ -92,7 +92,7 @@ class DeliveryTests(unittest.TestCase):
         for p in self.settings:
             self.assertEqual(json.loads(p.read_text()), self.sentinel)
         self.assertEqual((self.home/'.config/opencode/plugins/foreign.ts').read_text(), 'foreign sentinel')
-        self.assertFalse((self.home/'.config/opencode/plugins/mrcall-verification-warnings.ts').exists())
+        self.assertFalse((self.home/'.config/opencode/plugins/pa2s-verification-warnings.ts').exists())
         self.assertEqual(list((self.home/'state').glob('*')), [])
         self.assertFalse(self.backend.exists())
 
@@ -102,7 +102,7 @@ class DeliveryTests(unittest.TestCase):
         before=self.settings[0].read_bytes()
         self.action('claude','on',expected=1)
         self.assertEqual(before,self.settings[0].read_bytes())
-        p=self.home/'.config/opencode/plugins/mrcall-verification-warnings.ts'
+        p=self.home/'.config/opencode/plugins/pa2s-verification-warnings.ts'
         p.write_text('foreign')
         self.action('opencode','on',expected=1)
         self.action('opencode','off')
@@ -158,7 +158,7 @@ class DeliveryTests(unittest.TestCase):
         f=self.make_task()
         self.bind(f,'opencode')
         plugin=self.kit/'verification-warnings/opencode/verification-warnings.ts'
-        state_var='MRCALL_VERIFICATION_WARNINGS_STATE'
+        state_var='PA2S_VERIFICATION_WARNINGS_STATE'
         previous_state_env=os.environ.get(state_var)
         os.environ[state_var]=self.env[state_var]
         self.addCleanup(lambda: os.environ.pop(state_var,None) if previous_state_env is None
@@ -172,7 +172,7 @@ class DeliveryTests(unittest.TestCase):
         script.write_text('''import assert from 'node:assert/strict';
 const mod = await import('''+json.dumps(str(plugin))+''');
 const Plugin = mod.default;
-assert.equal(Plugin.id, 'mrcall-verification-warnings');
+assert.equal(Plugin.id, 'pa2s-verification-warnings');
 let hookName, handler;
 let sessionGetCalls = 0;
 let throwOnSessionGet = false;

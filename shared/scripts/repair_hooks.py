@@ -60,7 +60,7 @@ def repair(client, dry_run, on_exist):
         hook['command'] += '; exit 0'
         hook.setdefault('timeout', 10)
     if not dry_run:
-        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix='.mrcall-hooks-')
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix='.pa2s-hooks-')
         try:
             with os.fdopen(handle, 'w', encoding='utf-8') as stream:
                 stream.write(json.dumps(settings, indent=2, ensure_ascii=False) + '\n')

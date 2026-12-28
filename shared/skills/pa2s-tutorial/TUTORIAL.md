@@ -11,7 +11,7 @@ one real workflow inside the user's active coding agent.
 - **Lesson 3 — Ask about past decisions (`recall`)**: search your local project history in plain language.
 - **Lesson 4 — Harness-style docs & team memory (`doc-*`)**: `doc-create`, `doc-start`, fast path vs. reviewed plans, `doc-end` + `doc-critic`.
 - **Lesson 5 — Dedicated roles & `/ai-budget`**: `execute`, `debugger`, `verify`, `plan`, `reviewer`, offline budget switching, model refresh and session-model inheritance.
-- **Lesson 6 — Cross-runtime supervision, shared board & local dashboard**: one PM coordinating specialist harnesses (`board`, `dashboard`, `supervisor`, `/orchestrator`).
+- **Lesson 6 — Make two agents talk**: exchange a question and answer on the board, then optionally try the dashboard or supervision.
 
 ---
 
@@ -19,10 +19,16 @@ one real workflow inside the user's active coding agent.
 
 **Goal:** Know which commands and skills are live in your current client.
 
-**Try it now:**
-- On **Claude Code** or **OpenCode**, run `/ai-help`.
-- On **Codex** or **Antigravity (`agy`)**, run `~/.config/pa2s/ai-help.sh` (or ask *"What PA²S skills are installed?"*).
-- On **Muse Code**, ask *"What PA²S skills are installed in `~/.agents/skills`?"* directly (running `ai-help.sh` outside Claude Code, OpenCode, or `agy` defaults to Codex).
+**Try it now:** In your chat, ask:
+
+```text
+What PA²S skills are installed?
+```
+
+The tutorial agent checks the installed inventory. Claude Code and OpenCode
+have `/ai-help`; Codex and Antigravity (`agy`) can run the installed
+`ai-help.sh` helper through their shell tools. In Muse Code, check
+`~/.agents/skills/` directly.
 
 **What to remember:**
 - Codex invokes skills with `$name` (`$ai-new`, `$ai-resume`, `$doc-start`).
@@ -79,7 +85,7 @@ one real workflow inside the user's active coding agent.
 **Try it now:**
 Ask your agent in plain language:
 ```text
-What constraints did I set in our last session, and what approaches did we rule out?
+Use recall to find what we decided in our last session, including the constraints and rejected approaches.
 ```
 Your agent uses `recall` to search your local history across supported clients (`claude`, `codex`, `opencode`, `agy` — refreshing from supported readers within the import budget even when automatic hooks are off) for prompts, assistant answers, and handoffs.
 
@@ -98,11 +104,24 @@ Your agent uses `recall` to search your local history across supported clients (
 **Why it matters:** Stale docs make coding agents hallucinate dead flags, miss constraints, and repeat solved mistakes. At the end of the work, `doc-check.py`, a script, checks links, metadata and structure, and `doc-critic`, a model, compares the documents affected by the work with the code.
 
 **Try it now (optional, in a test or working repo):**
-- **Claude Code / `agy` / OpenCode / Codex:** run `/doc-create` and `/doc-start` (`$doc-create` and `$doc-start` in Codex) to bootstrap `AGENTS.md`, `docs/README.md`, `docs/active-context.md`, `docs/briefs/`, and `docs/execution-plans/`, then load them.
-- **Muse Code (`muse`):** ask for the same skills by name (`doc-create`, `doc-start`), then reply `6` for Lesson 6 (`board`).
-- **Two speeds of work:**
-  - **Fast path** (local, obvious, reversible fix): implement, run one real check, state doc impact.
-  - **Substantial change**: `brief` → fresh `reviewer` (`APPROVED`) → `execution plan` → fresh `reviewer` (`APPROVED`) → milestone checks → `/doc-end` (`$doc-end`) + `doc-critic`.
+
+```text
+Set up this Git project with doc-create, then load its current state with doc-start.
+```
+
+The agent bootstraps the index, living snapshot, briefs and plans, then loads
+the project context. For your next real task, ask:
+
+```text
+Use doc-start before working on my task, follow the project’s review workflow, and run doc-end when finished.
+```
+
+In Muse Code, ask for the same skills by name, then continue to Lesson 6.
+
+**Two speeds of work:**
+
+- **Fast path** (local, obvious, reversible fix): implement, run one real check, state doc impact.
+- **Substantial change**: `brief` → fresh `reviewer` (`APPROVED`) → `execution plan` → fresh `reviewer` (`APPROVED`) → milestone checks → `/doc-end` (`$doc-end`) + `doc-critic`.
 
 *Reply `next` for Lesson 5.*
 
@@ -121,8 +140,18 @@ Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-ha
 - `plan` — turns an approved brief into a milestone plan (read-only).
 - `reviewer` — judges briefs, plans, milestones, and final delivery.
 
-**Try it now:**
-- On **Claude Code** or **OpenCode**, run `/ai-budget` (or `python3 ~/.config/pa2s/ai-budget.py`) to inspect the active budget (`low`, `medium` default, or `high`), each client's selection date and automatic refresh status. Switch tiers offline with `/ai-budget low|medium|high`.
+**Try it now:** In your current chat, ask:
+
+```text
+Ask an independent reviewer to check this plan against my requirements. Tell me the verdict and any issues.
+```
+
+Give the agent a short plan of your own or the path to one. In OpenCode this
+requires the optional `orchestration` feature.
+
+If you want to inspect or change the models those roles use:
+
+- On **Claude Code** or **OpenCode**, run `/ai-budget` to inspect the active budget (`low`, `medium` default, or `high`), each client's selection date and automatic refresh status. Switch tiers offline with `/ai-budget low|medium|high`.
 - On a copy installation, `/ai-budget refresh` selects current models using the free catalogue without an API key. Use `/ai-budget auto on` if you want hourly freshness checks via cron, or `/ai-budget auto off` to disable them. They are off by default.
 - **Codex** and **Antigravity (`agy`)** role agents inherit your active session model and are not switched by `/ai-budget`.
 
@@ -132,50 +161,72 @@ Restart OpenCode after changing tiers or refreshing models.
 
 ---
 
-## Lesson 6 — Cross-runtime supervision, shared board & local dashboard
+## Lesson 6 — Make two agents talk
 
-**Goal:** Coordinate parallel specialist agents across your preferred harnesses with a dedicated supervisor for each project, and monitor everything from one local control room.
+**Goal:** Get one running coding agent to investigate a question from another,
+then bring you the answer through the shared board.
 
-**The big picture:** Imagine working in **Codex** and bringing in an **Anthropic Claude** session for an independent review under one PM lead, while **OpenCode**, **`agy`**, and **Muse Code** share coordination state via the local board.
+**Setup:** If `board` is not installed, show this opt-in installation command
+and have the user run it in a normal terminal, then restart the clients.
 
-**Three building blocks:**
-1. **Shared local `board`** (opt-in feature `board`):
-   Every client (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed notes, record scope claims, link handoffs, and raise or lift `HOLD` / `VETO` gates in an owner-only local SQLite store.
-2. **Local operator dashboard (`127.0.0.1`)** (opt-in feature `dashboard`, Linux, dormant by default):
-   Run `~/.config/pa2s/dashboard start` from your terminal for an ephemeral-token browser control room showing `recall` handoffs and the live `board` feed. The dashboard alone can read existing supervision tasks and recorded spend. Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature.
-3. **PM supervisor vs. in-session orchestrator:**
-   - **`supervisor`** (experimental, Linux-only, feature `supervision`): checks progress and board vetoes over running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
-   - **`/orchestrator`** (OpenCode only): an in-session lead writing plans directly and delegating to `execute` (when `workers` is installed), `verify` and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`, `general`, and `scout` inside one OpenCode workspace.
-
-**If `board` or `dashboard` is not installed yet:**
-```bash
+```sh
 curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
-  sh -s -- --features doc-harness,memory,board,dashboard --yes
-```
-*(Add `,supervision` to `--features` with `--clients claude,codex` to include the Linux-only cross-runtime `supervisor` over Claude Code and Codex; passing `--features` replaces the default set unless `doc-harness,memory` are included.)*
-
-**Try two repositories in one dashboard**
-
-Use four already-running root chats. In `~/src/api`, ask a Claude Code
-supervisor to oversee a Codex target fixing a failing API test. In
-`~/src/web`, ask a different Codex supervisor to oversee a different Claude
-Code target updating a form. Give each supervisor its own target UUID,
-token ceiling and supervision state directory (`~/.local/state/api-sup`
-and `~/.local/state/web-sup`, respectively). Both use the same account
-ledger for target claims. Separate directories organize tasks without
-isolating access.
-
-Start one dashboard for both sets of tasks. It opens no client chats.
-
-```bash
-~/.config/pa2s/dashboard start \
-  --supervision-state-dir "$HOME/.local/state/api-sup" \
-  --supervision-state-dir "$HOME/.local/state/web-sup"
+  sh -s -- --features doc-harness,memory,board --yes
 ```
 
-Open the printed URL and sign in with the startup token. The combined
-overview refreshes about every five seconds. **Project Root** sets the
-destination of a board post. Both projects remain visible.
+**Try it now:** Use Codex and Claude Code in the same Git repository. Ask the
+user to start the other client if needed. If the tutorial is running in one
+of these two sessions, perform that session's part yourself. Give the user
+only the prompt for the other client. When teaching from Codex, give the
+Claude Code prompt before starting the wait. When teaching from Claude Code,
+give the Codex prompt first and wait for confirmation that Codex is ready
+before sending the question.
+
+1. In Codex, paste:
+
+   ```text
+   Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.
+   ```
+
+2. Once Codex is registered and waiting, paste into Claude Code:
+
+   ```text
+   Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
+   ```
+
+**Success:** Codex investigates and replies; Claude presents the answer and
+confirms receipt. The agents handle the IDs and wait cursor. The shell uses
+no model tokens while blocked. If the repository lacks a retry test, the
+answer can identify that gap. The installed CLI exchange and receipts have
+been verified on Linux with isolated client identities; the natural-language
+prompts themselves have not been independently exercised with real models.
+
+**Optional next exercises (when requested):**
+
+- **Dashboard** (Linux, feature `dashboard`): ask your agent to start the
+  local PA²S dashboard and tell you how to sign in. If the feature is missing,
+  show the installer with `--features doc-harness,memory,board,dashboard --yes`
+  and restart the client. Open the returned local URL using its startup token.
+  If the agent cannot start a background
+  process, use the normal terminal startup steps in the
+  [dashboard guide](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
+- **Supervision** (experimental, Linux, feature `supervision`): in a separate
+  Claude Code or Codex session, ask:
+
+  ```text
+  Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.
+  ```
+
+  Adapt the prompt to the user's real target, task and limits. If the feature
+  is missing, show the installer with `--clients claude,codex` and
+  `--features doc-harness,memory,board,dashboard,supervision --yes`.
+  The [supervision guide](https://github.com/malemi/pa2s/blob/main/docs/supervision.md)
+  covers the supported runtimes and spend units.
+- **OpenCode**: `/orchestrator` leads a project task within that client when
+  the optional `orchestration` and `workers` features are installed.
+
+*Ask whether the user received the answer, then close the lesson or explain
+one optional exercise they requested.*
 
 ---
 
@@ -184,4 +235,4 @@ destination of a board post. Both projects remain visible.
 - **Full command & skill reference:** [commands](https://github.com/malemi/pa2s/blob/main/docs/commands.md)
 - **End-to-end user guide:** [user-guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md)
 - **Platform capability register:** [platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)
-- Anytime you forget a command or capability inside a session, run `/ai-help` on Claude Code or OpenCode, `~/.config/pa2s/ai-help.sh` on Codex or `agy`, or ask *"I want to do a pa2s tutorial"* again and jump straight to any lesson number (`0`–`6`).
+- Anytime you forget a command or capability, ask your agent what PA²S skills are installed, or say “I want to do a pa2s tutorial” again and name the lesson or topic you want.

@@ -25,9 +25,9 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.env['XDG_STATE_HOME'] = str(self.home / '.local/state')
         self.env.pop('PYTHONDONTWRITEBYTECODE', None)
         for key in (
-            'PA2S_BOARD_HOME', 'PA2S_HOME',
+            'PA2S_BOARD_HOME', 'PA2S_HOME', 'PA2S_MEMORY_HOME', 'PA2S_DASHBOARD_HOME',
             'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
-            'MRCALL_KIT_HOME', 'MRCALL_SUPERVISION_LEDGER',
+            'MRCALL_KIT_HOME', 'MRCALL_SUPERVISION_LEDGER', 'PA2S_SUPERVISION_LEDGER',
         ):
             self.env.pop(key, None)
 
@@ -167,11 +167,17 @@ class BoardDashboardInstallTests(unittest.TestCase):
         srv_json = self.home / '.local/state/pa2s/dashboard/server.json'
         self.assertTrue(srv_json.is_file())
         self.addCleanup(lambda: subprocess.run(['kill', '-TERM', str(pid)], capture_output=True))
+        manifest = (kit / 'installed.tsv').read_bytes()
+        refused_upgrade = self._run_install(environment='codex', features='board,dashboard')
+        self.assertNotEqual(refused_upgrade.returncode, 0)
+        self.assertIn('dashboard is active', refused_upgrade.stderr)
+        self.assertEqual((kit / 'installed.tsv').read_bytes(), manifest)
+        self.assertTrue(srv_json.is_file())
 
-        # Check ai-help and ai-tutorial even when MRCALL_KIT_HOME points to another dir
+        # Check ai-help and ai-tutorial even when PA2S_HOME points to another dir
         fake_kit_home = Path(self.tmp.name) / 'other-kit-home'
         fake_kit_home.mkdir()
-        clean_env = self._clean_runtime_env({'MRCALL_KIT_HOME': str(fake_kit_home)})
+        clean_env = self._clean_runtime_env({'PA2S_HOME': str(fake_kit_home)})
         hlp = subprocess.run(['bash', str(kit / 'ai-help.sh'), 'all'], env=clean_env, capture_output=True, text=True)
         self.assertEqual(hlp.returncode, 0)
         self.assertIn('Shared board: installed', hlp.stdout)
@@ -259,7 +265,7 @@ else:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 entry = home / '.config/pa2s/dashboard'
                 probe(entry, False, self.env)
-                probe(entry, True, dict(self.env, MRCALL_KIT_HOME=str(ROOT / 'shared')))
+                probe(entry, True, dict(self.env, PA2S_HOME=str(ROOT / 'shared')))
                 info = json.loads(subprocess.check_output([str(entry), 'start', '--json'], env=self.env, timeout=15))
                 try:
                     for endpoint, message in (
@@ -383,6 +389,14 @@ else:
         )
         rpid = json.loads(start_r.stdout)['result']['pid']
         self.addCleanup(lambda: subprocess.run(['kill', '-TERM', str(rpid)], capture_output=True))
+        self.assertTrue((pa2s_board / 'router.json').is_file())
+        manifest = (kit / 'installed.tsv').read_bytes()
+        refused_upgrade = subprocess.run(['bash', str(ROOT / 'install.sh'), '--environment', 'codex,agy',
+                                          '--features', 'board', '--mode', 'copy', '--on-exist', 'backup', '--yes'],
+                                         cwd=ROOT, env=run_env, capture_output=True, text=True)
+        self.assertNotEqual(refused_upgrade.returncode, 0)
+        self.assertIn('board router or board command is active', refused_upgrade.stderr)
+        self.assertEqual((kit / 'installed.tsv').read_bytes(), manifest)
         self.assertTrue((pa2s_board / 'router.json').is_file())
 
         dry_u = subprocess.run(['bash', str(ROOT / 'uninstall.sh'), '--dry-run'], cwd=ROOT, env=run_env, capture_output=True, text=True)

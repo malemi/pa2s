@@ -2,7 +2,7 @@
 
 Isolated home and disposable project, the way memory-probes-20261207/opencode built them: a
 local fixture provider, the real `opencode` binary from ~/.opencode/bin, and a stub `recall`
-entry point under its own MRCALL_KIT_HOME standing in for the kit's not-yet-finished importer
+entry point under its own PA2S_HOME standing in for the kit's not-yet-finished importer
 CLI (shared/memory/opencode.py and its fixture tests already cover that CLI's own logic; this
 proves the plugin calls it correctly and that a real compaction reaches the model through the
 injected system part). No text from a real session: every string here is invented for this test.
@@ -77,7 +77,7 @@ if args[:1] == ['--project']:
     args = args[2:]
 if len(args) >= 1 and args[0] == 'slice' and 'after-compaction' in args:
     sid = args[args.index('--session') + 1] if '--session' in args else ''
-    print('<mrcall-kit-memory kind="after-compaction">\\nSTUB-CONSTRAINT-ZEBRA for ' + sid + '\\n</mrcall-kit-memory>')
+    print('<pa2s-memory kind="after-compaction">\\nSTUB-CONSTRAINT-ZEBRA for ' + sid + '\\n</pa2s-memory>')
 """)
     stub.chmod(0o755)
 
@@ -152,8 +152,8 @@ if len(args) >= 1 and args[0] == 'slice' and 'after-compaction' in args:
 
     debug_log = work / 'plugin-debug.log'
     env = dict(os.environ, HOME=str(work), XDG_CONFIG_HOME=str(work / 'config'), XDG_DATA_HOME=str(work / 'data'),
-               XDG_CACHE_HOME=str(work / 'cache'), XDG_STATE_HOME=str(work / 'state'), MRCALL_KIT_HOME=str(kit_home),
-               OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_SERVER_PASSWORD='fixture', MRCALL_MEMORY_DEBUG=str(debug_log),
+               XDG_CACHE_HOME=str(work / 'cache'), XDG_STATE_HOME=str(work / 'state'), PA2S_HOME=str(kit_home),
+               OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_SERVER_PASSWORD='fixture', PA2S_MEMORY_DEBUG=str(debug_log),
                PWD=str(proj))
     for key in list(env):
         if key.endswith('_API_KEY') or key.endswith('_TOKEN'):

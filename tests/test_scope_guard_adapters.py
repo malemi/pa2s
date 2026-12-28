@@ -31,7 +31,7 @@ class AdapterFixtures(unittest.TestCase):
         self.state = self.root / "state"
         self.env = os.environ | {
             "SCOPE_GUARD_STATE": str(self.state),
-            "MRCALL_SCOPE_GUARD_CORE": str(CORE),
+            "PA2S_SCOPE_GUARD_CORE": str(CORE),
         }
 
     def tearDown(self) -> None:
@@ -171,7 +171,7 @@ class AdapterFixtures(unittest.TestCase):
         # again. The hook runs on a stopped clock, so that only the later turn can open it.
         core = self.root / "stopped_core.py"
         core.write_text(CORE.read_text(encoding="utf-8") + f"\ntime.time = lambda: {time.time()!r}\n", encoding="utf-8")
-        self.env["MRCALL_SCOPE_GUARD_CORE"] = str(core)
+        self.env["PA2S_SCOPE_GUARD_CORE"] = str(core)
         first = self.codex(patch)
         self.assertEqual("deny", first["hookSpecificOutput"]["permissionDecision"])
         self.assertIn("degraded mode", first["systemMessage"])

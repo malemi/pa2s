@@ -67,6 +67,8 @@ def mutation_lock(held=None, *, error_type=RuntimeError):
         with _home_directory_lock(held, error_type) as lock:
             yield lock
         return
+    # Predecessor processes can still mutate the same crontab. Keep their socket
+    # address as the compatibility lock until all supported writers share a new one.
     address = f'\0mrcall-ai-kit.supervision.cron.{os.getuid()}'.encode()
     if held is not None:
         if held.getsockname() != address:

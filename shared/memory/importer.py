@@ -137,7 +137,7 @@ def _load_ledger_module():
     if not candidate.is_file():
         return None
     try:
-        spec = importlib.util.spec_from_file_location('ai_kit_supervision_ledger_ro', candidate)
+        spec = importlib.util.spec_from_file_location('pa2s_supervision_ledger_ro', candidate)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module

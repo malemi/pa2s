@@ -51,7 +51,7 @@ class CodexRollouts(unittest.TestCase):
         self.repo.mkdir()
         self.env = dict(os.environ, HOME=str(self.base / 'home'), CODEX_HOME=str(self.base / 'codex-home'),
                         CLAUDE_CONFIG_DIR=str(self.base / 'claude-home-unused'),
-                        MRCALL_KIT_MEMORY_HOME=str(self.base / 'memory-store'))
+                        PA2S_MEMORY_HOME=str(self.base / 'memory-store'))
 
     def rollout(self, *records, day='2026-01-01', segment='', mode='w'):
         directory = self.base / 'codex-home/sessions' / day.replace('-', '/')

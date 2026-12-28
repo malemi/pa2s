@@ -28,9 +28,12 @@ import re
 
 HANDOFF_FIELDS = ('Goal', 'Constraints', 'Decided', 'Rejected', 'State', 'Next', 'Ask')
 
-_OPEN_DELIM = '===MRCALL-CHECKPOINT-BEGIN==='
-_CLOSE_DELIM = '===MRCALL-CHECKPOINT-END==='
-_BLOCK_RE = re.compile(re.escape(_OPEN_DELIM) + r'\n(.*?)\n' + re.escape(_CLOSE_DELIM), re.DOTALL)
+_OPEN_DELIM = '===PA2S-CHECKPOINT-BEGIN==='
+_CLOSE_DELIM = '===PA2S-CHECKPOINT-END==='
+_LEGACY_DELIMITERS = ('===MRCALL-CHECKPOINT-BEGIN===', '===MRCALL-CHECKPOINT-END===')
+_DELIMITERS = ((_OPEN_DELIM, _CLOSE_DELIM), _LEGACY_DELIMITERS)
+_BLOCK_RE = re.compile('|'.join(re.escape(start) + r'\n(.*?)\n' + re.escape(end)
+                               for start, end in _DELIMITERS), re.DOTALL)
 
 
 def extract_checkpoint(text):
@@ -46,7 +49,7 @@ def extract_checkpoint(text):
     match_obj = _BLOCK_RE.search(text)
     if not match_obj:
         return None, None
-    body = match_obj.group(1).strip('\n')
+    body = next(group for group in match_obj.groups() if group is not None).strip('\n')
     # Milestone review 1, finding 5: `\s` matches a newline too, so a bare `[ \t]*` (never `\s*`)
     # between the dash and the field name is what keeps this a same-line check -- the same class
     # of bug `_FIELD_LINE_RE` below had at the colon.
@@ -192,7 +195,7 @@ def latest_valid_checkpoint(conn, client, session_id, before=None):
 
 def has_open_delimiter(text):
     """Whether `text` carries the hand-off block's open delimiter at all."""
-    return isinstance(text, str) and _OPEN_DELIM in text
+    return isinstance(text, str) and any(start in text for start, _ in _DELIMITERS)
 
 
 def valid_handoff(text):

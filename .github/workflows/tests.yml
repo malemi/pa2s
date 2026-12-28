@@ -86,7 +86,7 @@ jobs:
       PATH: /usr/bin:/bin:/usr/sbin:/sbin
       HOOK_FILES: >-
         .claude/settings.json .codex/hooks.json .gemini/config/hooks.json
-        .config/opencode/plugins/mrcall-memory.ts
+        .config/opencode/plugins/pa2s-memory.ts
     steps:
       - uses: actions/checkout@v7
         with:
@@ -123,7 +123,7 @@ jobs:
           cat get.sh | sh -s -- --clients all --activate-memory --yes
           cd ~
           for f in $HOOK_FILES; do
-            if [ "$f" = .config/opencode/plugins/mrcall-memory.ts ]; then
+            if [ "$f" = .config/opencode/plugins/pa2s-memory.ts ]; then
               [ -L "$f" ] && [ "$(readlink "$f")" = "$HOME/.config/pa2s/memory-opencode/memory.ts" ] \
                 || { echo "::error::no kit plugin at ~/$f"; exit 1; }
             else
@@ -135,17 +135,17 @@ jobs:
         run: |
           profile="$RUNNER_TEMP/pa2s-env-profile.sh"
           cat > "$profile" <<'EOF'
-          export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=20
-          (( MRCALL_KIT_MEMORY_SLICE_TIMEOUT > 0 ))
+          export PA2S_MEMORY_SLICE_TIMEOUT=20
+          (( PA2S_MEMORY_SLICE_TIMEOUT > 0 ))
           EOF
           bash -eu "$profile"
           python3 ~/.config/pa2s/env-migrate.py --apply "$profile"
           bash -eu "$profile"
           grep -q '^export PA2S_MEMORY_SLICE_TIMEOUT=20$' "$profile"
-          export MRCALL_KIT_MEMORY_SLICE_TIMEOUT=20
+          export PA2S_MEMORY_SLICE_TIMEOUT=20
           eval "$(python3 ~/.config/pa2s/env-migrate.py --shell)"
           test "$PA2S_MEMORY_SLICE_TIMEOUT" = 20
-          test -z "${MRCALL_KIT_MEMORY_SLICE_TIMEOUT+x}"
+          test -z "${PA2S_MEMORY_SLICE_TIMEOUT+x}"
           rm "$profile"
 
       - name: recall status answers

@@ -39,7 +39,7 @@ for mode in copy symlink; do
   fi
   test ! -e "$test_home/.claude/settings.json"
   test ! -e "$test_home/.codex/hooks.json"
-  test ! -e "$test_home/.config/opencode/plugins/mrcall-scope-guard.ts"
+  test ! -e "$test_home/.config/opencode/plugins/pa2s-scope-guard.ts"
 done
 echo "scope guard copy/symlink dormant install: PASS"
 
@@ -55,7 +55,7 @@ for runtime in claude codex opencode; do
 done
 test ! -e "$test_home/.claude/settings.json"
 test ! -e "$test_home/.codex/hooks.json"
-test ! -e "$test_home/.config/opencode/plugins/mrcall-scope-guard.ts"
+test ! -e "$test_home/.config/opencode/plugins/pa2s-scope-guard.ts"
 echo "scope guard interactive prompt and default-no: PASS"
 
 test_home="$TEST_ROOT/dry-run"
@@ -85,7 +85,7 @@ grep -q 'foreign-claude' "$test_home/.claude/settings.json"
 grep -q 'foreign-codex' "$test_home/.codex/hooks.json"
 grep -q 'scope-guard/claude/scope-guard.py' "$test_home/.claude/settings.json"
 grep -q 'scope-guard/codex/scope-guard.py' "$test_home/.codex/hooks.json"
-test -L "$test_home/.config/opencode/plugins/mrcall-scope-guard.ts"
+test -L "$test_home/.config/opencode/plugins/pa2s-scope-guard.ts"
 test "$(cat "$test_home/.config/opencode/plugins/foreign.ts")" = "foreign plugin"
 echo "scope guard explicit activation preserves foreign registrations: PASS"
 
@@ -122,6 +122,6 @@ grep -q 'foreign-codex' "$test_home/.codex/hooks.json"
 must_not_match '/pa2s/scope-guard' "$test_home/.claude/settings.json"
 must_not_match '/pa2s/scope-guard' "$test_home/.codex/hooks.json"
 test -f "$test_home/.config/opencode/plugins/foreign.ts"
-test ! -e "$test_home/.config/opencode/plugins/mrcall-scope-guard.ts"
+test ! -e "$test_home/.config/opencode/plugins/pa2s-scope-guard.ts"
 test ! -e "$test_home/.config/pa2s/scope-guard/scope_guard_register.py"
 echo "scope guard uninstall preserves foreign registrations: PASS"

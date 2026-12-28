@@ -109,7 +109,8 @@ class DashboardSecurityAndServerTests(unittest.TestCase):
         self._old_env = os.environ.copy()
         os.environ['HOME'] = str(self.home)
         os.environ['XDG_STATE_HOME'] = str(self.xdg_state)
-        for key in ('MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_DASHBOARD_HOME', 'MRCALL_SUPERVISION_LEDGER'):
+        for key in ('PA2S_BOARD_HOME', 'PA2S_MEMORY_HOME', 'PA2S_DASHBOARD_HOME', 'PA2S_SUPERVISION_LEDGER',
+                    'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_DASHBOARD_HOME', 'MRCALL_SUPERVISION_LEDGER'):
             os.environ.pop(key, None)
         self.addCleanup(self._restore_env)
 
@@ -486,7 +487,7 @@ console.log(true);
         self.assertEqual(sym_status.returncode, 1)
         self.assertIn('symlink', sym_status.stdout.lower())
 
-        # Symlink MRCALL_KIT_BOARD_HOME refused without dereferencing
+        # Symlink PA2S_BOARD_HOME refused without dereferencing
         sym_board = Path(self.tmp.name) / 'sym-board'
         sym_board.symlink_to(real_target)
         with self.assertRaisesRegex(dash_data.DashboardError, 'symlink'):
@@ -1004,7 +1005,7 @@ console.log(true);
                 transport_for=srv.state.transport_for,
                 env=srv.state.env,
                 board_home=custom_board,
-                cron_factory=lambda s, interp: sup_cron_mod.Cron(s, cli_path=str(SUP_DIR / 'cli.py'), interpreter=interp, runner=cron_runner, env=dict(srv.state.env, MRCALL_KIT_BOARD_HOME=str(custom_board))),
+                cron_factory=lambda s, interp: sup_cron_mod.Cron(s, cli_path=str(SUP_DIR / 'cli.py'), interpreter=interp, runner=cron_runner, env=dict(srv.state.env, PA2S_BOARD_HOME=str(custom_board))),
             )
         st_chk = sup_store_mod.Store(sup_dir)
         try:
@@ -1013,7 +1014,7 @@ console.log(true);
         finally:
             st_chk.close()
 
-        # Retry exact same t-retry with cron succeeding -> succeeds AND propagates MRCALL_KIT_BOARD_HOME (Finding 9)
+        # Retry exact same t-retry with cron succeeding -> succeeds AND propagates PA2S_BOARD_HOME (Finding 9)
         cron_fail['fail'] = False
         orig_cron_cls = sup_cron_mod.Cron
         with mock.patch.object(mods['runtime'], 'python_interpreter', return_value=sys.executable):
@@ -1078,7 +1079,7 @@ console.log(true);
         # Finding 11a: overview() degrades per-section across recall, board, and supervision on HTTP GET /api/overview
         bad_mem = Path(self.tmp.name) / 'sym-mem'
         bad_mem.symlink_to('/tmp')
-        with mock.patch.dict(srv.state.env, {'MRCALL_KIT_MEMORY_HOME': str(bad_mem)}):
+        with mock.patch.dict(srv.state.env, {'PA2S_MEMORY_HOME': str(bad_mem)}):
             st, _, deg_raw = _raw_http(srv.actual_port, 'GET', '/api/overview', headers={'Authorization': f'Bearer {srv.state.auth_token}'})
         self.assertEqual(st, 200, deg_raw)
         deg = json.loads(deg_raw)['result']
@@ -1148,13 +1149,13 @@ console.log(true);
                 return ''
 
             def block(self):
-                return '# mrcall-ai-kit'
+                return '# pa2s'
 
             def apply(self, enable, dry_run=False, **kwargs):
                 self.applied.append((enable, bool(dry_run)))
                 if not dry_run:
                     self.installed = bool(enable)
-                return {'changed': True, 'crontab': '# mrcall-ai-kit' if enable else ''}
+                return {'changed': True, 'crontab': '# pa2s' if enable else ''}
 
         fake_cron_instances = []
 
@@ -1796,7 +1797,7 @@ console.log(true);
                 with self.subTest(existing=existing, fault=fault):
                     root = self.home / f'{existing}-{fault}'
                     ledger = root.parent / (root.name + '-ledger') / 'ledger.sqlite3'
-                    env = dict(os.environ, MRCALL_SUPERVISION_LEDGER=str(ledger))
+                    env = dict(os.environ, PA2S_SUPERVISION_LEDGER=str(ledger))
                     if existing:
                         store = Store(root, ledger_path=ledger)
                         try:

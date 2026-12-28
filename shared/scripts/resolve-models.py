@@ -69,7 +69,8 @@ MODELS = ROLES / "models.json"
 DEFAULT_API = "https://openrouter.ai/api/v1"
 # The API base can be pointed elsewhere, which is how the tests serve payloads
 # from a local server.
-API_ENV = "MRCALL_AI_KIT_OPENROUTER_API"
+API_ENV = "PA2S_OPENROUTER_API"
+LEGACY_API_ENV = "MRCALL_AI_KIT_OPENROUTER_API"
 
 # The layout a fixture directory holds, and `--save` writes.
 FIXTURE_CATALOGUE = "models.json"
@@ -175,7 +176,7 @@ def current_model(entry: dict, budget: str) -> str | None:
 def fetch(url: str) -> bytes:
     request = urllib.request.Request(url, headers={
         "Accept": "application/json",
-        "User-Agent": "mrcall-ai-kit resolve-models",
+        "User-Agent": "pa2s resolve-models",
     })
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -244,7 +245,7 @@ def read_sources(fixture: pathlib.Path | None) -> dict:
             "read_at": read_at.decode("utf-8").strip() if read_at else None,
         }
 
-    api = os.environ.get(API_ENV, DEFAULT_API).rstrip("/")
+    api = (os.environ.get(API_ENV) or os.environ.get(LEGACY_API_ENV, DEFAULT_API)).rstrip("/")
     read_at = now_utc()
     return {
         "catalogue": fetch(f"{api}/models"),
@@ -598,7 +599,7 @@ def refresh_selection(previous: dict | None, if_stale: bool = False) -> tuple[di
     if not stale:
         return old, warnings
 
-    api = os.environ.get(API_ENV, DEFAULT_API).rstrip("/")
+    api = (os.environ.get(API_ENV) or os.environ.get(LEGACY_API_ENV, DEFAULT_API)).rstrip("/")
     raw = {"catalogue": fetch(f"{api}/models"), "reachable": reachable,
            "unchecked_because": "opencode was not refreshed", "read_at": now_utc()}
     resolved = document(req, resolve(req, raw, stale))

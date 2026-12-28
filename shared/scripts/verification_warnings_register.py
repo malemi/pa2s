@@ -41,7 +41,15 @@ def config(runtime):
 
 
 def plugin():
-    return Path.home() / '.config/opencode/plugins/mrcall-verification-warnings.ts'
+    return Path.home() / '.config/opencode/plugins/pa2s-verification-warnings.ts'
+
+
+def legacy_plugin():
+    return plugin().with_name('mrcall-verification-warnings.ts')
+
+
+def owned_plugin(path):
+    return path.is_symlink() and path.lstat().st_uid == os.getuid() and path.resolve(strict=False) == adapter('opencode').resolve(strict=False)
 
 
 def read(runtime):
@@ -66,23 +74,28 @@ def events(runtime, notice):
 
 def enabled(runtime, notice=WARNINGS):
     if runtime == 'opencode':
-        return plugin().is_symlink() and os.readlink(plugin()) == str(adapter(runtime))
+        return any(owned_plugin(path) for path in (plugin(), legacy_plugin()))
     return any(owned(hook, runtime, notice) for group in read(runtime).get('hooks', {}).get(events(runtime, notice)[0], []) for hook in group['hooks'])
 
 
 def mutate(runtime, enable, dry, notice=WARNINGS):
     if runtime == 'opencode':
         target = plugin()
-        if target.exists() or target.is_symlink():
-            if not enabled(runtime):
-                if enable:
-                    raise ValueError('foreign plugin preserved: ' + str(target))
-                return
-            if not enable and not dry:
-                target.unlink()
-        elif enable and not dry:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.symlink_to(adapter(runtime))
+        legacy = legacy_plugin()
+        owned_active, owned_legacy = owned_plugin(target), owned_plugin(legacy)
+        if enable:
+            if (target.exists() or target.is_symlink()) and not owned_active:
+                raise ValueError('foreign plugin preserved: ' + str(target))
+            if not dry:
+                if not owned_active:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.symlink_to(adapter(runtime))
+                if owned_legacy:
+                    legacy.unlink()
+        elif not dry:
+            for path, is_owned in ((target, owned_active), (legacy, owned_legacy)):
+                if is_owned:
+                    path.unlink()
         return
     value = read(runtime)
     original = json.dumps(value, sort_keys=True)

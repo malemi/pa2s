@@ -199,7 +199,7 @@ class Scheduler:
                     # A target at rest receives it too: its own background work would otherwise start its next turn unaware.
                     event = str(uuid.uuid4())
                     body = authority.render(task, 'THE SUPERVISION CONTROLLER', STOP, self.store.registry_message, self.store.spend(task),
-                                            'AI_KIT_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event, 'task_id': task['id']}))
+                                            'PA2S_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event, 'task_id': task['id']}))
                     self.store.ledger().record(event, target, 'interrupt', str(self.store.root), task['id'])
                     sent = (event, body)
                     transport.interrupt(target, turn_id, event, body)
@@ -301,7 +301,7 @@ class Scheduler:
             binding = self.store.binding(task['supervisor_id'])
             if entry['status'] == 'requested':
                 # An injected transport is a fixture: the native reviewer is launched only by the real tick, or by a stub.
-                if self.transport is not None and not os.environ.get('MRCALL_SUPERVISION_REVIEW_COMMAND'):
+                if self.transport is not None and not (os.environ.get('PA2S_SUPERVISION_REVIEW_COMMAND') or os.environ.get('MRCALL_SUPERVISION_REVIEW_COMMAND')):
                     with self.store.transaction():
                         db.execute("UPDATE reviews SET status='unavailable',finished_at=? WHERE id=?", (self.now, entry['id']))
                     verdict = {'unavailable': True}
@@ -451,7 +451,7 @@ class Scheduler:
         triggers = json.loads(execution['triggers'] or '[]')
         lines = [WAKE, 'Triggers: ' + json.dumps(triggers, sort_keys=True)]
         return authority.render(task, 'THE SUPERVISION CONTROLLER', '\n'.join(lines), self.store.registry_message, self.store.spend(task),
-                                'AI_KIT_SUPERVISOR_EVENT ' + outbox['payload'])
+                                'PA2S_SUPERVISOR_EVENT ' + outbox['payload'])
 
     def _dispatch(self):
         db = self.store.conn

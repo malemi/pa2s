@@ -277,8 +277,8 @@ def _write_transcript(agy_home: Path, cid: str, steps: list[dict]) -> Path:
 
 def _hand_off(goal):
     return (
-        f'===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: {goal}\n- Constraints: None\n- Decided: OK\n'
-        '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n===MRCALL-CHECKPOINT-END==='
+        f'===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: {goal}\n- Constraints: None\n- Decided: OK\n'
+        '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n===PA2S-CHECKPOINT-END==='
     )
 
 
@@ -306,8 +306,8 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
 
         self.env = {
             'HOME': str(self.home),
-            'MRCALL_KIT_HOME': str(self.kit_home),
-            'MRCALL_KIT_MEMORY_HOME': str(self.mem_home),
+            'PA2S_HOME': str(self.kit_home),
+            'PA2S_MEMORY_HOME': str(self.mem_home),
             'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
         }
         isolated_keys = {
@@ -413,12 +413,12 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
             _notice(
                 4,
                 '2026-12-11T10:00:06Z',
-                '<mrcall-kit-memory kind="checkpoint-request">\nContinue\n</mrcall-kit-memory>',
+                '<pa2s-memory kind="checkpoint-request">\nContinue\n</pa2s-memory>',
             ),
             _reply(
                 5,
                 '2026-12-11T10:00:07Z',
-                '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: a\n- Constraints: b\n- Decided: c\n- Rejected: d\n- State: e\n- Next: f\n- Ask: None\n===MRCALL-CHECKPOINT-END===',
+                '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: a\n- Constraints: b\n- Decided: c\n- Rejected: d\n- State: e\n- Next: f\n- Ask: None\n===PA2S-CHECKPOINT-END===',
                 model='gemini-4-neon-high',
                 tokens=1500,
                 cached=1000,
@@ -448,14 +448,14 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
             [m.text for m in full.messages],
             [
                 'Update helper and check tests',
-                '<mrcall-kit-memory kind="checkpoint-request">\nContinue\n</mrcall-kit-memory>',
+                '<pa2s-memory kind="checkpoint-request">\nContinue\n</pa2s-memory>',
             ],
         )
         self.assertEqual(len(full.turns), 2)
         self.assertEqual(full.turns[0].final_answer, 'Updated app.py and verified tests.')
         self.assertEqual(full.turns[0].files, [str(self.repo / 'app.py')])
         self.assertEqual(full.turns[0].commands, ['pytest -q'])
-        self.assertIn('===MRCALL-CHECKPOINT-BEGIN===', full.turns[1].final_answer)
+        self.assertIn('===PA2S-CHECKPOINT-BEGIN===', full.turns[1].final_answer)
         self.assertEqual(len(full.compactions), 1)
         self.assertEqual(full.compactions[0].pre_tokens, 5000)
         self.assertEqual(full.compactions[0].post_tokens, 2000)
@@ -585,7 +585,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         out1 = self._run_hook('PreInvocation', dict(payload, invocationNum=0))
         data1 = json.loads(out1)
         injected = data1['injectSteps'][0]['systemMessage']['systemMessage']
-        self.assertIn('<mrcall-kit-memory kind="after-compaction">', injected)
+        self.assertIn('<pa2s-memory kind="after-compaction">', injected)
         self.assertIn('Interactive message to preserve after compaction', injected)
 
         # Second PreInvocation for the same compaction is a no-op
@@ -698,7 +698,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         hist = self.agy_home / 'history.jsonl'
         _write_jsonl(hist, _typed('/ai-new', 1796990400000, self.repo, cid, type='slash_command'))
         checkpoint_block = (
-            '===MRCALL-CHECKPOINT-BEGIN===\n'
+            '===PA2S-CHECKPOINT-BEGIN===\n'
             '## Hand-off\n'
             '- Goal: Fix reader metadata handling.\n'
             '- Constraints: Keep WAL DB read-only.\n'
@@ -707,7 +707,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
             '- State: Patch ready.\n'
             '- Next: Run unit tests.\n'
             '- Ask: None.\n'
-            '===MRCALL-CHECKPOINT-END==='
+            '===PA2S-CHECKPOINT-END==='
         )
         _write_transcript(
             self.agy_home,
@@ -806,7 +806,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         agy_skill = self.home / '.gemini' / 'config' / 'skills' / 'recall' / 'SKILL.md'
         agy_skill.parent.mkdir(parents=True, exist_ok=True)
         agy_skill.write_text(
-            'Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" resume`.\n', encoding='utf-8'
+            'Run `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume`.\n', encoding='utf-8'
         )
         unrelated_claude = self.home / '.claude' / 'skills' / 'recall' / 'SKILL.md'
         unrelated_claude.parent.mkdir(parents=True, exist_ok=True)
@@ -845,12 +845,12 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn('not installed', err.getvalue())
 
-    def test_agy_dedicated_mrcall_memory_group_preserves_foreign_hooks_group_with_enabled_false(self):
+    def test_agy_dedicated_pa2s_memory_group_preserves_foreign_hooks_group_with_enabled_false(self):
         (self.kit_home / 'recall').write_text('#!/usr/bin/env python3\n', encoding='utf-8')
         agy_skill = self.home / '.gemini' / 'config' / 'skills' / 'recall' / 'SKILL.md'
         agy_skill.parent.mkdir(parents=True, exist_ok=True)
         agy_skill.write_text(
-            'Run `python3 "${MRCALL_KIT_HOME:-$HOME/.config/pa2s}/recall" resume`.\n', encoding='utf-8'
+            'Run `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume`.\n', encoding='utf-8'
         )
         hooks_path = self.home / '.gemini' / 'config' / 'hooks.json'
         hooks_path.parent.mkdir(parents=True, exist_ok=True)
@@ -868,19 +868,19 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
             self.assertEqual(register.main(['on', 'agy']), 0)
         after_on = json.loads(hooks_path.read_text(encoding='utf-8'))
         self.assertEqual(after_on['hooks'], foreign['hooks'])
-        self.assertIn('mrcall-memory', after_on)
+        self.assertIn('pa2s-memory', after_on)
         self.assertEqual(register.registered_events('agy'), {'PreInvocation', 'Stop'})
         self.assertEqual(register.current_events('agy'), {'PreInvocation', 'Stop'})
 
-        # Stale command refresh updates `mrcall-memory` and keeps foreign `hooks` untouched
-        after_on['mrcall-memory']['Stop'][0]['timeout'] = 5
+        # Stale command refresh updates `pa2s-memory` and keeps foreign `hooks` untouched
+        after_on['pa2s-memory']['Stop'][0]['timeout'] = 5
         hooks_path.write_text(json.dumps(after_on, indent=2) + '\n', encoding='utf-8')
         self.assertTrue(register.refresh_registered_commands('agy', dry_run=False))
         self.assertEqual(register.current_events('agy'), {'PreInvocation', 'Stop'})
 
-        # Native `enabled: false` on `mrcall-memory` makes status enabled=False; explicit `recall on agy` re-enables it
+        # Native `enabled: false` on `pa2s-memory` makes status enabled=False; explicit `recall on agy` re-enables it
         after_on = json.loads(hooks_path.read_text(encoding='utf-8'))
-        after_on['mrcall-memory']['enabled'] = False
+        after_on['pa2s-memory']['enabled'] = False
         hooks_path.write_text(json.dumps(after_on, indent=2) + '\n', encoding='utf-8')
         self.assertFalse(register.json_enabled('agy'))
         st_disabled = register.state()['agy']
@@ -890,7 +890,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(register.main(['on', 'agy']), 0)
         re_enabled = json.loads(hooks_path.read_text(encoding='utf-8'))
-        self.assertNotIn('enabled', re_enabled['mrcall-memory'])
+        self.assertNotIn('enabled', re_enabled['pa2s-memory'])
         self.assertEqual(re_enabled['hooks'], foreign['hooks'])
         self.assertTrue(register.state()['agy']['enabled'])
 
@@ -907,7 +907,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
 
         agy_skills = self.home / '.gemini' / 'config' / 'skills' / 'recall'
         agy_skills.mkdir(parents=True, exist_ok=True)
-        (agy_skills / 'SKILL.md').write_text('MRCALL_KIT_HOME recall\n', encoding='utf-8')
+        (agy_skills / 'SKILL.md').write_text('PA2S_HOME recall\n', encoding='utf-8')
 
         hooks_path = register.agy_hooks_path()
         hooks_path.parent.mkdir(parents=True, exist_ok=True)
@@ -915,27 +915,27 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         hooks_path.write_text(json.dumps(foreign, indent=2) + '\n', encoding='utf-8')
         before = hooks_path.read_text(encoding='utf-8')
 
-        # Case 1: enabled with MRCALL_KIT_HOME=alt_kit -> disabled with MRCALL_KIT_HOME unset
-        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'MRCALL_KIT_HOME': str(alt_kit)}):
+        # Case 1: enabled with PA2S_HOME=alt_kit -> disabled with PA2S_HOME unset
+        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'PA2S_HOME': str(alt_kit)}):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(register.main(['on', 'agy']), 0)
         with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home)}):
-            os.environ.pop('MRCALL_KIT_HOME', None)
+            os.environ.pop('PA2S_HOME', None)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(register.main(['off', 'agy']), 0)
         self.assertEqual(hooks_path.read_text(encoding='utf-8'), before)
 
-        # Case 2: enabled without MRCALL_KIT_HOME -> disabled with MRCALL_KIT_HOME=alt_kit
+        # Case 2: enabled without PA2S_HOME -> disabled with PA2S_HOME=alt_kit
         with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home)}):
-            os.environ.pop('MRCALL_KIT_HOME', None)
+            os.environ.pop('PA2S_HOME', None)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(register.main(['on', 'agy']), 0)
-        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'MRCALL_KIT_HOME': str(alt_kit)}):
+        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'PA2S_HOME': str(alt_kit)}):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(register.main(['off', 'agy']), 0)
         self.assertEqual(hooks_path.read_text(encoding='utf-8'), before)
 
-        # Case 3: symlink-to-repo layout with symlinked MRCALL_KIT_HOME
+        # Case 3: symlink-to-repo layout with symlinked PA2S_HOME
         repo_recall = self.home / 'repo-checkout' / 'session_recall.py'
         repo_recall.parent.mkdir(parents=True, exist_ok=True)
         repo_recall.write_text('#!/usr/bin/env python3\n', encoding='utf-8')
@@ -944,9 +944,9 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         (sym_kit / 'recall').symlink_to(repo_recall)
         sym_kit_alias = self.home / 'sym-mode-alias'
         sym_kit_alias.symlink_to(sym_kit)
-        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'MRCALL_KIT_HOME': str(sym_kit_alias)}):
+        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'PA2S_HOME': str(sym_kit_alias)}):
             sym_cmd = register.command('Stop', 'agy')
-        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'MRCALL_KIT_HOME': str(sym_kit)}):
+        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'PA2S_HOME': str(sym_kit)}):
             self.assertTrue(register.is_owned_command(sym_cmd))
 
         # Case 4: direct file symlink alt_file_dir/recall -> real_kit/recall (copy mode) matches
@@ -954,7 +954,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         alt_file_dir.mkdir(parents=True, exist_ok=True)
         (alt_file_dir / 'recall').symlink_to(real_kit / 'recall')
         with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home)}):
-            os.environ.pop('MRCALL_KIT_HOME', None)
+            os.environ.pop('PA2S_HOME', None)
             self.assertTrue(
                 register.is_owned_command(f'python3 "{alt_file_dir / "recall"}" hook Stop --client agy; exit 0')
             )
@@ -966,7 +966,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         sym_named_alias = sym_alias_dir / 'recall-alias'
         sym_file_alias.symlink_to(sym_kit / 'recall')
         sym_named_alias.symlink_to(sym_kit / 'recall')
-        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'MRCALL_KIT_HOME': str(sym_kit)}):
+        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'PA2S_HOME': str(sym_kit)}):
             alias_cmd = f'python3 "{sym_file_alias}" hook Stop --client agy; exit 0'
             named_alias_cmd = f'python3 "{sym_named_alias}" hook Stop --client agy; exit 0'
             self.assertTrue(register.is_owned_command(alias_cmd))
@@ -1001,7 +1001,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         rel_comp_alias = sym_alias_dir / 'rel-comp-alias'
         rel_comp_alias.symlink_to('component/../recall')
         rel_comp_cmd = f'python3 "{rel_comp_alias}" hook Stop --client agy; exit 0'
-        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'MRCALL_KIT_HOME': str(sym_kit)}):
+        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'PA2S_HOME': str(sym_kit)}):
             self.assertTrue(register.is_owned_command(dotdot_cmd))
             self.assertTrue(register.is_owned_command(rel_comp_cmd))
             direct_cmd = register.command('Stop', 'agy')
@@ -1033,9 +1033,9 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         kit_b.mkdir(parents=True, exist_ok=True)
         (kit_a / 'recall').symlink_to(repo_recall)
         (kit_b / 'recall').symlink_to(repo_recall)
-        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'MRCALL_KIT_HOME': str(kit_b)}):
+        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'PA2S_HOME': str(kit_b)}):
             cmd_b = register.command('Stop', 'agy')
-        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'MRCALL_KIT_HOME': str(kit_a)}):
+        with unittest.mock.patch.dict(os.environ, {'HOME': str(self.home), 'PA2S_HOME': str(kit_a)}):
             self.assertFalse(register.is_owned_command(cmd_b))
 
     def test_recall_import_session_targets_requested_root_session_only_and_rejects_missing_or_subagent(self):
@@ -1505,7 +1505,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                 conn.close()
             self.assertEqual(eq_inc, ['operator', 'unknown'])
 
-            fresh_env = dict(self.env, MRCALL_KIT_MEMORY_HOME=str(self.base / f'mem-fresh-{cid_eq}'))
+            fresh_env = dict(self.env, PA2S_MEMORY_HOME=str(self.base / f'mem-fresh-{cid_eq}'))
             importer.import_project(self.repo, env=fresh_env, clients=['agy'])
             conn = store.open_project_db(self.repo, fresh_env)
             try:
@@ -1590,7 +1590,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         finally:
             conn.close()
 
-        fresh_pf_env = dict(self.env, MRCALL_KIT_MEMORY_HOME=str(self.base / f'mem-fresh-{cid_pfirst}'))
+        fresh_pf_env = dict(self.env, PA2S_MEMORY_HOME=str(self.base / f'mem-fresh-{cid_pfirst}'))
         importer.import_project(self.repo, env=fresh_pf_env, clients=['agy'])
         conn = store.open_project_db(self.repo, fresh_pf_env)
         try:
@@ -1871,7 +1871,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         quoted_notice = (
             'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n'
             '<SYSTEM_MESSAGE>\n'
-            '[Notice] Documentation mentions <mrcall-kit-memory kind="startup">example</mrcall-kit-memory> for tests.\n'
+            '[Notice] Documentation mentions <pa2s-memory kind="startup">example</pa2s-memory> for tests.\n'
             '</SYSTEM_MESSAGE>'
         )
         tpath = _write_transcript(
@@ -2144,16 +2144,16 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         ts0 = int(time.time()) + 5
         iso = lambda ts: _iso(datetime.datetime.fromtimestamp(ts, datetime.timezone.utc))
         _init_summaries_db(self.agy_home, [(cid, 'Opening quote test', '', 0, json.dumps([f'file://{self.repo}']))])
-        op_prompt = 'Please handle literal closing tag </mrcall-kit-memory> inside operator text.'
+        op_prompt = 'Please handle literal closing tag </pa2s-memory> inside operator text.'
         _append_jsonl(self.agy_home / 'history.jsonl', _typed(op_prompt, ts0 * 1000, self.repo, cid))
         opening_quote_notice = (
-            '<mrcall-kit-memory kind="startup">quoted snapshot</mrcall-kit-memory>\n\n'
-            'This foreign system notice explains the quoted envelope and ends with </mrcall-kit-memory>'
+            '<pa2s-memory kind="startup">quoted snapshot</pa2s-memory>\n\n'
+            'This foreign system notice explains the quoted envelope and ends with </pa2s-memory>'
         )
-        sup_quote_notice = 'AI_KIT_SUPERVISOR_EVENT quoted supervisory status inside client system notice'
+        sup_quote_notice = 'PA2S_SUPERVISOR_EVENT quoted supervisory status inside client system notice'
         stop_kit_msg = (
             '<SYSTEM_MESSAGE>\nStop hook blocked termination: '
-            '<mrcall-kit-memory kind="checkpoint-request">\nWrite hand-off\n</mrcall-kit-memory>\n</SYSTEM_MESSAGE>'
+            '<pa2s-memory kind="checkpoint-request">\nWrite hand-off\n</pa2s-memory>\n</SYSTEM_MESSAGE>'
         )
         tpath = _write_transcript(
             self.agy_home,
@@ -2178,7 +2178,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         self.assertEqual(rows['msg-2'], ('client', sup_quote_notice))
         self.assertEqual(
             rows['msg-3'],
-            ('kit', '<mrcall-kit-memory kind="checkpoint-request">\nWrite hand-off\n</mrcall-kit-memory>'),
+            ('kit', '<pa2s-memory kind="checkpoint-request">\nWrite hand-off\n</pa2s-memory>'),
         )
 
         # Verbatim search: `SYSTEM_MESSAGE` never enters stored/indexed foreign notices,
@@ -2214,12 +2214,12 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         # Shared origin.classify precedence stays Rule 1 ahead of client_marked_origin=='injected'.
         self.assertEqual(
             origin.classify(
-                '<mrcall-kit-memory kind="startup">x</mrcall-kit-memory>', ts0, 'injected', None, True, False
+                '<pa2s-memory kind="startup">x</pa2s-memory>', ts0, 'injected', None, True, False
             ),
             ('kit', 'envelope-or-marker'),
         )
         self.assertEqual(
-            origin.classify('AI_KIT_SUPERVISOR_EVENT tick', ts0, 'injected', None, True, False),
+            origin.classify('PA2S_SUPERVISOR_EVENT tick', ts0, 'injected', None, True, False),
             ('kit', 'envelope-or-marker'),
         )
         self.assertEqual(
@@ -2228,7 +2228,7 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         )
 
         replay = slices.after_compaction_slice(self.repo, 'agy', cid, env=self.env)
-        self.assertIn('</mrcall-kit-memory>', replay)
+        self.assertIn('</pa2s-memory>', replay)
         replay_origin, _ = origin.classify(replay, ts0 + 3, None, None, True, False)
         self.assertEqual(replay_origin, 'kit')
 
@@ -2238,12 +2238,12 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
         _init_summaries_db(self.agy_home, [(cid2, 'Spoof stop wrapper', '', 0, json.dumps([f'file://{self.repo}']))])
         unknown_kind_stop = (
             '<SYSTEM_MESSAGE>\nStop hook blocked termination: '
-            '<mrcall-kit-memory kind="unknown">foreign</mrcall-kit-memory>\n</SYSTEM_MESSAGE>'
+            '<pa2s-memory kind="unknown">foreign</pa2s-memory>\n</SYSTEM_MESSAGE>'
         )
         trailing_stop_notice = (
             '<SYSTEM_MESSAGE>\nStop hook blocked termination: '
-            '<mrcall-kit-memory kind="checkpoint-request">quoted</mrcall-kit-memory>\n'
-            'Foreign trailing text </mrcall-kit-memory>\n</SYSTEM_MESSAGE>'
+            '<pa2s-memory kind="checkpoint-request">quoted</pa2s-memory>\n'
+            'Foreign trailing text </pa2s-memory>\n</SYSTEM_MESSAGE>'
         )
         tpath2 = _write_transcript(
             self.agy_home,
@@ -2278,15 +2278,15 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                     iso(req_sec),
                     (
                         '<SYSTEM_MESSAGE>\nStop hook blocked termination: '
-                        '<mrcall-kit-memory kind="checkpoint-request">\nWrite hand-off\n</mrcall-kit-memory>\n</SYSTEM_MESSAGE>'
+                        '<pa2s-memory kind="checkpoint-request">\nWrite hand-off\n</pa2s-memory>\n</SYSTEM_MESSAGE>'
                     ),
                 ),
                 _reply(
                     3,
                     iso(req_sec),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
-                        '- Constraints: Only this\n===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '- Constraints: Only this\n===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                     tokens=1250,
@@ -2305,11 +2305,11 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                 4,
                 iso(req_sec),
                 (
-                    '===MRCALL-CHECKPOINT-BEGIN===\n'
+                    '===PA2S-CHECKPOINT-BEGIN===\n'
                     '## Hand-off\n'
                     '- Goal: Corrected\n- Constraints: None\n- Decided: OK\n'
                     '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                    '===MRCALL-CHECKPOINT-END==='
+                    '===PA2S-CHECKPOINT-END==='
                 ),
                 model='gemini-4-neon',
                 tokens=1300,
@@ -2340,12 +2340,12 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                 _notice(
                     2,
                     iso(req_sec),
-                    '<SYSTEM_MESSAGE>\nStop hook blocked termination: <mrcall-kit-memory kind="checkpoint-request">\nWrite\n</mrcall-kit-memory>\n</SYSTEM_MESSAGE>',
+                    '<SYSTEM_MESSAGE>\nStop hook blocked termination: <pa2s-memory kind="checkpoint-request">\nWrite\n</pa2s-memory>\n</SYSTEM_MESSAGE>',
                 ),
                 _reply(
                     3,
                     iso(req_sec),
-                    '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Constraints: Partial\n===MRCALL-CHECKPOINT-END===',
+                    '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n- Constraints: Partial\n===PA2S-CHECKPOINT-END===',
                     model='gemini-4-neon',
                     tokens=1250,
                 ),
@@ -2353,10 +2353,10 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                     4,
                     iso(req_sec),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                         '- Goal: Batch\n- Constraints: None\n- Decided: OK\n'
                         '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                        '===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                     tokens=1300,
@@ -2389,16 +2389,16 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                 _notice(
                     2,
                     iso(req_sec),
-                    '<SYSTEM_MESSAGE>\nStop hook blocked termination: <mrcall-kit-memory kind="checkpoint-request">\nWrite\n</mrcall-kit-memory>\n</SYSTEM_MESSAGE>',
+                    '<SYSTEM_MESSAGE>\nStop hook blocked termination: <pa2s-memory kind="checkpoint-request">\nWrite\n</pa2s-memory>\n</SYSTEM_MESSAGE>',
                 ),
                 _reply(
                     3,
                     iso(req_sec),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                         '- Goal: Keep 1300\n- Constraints: None\n- Decided: OK\n'
                         '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                        '===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                     tokens=1300,
@@ -2555,10 +2555,10 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                     1,
                     iso(req_sec),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                         '- Goal: Metricless\n- Constraints: None\n- Decided: OK\n'
                         '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                        '===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                 ),
@@ -2581,10 +2581,10 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                     1,
                     iso(req_sec),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                         '- Goal: First\n- Constraints: None\n- Decided: OK\n'
                         '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                        '===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                     tokens=1300,
@@ -2593,10 +2593,10 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                     2,
                     iso(req_sec + 1),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                         '- Goal: Replacement\n- Constraints: None\n- Decided: OK\n'
                         '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                        '===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                 ),
@@ -2627,10 +2627,10 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                     1,
                     iso(req_sec),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                         '- Goal: Mid\n- Constraints: None\n- Decided: OK\n'
                         '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                        '===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                     tokens=1300,
@@ -2753,10 +2753,10 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                     1,
                     iso(req_sec),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                         '- Goal: Initial 1300\n- Constraints: None\n- Decided: OK\n'
                         '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                        '===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                     tokens=1300,
@@ -2765,10 +2765,10 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
                     2,
                     iso(req_sec + 1),
                     (
-                        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                         '- Goal: Replacement Metricless\n- Constraints: None\n- Decided: OK\n'
                         '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                        '===MRCALL-CHECKPOINT-END==='
+                        '===PA2S-CHECKPOINT-END==='
                     ),
                     model='gemini-4-neon',
                 ),
@@ -2810,16 +2810,16 @@ class AgyReaderAndIntegrationTests(unittest.TestCase):
 
         def build_aba_steps():
             block_a = (
-                '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                 '- Goal: Same A\n- Constraints: None\n- Decided: OK\n'
                 '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                '===MRCALL-CHECKPOINT-END==='
+                '===PA2S-CHECKPOINT-END==='
             )
             block_b = (
-                '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+                '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                 '- Goal: Intermediate B\n- Constraints: None\n- Decided: OK\n'
                 '- Rejected: None\n- State: Ready\n- Next: Continue\n- Ask: None\n'
-                '===MRCALL-CHECKPOINT-END==='
+                '===PA2S-CHECKPOINT-END==='
             )
             return [
                 _prompt(0, iso(req_sec - 5), 'A-B-A'),
@@ -2904,7 +2904,8 @@ class TestAgyNativeIsolation(unittest.TestCase):
                     'HOME': str(locked_home),
                     'AGY_PROBE_AUTH_HOME': str(auth_home),
                     'ANTIGRAVITY_CONVERSATION_ID': 'live-cid',
-                    'MRCALL_KIT_HOME': '/live/kit',
+                    'MRCALL_KIT_HOME': '/live/old-kit',
+                    'PA2S_HOME': '/live/kit',
                     'GIT_CONFIG_GLOBAL': '/live/gitconfig',
                 }
                 with (
@@ -2926,7 +2927,8 @@ class TestAgyNativeIsolation(unittest.TestCase):
                 self.assertEqual(iso_env['HOME'], str(probe_home))
                 self.assertNotIn('AGY_PROBE_AUTH_HOME', iso_env)
                 self.assertNotIn('ANTIGRAVITY_CONVERSATION_ID', iso_env)
-                self.assertEqual(iso_env['MRCALL_KIT_HOME'], str(probe_home / '.config' / 'pa2s'))
+                self.assertNotIn('MRCALL_KIT_HOME', iso_env)
+                self.assertEqual(iso_env['PA2S_HOME'], str(probe_home / '.config' / 'pa2s'))
             finally:
                 os.chmod(locked_home, 0o700)
 
@@ -3465,8 +3467,8 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
     def _cli_env(home, kit_home, mem_home):
         env = {
             'HOME': str(home),
-            'MRCALL_KIT_HOME': str(kit_home),
-            'MRCALL_KIT_MEMORY_HOME': str(mem_home),
+            'PA2S_HOME': str(kit_home),
+            'PA2S_MEMORY_HOME': str(mem_home),
             'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
         }
         for var in ('TMPDIR', 'SQLITE_TMPDIR'):
@@ -3494,8 +3496,8 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             tpath = _write_transcript(agy_home, cid, steps)
             env = {
                 'HOME': str(home),
-                'MRCALL_KIT_HOME': str(kit_home),
-                'MRCALL_KIT_MEMORY_HOME': str(mem_home),
+                'PA2S_HOME': str(kit_home),
+                'PA2S_MEMORY_HOME': str(mem_home),
                 'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
                 **{k: os.environ[k] for k in ('TMPDIR', 'SQLITE_TMPDIR') if os.environ.get(k)},
             }
@@ -3603,7 +3605,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
 
             # Corrupt summaries DB must fail closed on a fresh store rather than leak subagent entries.
             (self.agy_home / 'conversation_summaries.db').write_bytes(b'corrupt db')
-            env_corrupt = dict(self.env, MRCALL_KIT_MEMORY_HOME=str(self.base / 'mem-store-corrupt'))
+            env_corrupt = dict(self.env, PA2S_MEMORY_HOME=str(self.base / 'mem-store-corrupt'))
             with unittest.mock.patch.dict(os.environ, env_corrupt, clear=False):
                 importer.import_project(repo, env=env_corrupt, clients=('agy',))
                 corrupt_rows = _read(
@@ -3723,7 +3725,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             '- Next: Verify resume returns this checkpoint in repo_b only.\n'
             '- Ask: None\n'
         )
-        checkpoint_msg = '===MRCALL-CHECKPOINT-BEGIN===\n' + checkpoint_body + '===MRCALL-CHECKPOINT-END==='
+        checkpoint_msg = '===PA2S-CHECKPOINT-BEGIN===\n' + checkpoint_body + '===PA2S-CHECKPOINT-END==='
         repos = self._two_repos()
         subs = {name: self._subdirectory(repo) for name, repo in repos.items()}
 
@@ -3740,7 +3742,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         ]
         steps_part2 = steps_part1 + [
             _reply(3, t1 + _secs(2), 'SecondProbeAnswer', tokens=120),
-            _notice(4, t2, '<mrcall-kit-memory kind="checkpoint-request">\nWrite hand-off.\n</mrcall-kit-memory>'),
+            _notice(4, t2, '<pa2s-memory kind="checkpoint-request">\nWrite hand-off.\n</pa2s-memory>'),
             _reply(5, t2 + _secs(1), checkpoint_msg, tokens=140),
         ]
         self._transcript(cid, steps_part1)
@@ -3857,7 +3859,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
                 _reply(3, t1 + _secs(2), 'BetaAnswer', tokens=120),
             ]
             steps_part2 = steps_part1 + [
-                _notice(4, t2, '<mrcall-kit-memory kind="checkpoint-request">\nWrite hand-off.\n</mrcall-kit-memory>'),
+                _notice(4, t2, '<pa2s-memory kind="checkpoint-request">\nWrite hand-off.\n</pa2s-memory>'),
                 _reply(5, t2 + _secs(1), checkpoint_msg, tokens=140),
                 _prompt(6, t3, 'AlphaFuturePrompt'),
                 _reply(7, t3 + _secs(1), 'AlphaFutureAnswer', tokens=160),
@@ -3940,7 +3942,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             stop_at = t1 if scenario == 'same_second_500ms' else t1 + _secs(2)
             steps_part2 = steps_part1 + [
                 _notice(
-                    4, stop_at, '<mrcall-kit-memory kind="checkpoint-request">\nWrite hand-off.\n</mrcall-kit-memory>'
+                    4, stop_at, '<pa2s-memory kind="checkpoint-request">\nWrite hand-off.\n</pa2s-memory>'
                 ),
                 _reply(5, stop_at, checkpoint_msg, tokens=140),
             ]
@@ -4014,7 +4016,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             self.assertEqual([item[0] for item in inc_sorted], [t.timestamp() for t in tr_ats], msg=label)
             self.assertEqual([item[1] for item in inc_sorted], orig_refs, msg=label)
 
-            env_reb = dict(self.env, MRCALL_KIT_MEMORY_HOME=str(mem_copy))
+            env_reb = dict(self.env, PA2S_MEMORY_HOME=str(mem_copy))
             _recall(env_reb, 'import', '--project', repo, '--rebuild', check=True)
             reb = _recall_json(env_reb, 'search', '--project', repo, '--operator', '--json', 'OffsetRepeatPrompt')
             reb_sorted = sorted(((r['at'], r['reference']) for r in reb))
@@ -4045,7 +4047,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
                         _notice(
                             2,
                             t1,
-                            '<mrcall-kit-memory kind="checkpoint-request">\nWrite hand-off.\n</mrcall-kit-memory>',
+                            '<pa2s-memory kind="checkpoint-request">\nWrite hand-off.\n</pa2s-memory>',
                         ),
                         _reply(3, t1 + _secs(1), checkpoint_msg, tokens=120),
                     ]
@@ -4081,7 +4083,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
                         _notice(
                             stop_s0,
                             t3,
-                            '<mrcall-kit-memory kind="checkpoint-request">\nWrite hand-off.\n</mrcall-kit-memory>',
+                            '<pa2s-memory kind="checkpoint-request">\nWrite hand-off.\n</pa2s-memory>',
                         ),
                         _reply(stop_s1, t3 + _secs(1), checkpoint_msg, tokens=120),
                     ]
@@ -4134,7 +4136,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         self.assertEqual(inc_sorted[0][1], orig_ref)
         self.assertNotEqual(inc_sorted[1][1], orig_ref)
 
-        env_reb = dict(self.env, MRCALL_KIT_MEMORY_HOME=str(mem_copy))
+        env_reb = dict(self.env, PA2S_MEMORY_HOME=str(mem_copy))
         _recall(env_reb, 'import', '--project', repo, '--rebuild', check=True)
         reb = _recall_json(env_reb, 'search', '--project', repo, '--operator', '--json', 'Repeat4s10s12s')
         reb_sorted = sorted(((r['at'], r['reference']) for r in reb))
@@ -4223,7 +4225,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         inc = self._search(repos['repo_this'], 'Occ64NeedlePrompt', operator=True)
         self.assertEqual([(r['at'], r['reference']) for r in inc], [(t64.timestamp(), orig_ref)])
 
-        env_reb = dict(self.env, MRCALL_KIT_MEMORY_HOME=str(mem_copy))
+        env_reb = dict(self.env, PA2S_MEMORY_HOME=str(mem_copy))
         _recall(env_reb, 'import', '--project', repos['repo_this'], '--rebuild', check=True)
         reb = _recall_json(
             env_reb, 'search', '--project', repos['repo_this'], '--operator', '--json', 'Occ64NeedlePrompt'
@@ -4309,7 +4311,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             self.assertEqual(inc_by_at[tr_first.timestamp()], orig_skill_ref, msg=label)
             self.assertNotEqual(inc_by_at[h_repeat.timestamp()], orig_skill_ref, msg=label)
 
-            env_reb = dict(self.env, MRCALL_KIT_MEMORY_HOME=str(mem_copy))
+            env_reb = dict(self.env, PA2S_MEMORY_HOME=str(mem_copy))
             _recall(env_reb, 'import', '--project', repo, '--rebuild', check=True)
             reb_skill = _recall_json(env_reb, 'search', '--project', repo, '--operator', '--json', 'ReviewNeedle')
             reb_sorted = sorted(((r['at'], r['reference']) for r in reb_skill))
@@ -4375,7 +4377,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         hook_first = _hook(self.env, 'PreInvocation', pre_payload)
         injected = json.loads(hook_first.stdout)
         sys_msg = injected['injectSteps'][0]['systemMessage']['systemMessage']
-        self.assertIn('<mrcall-kit-memory kind="after-compaction">', sys_msg)
+        self.assertIn('<pa2s-memory kind="after-compaction">', sys_msg)
         self.assertIn('SwitchedWorkspacePromptB', sys_msg)
 
         hook_second = _hook(self.env, 'PreInvocation', pre_payload)
@@ -4544,7 +4546,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
             pre_a = _hook(self.env, 'PreInvocation', hook_payload)
             injected = json.loads(pre_a.stdout)
             self.assertIn(
-                '<mrcall-kit-memory kind="after-compaction">',
+                '<pa2s-memory kind="after-compaction">',
                 injected['injectSteps'][0]['systemMessage']['systemMessage'],
                 msg=variant,
             )
@@ -6900,7 +6902,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
 
             startup = subprocess.run(
                 [sys.executable, str(doc_check_cli), '--repo', str(repo_b), '--startup', '--json'],
-                env={**self.env, 'MRCALL_KIT_MEMORY_SLICE_TIMEOUT': '60'},
+                env={**self.env, 'PA2S_MEMORY_SLICE_TIMEOUT': '60'},
                 capture_output=True,
                 text=True,
             )
@@ -7909,7 +7911,7 @@ class TestAgyMixedHistoryAlignment(unittest.TestCase):
         mem_home2 = self.base / 'mem-store-2'
         env2 = self._cli_env(self.home, self.kit_home, mem_home2)
         env2.update(self.env)
-        env2['MRCALL_KIT_MEMORY_HOME'] = str(mem_home2)
+        env2['PA2S_MEMORY_HOME'] = str(mem_home2)
         res2 = _recall(
             env2, 'import', '--client', 'agy', '--session', child_sid, '--project', repo, '--json', check=True
         )

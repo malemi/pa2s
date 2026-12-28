@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createProtocol } from './protocol.js';
 
 export default {
-  id: 'mrcall-auto-av',
+  id: 'pa2s-auto-av',
   effect(ctx) {
     return Effect.gen(function* () {
       const root = join(process.env.PA2S_HOME || (process.env.MRCALL_KIT_HOME ?? join(homedir(), '.config/pa2s')), 'auto-av');

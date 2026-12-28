@@ -1,18 +1,18 @@
 [Unit]
-Description=AI-KIT protected persistent goal controller
+Description=PA²S protected persistent goal controller
 After=local-fs.target
 
 [Service]
 Type=simple
 User=root
 Group=root
-ExecStart=/usr/bin/python3 -I /var/lib/mrcall-ai-kit-goals/code/goal_service.py --config /var/lib/mrcall-ai-kit-goals/config.json
+ExecStart=/usr/bin/python3 -I /var/lib/pa2s-goals/code/goal_service.py --config /var/lib/pa2s-goals/config.json
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/var/lib/mrcall-ai-kit-goals
+ReadWritePaths=/var/lib/pa2s-goals
 
 [Install]
 WantedBy=multi-user.target

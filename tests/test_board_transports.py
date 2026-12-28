@@ -124,7 +124,7 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
             'HOME': str(self.home),
             'XDG_STATE_HOME': str(self.root / 'state'),
             'PA2S_BOARD_HOME': str(self.board_home),
-            'MRCALL_SUPERVISION_LEDGER': str(self.ledger_path),
+            'PA2S_SUPERVISION_LEDGER': str(self.ledger_path),
         }
 
     def tearDown(self):
@@ -145,12 +145,12 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
         self.assertIn('Do not send courtesy acknowledgement', rendered)
         self.assertNotIn('stop and tell me', rendered.lower())
 
-        # shared/supervision/authority.py & observe.py classify AI_KIT_BOARD_MESSAGE as kit
+        # shared/supervision/authority.py & observe.py classify PA2S_BOARD_MESSAGE as kit
         self.assertIn(BOARD_MESSAGE_MARKER, sup_authority.MARKERS)
         origin_sup, rule_sup = sup_observe.classify({'text': rendered, 'at': time.time()}, set(), 0.0)
         self.assertEqual((origin_sup, rule_sup), ('kit', 'envelope'))
 
-        # shared/memory/origin.py classifies AI_KIT_BOARD_MESSAGE as kit without client_id
+        # shared/memory/origin.py classifies PA2S_BOARD_MESSAGE as kit without client_id
         self.assertIn(BOARD_MESSAGE_MARKER, memory_origin.SUPERVISION_MARKERS)
         origin_mem, rule_mem = memory_origin.classify(rendered, time.time(), 'typed', True, True, True)
         self.assertEqual((origin_mem, rule_mem), ('kit', 'envelope-or-marker'))
@@ -282,7 +282,7 @@ class BoardTransportsAndGuardrailsTests(unittest.TestCase):
             self.assertEqual(len(received_frames), 1)
             frame = json.loads(received_frames[0].strip().splitlines()[-1])
             self.assertEqual(frame['session_id'], sid)
-            self.assertIn('<cross-session-message from-name="ai-kit-supervisor">', frame['message']['content'])
+            self.assertIn('<cross-session-message from-name="pa2s-supervisor">', frame['message']['content'])
             self.assertIn(BOARD_MESSAGE_MARKER, frame['message']['content'])
             event_id = deliv['native_msg_id']
 

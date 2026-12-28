@@ -25,10 +25,10 @@ SESSION = 'fixture-session-ckpt'
 def _block(goal='fixture goal', constraints='fixture constraint', decided='fixture decision',
           rejected='fixture rejection', state='fixture state', next_='fixture next', ask='fixture ask'):
     return (
-        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
         f'- Goal: {goal}\n- Constraints: {constraints}\n- Decided: {decided}\n'
         f'- Rejected: {rejected}\n- State: {state}\n- Next: {next_}\n- Ask: {ask}\n'
-        '===MRCALL-CHECKPOINT-END==='
+        '===PA2S-CHECKPOINT-END==='
     )
 
 
@@ -38,14 +38,20 @@ class CheckpointValidityTests(unittest.TestCase):
     quotes the format leaves no checkpoint."""
 
     def test_only_a_closed_block_is_extracted(self):
-        for text in ('just an ordinary answer', '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: fixture', None):
+        for text in ('just an ordinary answer', '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: fixture', None):
             with self.subTest(text):
                 self.assertEqual(checkpoint.extract_checkpoint(text), (None, None))
         self.assertFalse(checkpoint.is_valid_checkpoint(None))
+        canonical = _block()
+        legacy = canonical.replace('===PA2S-CHECKPOINT-', '===MRCALL-CHECKPOINT-')
+        self.assertEqual(checkpoint.extract_checkpoint(legacy), checkpoint.extract_checkpoint(canonical))
+        self.assertTrue(checkpoint.has_open_delimiter(legacy))
+        mixed = canonical.replace('===PA2S-CHECKPOINT-END===', '===MRCALL-CHECKPOINT-END===')
+        self.assertEqual(checkpoint.extract_checkpoint(mixed), (None, None))
 
     def test_missing_fields_are_named_not_discarded(self):
         body, missing = checkpoint.extract_checkpoint(
-            '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: only this one\n===MRCALL-CHECKPOINT-END===')
+            '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: only this one\n===PA2S-CHECKPOINT-END===')
         self.assertIn('only this one', body)
         self.assertEqual(missing, [field for field in checkpoint.HANDOFF_FIELDS if field != 'Goal'])
         self.assertEqual(checkpoint.invalid_fields(body), missing)
@@ -86,7 +92,7 @@ class LatestValidCheckpointTests(unittest.TestCase):
     def test_a_newer_placeholder_row_never_hides_an_older_valid_one(self):
         placeholder, missing = checkpoint.extract_checkpoint(_block(*['...'] * 7))
         with tempfile.TemporaryDirectory() as tmp:
-            conn = store.open_project_db(tmp, {'MRCALL_KIT_MEMORY_HOME': str(Path(tmp) / 'memory-store')})
+            conn = store.open_project_db(tmp, {'PA2S_MEMORY_HOME': str(Path(tmp) / 'memory-store')})
             self.addCleanup(conn.close)
             store.insert_checkpoint(conn, 'claude', 'sess-v1', 'turn-1', 1.0, _block(), 1000, [])
             store.insert_checkpoint(conn, 'claude', 'sess-v1', 'turn-2', 2.0, placeholder, 2000, missing)
@@ -110,7 +116,7 @@ class ImporterExtractsCheckpointTests(unittest.TestCase):
         (self.claude_home / 'projects/-fixture-project').mkdir(parents=True)
         self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
-                        MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'))
+                        PA2S_MEMORY_HOME=str(base / 'memory-store'))
         self.session_path = self.claude_home / 'projects/-fixture-project' / f'{SESSION}.jsonl'
 
     def user(self, second, content, turn=None):
@@ -183,7 +189,7 @@ class CheckpointRequestsTableRetiredTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = str(Path(self.tmp.name) / 'repo')
         Path(self.root).mkdir()
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
+        self.env = {'PA2S_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
 
     def _table_exists(self, conn, name):
         return conn.execute(
@@ -280,7 +286,7 @@ class StalePostToolUseHookCallTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', self.root], check=True)
         (Path(self.root) / 'docs').mkdir()
         (Path(self.root) / 'docs' / '.doc-profile').write_text('version = 9\n')
-        self.env = {'HOME': self.tmp.name, 'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
+        self.env = {'HOME': self.tmp.name, 'PA2S_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
         sys.path.insert(0, str(ROOT / 'shared/scripts'))
         global session_recall
         import session_recall  # noqa: E402

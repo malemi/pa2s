@@ -17,7 +17,7 @@ affected knowledge after repository/worktree/instruction changes or context loss
    <version>, commands 9; upgrade installed commands`. Give the operator
    `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh` and restart the client
    after updating. Never repair or migrate during startup. v9 requires `index_file = AGENTS.md` and no `harness_file`.
-2. Run `python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/doc-check.py" --repo . --startup --json`.
+2. Run `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/doc-check.py" --repo . --startup --json`.
    This single command supplies all mechanical violations/advisories, indexed
    count, baseline validity/content drift, staged/unstaged/untracked state,
    open plans and open/unknown issues. Committed drift and working-tree counts

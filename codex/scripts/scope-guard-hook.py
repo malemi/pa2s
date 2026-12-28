@@ -11,7 +11,7 @@ from types import ModuleType
 
 
 def _load_core() -> ModuleType:
-    configured = os.environ.get("MRCALL_SCOPE_GUARD_CORE")
+    configured = os.environ.get("PA2S_SCOPE_GUARD_CORE") or os.environ.get("MRCALL_SCOPE_GUARD_CORE")
     candidates = [
         Path(configured) if configured else None,
         Path(__file__).resolve().parents[1] / "scope_guard.py",
@@ -20,7 +20,7 @@ def _load_core() -> ModuleType:
     ]
     for path in candidates:
         if path is not None and path.is_file():
-            spec = importlib.util.spec_from_file_location("mrcall_scope_guard", path)
+            spec = importlib.util.spec_from_file_location("pa2s_scope_guard", path)
             if spec is None or spec.loader is None:
                 continue
             module = importlib.util.module_from_spec(spec)

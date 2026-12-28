@@ -21,7 +21,7 @@ class RetiredAutoAvTests(unittest.TestCase):
                 binary = binaries / name
                 binary.write_text('#!' + sys.executable + '\nfrom pathlib import Path\nPath(' + repr(str(marker)) + ').touch()\nraise SystemExit(99)\n')
                 binary.chmod(0o700)
-            env = dict(os.environ, HOME=str(root), MRCALL_KIT_HOME=str(root / 'kit'),
+            env = dict(os.environ, HOME=str(root), PA2S_HOME=str(root / 'kit'),
                        PATH=str(binaries) + os.pathsep + os.environ['PATH'])
             for runtime in ('codex', 'claude', 'opencode'):
                 for event in ('UserPromptSubmit', 'Stop', 'SessionEnd'):

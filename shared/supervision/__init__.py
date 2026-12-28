@@ -1,1 +1,1 @@
-"""Persistent ai-kit supervision state."""
+"""Persistent PA²S supervision state."""

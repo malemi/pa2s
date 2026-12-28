@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register the mrcall-ai-kit scope guard without disturbing foreign hooks."""
+"""Register the PA²S scope guard without disturbing foreign hooks."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import shutil
 import tempfile
 
 
-IDENTITY = "mrcall-ai-kit.scope-guard.v1"
+IDENTITY = "pa2s.scope-guard.v1"
 
 
 def home() -> Path:
@@ -141,34 +141,43 @@ def mutate_json(runtime: str, enable: bool, dry_run: bool) -> bool:
 
 
 def opencode_plugin() -> Path:
-    return home() / ".config" / "opencode" / "plugins" / "mrcall-scope-guard.ts"
+    return home() / ".config" / "opencode" / "plugins" / "pa2s-scope-guard.ts"
+
+
+def legacy_opencode_plugin() -> Path:
+    return opencode_plugin().with_name("mrcall-scope-guard.ts")
+
+
+def _owned_plugin(path):
+    return path.is_symlink() and path.lstat().st_uid == os.getuid() and path.resolve(strict=False) == adapter("opencode").resolve(strict=False)
 
 
 def opencode_enabled() -> bool:
-    active = opencode_plugin()
-    source = adapter("opencode")
-    return active.is_symlink() and active.resolve(strict=False) == source.resolve(strict=False)
+    return any(_owned_plugin(path) for path in (opencode_plugin(), legacy_opencode_plugin()))
 
 
 def mutate_opencode(enable: bool, dry_run: bool) -> bool:
     active = opencode_plugin()
+    legacy = legacy_opencode_plugin()
     source = adapter("opencode")
+    owned_active, owned_legacy = _owned_plugin(active), _owned_plugin(legacy)
     if enable:
         if not source.exists():
             raise RuntimeError(f"scope guard adapter is not installed: {source}")
-        if active.exists() or active.is_symlink():
-            if opencode_enabled():
-                return False
+        if (active.exists() or active.is_symlink()) and not owned_active:
             raise RuntimeError(f"refusing to replace foreign OpenCode plugin: {active}")
         if not dry_run:
-            active.parent.mkdir(parents=True, exist_ok=True)
-            active.symlink_to(source)
-        return True
-    if opencode_enabled():
-        if not dry_run:
-            active.unlink()
-        return True
-    return False
+            if not owned_active:
+                active.parent.mkdir(parents=True, exist_ok=True)
+                active.symlink_to(source)
+            if owned_legacy:
+                legacy.unlink()
+        return not owned_active or owned_legacy
+    if not dry_run:
+        for path, owned in ((active, owned_active), (legacy, owned_legacy)):
+            if owned:
+                path.unlink()
+    return owned_active or owned_legacy
 
 
 def installed(runtime: str) -> bool:

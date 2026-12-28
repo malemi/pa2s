@@ -1,5 +1,5 @@
 /**
- * mrcall-ai-kit scope guard plugin for OpenCode 2 (default definition: `{id, setup}`, the shape
+ * PA²S scope guard plugin for OpenCode 2 (default definition: `{id, setup}`, the shape
  * OpenCode 2 requires to load a plugin at all — the earlier `({directory}) => ({...})` export this
  * file used to carry never loads there,
  * docs/known-issues-and-solutions.md#opencode-2-refuses-a-plugin-that-has-no-default-definition).
@@ -58,7 +58,7 @@ import importlib.util, json, sys
 from pathlib import Path
 
 core_path = Path(sys.argv[1])
-spec = importlib.util.spec_from_file_location("mrcall_scope_guard", core_path)
+spec = importlib.util.spec_from_file_location("pa2s_scope_guard", core_path)
 if spec is None or spec.loader is None:
     raise RuntimeError("cannot load scope-guard core")
 core = importlib.util.module_from_spec(spec)
@@ -118,7 +118,8 @@ type BridgeResult = { action?: "ignore" | "allow" | "deny"; message?: string; co
 const MUTATING_TOOLS = new Set(["write", "edit", "apply_patch"])
 
 function corePath(): string {
-  if (process.env.MRCALL_SCOPE_GUARD_CORE) return process.env.MRCALL_SCOPE_GUARD_CORE
+  const override = process.env.PA2S_SCOPE_GUARD_CORE || process.env.MRCALL_SCOPE_GUARD_CORE
+  if (override) return override
   const here = dirname(fileURLToPath(import.meta.url))
   const installed = resolve(here, "..", "scope_guard.py")
   const repository = resolve(here, "..", "..", "shared", "scripts", "scope_guard.py")
@@ -148,7 +149,7 @@ async function sessionDirectory(ctx: any, sessionID: string): Promise<string | n
 }
 
 export default {
-  id: "mrcall-scope-guard",
+  id: "pa2s-scope-guard",
   async setup(ctx: any) {
     ctx.tool.hook("execute.before", async (input: any) => {
       if (!MUTATING_TOOLS.has(input.tool)) return

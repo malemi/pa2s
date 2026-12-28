@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end native verification suite for Antigravity CLI (`agy`) integration in mrcall-ai-kit.
+"""End-to-end native verification suite for Antigravity CLI (`agy`) integration in PA²S.
 
 Exercises real `agy` CLI/PTY behavior exclusively inside isolated homes under `/tmp/`
 (default `/tmp/agy-probes/m3`), sourcing credentials strictly from a disposable
@@ -251,7 +251,8 @@ _ISOLATED_EXACT_VARS = frozenset({
 })
 _ISOLATED_PREFIXES = (
     'ANTIGRAVITY_',
-    'MRCALL_KIT_',
+    'MRCALL_',
+    'PA2S_',
     'GIT_',
     'AGY_PROBE_',
     'BASH_FUNC_',
@@ -278,8 +279,8 @@ def _isolated_env(home_dir: Path, extra_env: dict[str, str] | None = None) -> di
         'TMPDIR': str(tmp_dir),
         'TEMP': str(tmp_dir),
         'TMP': str(tmp_dir),
-        'MRCALL_KIT_HOME': str(home_dir / '.config' / 'pa2s'),
-        'MRCALL_KIT_MEMORY_HOME': str(home_dir / '.local' / 'share' / 'pa2s' / 'memory'),
+        'PA2S_HOME': str(home_dir / '.config' / 'pa2s'),
+        'PA2S_MEMORY_HOME': str(home_dir / '.local' / 'share' / 'pa2s' / 'memory'),
         'CODEX_HOME': str(home_dir / '.codex'),
         'CLAUDE_CONFIG_DIR': str(home_dir / '.claude'),
         'GIT_CONFIG_GLOBAL': '/dev/null',
@@ -368,7 +369,7 @@ def _run_uninstall(env: dict[str, str]) -> subprocess.CompletedProcess:
 
 
 def _run_recall(env: dict[str, str], argv: list[str], cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
-    recall_bin = Path(env['MRCALL_KIT_HOME']) / 'recall'
+    recall_bin = Path(env['PA2S_HOME']) / 'recall'
     return subprocess.run(
         ['python3', str(recall_bin), *argv],
         env=env,
@@ -603,21 +604,21 @@ def case_install_activate_uninstall(out_dir: Path, auth_home: Path) -> dict:
         assert (cfg / 'AGENTS.md').is_file()
         for skill in ('doc-create', 'doc-start', 'doc-end', 'doc-critic', 'test-prune', 'recall', 'ai-new', 'ai-resume'):
             assert (cfg / 'skills' / skill / 'SKILL.md').exists(), f'Missing skill {skill} in mode={mode}'
-        assert (Path(env['MRCALL_KIT_HOME']) / 'ai-budget.py').exists()
+        assert (Path(env['PA2S_HOME']) / 'ai-budget.py').exists()
         for role in ('debugger', 'execute', 'plan', 'reviewer', 'verify'):
             assert (cfg / 'agents' / f'{role}.md').exists(), f'Missing role {role} in mode={mode}'
         # Bare recall on in agy-only home enables only agy
         res_bare = _run_recall(env, ['on'])
         assert 'memory for agy: enabled' in res_bare.stdout, res_bare.stdout
         hooks_after_on = json.loads(hooks_path.read_text(encoding='utf-8'))
-        assert 'mrcall-memory' in hooks_after_on and 'foreign-group' in hooks_after_on
+        assert 'pa2s-memory' in hooks_after_on and 'foreign-group' in hooks_after_on
         # Off then explicit on agy
         _run_recall(env, ['off', 'agy'])
         _run_recall(env, ['on', 'agy'])
         # Uninstall preserves foreign hook group and cleans kit assets
         _run_uninstall(env)
         hooks_after_un = json.loads(hooks_path.read_text(encoding='utf-8'))
-        assert 'mrcall-memory' not in hooks_after_un and 'foreign-group' in hooks_after_un
+        assert 'pa2s-memory' not in hooks_after_un and 'foreign-group' in hooks_after_un
         assert not (cfg / 'skills' / 'recall').exists()
         results[mode] = 'OK'
 
@@ -962,7 +963,7 @@ def case_pre_and_post_hook_import(out_dir: Path, auth_home: Path) -> dict:
     finally:
         s1.close()
     cid1 = s1.stop_events()[0]['conversationId']
-    assert not (Path(env['MRCALL_KIT_MEMORY_HOME']) / 'projects').exists()
+    assert not (Path(env['PA2S_MEMORY_HOME']) / 'projects').exists()
 
     # Manual `recall import` discovers and imports s1 cleanly (before any hook activation)
     imp = _run_recall(env, ['import'], cwd=ws)
@@ -976,7 +977,7 @@ def case_pre_and_post_hook_import(out_dir: Path, auth_home: Path) -> dict:
 
     # 2. Activate hooks (`recall on agy`), run session 2, assert live hooks populate store without manual import
     _run_recall(env, ['on', 'agy'])
-    # Re-add observer hook alongside mrcall-memory
+    # Re-add observer hook alongside pa2s-memory
     _install_observer_hook(h, hooks_log)
     s2 = _PtyAgySession(ws, env, hooks_log)
     try:
@@ -1040,7 +1041,7 @@ def case_pty_interactive_rename_and_compact(out_dir: Path, auth_home: Path) -> d
     sdk_injects = [
         s for s in steps
         if s.get('type') == 'SYSTEM_MESSAGE' and s.get('source') == 'SYSTEM_SDK'
-        and '<mrcall-kit-memory kind="after-compaction">' in (s.get('content') or '')
+        and '<pa2s-memory kind="after-compaction">' in (s.get('content') or '')
     ]
     assert len(sdk_injects) == 1 and 'RUBY-303' in sdk_injects[0]['content'], sdk_injects
 
@@ -1106,7 +1107,7 @@ def case_mid_turn_auto_compact_strict(out_dir: Path, auth_home: Path) -> dict:
     sdk_injects = [
         s for s in steps
         if s.get('type') == 'SYSTEM_MESSAGE' and s.get('source') == 'SYSTEM_SDK'
-        and '<mrcall-kit-memory kind="after-compaction">' in (s.get('content') or '')
+        and '<pa2s-memory kind="after-compaction">' in (s.get('content') or '')
     ]
     assert len(deliveries) == 1, f'Expected strictly 1 after-compaction delivery row, got {deliveries}'
     assert len(sdk_injects) == 1 and 'MIDTURN-TOKEN-777' in sdk_injects[0]['content'], sdk_injects
@@ -1151,7 +1152,7 @@ def case_stop_import_without_continuation(out_dir: Path, auth_home: Path) -> dic
         assert len(stops) == len(expected_answers), stops
         assert all(event['continuationActive'] is False for event in stops), stops
         assert not any(
-            '<mrcall-kit-memory kind="checkpoint-request">' in (step.get('content') or '')
+            '<pa2s-memory kind="checkpoint-request">' in (step.get('content') or '')
             for step in _dump_transcript(tf) if step.get('type') == 'SYSTEM_MESSAGE'
         )
         conn = store.open_project_db(str(ws), env)

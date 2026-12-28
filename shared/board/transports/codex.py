@@ -16,7 +16,7 @@ _MODULE_CACHE = {}
 
 def _private_runtime_root(env=None):
     env = os.environ if env is None else env
-    explicit = (env.get('MRCALL_SUPERVISION_RUNTIME') or '').strip()
+    explicit = (env.get('PA2S_SUPERVISION_RUNTIME') or env.get('MRCALL_SUPERVISION_RUNTIME') or '').strip()
     if explicit:
         return Path(explicit).expanduser().absolute()
     xdg = (env.get('XDG_STATE_HOME') or '').strip()
@@ -37,7 +37,9 @@ def _validated_websockets_site(root):
         return None
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or (stat.S_IMODE(info.st_mode) & 0o077):
         return None
-    marker = root / '.ai-kit-owned'
+    marker = root / '.pa2s-owned'
+    if not marker.exists() and not marker.is_symlink():
+        marker = root / '.ai-kit-owned'  # predecessor runtime ownership
     try:
         minfo = marker.lstat()
         if (

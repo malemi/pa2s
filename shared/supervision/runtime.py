@@ -16,7 +16,7 @@ except ImportError:
 
 
 def location():
-    return Path(os.environ.get('MRCALL_SUPERVISION_RUNTIME', default_state_dir() / 'runtime')).absolute()
+    return Path(os.environ.get('PA2S_SUPERVISION_RUNTIME') or os.environ.get('MRCALL_SUPERVISION_RUNTIME') or default_state_dir() / 'runtime').absolute()
 
 
 def validate(root, creating=False):
@@ -25,14 +25,16 @@ def validate(root, creating=False):
             raise StoreError('symlink runtime directory refused: ' + str(part))
     if root.exists():
         Store._private(root, directory=True)
-        marker = root / '.ai-kit-owned'
+        marker = root / '.pa2s-owned'
+        if not marker.exists() and not marker.is_symlink():
+            marker = root / '.ai-kit-owned'  # predecessor runtime ownership
         if not marker.is_file() or marker.is_symlink() or marker.read_text() != 'supervision-runtime-v1\n':
             raise StoreError('foreign runtime directory refused: ' + str(root))
         Store._private(marker)
     elif creating:
         root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         root.mkdir(mode=0o700, parents=True)
-        marker = root / '.ai-kit-owned'
+        marker = root / '.pa2s-owned'
         fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as handle:
             handle.write('supervision-runtime-v1\n')
@@ -96,7 +98,7 @@ def main(argv=None):
         validate(root, creating=args.action == 'setup')
         if args.action == 'setup':
             if args.arguments:
-                raise StoreError('setup takes no CLI arguments; use MRCALL_SUPERVISION_RUNTIME for an isolated environment')
+                raise StoreError('setup takes no CLI arguments; use PA2S_SUPERVISION_RUNTIME for an isolated environment')
             lock = root / '.setup.lock'
             fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             try:
@@ -109,6 +111,13 @@ def main(argv=None):
                                    check=True, timeout=180, stdout=sys.stderr)
                 if not ready(root):
                     raise StoreError('supervision dependency verification failed')
+                # Explicit setup is a quiescent maintenance path. Migrate the
+                # validated predecessor sentinel without rebuilding the environment.
+                canonical = root / '.pa2s-owned'
+                predecessor = root / '.ai-kit-owned'
+                if not canonical.exists() and not canonical.is_symlink():
+                    validate(root)
+                    predecessor.rename(canonical)
             finally:
                 os.close(fd)
             print(json.dumps({'ok': True, 'runtime': str(root), 'dependency': 'websockets==16.1', 'cron_enabled': False}))

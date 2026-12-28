@@ -183,7 +183,7 @@ def prepare(temp, model):
         'hasCompletedOnboarding': True, 'theme': 'dark', 'bypassPermissionsModeAccepted': True,
         'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []},
         'projects': {str(workspace): {'hasTrustDialogAccepted': True, 'hasCompletedProjectOnboarding': True}}}))
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC', 'MRCALL'))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC', 'PA2S_', 'MRCALL'))}
     env.update(HOME=str(home), CLAUDE_CONFIG_DIR=str(config), TERM='xterm-256color', DISABLE_AUTOUPDATER='1',
                CLAUDE_CODE_TMPDIR=str(temp), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', ANTHROPIC_API_KEY=KEY,
                ANTHROPIC_BASE_URL=f'http://127.0.0.1:{model.server_port}')

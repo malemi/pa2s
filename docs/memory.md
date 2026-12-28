@@ -51,7 +51,7 @@ skills on Codex and Antigravity CLI, and the OpenCode plugin and commands. It cr
 The Codex reader needs the `zstd` program to read a rollout the client has compressed.
 
 ```sh
-python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/recall" on claude opencode agy
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" on claude opencode agy
 ```
 
 Name one or more of `claude`, `codex`, `opencode`, `agy`. With no name, `recall on` activates
@@ -60,13 +60,17 @@ it is: Codex is activated only by name, for the reason given
 under "Measured support". `recall on` registers each client's hooks (Claude Code, Codex,
 Antigravity CLI) or plugin (OpenCode) in
 that client's own configuration, the way scope guard and verification warnings do: a foreign hook
-in the same event and a foreign plugin are left untouched. Antigravity CLI stores `"mrcall-memory"`
+in the same event and a foreign plugin are left untouched. Antigravity CLI stores `"pa2s-memory"`
 in `~/.gemini/config/hooks.json` with flat `PreInvocation` and `Stop` handler lists (`; exit 0`,
 15s timeout); `recall status` reports `"enabled": false` on that group as disabled, while
 `recall on agy` clears `"enabled": false` to re-enable registration. The kit owns its registered entries:
 on Claude Code and Codex `recall on` replaces each kit-owned group and `recall off` removes it (so
-a hook someone added inside that group goes with it), while on Antigravity CLI non-kit handler entries in `"mrcall-memory"` whose command does not target the
-kit's recall-hook entry point (directly or via a symlink alias) are preserved. It also writes the kit's own activation flag, `memory.on` under the kit home.
+a hook someone added inside that group goes with it), while on Antigravity CLI non-kit handler entries in `"pa2s-memory"` whose command does not target the
+kit's recall-hook entry point (directly or via a symlink alias) are preserved.
+An update converts a verified owned predecessor OpenCode plugin link and
+Antigravity hook group to the canonical names, retaining foreign entries and
+activation settings. The `recall on` command also writes the kit's own activation
+flag, `memory.on` under the kit home.
 The flag holds the time of the first activation and keeps it while any client stays registered.
 `recall off [CLIENT...]` reverses the registration for the named clients, every client when none
 is named, and removes the flag once no client remains registered. `uninstall.sh` removes what it
@@ -105,6 +109,9 @@ For every root session of the four clients that belongs to the project:
 | After-compaction delivery | one row each time the after-compaction text is handed to a session |
 | Adoption | which session a Claude Code session resumed with `recall resume --adopt claude`, and when; one per adopting session, kept in the machine's catalog rather than in the project's database |
 | Finding | an unreadable file, an unparsable line, an unfamiliar record type, or any other per-file exception a reader or the import's own write raised |
+
+Current and predecessor kit envelopes retain the same provenance when read from
+recorded messages.
 
 A message's **origin** is one of `operator`, `kit`, `client`, `inter-agent` or `unknown`; only an
 operator message gets a **state**: `open`, `reconciled` (with a destination), `nothing-durable` or
@@ -290,7 +297,7 @@ carrying one complete recognized kit envelope (`origin.ENVELOPE_KINDS`) with no 
 Every form is invoked the same way in every client:
 
 ```sh
-python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/recall" ...
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" ...
 ```
 
 | Form | Does |
@@ -543,10 +550,10 @@ A hand-off is a delimited block the operator asks the running session to write, 
 ("`/ai-new` and `recall resume`" below); nothing in the kit asks a session for one on its own, on
 any client. The
 block is filled in with real content for every field, in the router's own fixed hand-off format
-([`docs/model-router.md`](model-router.md), "The hand-off"), inside this exact delimiter pair:
+([`docs/model-router.md`](model-router.md), "The hand-off"), inside the current exact delimiter pair:
 
 ```
-===MRCALL-CHECKPOINT-BEGIN===
+===PA2S-CHECKPOINT-BEGIN===
 ## Hand-off
 - Goal: ...
 - Constraints: ...
@@ -555,8 +562,11 @@ block is filled in with real content for every field, in the router's own fixed 
 - State: ...
 - Next: ...
 - Ask: ...
-===MRCALL-CHECKPOINT-END===
+===PA2S-CHECKPOINT-END===
 ```
+
+The reader also accepts the exact previous matched delimiter pair, so existing
+hand-offs remain recoverable after an update.
 
 `shared/memory/checkpoint.py` holds the delimited-block reader and the validity rule;
 `shared/memory/importer.py` runs that
@@ -737,7 +747,7 @@ established" means neither.
 |---|---|---|---|---|
 | Turn-end hook | Native: `Stop` on success, `StopFailure` on a failed turn; both registered | Native (generic hooks): `Stop` fires in `exec`, the TUI and an app-server client; the kit's own registered hook, re-observed by the addendum, has run only from the TUI; the final answer is already in the rollout when it fires | Native: no turn-end hook exists; the plugin imports on `session.execution.succeeded` and `interrupted` (observed) and on `failed` (read in the source) instead | Native: `Stop` registered in `~/.gemini/config/hooks.json` (`PreInvocation`/`Stop` flat lists) and imports completed turns |
 | Session-end hook | Native: fires on exit, SIGINT, SIGTERM, SIGHUP, never SIGKILL; about 1.4s to run | Native (generic hooks), not dependable: a background process sends it ~60s after the last client detaches, sometimes more than once, never after that process is killed; the kit relies on `Stop` and on import at read time instead | Native: not delivered for any session; killing the terminal client does not stop a turn, the background service finishes it | Not relied on; imports run on `PreInvocation`, `Stop`, and command reads |
-| After-compaction delivery | Native: a `SessionStart` hook with source `compact`, for a manual and an automatic compaction | Native: the same `SessionStart`/`compact` mechanism, at the next turn after a manual compaction (not re-observed by the addendum, no manual compaction ran there) and inside the same turn after an automatic one (re-observed by the addendum, through the kit's own corrected hook); re-confirmed on 0.175.0 by M3's own diagnostic, across two further real automatic compactions on the interactive TUI, no regression from 0.174.0 | Native: the `context` hook's own system part, computed once per compaction and resent on every later request, including across the background service restarting | Native: `PreInvocation` inspects the latest recorded `CHECKPOINT` compaction and, if that compaction has not yet been served, injects `<mrcall-kit-memory kind="after-compaction">` into `SYSTEM_SDK` once when non-empty (never falling back to older unserved compactions), verified natively on PTY `/compact` and mid-turn auto-compaction |
+| After-compaction delivery | Native: a `SessionStart` hook with source `compact`, for a manual and an automatic compaction | Native: the same `SessionStart`/`compact` mechanism, at the next turn after a manual compaction (not re-observed by the addendum, no manual compaction ran there) and inside the same turn after an automatic one (re-observed by the addendum, through the kit's own corrected hook); re-confirmed on 0.175.0 by M3's own diagnostic, across two further real automatic compactions on the interactive TUI, no regression from 0.174.0 | Native: the `context` hook's own system part, computed once per compaction and resent on every later request, including across the background service restarting | Native: `PreInvocation` inspects the latest recorded `CHECKPOINT` compaction and, if that compaction has not yet been served, injects the after-compaction memory envelope into `SYSTEM_SDK` once when non-empty (never falling back to older unserved compactions), verified natively on PTY `/compact` and mid-turn auto-compaction |
 | Hook trust | Source: none required | Native (generic hooks): an untrusted definition is skipped silently; the operator trusts once per hooks-file path, event, group and handler, over a hash of the hook's definition: event, matcher, command, timeout and its other fields | Source: no trust step for a plugin | Native: no interactive trust step required (`~/.gemini/config/hooks.json` active on restart) |
 | Prompt-history completeness | Native: written by the interactive terminal only; drops a prompt identical to the one before it | Native: written by the TUI only, not by `exec`, a resumed `exec`, or a raw app-server client | Native: written by the full terminal client only; holds at most 50 entries, with no session, time or working directory | Native: `history.jsonl` records interactive CLI prompts and `/rename` slash commands, not headless `agy -p` prompts |
 | Origin marking in the client's own record | Native: a typed prompt is marked `origin.kind: human`; a headless prompt is marked `promptSource: sdk` | Native and source: typed and API-submitted messages share one mark with several injected classes, so origin needs the prompt-history match, not the mark alone | Native: a command expansion and a `run` prompt reach the plugin's own hook with the same shape as a typed prompt; an installed command's own on-disk template and `session_v2.time_viewed` are what the reader uses to tell them apart | Native: `USER_INPUT` has `source='USER_EXPLICIT'` in both interactive and `-p`; `agy_reader.py` sets session `front_end` (`cli` vs `sdk-cli`) from `last_turn_interactive`, while `importer.py` classifies each message individually against `history.jsonl` (`match.align_history_messages`), so a session resumed headlessly (`sdk-cli`) preserves prior interactive `operator` messages alongside later unattributed `unknown` messages |

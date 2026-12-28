@@ -109,7 +109,7 @@ def handoff_root() -> Path:
     if override:
         return Path(override)
     user = os.getuid() if hasattr(os, "getuid") else 0
-    return Path("/tmp") / f"mrcall-ai-kit-scope-guard-{user}"
+    return Path("/tmp") / f"pa2s-scope-guard-{user}"
 
 
 def _handoff_path(nonce: str) -> Path:

@@ -12,7 +12,7 @@ Write your own hand-off now, in exactly this delimited block, with nothing else 
 close lines:
 
 ```
-===MRCALL-CHECKPOINT-BEGIN===
+===PA2S-CHECKPOINT-BEGIN===
 ## Hand-off
 - Goal: ...
 - Constraints: ...
@@ -21,7 +21,7 @@ close lines:
 - State: ...
 - Next: ...
 - Ask: ...
-===MRCALL-CHECKPOINT-END===
+===PA2S-CHECKPOINT-END===
 ```
 
 Write it for an agent that knows nothing about this session and has to start working at once. Give

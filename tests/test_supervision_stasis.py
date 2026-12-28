@@ -8,7 +8,7 @@ import test_supervision_transport as transport_tests
 import test_supervision_local_goals as local
 
 
-EVIDENCE = Path('/tmp/mrcall-ai-kit/goal-stasis-20261101/execute')
+EVIDENCE = Path('/tmp/pa2s/goal-stasis-20261101/execute')
 WRAPPER = """python3 - <<'PY'
 import sys
 sys.path.insert(0,'/fixture/goals/code')

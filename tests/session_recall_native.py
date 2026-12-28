@@ -67,7 +67,7 @@ def prepare(state, metadata_paths):
     runtime.mkdir(parents=True, exist_ok=True)
     kit = runtime / "kit"
     kit.mkdir(exist_ok=True)
-    installed = Path(os.environ.get("MRCALL_KIT_HOME", Path.home() / ".config/pa2s"))
+    installed = Path(os.environ.get("PA2S_HOME", Path.home() / ".config/pa2s"))
     for name in ("doc-check.py", "AGENTS.block.md"):
         shutil.copyfile(installed / name, kit / name)
     shutil.copyfile(Path.home() / ".claude/commands/doc-start.md", runtime / "doc-start.md")
@@ -121,7 +121,7 @@ def container(state, manifest, arm, socket_dir, *, shell=False, probe=False):
         "--workdir", "/workspace", "--tmpfs", "/tmp:rw,mode=1777",
         "--tmpfs", f"{HOME}:rw,uid={uid},gid={gid},mode=700",
         "--tmpfs", f"{HOME}/.claude:rw,uid={uid},gid={gid},mode=700",
-        "--env", f"HOME={HOME}", "--env", "MRCALL_KIT_HOME=/opt/kit",
+        "--env", f"HOME={HOME}", "--env", "PA2S_HOME=/opt/kit",
         "--env", "GIT_OPTIONAL_LOCKS=0", "--env", "DISABLE_AUTOUPDATER=1",
         "--env", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
         "--env", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",

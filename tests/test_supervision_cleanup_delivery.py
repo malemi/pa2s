@@ -96,7 +96,7 @@ class _IsolatedEnv(unittest.TestCase):
         self._old_env = os.environ.copy()
         os.environ['HOME'] = str(self.home)
         os.environ['XDG_STATE_HOME'] = str(self.home / '.local/state')
-        os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
+        os.environ.pop('PA2S_SUPERVISION_LEDGER', None)
         self.addCleanup(self._restore_env)
 
     def _restore_env(self):

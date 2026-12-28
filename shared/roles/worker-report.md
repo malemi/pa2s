@@ -6,7 +6,7 @@
 - What: <summary of the change, or the findings>
 - Verified: <command + its real output, or why a claim stayed unverifiable>
 - Unverified: <what you did NOT check — "nothing" only if that is true>
-- Evidence: <path under $TMPDIR/mrcall-ai-kit/<task-id>/, or "none">
+- Evidence: <path under $TMPDIR/pa2s/<task-id>/, or "none">
 ```
 
 If you could not complete the task:

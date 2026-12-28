@@ -17,7 +17,7 @@ import websockets
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'shared/supervision'
-EVIDENCE = Path('/tmp/mrcall-ai-kit/persistent-goal-20261030/goal-acceptance')
+EVIDENCE = Path('/tmp/pa2s/persistent-goal-20261030/goal-acceptance')
 AGENT_UID = 60001
 VERIFIER_UID = 60002
 WEBSOCKETS_SOURCE = Path(websockets.__file__).resolve().parent
@@ -106,7 +106,7 @@ class NativeGoalFixture:
 @unittest.skipUnless(os.geteuid() == 0, 'Real principal acceptance requires an explicitly authorized isolated root test process')
 class ProtectedGoalTests(unittest.TestCase):
     def setUp(self):
-        self.base = Path(tempfile.mkdtemp(prefix='ai-kit-protected-goal-'))
+        self.base = Path(tempfile.mkdtemp(prefix='pa2s-protected-goal-'))
         self.base.chmod(0o755)
         self.root = self.base / 'installed'
         self.agent_home = self.base / 'agent'

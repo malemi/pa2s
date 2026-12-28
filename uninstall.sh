@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ──────────────────────────────────────────────────────────────────────────
-# mrcall-ai-kit uninstaller — manifest-driven.
+# PA²S uninstaller — manifest-driven.
 # Removes EXACTLY what ./install.sh recorded in the install log; no guessing.
 #   log: ~/.config/pa2s/installed.tsv  (timestamp, mode, dest, src, backup, optional copy digest)
 #
@@ -21,16 +21,24 @@ LEGACY_KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 if [[ -f "$LEGACY_KIT_GLOBAL/installed.tsv" && ! -e "$KIT_GLOBAL/installed.tsv" && ! -L "$KIT_GLOBAL/installed.tsv" ]]; then
   KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
 fi
-# Keep historical child releases compatible with the canonical overrides.
-if [ -n "${PA2S_HOME:-}" ]; then export MRCALL_KIT_HOME="$PA2S_HOME"; fi
-if [ -n "${PA2S_DIR:-}" ]; then export MRCALL_KIT_DIR="$PA2S_DIR"; fi
-if [ -n "${PA2S_MEMORY_HOME:-}" ]; then export MRCALL_KIT_MEMORY_HOME="$PA2S_MEMORY_HOME"; fi
-if [ -n "${PA2S_BOARD_HOME:-}" ]; then export MRCALL_KIT_BOARD_HOME="$PA2S_BOARD_HOME"; fi
-if [ -n "${PA2S_DASHBOARD_HOME:-}" ]; then export MRCALL_KIT_DASHBOARD_HOME="$PA2S_DASHBOARD_HOME"; fi
-if [ -n "${PA2S_MEMORY_SLICE_TIMEOUT:-}" ]; then export MRCALL_KIT_MEMORY_SLICE_TIMEOUT="$PA2S_MEMORY_SLICE_TIMEOUT"; fi
-if [ -n "${PA2S_OPENCODE_RUN_TIMEOUT_MS:-}" ]; then export MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS="$PA2S_OPENCODE_RUN_TIMEOUT_MS"; fi
-if [ -n "${PA2S_SESSION_MEMORY:-}" ]; then export MRCALL_KIT_SESSION_MEMORY="$PA2S_SESSION_MEMORY"; fi
-export PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL"
+# Only bridge overrides to historical child helpers when their installed
+# release predates the canonical mappings.
+if [[ "$KIT_GLOBAL" == "$LEGACY_KIT_GLOBAL" ]] || ! grep -q 'PA2S_OPENROUTER_API' "$KIT_GLOBAL/env-migrate.py" 2>/dev/null; then
+  if [ -n "${PA2S_HOME:-}" ]; then export MRCALL_KIT_HOME="$PA2S_HOME"; fi
+  if [ -n "${PA2S_DIR:-}" ]; then export MRCALL_KIT_DIR="$PA2S_DIR"; fi
+  if [ -n "${PA2S_MEMORY_HOME:-}" ]; then export MRCALL_KIT_MEMORY_HOME="$PA2S_MEMORY_HOME"; fi
+  if [ -n "${PA2S_BOARD_HOME:-}" ]; then export MRCALL_KIT_BOARD_HOME="$PA2S_BOARD_HOME"; fi
+  if [ -n "${PA2S_DASHBOARD_HOME:-}" ]; then export MRCALL_KIT_DASHBOARD_HOME="$PA2S_DASHBOARD_HOME"; fi
+  if [ -n "${PA2S_MEMORY_SLICE_TIMEOUT:-}" ]; then export MRCALL_KIT_MEMORY_SLICE_TIMEOUT="$PA2S_MEMORY_SLICE_TIMEOUT"; fi
+  if [ -n "${PA2S_OPENCODE_RUN_TIMEOUT_MS:-}" ]; then export MRCALL_KIT_OPENCODE_RUN_TIMEOUT_MS="$PA2S_OPENCODE_RUN_TIMEOUT_MS"; fi
+  if [ -n "${PA2S_SESSION_MEMORY:-}" ]; then export MRCALL_KIT_SESSION_MEMORY="$PA2S_SESSION_MEMORY"; fi
+  if [ -n "${PA2S_SUPERVISION_LEDGER:-}" ]; then export MRCALL_SUPERVISION_LEDGER="$PA2S_SUPERVISION_LEDGER"; fi
+  if [ -n "${PA2S_SUPERVISION_RUNTIME:-}" ]; then export MRCALL_SUPERVISION_RUNTIME="$PA2S_SUPERVISION_RUNTIME"; fi
+  if [ -n "${PA2S_VERIFICATION_WARNINGS_STATE:-}" ]; then export MRCALL_VERIFICATION_WARNINGS_STATE="$PA2S_VERIFICATION_WARNINGS_STATE"; fi
+  if [ -n "${PA2S_SCOPE_GUARD_CORE:-}" ]; then export MRCALL_SCOPE_GUARD_CORE="$PA2S_SCOPE_GUARD_CORE"; fi
+  export MRCALL_KIT_HOME="$KIT_GLOBAL"
+fi
+export PA2S_HOME="$KIT_GLOBAL"
 MANIFEST="$KIT_GLOBAL/installed.tsv"
 DRY_RUN=false ; ASSUME_YES=false ; RESTORE=false
 
@@ -332,19 +340,20 @@ dry_run = sys.argv[3] == "true"
 if target.exists() and not sha_file.is_symlink() and sha_file.is_file():
     raw = target.read_bytes()
     current = raw.decode("utf-8")
-    start = "<!-- mrcall-ai-kit:agy-agents:start -->"
-    end = "<!-- mrcall-ai-kit:agy-agents:end -->"
+    prefix = "pa2s" if "<!-- pa2s:agy-agents:start -->" in current else "mrcall-ai-kit"
+    start = f"<!-- {prefix}:agy-agents:start -->"
+    end = f"<!-- {prefix}:agy-agents:end -->"
     open_m = None
     seen = set()
-    for m in re.finditer(r"<!-- mrcall-ai-kit:([a-z0-9-]+):(start|end) -->", current):
-        name, kind = m.group(1), m.group(2)
+    for m in re.finditer(r"<!-- (pa2s|mrcall-ai-kit):([a-z0-9-]+):(start|end) -->", current):
+        namespace, name, kind = m.groups()
         if kind == "start":
             if open_m is not None or name in seen:
                 print(f"KEPT global AGENTS.md: overlapping, nested, or duplicate kit markers ({name})")
                 sys.exit(0)
-            open_m = name
+            open_m = (namespace, name)
         else:
-            if open_m != name:
+            if open_m != (namespace, name):
                 print(f"KEPT global AGENTS.md: incomplete or mismatched kit markers ({name})")
                 sys.exit(0)
             seen.add(name)

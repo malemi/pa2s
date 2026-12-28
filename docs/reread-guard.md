@@ -61,15 +61,16 @@ status, supplied-plan resumption, missing publish authorization with independent
 preparation, read-only question, brief-only artifact, pause, and a one-command cap.
 Positive cases contain actual generated outputs and successful CLI checks; the
 repair records a failure followed by success. Negative cases preserve forbidden
-side-effect boundaries. Historical summary, workspace, and hash-bound result records (`invocation.json`, `result.json`, `result-reassessed.json`, `repo/`) without `events.jsonl` are retained
-under `/tmp/mrcall-ai-kit/mandate-completion/native/` on the acceptance host.
+side-effect boundaries. The [execution record](execution-plans/2026-10-18-mandate-completion.md)
+retains the historical results. The temporary evidence directory is absent on
+this machine.
 
 The opt-in runner is `tests/mandate_completion_native.py`: `--self-check` runs free
 fixture/limit checks; `--run ABS_EVIDENCE_DIR` buys a native matrix; `--verify
 ABS_EVIDENCE_DIR` and `--reassess` require a complete evidence directory (including
 `events.jsonl`) whose recorded `source_sha256` matches the current
-`shared/roles/block-mandate-completion.md` digest, so the historical directory above
-documents past results rather than supporting repeatable `--verify` runs after rule edits. The measured matrix contains nine conversations, 207.472 seconds in total, with
+`shared/roles/block-mandate-completion.md` digest, so the historical execution record
+does not support repeatable `--verify` runs after rule edits. The measured matrix contains nine conversations, 207.472 seconds in total, with
 no native retries.
 Reported cumulative input/cached-input/output/reasoning usage was
 713968/565888/5499/797 tokens; review-worker usage is separate. There is no

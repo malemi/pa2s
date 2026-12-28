@@ -1,12 +1,12 @@
 ---
 name: supervisor
-description: Supervise explicitly connected Claude Code sessions with persistent ai-kit supervision, or assess AI_KIT_SUPERVISOR_EVENT. Not for ordinary answers or unrelated coding work.
+description: Supervise explicitly connected Claude Code sessions with persistent PA²S supervision, or assess PA2S_SUPERVISOR_EVENT. Not for ordinary answers or unrelated coding work.
 ---
 
 # Persistent supervisor
 
 PROTECTED GOALS: currently Codex-only. Claude uses the supervision below;
-never promise Python-enforced goal termination or reuse AI_KIT_GOAL_EVENT as a
+never promise Python-enforced goal termination or reuse PA2S_GOAL_EVENT as a
 supervision assessment. Report the unsupported runtime explicitly.
 
 
@@ -34,7 +34,7 @@ TIMEOUT: technical uncertainty requires reconciliation, never a second send.
 FAILURES: retain earlier errors and unresolved causes after later success.
 WASTE: judge duplicate checks, overlapping delegation and unchanged retries in the lead,
 its workers and yourself; correct through the lead; verify the effect later.
-ROLES: assess actual use of all applicable installed AI-KIT roles at every assessment.
+ROLES: assess actual use of all applicable installed PA²S roles at every assessment.
 ROUTE: plan for planning, debugger for causal diagnosis, execute for decided work,
 verify for consequential truth checks, reviewer for required fresh lifecycle reviews.
 CORRECT ROLE BYPASS: require the lead's missing step; verify its actual worker result later.
@@ -45,7 +45,7 @@ Keep only tests tied to distinct required behavior or risk; test counts are not 
 Replace a defective test design when warranted; never preserve tests merely to keep them.
 FINISH: verified acceptance, concluded through the CLI.
 
-LOAD: `${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/supervision/POLICY.md`, complete.
+LOAD: `${PA2S_HOME:-$HOME/.config/pa2s}/supervision/POLICY.md`, complete.
 OPERATIONS: also load `COMMANDS.md` from that directory.
 MISSING FILE: explicit diagnostic; no guessed path or instruction-only timer.
 ACTIVATE: scan the registry; build the task from the operator's words; where the mandate

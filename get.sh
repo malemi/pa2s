@@ -291,6 +291,20 @@ if [ ! -f "$SRC_DIR/shared/scripts/env-migrate.py" ]; then
   if [ -n "${PA2S_SESSION_MEMORY:-}" ]; then export MRCALL_KIT_SESSION_MEMORY="$PA2S_SESSION_MEMORY"; fi
 fi
 
+# Older selected releases also need the overrides whose names changed later.
+if ! grep -q 'PA2S_OPENROUTER_API' "$SRC_DIR/shared/scripts/env-migrate.py" 2>/dev/null; then
+  if [ -n "${PA2S_SUPERVISION_LEDGER:-}" ]; then export MRCALL_SUPERVISION_LEDGER="$PA2S_SUPERVISION_LEDGER"; fi
+  if [ -n "${PA2S_SUPERVISION_RUNTIME:-}" ]; then export MRCALL_SUPERVISION_RUNTIME="$PA2S_SUPERVISION_RUNTIME"; fi
+  if [ -n "${PA2S_SUPERVISION_REVIEW_COMMAND:-}" ]; then export MRCALL_SUPERVISION_REVIEW_COMMAND="$PA2S_SUPERVISION_REVIEW_COMMAND"; fi
+  if [ -n "${PA2S_SCOPE_GUARD_CORE:-}" ]; then export MRCALL_SCOPE_GUARD_CORE="$PA2S_SCOPE_GUARD_CORE"; fi
+  if [ -n "${PA2S_VERIFICATION_WARNINGS_STATE:-}" ]; then export MRCALL_VERIFICATION_WARNINGS_STATE="$PA2S_VERIFICATION_WARNINGS_STATE"; fi
+  if [ -n "${PA2S_MEMORY_DEBUG:-}" ]; then export MRCALL_MEMORY_DEBUG="$PA2S_MEMORY_DEBUG"; fi
+  if [ -n "${PA2S_DOC_HARNESS_TEMPLATE:-}" ]; then export MRCALL_DOC_HARNESS_TEMPLATE="$PA2S_DOC_HARNESS_TEMPLATE"; fi
+  if [ -n "${PA2S_DOC_COMPAT_TIMEOUT:-}" ]; then export MRCALL_DOC_COMPAT_TIMEOUT="$PA2S_DOC_COMPAT_TIMEOUT"; fi
+  if [ -n "${PA2S_AUTO_AV_SELECTOR:-}" ]; then export MRCALL_AUTO_AV_SELECTOR="$PA2S_AUTO_AV_SELECTOR"; fi
+  if [ -n "${PA2S_OPENROUTER_API:-}" ]; then export MRCALL_AI_KIT_OPENROUTER_API="$PA2S_OPENROUTER_API"; fi
+fi
+
 LEGACY_KIT_GLOBAL="$HOME/.config/mrcall-ai-kit"
 NEW_KIT_GLOBAL="$HOME/.config/pa2s"
 KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
@@ -348,13 +362,24 @@ else
   fi
 fi
 
+# A historical release's helper may read only the predecessor override. Current
+# archives use the canonical one even while inspecting a legacy installation.
+kit_python() {
+  target_kit="$1"; shift
+  if [ "$KIT_GLOBAL" = "$LEGACY_KIT_GLOBAL" ]; then
+    PA2S_HOME="$target_kit" MRCALL_KIT_HOME="$target_kit" python3 "$@"
+  else
+    PA2S_HOME="$target_kit" python3 "$@"
+  fi
+}
+
 # Determine which selected clients lack active memory hooks/plugin.
 CLIENTS_SPACE="$(printf '%s' "$CLIENTS" | tr ',' ' ')"
 REGISTER_SRC="$SRC_DIR/shared/memory/register.py"
 INACTIVE_SELECTED=""
 
 if features_has memory && [ -f "$REGISTER_SRC" ]; then
-  ACTIVE_ALL="$(PYTHONDONTWRITEBYTECODE=1 PA2S_HOME="$INSTALLED_KIT_GLOBAL" MRCALL_KIT_HOME="$INSTALLED_KIT_GLOBAL" python3 - "$REGISTER_SRC" "$KIT_GLOBAL" <<'PY'
+  ACTIVE_ALL="$(PYTHONDONTWRITEBYTECODE=1 kit_python "$INSTALLED_KIT_GLOBAL" - "$REGISTER_SRC" "$KIT_GLOBAL" <<'PY'
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location('register', sys.argv[1])
 reg = importlib.util.module_from_spec(spec)
@@ -363,7 +388,10 @@ if os.environ["PA2S_HOME"] != sys.argv[2] and hasattr(reg, "active_clients"):
     print(" ".join(reg.active_clients()))
 else:
     st = reg.state()
-    print(' '.join(c for c, info in st.items() if isinstance(info, dict) and info.get('enabled')))
+    active = {c for c, info in st.items() if isinstance(info, dict) and info.get('enabled')}
+    if 'agy' in getattr(reg, 'CLIENTS', ()) and hasattr(reg, 'json_enabled') and reg.json_enabled('agy'):
+        active.add('agy')
+    print(' '.join(c for c in ('claude', 'codex', 'opencode', 'agy') if c in active))
 PY
 )"
   for c in $CLIENTS_SPACE; do
@@ -443,8 +471,10 @@ def matches_entry(reg_recall, entry):
     return safe_resolve(reg) == ent_in_kit
 default_recall = Path(sys.argv[2]) / 'recall'
 if isinstance(data, dict):
-    grp = data.get('mrcall-memory')
-    if isinstance(grp, dict) and grp.get('enabled') is not False:
+    for group_name in ('pa2s-memory', 'mrcall-memory'):
+        grp = data.get(group_name)
+        if not isinstance(grp, dict) or grp.get('enabled') is False:
+            continue
         for ev in ('PreInvocation', 'Stop'):
             items = grp.get(ev)
             if not isinstance(items, list):
@@ -461,7 +491,7 @@ if isinstance(data, dict):
                             if reg_recall == default_recall and (os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME', '')) in ('', str(default_recall.parent)):
                                 print(f'python3 "{default_recall}" off agy')
                             else:
-                                print(f'PA2S_HOME="{default_recall.parent}" MRCALL_KIT_HOME="{default_recall.parent}" python3 "{default_recall}" off agy')
+                                print(f'MRCALL_KIT_HOME="{default_recall.parent}" python3 "{default_recall}" off agy')
                             raise SystemExit(0)
 PY
 )"
@@ -485,7 +515,7 @@ if [ -n "$ACTIVATE_TARGETS" ]; then
   else
     # Pass explicit client names so Codex (NAMED_ONLY in register.py) is activated when selected.
     # shellcheck disable=SC2086
-    PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL" python3 "$KIT_GLOBAL/recall" on $ACTIVATE_TARGETS
+    kit_python "$KIT_GLOBAL" "$KIT_GLOBAL/recall" on $ACTIVATE_TARGETS
   fi
 fi
 
@@ -552,7 +582,7 @@ done
 
 CODEX_NEEDS_TRUST=0
 if features_has memory && [ -f "$KIT_GLOBAL/memory/register.py" ]; then
-  REG_REPORT="$(PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL" python3 - "$KIT_GLOBAL/memory/register.py" "$CLIENTS" <<'PY'
+  REG_REPORT="$(kit_python "$KIT_GLOBAL" - "$KIT_GLOBAL/memory/register.py" "$CLIENTS" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('register', sys.argv[1])
 reg = importlib.util.module_from_spec(spec)

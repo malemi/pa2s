@@ -3,12 +3,15 @@ import re
 
 
 ENVELOPE_KINDS = ('startup', 'after-compaction', 'first-prompt', 'checkpoint-request', 'closure-run')
-ENVELOPE_OPEN = re.compile(r'^<mrcall-kit-memory kind="(' + '|'.join(ENVELOPE_KINDS) + r')">')
+ENVELOPE_OPEN = re.compile(r'^<(?:pa2s-memory|mrcall-kit-memory) kind="(' + '|'.join(ENVELOPE_KINDS) + r')">')
 
 # Supervision's own markers (shared/supervision/authority.py MARKERS) plus the cross-session
 # envelope its Claude transport writes, duplicated here so this module needs no import of
 # supervision: a message opening with any of these is the kit's own text, never the operator's.
 SUPERVISION_MARKERS = (
+    'PA2S_SUPERVISOR_EVENT ', 'PA2S_GOAL_EVENT ', 'PA2S_OPERATOR_QUESTION ',
+    'PA2S_SUPERVISION_NOTICE ', 'PA2S_SUPERVISION_MESSAGE ', 'PA2S_SUPERVISION_EVENT ',
+    'PA2S_BOARD_MESSAGE ',
     'AI_KIT_SUPERVISOR_EVENT ', 'AI_KIT_GOAL_EVENT ', 'AI_KIT_OPERATOR_QUESTION ',
     'AI_KIT_SUPERVISION_NOTICE ', 'AI_KIT_SUPERVISION_MESSAGE ', 'AI_KIT_SUPERVISION_EVENT ',
     'AI_KIT_BOARD_MESSAGE ', '<cross-session-message',

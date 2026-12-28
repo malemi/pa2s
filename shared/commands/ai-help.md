@@ -1,5 +1,5 @@
 ---
-description: List what mrcall-ai-kit has installed for the runtime you are in right now — commands, skills and agents, read from disk. Pass `all` to include the other runtimes.
+description: List what PA²S has installed for the runtime you are in right now — commands, skills and agents, read from disk. Pass `all` to include the other runtimes.
 allowed-tools: Bash(bash *)
 ---
 

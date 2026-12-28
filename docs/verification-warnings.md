@@ -9,7 +9,7 @@ The advisory never executes a check or changes its completion record.
 ## Direct use
 
 ```sh
-python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/verification-warnings/verification_warnings.py" check --repo "$repo_root" --task "$task_id"
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/verification-warnings/verification_warnings.py" check --repo "$repo_root" --task "$task_id"
 ```
 
 The command returns zero even when it reports a warning or diagnostic. Required
@@ -30,7 +30,7 @@ The feature installs dormant. Claude Code and OpenCode expose
 The management commands are `on`, `off` and `status`. Direct registration is:
 
 ```sh
-python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/verification-warnings/register.py" codex on
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/verification-warnings/register.py" codex on
 ```
 
 Use `claude` or `opencode` for those clients. `status` reports what the kit
@@ -62,7 +62,7 @@ Each native session needs an explicit binding to its actual runtime identifier,
 canonical repository, worktree Git directory and existing task:
 
 ```sh
-python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/verification-warnings/verification_warnings.py" bind --runtime codex --session "$actual_session_id" --repo "$repo_root" --task "$task_id"
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/verification-warnings/verification_warnings.py" bind --runtime codex --session "$actual_session_id" --repo "$repo_root" --task "$task_id"
 ```
 
 Never substitute a lead context token for the native session ID or guess a task

@@ -55,7 +55,7 @@ def _load_board_store_module():
     candidates.append(here.parents[1] / 'board_app/store.py')
     for candidate in candidates:
         if candidate.is_file():
-            spec = importlib.util.spec_from_file_location('mrcall_board_store', candidate)
+            spec = importlib.util.spec_from_file_location('pa2s_board_store', candidate)
             if spec and spec.loader:
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
@@ -286,7 +286,7 @@ def intervene(store, transport, data, reconcile_again=False):
         # Refusals come before the intent is recorded: a refused send leaves nothing to reconcile.
         admit(store, transport, row, task, binding, target)
         message = authority.render(task, 'THE SUPERVISOR', instruction, store.registry_message, store.spend(task),
-                                   'AI_KIT_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event_id, 'task_id': task['id']}))
+                                   'PA2S_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event_id, 'task_id': task['id']}))
         try:
             store.ledger().record(event_id, target, 'intervention', str(store.root), task['id'])
         except Exception as error:
@@ -364,7 +364,7 @@ def notice(store, transport, data):
     if store.conn.execute("SELECT 1 FROM deliveries WHERE task_id=? AND session_id=? AND kind='notice' AND state!='not-delivered'", (task['id'], target)).fetchone():
         raise StoreError('this session already received the notice of this task; a notice is sent once and is not a way to instruct a session')
     message = authority.render(task, 'THE SUPERVISOR', body, store.registry_message, store.spend(task),
-                               'AI_KIT_SUPERVISION_NOTICE ' + json.dumps({'event_id': event_id, 'task_id': task['id']}))
+                               'PA2S_SUPERVISION_NOTICE ' + json.dumps({'event_id': event_id, 'task_id': task['id']}))
     try:
         store.ledger().record(event_id, target, 'notice', str(store.root), task['id'])
     except Exception as error:

@@ -434,6 +434,110 @@ def unchanged(path: Path, entry: list[str]) -> bool:
     return False
 
 
+def brand_token(token):
+    """Canonical counterpart of a predecessor identifier in shipped text."""
+    token = token.lower()
+    for prefix in ('mrcall_ai_kit_', 'mrcall_kit_', 'mrcall_', 'ai_kit_'):
+        if token.startswith(prefix):
+            return 'pa2s_' + token[len(prefix):]
+    for prefix in ('mrcall-ai-kit', 'mrcall-kit', 'mrcall', 'ai-kit', 'aikit'):
+        if token.startswith(prefix):
+            return 'pa2s' + token[len(prefix):]
+    return 'pa2s'
+
+
+def brand_changes(installed: Path, source: Path) -> bool:
+    """Detect actual predecessor-name changes in the corresponding shipped asset."""
+    if installed.is_dir() != source.is_dir():
+        return False
+    if installed.is_dir():
+        pairs = ((item, source / item.relative_to(installed)) for item in installed.rglob('*')
+                 if item.is_file() and not item.is_symlink() and '__pycache__' not in item.parts)
+    else:
+        pairs = [(installed, source)]
+    for before, after in pairs:
+        try:
+            old = before.read_text(encoding='utf-8').lower()
+            new = after.read_text(encoding='utf-8').lower() if after.is_file() else ''
+        except (UnicodeError, OSError):
+            continue
+        if old == new:
+            continue
+        tokens = set(re.findall(r'(?:mrcall|ai[-_]?kit)[a-z0-9_-]*', old))
+        if any(old.count(token) > new.count(token) or
+               new.count(brand_token(token)) > old.count(brand_token(token)) for token in tokens):
+            return True
+    return False
+
+
+def retained_brand_inventory(budget: str):
+    """Refresh only installed, unchanged assets that carry a changed old name.
+
+    Reuse the full installer inventory and manifest ownership rules; unlike a
+    layout move, absent and unrelated unselected features remain untouched.
+    """
+    manifest = NEW_CONFIG / 'installed.tsv'
+    if not manifest.is_file():
+        return
+    _, latest = read_manifest(manifest)
+    valid_budget = budget in ('low', 'medium', 'high')
+    sources = inventory(budget if valid_budget else 'medium')
+    if not valid_budget:
+        print(f'  retain budgeted client agents: unknown budget in {NEW_CONFIG / "budget"}', file=sys.stderr)
+    containers = {path for path, entry in latest.items() if entry[1] != 'retired' and path.is_dir()}
+    for path, entry in latest.items():
+        source = sources.get(path)
+        if entry[1] == 'retired' or source is None or not exists(path) or not source.exists():
+            continue
+        if not valid_budget and path.parent in (HOME / '.claude/agents', HOME / '.config/opencode/agents'):
+            continue
+        if any(path != container and path.is_relative_to(container) for container in containers):
+            continue
+        if path.lstat().st_uid != os.getuid() or (path.is_symlink() and not unchanged(path, entry)):
+            print(f'  retain {path}: installed ownership changed; inspect it for predecessor names', file=sys.stderr)
+            continue
+        if not brand_changes(path, source):
+            continue
+        if not unchanged(path, entry):
+            print(f'  retain {path}: locally modified or unverifiable ownership; predecessor names require reconciliation', file=sys.stderr)
+            continue
+        print(f'PA2S-RETAINED\t{source}\t{path}\t{entry[1]}')
+    roster = load_module('pa2s_current_roster', SOURCE / 'codex/scripts/agent-roster.py')
+    for runtime, target in (('codex', HOME / '.codex/AGENTS.md'), ('agy', HOME / '.gemini/config/AGENTS.md')):
+        if not target.is_file():
+            continue
+        current = target.read_text(encoding='utf-8')
+        start, end = roster.markers(f'{runtime}-agents', 'mrcall-ai-kit')
+        if start not in current:
+            continue
+        try:
+            roster.validate_all_markers(current)
+            block = start + current.split(start, 1)[1].split(end, 1)[0] + end
+        except ValueError as error:
+            print(f'  retain {target}: {error}', file=sys.stderr)
+            continue
+        template = NEW_CONFIG / f'{runtime}-AGENTS.block.md'
+        roster_path = NEW_CONFIG / f'{runtime}-agent-roster.py'
+        known = template in latest and roster_path in latest and unchanged(template, latest[template]) and unchanged(roster_path, latest[roster_path])
+        if not known:
+            print(f'  retain {target}: prior template or roster ownership cannot be established', file=sys.stderr)
+            continue
+        if runtime == 'agy':
+            digest = NEW_CONFIG / 'agy-AGENTS.block.sha256'
+            known = digest in latest and unchanged(digest, latest[digest]) and digest.read_text().strip() == roster.block_digest(block)
+        else:
+            known = block == template.read_text().rstrip('\n')
+            # In symlink mode the template can already have changed with its checkout.
+            if not known:
+                previous = subprocess.run(['git', '-C', str(SOURCE), 'show', 'v9.27.1:codex/AGENTS.block.md'],
+                                          capture_output=True, text=True)
+                known = previous.returncode == 0 and block == previous.stdout.rstrip('\n')
+        if known:
+            print(f'PA2S-RETAINED-BLOCK\t{runtime}')
+        else:
+            print(f'  retain {target}: predecessor block differs from the verified installed template', file=sys.stderr)
+
+
 def legacy_reference(text: str, moves) -> bool:
     forms = {str(old) for old, _ in moves}
     for old, _ in moves:
@@ -611,30 +715,31 @@ def configured_hook_paths():
 
 
 def hook_items(value: dict, runtime: str):
-    hooks = value.get('mrcall-memory' if runtime == 'agy' else 'hooks', {})
-    if not isinstance(hooks, dict):
-        raise Refusal(f'malformed {runtime} hook groups')
-    for event, groups in hooks.items():
-        if runtime == 'agy' and event == 'enabled':
-            continue
-        if not isinstance(groups, list):
-            if runtime == 'agy':
+    keys = ('pa2s-memory', 'mrcall-memory') if runtime == 'agy' else ('hooks',)
+    for key in keys:
+        hooks = value.get(key, {})
+        if not isinstance(hooks, dict):
+            raise Refusal(f'malformed {runtime} hook groups')
+        for event, groups in hooks.items():
+            if runtime == 'agy' and event == 'enabled':
                 continue
-            raise Refusal(f'malformed {runtime} {event} hooks')
-        for group in groups:
-            if not isinstance(group, dict):
-                raise Refusal(f'malformed {runtime} {event} handler')
-            if runtime == 'agy':
-                yield event, group
-            else:
-                items = group.get('hooks')
-                if not isinstance(items, list):
-                    raise Refusal(f'malformed {runtime} {event} handlers')
-                for item in items:
-                    if not isinstance(item, dict):
-                        raise Refusal(f'malformed {runtime} {event} handler')
-                    yield event, item
-
+            if not isinstance(groups, list):
+                if runtime == 'agy':
+                    continue
+                raise Refusal(f'malformed {runtime} {event} hooks')
+            for group in groups:
+                if not isinstance(group, dict):
+                    raise Refusal(f'malformed {runtime} {event} handler')
+                if runtime == 'agy':
+                    yield event, group
+                else:
+                    items = group.get('hooks')
+                    if not isinstance(items, list):
+                        raise Refusal(f'malformed {runtime} {event} handlers')
+                    for item in items:
+                        if not isinstance(item, dict):
+                            raise Refusal(f'malformed {runtime} {event} handler')
+                        yield event, item
 
 def parse_script(command: str, runtime: str, event: str, memory, repair, auto_av) -> tuple[Path, str] | None:
     if memory.is_owned_command(command):
@@ -706,6 +811,7 @@ def registration_plan(moves, verified):
 def legacy_registrations(moves, verified):
     changes = []
     links = []
+    plugin_renames = []
     memory = load_module('pa2s_memory_register', SOURCE / 'shared/memory/register.py')
     repair = load_module('pa2s_repair_hooks', SOURCE / 'shared/scripts/repair_hooks.py')
     auto_av = load_module('pa2s_auto_av', SOURCE / 'shared/scripts/auto_av.py')
@@ -738,23 +844,43 @@ def legacy_registrations(moves, verified):
             if old not in verified and not any(old.is_relative_to(parent) for parent in verified if parent.is_dir() and not parent.is_symlink()):
                 raise Refusal(f'registered hook script has no current kit ownership: {old}')
             hook['command'] = updated
+    previous_home = os.environ.get('PA2S_HOME')
+    os.environ['PA2S_HOME'] = str(NEW_CONFIG)
+    try:
+        for runtime, path in configured_hook_paths():
+            if runtime == 'agy' and exists(path):
+                _, agy_value = resolved_registries[real_owned_file(path)]
+                memory._migrate_agy_group(agy_value)
+    finally:
+        if previous_home is None:
+            os.environ.pop('PA2S_HOME', None)
+        else:
+            os.environ['PA2S_HOME'] = previous_home
     for path, (before, value) in resolved_registries.items():
         if value != json.loads(base64.b64decode(before['contents'])):
             changes.append((path, before, json.dumps(value, ensure_ascii=False, indent=2).encode('utf-8') + b'\n'))
     plugin_dir = HOME / '.config/opencode/plugins'
     plugins = {'mrcall-memory.ts': 'memory-opencode/memory.ts', 'mrcall-scope-guard.ts': 'scope-guard/opencode/scope-guard.ts', 'mrcall-verification-warnings.ts': 'verification-warnings/opencode/verification-warnings.ts', 'mrcall-auto-av': 'auto-av/opencode-v2'}
+    plugins.update({name.replace('mrcall-', 'pa2s-'): child for name, child in list(plugins.items())})
     for name, child in plugins.items():
         path = plugin_dir / name
         if not exists(path):
             continue
         expected = OLD_CONFIG / child
         if path.is_symlink() and path.resolve(strict=False) == expected.resolve(strict=False):
+            if path.lstat().st_uid != os.getuid():
+                raise Refusal(f'foreign owner of registered OpenCode plugin: {path}')
             if not expected.exists() or expected not in verified:
                 raise Refusal(f'registered OpenCode plugin lacks a verified adapter: {path}')
             links.append((path, os.readlink(path), str(NEW_CONFIG / child)))
+            if name.startswith('mrcall-'):
+                canonical = path.with_name(name.replace('mrcall-', 'pa2s-', 1))
+                if exists(canonical):
+                    raise Refusal(f'current OpenCode plugin path is already occupied: {canonical}')
+                plugin_renames.append((path, canonical))
         elif has_legacy_path(path, moves):
             raise Refusal(f'foreign or customized OpenCode plugin references a moved path: {path}')
-    return changes, links
+    return changes, links, plugin_renames
 
 
 def global_plan(verified, moves):
@@ -775,13 +901,13 @@ def global_plan(verified, moves):
         before = file_state(path)
         original = base64.b64decode(before['contents']).decode('utf-8')
         roster.validate_all_markers(original)
-        start, end = roster.markers(f'{name}-agents')
+        start, end = roster.existing_markers(original, f'{name}-agents')
         if start not in original:
             continue
         current = start + original.split(start, 1)[1].split(end, 1)[0] + end
         new = (SOURCE / name / 'AGENTS.block.md').read_bytes().decode('utf-8')
         old_block = OLD_CONFIG / f'{name}-AGENTS.block.md'
-        legacy = new.replace('.config/pa2s', '.config/mrcall-ai-kit').rstrip('\n')
+        legacy = new.replace('<!-- pa2s:', '<!-- mrcall-ai-kit:').replace('.config/pa2s', '.config/mrcall-ai-kit').rstrip('\n')
         if current == new.rstrip('\n'):
             continue
         established = old_block.exists() and old_block in verified and current == old_block.read_text().rstrip('\n')
@@ -841,7 +967,8 @@ def preflight(state, requested_mode):
                     raise Refusal(f'PA²S data directory collision at {new / child.name}')
     for var in ('PA2S_HOME', 'PA2S_MEMORY_HOME', 'PA2S_BOARD_HOME', 'PA2S_DASHBOARD_HOME',
                 'MRCALL_KIT_HOME', 'MRCALL_KIT_MEMORY_HOME', 'MRCALL_KIT_BOARD_HOME', 'MRCALL_KIT_DASHBOARD_HOME',
-                'MRCALL_SUPERVISION_RUNTIME', 'MRCALL_VERIFICATION_WARNINGS_STATE', 'MRCALL_SCOPE_GUARD_CORE'):
+                'PA2S_SUPERVISION_RUNTIME', 'PA2S_SUPERVISION_LEDGER', 'PA2S_VERIFICATION_WARNINGS_STATE', 'PA2S_SCOPE_GUARD_CORE',
+                'MRCALL_SUPERVISION_RUNTIME', 'MRCALL_SUPERVISION_LEDGER', 'MRCALL_VERIFICATION_WARNINGS_STATE', 'MRCALL_SCOPE_GUARD_CORE'):
         if value := os.environ.get(var):
             path = Path(value).expanduser().absolute()
             if move_map(path, moves) != path or move_map(path.resolve(strict=False), moves) != path.resolve(strict=False):
@@ -851,13 +978,13 @@ def preflight(state, requested_mode):
     if exists(OLD_CONFIG) and not manifest.is_file():
         raise Refusal(f'legacy configuration has no install manifest: {manifest}')
     rows, latest, verified, refresh = [], {}, set(), []
-    changes, hook_links, digest_update = [], [], None
+    changes, hook_links, digest_update, plugin_renames = [], [], None, []
     if exists(OLD_CONFIG):
         budget_file = OLD_CONFIG / 'budget'
         budget = budget_file.read_text().strip() if budget_file.is_file() else 'medium'
         sources = inventory(budget)
         rows, latest, verified, refresh = asset_plan(moves, manifest, sources, requested_mode)
-        changes, hook_links = registration_plan(moves, verified)
+        changes, hook_links, plugin_renames = registration_plan(moves, verified)
         globals_, digest_update, global_links = global_plan(verified, moves)
         changes.extend(globals_)
         hook_links.extend(global_links)
@@ -878,7 +1005,7 @@ def preflight(state, requested_mode):
     recognized_sockets = {Path(entry['path']): entry['identity'] for entry in persistent.get('goal_sockets', [])}
     if any(path not in recognized_sockets or identity(path)[:2] != recognized_sockets[path] for path in goal_sockets):
         raise Refusal('unrecognized goal control socket in relocated state')
-    return {'moves': moves, 'root_ids': root_ids, 'data_merge': data_merge, 'rows': rows, 'latest': latest, 'verified': verified, 'manifest_before': manifest_before, 'refresh': refresh, 'changes': changes, 'links': link_edits, 'digest_update': digest_update, 'state': persistent}
+    return {'moves': moves, 'root_ids': root_ids, 'data_merge': data_merge, 'rows': rows, 'latest': latest, 'verified': verified, 'manifest_before': manifest_before, 'refresh': refresh, 'changes': changes, 'links': link_edits, 'plugin_renames': plugin_renames, 'digest_update': digest_update, 'state': persistent}
 
 
 def physical(path: Path, moves, fence: Path) -> Path:
@@ -966,6 +1093,8 @@ def apply_plan(plan, state, journal):
             if not actual.is_symlink() or os.readlink(actual) != before:
                 raise Refusal(f'link changed after migration preflight: {path}')
             journal.replace_link(actual, target)
+        for before, after in plan['plugin_renames']:
+            journal.rename(before, after)
         state.apply(plan['state'], journal)
         for asset in plan['refresh']:
             target = physical(asset['path'], moves, fence)
@@ -1001,7 +1130,7 @@ def describe(plan) -> None:
     for old, new in plan['moves']:
         print(f'  move {old} -> {new}')
     created = sum(asset.get('create', False) for asset in plan['refresh'])
-    print(f'  refresh {len(plan["refresh"]) - created} verified owned assets; add {created} required dependencies; update {len(plan["changes"])} registration/global files and {len(plan["links"])} links')
+    print(f'  refresh {len(plan["refresh"]) - created} verified owned assets; add {created} required dependencies; update {len(plan["changes"])} registration/global files and {len(plan["links"])} links and rename {len(plan["plugin_renames"])} owned plugins')
     converted = sum(asset['mode'] != asset['entry'][1] for asset in plan['refresh'])
     if converted:
         print(f'  convert {converted} source-backed symlink assets to standalone copies')
@@ -1009,10 +1138,14 @@ def describe(plan) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('inspect', 'apply'))
+    parser.add_argument('action', choices=('inspect', 'apply', 'retained-brand-inventory'))
     parser.add_argument('--mode', choices=('copy', 'symlink'), required=True)
     args = parser.parse_args()
     try:
+        if args.action == 'retained-brand-inventory':
+            budget = NEW_CONFIG / 'budget'
+            retained_brand_inventory(budget.read_text().strip() if budget.is_file() else 'medium')
+            return 0
         if not exists(JOURNAL_DIR) and not any(exists(old) for old, _ in root_pairs()):
             return 0
         state = state_module()

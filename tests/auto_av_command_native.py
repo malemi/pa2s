@@ -95,7 +95,7 @@ def run_case(out, runtime, label):
         shutil.copy2(ROOT / 'shared/shortcuts' / name, installed / name)
     env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home / '.codex'),
                XDG_CONFIG_HOME=str(home / '.config'), CLAUDE_CONFIG_DIR=str(home / '.claude'),
-               MRCALL_KIT_HOME=str(home / '.config/pa2s'))
+               PA2S_HOME=str(home / '.config/pa2s'))
     for key in ('OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
                 'CLAUDECODE', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY'):
         env.pop(key, None)

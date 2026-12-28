@@ -17,7 +17,7 @@ class RuntimeTests(unittest.TestCase):
     def test_foreign_and_missing_runtime_refused_without_mutation(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / 'runtime'
-            env = dict(os.environ, MRCALL_SUPERVISION_RUNTIME=str(root))
+            env = dict(os.environ, PA2S_SUPERVISION_RUNTIME=str(root))
             missing = subprocess.run([sys.executable, str(SCRIPT), 'run', 'status'], env=env, capture_output=True, text=True)
             self.assertEqual(missing.returncode, 1)
             self.assertFalse(root.exists())
@@ -44,12 +44,14 @@ class RuntimeTests(unittest.TestCase):
             shutil.copytree(distribution.locate_file('websockets'), site / 'websockets')
             metadata_path = next(p.parent for p in distribution.files if p.name == 'METADATA')
             shutil.copytree(distribution.locate_file(metadata_path), site / metadata_path.name)
-            env = dict(os.environ, MRCALL_SUPERVISION_RUNTIME=str(root), XDG_STATE_HOME=str(Path(temporary) / 'state'))
+            env = dict(os.environ, PA2S_SUPERVISION_RUNTIME=str(root), XDG_STATE_HOME=str(Path(temporary) / 'state'))
             python_mtime = (root / 'pyvenv.cfg').stat().st_mtime_ns
             setup = subprocess.run([sys.executable, str(SCRIPT), 'setup'], env=env, capture_output=True, text=True)
             self.assertEqual(setup.returncode, 0, setup.stdout + setup.stderr)
             self.assertFalse(json.loads(setup.stdout)['cron_enabled'])
             self.assertEqual((root / 'pyvenv.cfg').stat().st_mtime_ns, python_mtime)
+            self.assertFalse(marker.exists())
+            self.assertEqual((root / '.pa2s-owned').read_text(), 'supervision-runtime-v1\n')
             status = subprocess.run([sys.executable, str(SCRIPT), 'run', 'status'], env=env, capture_output=True, text=True)
             self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
             self.assertEqual(json.loads(status.stdout)['result']['tasks'], [])

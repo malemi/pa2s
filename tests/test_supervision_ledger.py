@@ -32,14 +32,14 @@ class LedgerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.previous_env = os.environ.get('MRCALL_SUPERVISION_LEDGER')
-        os.environ['MRCALL_SUPERVISION_LEDGER'] = str(self.root / 'ledger.sqlite3')
+        self.previous_env = os.environ.get('PA2S_SUPERVISION_LEDGER')
+        os.environ['PA2S_SUPERVISION_LEDGER'] = str(self.root / 'ledger.sqlite3')
 
     def tearDown(self):
         if self.previous_env is None:
-            os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
+            os.environ.pop('PA2S_SUPERVISION_LEDGER', None)
         else:
-            os.environ['MRCALL_SUPERVISION_LEDGER'] = self.previous_env
+            os.environ['PA2S_SUPERVISION_LEDGER'] = self.previous_env
         self.temp.cleanup()
 
     def test_default_path_follows_environment(self):

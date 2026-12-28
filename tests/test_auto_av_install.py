@@ -14,7 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 # Ends a command that hangs. An install starts a process or more for every asset, and takes a minute on a busy machine.
 COMMAND_LIMIT = 600
-EVIDENCE = Path(tempfile.gettempdir()) / 'mrcall-ai-kit/automatic-av/install-tests'
+EVIDENCE = Path(tempfile.gettempdir()) / 'pa2s/automatic-av/install-tests'
 
 
 def digest(path):
@@ -51,7 +51,7 @@ class AutoAvInstallTests(unittest.TestCase):
         opencode.chmod(0o755)
         self.env = dict(os.environ, PATH=str(binary_dir) + os.pathsep + os.environ['PATH'], HOME=str(self.home), CODEX_HOME=str(self.home / '.codex'),
                         XDG_CONFIG_HOME=str(self.home / '.config'),
-                        MRCALL_KIT_HOME=str(self.kit),
+                        PA2S_HOME=str(self.kit),
                         npm_config_cache=str(self.home / '.npm'),
                         npm_config_registry='https://registry.npmjs.org')
         self.log = EVIDENCE / (self.id().split('.')[-1] + '.log')
@@ -149,7 +149,7 @@ class AutoAvInstallTests(unittest.TestCase):
         verify_role = self.home / '.config/opencode/agents/verify.md'
         self.assertEqual(verify_role.read_bytes(), (ROOT / 'opencode/agents/medium/verify.md').read_bytes())
         self.assertFalse(bundle.exists())
-        plugin = self.home / '.config/opencode/plugins/mrcall-auto-av'
+        plugin = self.home / '.config/opencode/plugins/pa2s-auto-av'
         self.assertFalse(plugin.exists() or plugin.is_symlink())
         manual_paths = {
             self.home / '.claude/commands/av.md': ROOT / 'shared/shortcuts/av.md',
@@ -233,13 +233,13 @@ class AutoAvInstallTests(unittest.TestCase):
         self.assertFalse((bundle / 'node_modules').exists())
         self.assertFalse((bundle / 'package-lock.json').exists())
         self.assert_not_owned(bundle)
-        registration = self.home / '.config/opencode/plugins/mrcall-auto-av'
+        registration = self.home / '.config/opencode/plugins/pa2s-auto-av'
         self.assertFalse(registration.exists() or registration.is_symlink())
         self.assertEqual(self.foreign_plugin.read_bytes(), b'export default {};\n')
         self.assertIn('Automatic av: owned registrations are retired', output)
 
     def test_preserves_foreign_registration_path(self):
-        registration = self.home / '.config/opencode/plugins/mrcall-auto-av'
+        registration = self.home / '.config/opencode/plugins/pa2s-auto-av'
         target = self.home / 'foreign-auto-av'
         target.mkdir()
         (target / 'index.js').write_bytes(b'export default { foreign: true };\n')
@@ -286,7 +286,7 @@ class AutoAvInstallTests(unittest.TestCase):
         self.assert_not_owned(helper)
         for path, original in registries.items():
             self.assertEqual(path.read_bytes(), original)
-        registration = self.home / '.config/opencode/plugins/mrcall-auto-av'
+        registration = self.home / '.config/opencode/plugins/pa2s-auto-av'
         self.assertFalse(registration.exists() or registration.is_symlink())
         bundle = helper.parent / 'opencode-v2'
         self.assertFalse((bundle / 'node_modules').exists())
@@ -310,7 +310,7 @@ class AutoAvInstallTests(unittest.TestCase):
                     registry.write_text(json.dumps(self.foreign))
                     originals[registry] = registry.read_bytes()
                 self.env = dict(original_env, HOME=str(case_home), CODEX_HOME=str(case_home / '.codex'),
-                                XDG_CONFIG_HOME=str(case_home / '.config'), MRCALL_KIT_HOME=str(kit),
+                                XDG_CONFIG_HOME=str(case_home / '.config'), PA2S_HOME=str(kit),
                                 npm_config_cache=str(case_home / '.npm'))
                 output = self.run_cli(['bash', str(ROOT / 'install.sh'), '--environment', 'claude',
                                        '--features', 'doc-harness', '--mode', 'copy',
@@ -318,7 +318,7 @@ class AutoAvInstallTests(unittest.TestCase):
                 self.assertEqual(destination.read_bytes(), contents)
                 for registry, before in originals.items():
                     self.assertEqual(registry.read_bytes(), before)
-                registration = case_home / '.config/opencode/plugins/mrcall-auto-av'
+                registration = case_home / '.config/opencode/plugins/pa2s-auto-av'
                 self.assertFalse(registration.exists() or registration.is_symlink())
                 records = [line.split('\t') for line in (kit / 'installed.tsv').read_text().splitlines()]
                 self.assertFalse(any(len(record) >= 3 and record[2] == str(destination) for record in records))

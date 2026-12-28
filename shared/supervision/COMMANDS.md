@@ -3,7 +3,7 @@
 Use the installed kit root, not a guessed repository skill path:
 
 ```sh
-kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
+kit_root="${PA2S_HOME:-$HOME/.config/pa2s}"
 python3 "$kit_root/supervision/runtime.py" setup
 python3 "$kit_root/supervision/runtime.py" run --state-dir /absolute/new/state-root status
 ```
@@ -332,7 +332,7 @@ python3 "$goal_root/code/goal_client.py" --socket "$goal_root/control.sock" requ
 ```
 
 Read the current generation from inspect; never reuse the illustrative `1` after
-operator control changes. An `AI_KIT_GOAL_EVENT` contains `goal_id`, `generation`,
+operator control changes. An `PA2S_GOAL_EVENT` contains `goal_id`, `generation`,
 `role`, `socket` and `client`. Inspect restores the goal, reports, last receipt,
 last observation and outbox. A stale or non-open event grants no new work.
 

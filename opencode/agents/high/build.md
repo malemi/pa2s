@@ -44,7 +44,7 @@ judgment.
   command fails, diagnose and choose another safe path before escalating.
 - A missing external prerequisite or installed-tool refusal stops that
   operation. Use only documented authorized preflight/recovery commands; do not
-  inspect/edit AI-kit source through installation symlinks, change dependency
+  inspect/edit PA²S source through installation symlinks, change dependency
   policy/configuration, or invent evidence during a downstream task. Report
   the exact refusal. Kit diagnosis/repair requires a separate explicit kit task.
 - Keep updates useful and reports outcome-first.

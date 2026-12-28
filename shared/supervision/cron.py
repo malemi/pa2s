@@ -33,16 +33,52 @@ def _with_ledger_problems(error, ledger_problems):
     return StoreError(f'{error}; ledger problems: ' + '; '.join(ledger_problems))
 
 
+CRON_PREFIX = '# pa2s:supervision:'
+LEGACY_CRON_PREFIX = '# mrcall-ai-kit:supervision:'
+
+
+def marker_prefix(marker):
+    return next((prefix for prefix in (CRON_PREFIX, LEGACY_CRON_PREFIX) if marker.startswith(prefix)), None)
+
+
+def default_cli_path():
+    module_cli = Path(__file__).with_name('cli.py').absolute()
+    invoked = Path(sys.argv[0]).absolute()
+    if invoked.is_file() and invoked.resolve() == module_cli.resolve():
+        return invoked
+    return module_cli
+
+
+def cli_aliases(cli_path):
+    """The installed command and verified predecessor symlink sources."""
+    cli = Path(cli_path).absolute()
+    aliases = {str(cli)}
+    if cli.is_symlink():
+        aliases.add(str(cli.resolve()))
+    manifest = cli.parent.parent / 'installed.tsv'
+    if (manifest.is_file() and not manifest.is_symlink()
+            and manifest.stat().st_uid == os.getuid() and manifest.stat().st_nlink == 1):
+        for line in manifest.read_text().splitlines():
+            fields = line.split('\t')
+            if len(fields) >= 4 and fields[1] == 'symlink' and fields[2] == str(cli):
+                source = Path(fields[3])
+                if source.is_absolute() and source.name == 'cli.py':
+                    aliases.add(str(source))
+    return aliases
+
+
 class Cron:
     def __init__(self, state_dir, cli_path=None, interpreter=None, runner=None, env=None):
         self.state_dir = str(Path(state_dir).absolute())
-        self.cli_path = str(Path(cli_path or Path(__file__).with_name('cli.py')).absolute())
+        self.cli_path = str(Path(cli_path or default_cli_path()).absolute())
         self.interpreter = str(Path(interpreter or sys.executable).absolute())
         self.runner = runner or subprocess.run
         self.env = env
         self.key = hashlib.sha256(self.state_dir.encode()).hexdigest()[:16]
-        self.start = '# mrcall-ai-kit:supervision:' + self.key + ':start'
-        self.end = '# mrcall-ai-kit:supervision:' + self.key + ':end'
+        self.start = CRON_PREFIX + self.key + ':start'
+        self.legacy_start = LEGACY_CRON_PREFIX + self.key + ':start'
+        self.end = CRON_PREFIX + self.key + ':end'
+        self.legacy_end = LEGACY_CRON_PREFIX + self.key + ':end'
 
     def command(self, codex_path=None, claude_path=None, claude_config_dir=None, xdg_state_home=None, board_home=None):
         env_map = os.environ if self.env is None else self.env
@@ -90,20 +126,20 @@ class Cron:
     def render(self, existing, enabled, codex_path=None, claude_path=None):
         lines = existing.splitlines(keepends=True)
         kept = []
-        inside = False
+        inside = None
         found = False
         previous = []
         for line in lines:
             marker = line.rstrip('\r\n')
-            if marker == self.start:
+            if marker in (self.start, self.legacy_start):
                 if inside or found:
                     raise StoreError('duplicate or nested owned cron block')
-                inside = True
+                inside = self.end if marker == self.start else self.legacy_end
                 found = True
-            elif marker == self.end:
-                if not inside:
+            elif marker in (self.end, self.legacy_end):
+                if inside != marker:
                     raise StoreError('malformed owned cron block')
-                inside = False
+                inside = None
             elif not inside:
                 kept.append(line)
             else:
@@ -168,9 +204,9 @@ class Cron:
         lines = content.splitlines(keepends=True)
         start = None
         for index, line in enumerate(lines):
-            if line.rstrip('\r\n') == self.start:
+            if line.rstrip('\r\n') in (self.start, self.legacy_start):
                 start = index
-            elif line.rstrip('\r\n') == self.end:
+            elif line.rstrip('\r\n') in (self.end, self.legacy_end):
                 return ''.join(lines[:start]), ''.join(lines[start:index + 1]), ''.join(lines[index + 1:])
         return content, '', ''
 
@@ -304,7 +340,7 @@ def _deactivate(store, cron, dry_run, lock):
     return result
 
 
-def _owned_state(command, cli_path, key):
+def _owned_state(command, cli_path, key, *, aliases=None):
     if not command.startswith('* * * * * '):
         return None
     try:
@@ -325,7 +361,8 @@ def _owned_state(command, cli_path, key):
         i += 1
     if not {'HOME', 'CODEX_HOME', 'PATH'}.issubset(environment):
         return None
-    if len(tokens) < i + 7 or not Path(tokens[i]).is_absolute() or tokens[i + 1:i + 3] != [cli_path, '--state-dir']:
+    allowed_cli = cli_aliases(cli_path) if aliases is None else aliases
+    if len(tokens) < i + 7 or not Path(tokens[i]).is_absolute() or tokens[i + 1] not in allowed_cli or tokens[i + 2] != '--state-dir':
         return None
     state = tokens[i + 3]
     flags = tokens[i + 4:-3]
@@ -342,19 +379,20 @@ def _owned_state(command, cli_path, key):
 
 
 def rename_environment(existing, cli_path):
-    """Convert only independently verified supervision cron assignments."""
+    """Convert only independently verified supervision cron markers, assignments and CLI paths."""
     cli_path = str(Path(cli_path).absolute())
     lines = existing.splitlines(keepends=True)
-    prefix = '# mrcall-ai-kit:supervision:'
     seen = set()
+    aliases = cli_aliases(cli_path)
     for i, line in enumerate(lines):
         marker = line.rstrip('\r\n')
-        if not marker.startswith(prefix) or not marker.endswith(':start') or i + 1 >= len(lines):
+        prefix = marker_prefix(marker)
+        if prefix is None or not marker.endswith(':start') or i + 1 >= len(lines):
             continue
         key = marker[len(prefix):-len(':start')]
         command = lines[i + 1]
-        state = _owned_state(command.rstrip('\r\n'), cli_path, key)
-        if state is None and cli_path not in command:
+        state = _owned_state(command.rstrip('\r\n'), cli_path, key, aliases=aliases)
+        if state is None and not any(alias in command for alias in aliases):
             continue
         if (len(key) != 16 or any(c not in '0123456789abcdef' for c in key) or key in seen
                 or i + 2 >= len(lines) or lines[i + 2].rstrip('\r\n') != prefix + key + ':end'
@@ -363,6 +401,16 @@ def rename_environment(existing, cli_path):
         seen.add(key)
         lines[i + 1] = rename_environment_token(
             command, 'MRCALL_KIT_BOARD_HOME', 'PA2S_BOARD_HOME', error_type=StoreError)
+        command_body = lines[i + 1].rstrip('\r\n')
+        tokens = shlex.split(command_body[len('* * * * * '):].replace('\\%', '%'))
+        cli_index = tokens.index('--state-dir') - 1
+        if tokens[cli_index] != cli_path:
+            tokens[cli_index] = cli_path
+            newline = lines[i + 1][len(command_body):]
+            lines[i + 1] = '* * * * * ' + shlex.join(tokens[:-2]).replace('%', '\\%') + ' >/dev/null 2>&1' + newline
+        if prefix == LEGACY_CRON_PREFIX:
+            lines[i] = CRON_PREFIX + line[len(prefix):]
+            lines[i + 2] = CRON_PREFIX + lines[i + 2][len(prefix):]
     return ''.join(lines)
 
 
@@ -376,7 +424,7 @@ def _deactivate_owned(cli_path, runner, dry_run):
         from .store import Store
     except ImportError:
         from store import Store
-    cli_path = str(Path(cli_path or Path(__file__).with_name('cli.py')).absolute())
+    cli_path = str(Path(cli_path or default_cli_path()).absolute())
     runner = runner or subprocess.run
     try:
         read = runner(['crontab', '-l'], text=True, capture_output=True, timeout=10, env={**os.environ, 'LC_ALL': 'C'})
@@ -388,11 +436,12 @@ def _deactivate_owned(cli_path, runner, dry_run):
     lines = existing.splitlines(keepends=True)
     remove = set()
     states = []
-    prefix = '# mrcall-ai-kit:supervision:'
     malformed = []
+    aliases = cli_aliases(cli_path)
     for i, line in enumerate(lines):
         marker = line.rstrip('\r\n')
-        if not marker.startswith(prefix) or not marker.endswith(':start'):
+        prefix = marker_prefix(marker)
+        if prefix is None or not marker.endswith(':start'):
             continue
         key = marker[len(prefix):-len(':start')]
         valid = len(key) == 16 and all(c in '0123456789abcdef' for c in key)
@@ -400,12 +449,12 @@ def _deactivate_owned(cli_path, runner, dry_run):
         if not valid or i + 2 >= len(lines) or lines[i + 2].rstrip('\r\n') != end:
             malformed.append(i + 1)
             continue
-        state = _owned_state(lines[i + 1].rstrip('\r\n'), cli_path, key)
+        state = _owned_state(lines[i + 1].rstrip('\r\n'), cli_path, key, aliases=aliases)
         if state is not None:
             states.append(state)
             remove.update((i, i + 1, i + 2))
     for index, line in enumerate(lines):
-        if index not in remove and cli_path in line and not line.lstrip().startswith('#'):
+        if index not in remove and any(alias in line for alias in aliases) and not line.lstrip().startswith('#'):
             raise StoreError('unrecognized cron command references this CLI; preserved all entries; manual reconciliation required at line ' + str(index + 1))
     states = list(dict.fromkeys(states))
     result = {'state_dirs': states, 'changed': bool(remove), 'dry_run': dry_run, 'preserved_malformed_blocks': malformed}

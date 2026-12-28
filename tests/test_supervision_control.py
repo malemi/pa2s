@@ -60,7 +60,7 @@ class ControlTests(unittest.TestCase):
         intervene(self.world.store, self.world.fake, self.data)
         sent = next(call for call in self.world.fake.calls if call[0] == 'send' and call[2] == self.data['event_id'])
         self.world.store.detach({'id': 'supervisor', 'reason': 'operator detached'})
-        process = subprocess.run([sys.executable, os.environ.get('AI_KIT_SUPERVISION_TEST_CLI', str(ROOT / 'shared/supervision/cli.py')),
+        process = subprocess.run([sys.executable, os.environ.get('PA2S_SUPERVISION_TEST_CLI', str(ROOT / 'shared/supervision/cli.py')),
                                   '--state-dir', str(self.world.store.root), 'intervention-status', '--id', self.data['event_id']],
                                  capture_output=True, text=True)
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
@@ -87,7 +87,7 @@ class ControlTests(unittest.TestCase):
                 self.world.store.detach({'id': 'supervisor', 'reason': 'operator detached'})
             for command in ('intervene', 'session-read'):
                 with self.subTest(lifecycle=lifecycle, command=command):
-                    result = subprocess.run([sys.executable, os.environ.get('AI_KIT_SUPERVISION_TEST_CLI', str(ROOT / 'shared/supervision/cli.py')),
+                    result = subprocess.run([sys.executable, os.environ.get('PA2S_SUPERVISION_TEST_CLI', str(ROOT / 'shared/supervision/cli.py')),
                                              '--state-dir', str(self.world.store.root), '--codex-path', '/definitely/missing/codex', command],
                                             input=json.dumps(self.data), capture_output=True, text=True)
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

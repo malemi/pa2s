@@ -2,7 +2,7 @@
 
 ## Protected goal events
 
-For `AI_KIT_GOAL_EVENT`, use the recorded protected client/socket and its
+For `PA2S_GOAL_EVENT`, use the recorded protected client/socket and its
 `inspect`, `report` and `check_request` operations from COMMANDS.md. Restore the
 current goal, generation, pending obligation, reports and receipt before acting.
 Reject stale/non-open events. The Python controller owns continuation, including
@@ -23,7 +23,7 @@ session lacks that authority, report the required operator action accurately;
 never claim that detaching a supervision binding stopped a protected goal. A goal
 has no spend limit and a supervision task has one: say which the operator gets.
 
-The other sections govern `AI_KIT_SUPERVISOR_EVENT`. They do not grant agents
+The other sections govern `PA2S_SUPERVISOR_EVENT`. They do not grant agents
 lifecycle authority over protected goals.
 
 Persistent goals classify public activity on consumed lead wakes. A failed goal
@@ -191,7 +191,7 @@ failure neither proves a product defect nor establishes that the product works.
 ## Role discipline
 
 At every assessment, compare the lead's current phase and consequential work
-with the AI-KIT roles actually available in that target runtime. Check all
+with the PA²S roles actually available in that target runtime. Check all
 applicable roles, not only the one the operator mentioned. Use the target's
 installed profiles and repository lifecycle as authority for role availability
 and required gates; do not assume supervision installation supplies the roles.
@@ -249,7 +249,7 @@ models cannot bypass the process.
 
 ## Each assessment
 
-1. Read the execution named in AI_KIT_SUPERVISOR_EVENT with `execution-read`,
+1. Read the execution named in PA2S_SUPERVISOR_EVENT with `execution-read`,
    using its recorded CLI and state directory. It holds the triggers, the
    closing set, what Python measured, the registry, and your scoped memory. If
    delivery is still uncertain, use `execution-reconcile` first. An invalidated

@@ -1,5 +1,5 @@
 /**
- * mrcall-ai-kit verification-warnings plugin for OpenCode 2 (default definition: `{id, setup}`,
+ * PA²S verification-warnings plugin for OpenCode 2 (default definition: `{id, setup}`,
  * the shape OpenCode 2 requires to load a plugin at all — the earlier `({client, directory}) =>
  * ({...})` export this file used to carry never loads there,
  * docs/known-issues-and-solutions.md#opencode-2-refuses-a-plugin-that-has-no-default-definition).
@@ -42,7 +42,7 @@ async function sessionDirectory(ctx: any, sessionID: string): Promise<string | n
 }
 
 export default {
-  id: "mrcall-verification-warnings",
+  id: "pa2s-verification-warnings",
   async setup(ctx: any) {
     ctx.tool.hook("execute.before", async (input: any) => {
       try {

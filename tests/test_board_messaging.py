@@ -75,8 +75,8 @@ def _clean_env(base_env, **overrides):
         'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_ROOT_CONVERSATION_ID',
         'ANTIGRAVITY_LS_ADDRESS', 'ANTIGRAVITY_CSRF_TOKEN',
         'PA2S_OPENCODE_SESSION_ID', 'OPENCODE_SESSION_ID',
-        'PA2S_BOARD_HOME', 'MRCALL_KIT_BOARD_HOME',
-        'PA2S_HOME', 'MRCALL_KIT_HOME',
+        'PA2S_BOARD_HOME', 'PA2S_BOARD_HOME',
+        'PA2S_HOME', 'PA2S_HOME',
         'PYTHONDONTWRITEBYTECODE',
     ):
         env.pop(key, None)
@@ -504,7 +504,7 @@ class BoardMessagingM1Tests(unittest.TestCase):
         # This is the review's real CLI mismatch. A missing isolated runtime
         # prevents any native service call, even on a developer machine.
         env = dict(self.env, CODEX_HOME=str(self.home / 'codex'),
-                   MRCALL_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
+                   PA2S_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
         waiter = subprocess.Popen(
             [sys.executable, str(CLI), '--runtime', 'codex', '--session-id', target,
              '--json', 'wait', '--for-me', '--since', '0', '--kind', 'question', '--timeout', '1.5'],
@@ -613,7 +613,7 @@ class BoardMessagingM1Tests(unittest.TestCase):
         proj = str(self.repo.resolve())
         target = 'stdout-fixture'
         env = dict(self.env, CODEX_HOME=str(self.home / 'codex'),
-                   MRCALL_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
+                   PA2S_SUPERVISION_RUNTIME=str(self.home / 'no-runtime'))
         args = ['--runtime', 'codex', '--session-id', target, '--json',
                 'wait', '--for-me', '--since', '0', '--timeout', '0.5']
         command = [sys.executable, str(CLI), *args]

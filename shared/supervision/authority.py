@@ -14,9 +14,14 @@ ASK_FIRST = (
     'using a credential that only the operator holds',
     'making a payment',
 )
-MARKERS = ('AI_KIT_SUPERVISOR_EVENT ', 'AI_KIT_GOAL_EVENT ', 'AI_KIT_OPERATOR_QUESTION ',
-           'AI_KIT_SUPERVISION_NOTICE ', 'AI_KIT_SUPERVISION_MESSAGE ', 'AI_KIT_SUPERVISION_EVENT ',
-           'AI_KIT_BOARD_MESSAGE ')
+# Current marker vocabulary and the exact predecessor spellings retained for archived input.
+CURRENT_MARKERS = ('PA2S_SUPERVISOR_EVENT ', 'PA2S_GOAL_EVENT ', 'PA2S_OPERATOR_QUESTION ',
+                   'PA2S_SUPERVISION_NOTICE ', 'PA2S_SUPERVISION_MESSAGE ', 'PA2S_SUPERVISION_EVENT ',
+                   'PA2S_BOARD_MESSAGE ')
+LEGACY_MARKERS = ('AI_KIT_SUPERVISOR_EVENT ', 'AI_KIT_GOAL_EVENT ', 'AI_KIT_OPERATOR_QUESTION ',
+                  'AI_KIT_SUPERVISION_NOTICE ', 'AI_KIT_SUPERVISION_MESSAGE ', 'AI_KIT_SUPERVISION_EVENT ',
+                  'AI_KIT_BOARD_MESSAGE ')
+MARKERS = CURRENT_MARKERS + LEGACY_MARKERS
 PARK_REASONS = ('ask-first', 'operator-restriction', 'operator-input',
                 'limit-reached', 'closure-bounds', 'delivery-unresolved')
 OPERATOR_REASONS = PARK_REASONS[:3]
@@ -226,6 +231,6 @@ def question(task, park, registry, spend=None):
             + question_text(park) +
             '\nPresent this to the operator exactly, then wait. Do not answer it yourself and do not act on it. '
             + resume_note)
-    envelope = 'AI_KIT_OPERATOR_QUESTION ' + json.dumps({'task_id': task['id'], 'park_id': park['id']})
+    envelope = 'PA2S_OPERATOR_QUESTION ' + json.dumps({'task_id': task['id'], 'park_id': park['id']})
     # The question is for the operator to read, not an instruction to a working session: it carries no reminder.
     return render(task, 'THE SUPERVISION CONTROLLER', body, registry, spend, envelope, reminder=False)

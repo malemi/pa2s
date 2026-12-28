@@ -2,7 +2,7 @@
 set -euo pipefail
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-unset MRCALL_KIT_HOME MRCALL_KIT_MEMORY_HOME XDG_STATE_HOME XDG_DATA_HOME CLAUDE_CONFIG_DIR CODEX_HOME CLAUDECODE OPENCODE OPENCODE_BIN_PATH || true
+unset PA2S_HOME PA2S_MEMORY_HOME MRCALL_KIT_HOME MRCALL_KIT_MEMORY_HOME XDG_STATE_HOME XDG_DATA_HOME CLAUDE_CONFIG_DIR CODEX_HOME CLAUDECODE OPENCODE OPENCODE_BIN_PATH || true
 for _v in $(compgen -e | grep '^ANTIGRAVITY_' || true); do
   unset "$_v"
 done
@@ -56,13 +56,13 @@ for mode in copy symlink; do
   done
 
   grep -q 'Foreign agy rule.' "$test_home/.gemini/config/AGENTS.md"
-  test "$(grep -c 'mrcall-ai-kit:agy-agents:start' "$test_home/.gemini/config/AGENTS.md")" -eq 1
+  test "$(grep -c 'pa2s:agy-agents:start' "$test_home/.gemini/config/AGENTS.md")" -eq 1
 
   # Idempotent reinstall
   HOME="$test_home" "$KIT_DIR/install.sh" \
     --environment agy --features doc-harness \
     --mode "$mode" --on-exist skip --yes >/dev/null
-  test "$(grep -c 'mrcall-ai-kit:agy-agents:start' "$test_home/.gemini/config/AGENTS.md")" -eq 1
+  test "$(grep -c 'pa2s:agy-agents:start' "$test_home/.gemini/config/AGENTS.md")" -eq 1
 
   # Introspection scripts
   budget_out="$(HOME="$test_home" python3 "$test_home/.config/pa2s/ai-budget.py")"
@@ -115,8 +115,8 @@ HOME="$sym_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
 
 test -L "$sym_home/.gemini/config/AGENTS.md"
-grep -q 'mrcall-ai-kit:codex-agents:start' "$sym_home/.agents/AGENTS.md"
-grep -q 'mrcall-ai-kit:agy-agents:start' "$sym_home/.agents/AGENTS.md"
+grep -q 'pa2s:codex-agents:start' "$sym_home/.agents/AGENTS.md"
+grep -q 'pa2s:agy-agents:start' "$sym_home/.agents/AGENTS.md"
 grep -q 'Shared operator rule.' "$sym_home/.agents/AGENTS.md"
 
 HOME="$sym_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
@@ -130,7 +130,7 @@ touch "$sym_only/.agents/AGENTS.md"
 ln -s "$sym_only/.agents/AGENTS.md" "$sym_only/.gemini/config/AGENTS.md"
 HOME="$sym_only" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
-grep -q 'mrcall-ai-kit:agy-agents:start' "$sym_only/.agents/AGENTS.md"
+grep -q 'pa2s:agy-agents:start' "$sym_only/.agents/AGENTS.md"
 HOME="$sym_only" "$KIT_DIR/uninstall.sh" --yes >/dev/null
 test -L "$sym_only/.gemini/config/AGENTS.md"
 test "$(cat "$sym_only/.agents/AGENTS.md")" = ""
@@ -186,7 +186,7 @@ cat > "$ext_codex/hooks.json" <<JSON
 JSON
 cp "$iso_home/.codex/hooks.json" "$TEST_ROOT/iso-codex-before.json"
 cp "$ext_codex/hooks.json" "$TEST_ROOT/ext-codex-before.json"
-HOME="$iso_home" CODEX_HOME="$ext_codex" MRCALL_KIT_HOME="$ext_kit" "$KIT_DIR/install.sh" \
+HOME="$iso_home" CODEX_HOME="$ext_codex" PA2S_HOME="$ext_kit" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
 cmp "$iso_home/.codex/hooks.json" "$TEST_ROOT/iso-codex-before.json"
 cmp "$ext_codex/hooks.json" "$TEST_ROOT/ext-codex-before.json"
@@ -226,11 +226,11 @@ grep -q 'Operator edit 2\.' "$bak_home/.gemini/config/AGENTS.md.bak.1"
 nested_home="$TEST_ROOT/nested-home"
 mkdir -p "$nested_home/.gemini/config"
 cat > "$nested_home/.gemini/config/AGENTS.md" <<'MD'
-<!-- mrcall-ai-kit:agy-agents:start -->
-<!-- mrcall-ai-kit:codex-agents:start -->
+<!-- pa2s:agy-agents:start -->
+<!-- pa2s:codex-agents:start -->
 codex inner
-<!-- mrcall-ai-kit:codex-agents:end -->
-<!-- mrcall-ai-kit:agy-agents:end -->
+<!-- pa2s:codex-agents:end -->
+<!-- pa2s:agy-agents:end -->
 MD
 cp "$nested_home/.gemini/config/AGENTS.md" "$TEST_ROOT/nested-before"
 if HOME="$nested_home" "$KIT_DIR/install.sh" \
@@ -309,7 +309,7 @@ grep -q 'Antigravity helper conflict:' "$TEST_ROOT/foreign-helper.err"
 
 foreign_tpl_home="$TEST_ROOT/foreign-tpl"
 mkdir -p "$foreign_tpl_home/.config/pa2s"
-printf '<!-- mrcall-ai-kit:agy-agents:start -->\nforeign\n<!-- mrcall-ai-kit:agy-agents:end -->\n' \
+printf '<!-- pa2s:agy-agents:start -->\nforeign\n<!-- pa2s:agy-agents:end -->\n' \
   > "$foreign_tpl_home/.config/pa2s/agy-AGENTS.block.md"
 if HOME="$foreign_tpl_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes > "$TEST_ROOT/foreign-tpl.err" 2>&1; then
@@ -343,7 +343,7 @@ test ! -e "$sym_sha_home/.gemini/config/AGENTS.md"
 
 skip_block_home="$TEST_ROOT/skip-block"
 mkdir -p "$skip_block_home/.gemini/config"
-printf '<!-- mrcall-ai-kit:agy-agents:start -->\nexisting\n<!-- mrcall-ai-kit:agy-agents:end -->\n' \
+printf '<!-- pa2s:agy-agents:start -->\nexisting\n<!-- pa2s:agy-agents:end -->\n' \
   > "$skip_block_home/.gemini/config/AGENTS.md"
 HOME="$skip_block_home" "$KIT_DIR/install.sh" \
   --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
@@ -398,7 +398,7 @@ for support_file in agy-agent-roster.py agy-AGENTS.block.md; do
   cp "$pre_sup_home/.config/pa2s/$support_file" "$TEST_ROOT/pre-sup-before-$support_file"
   HOME="$pre_sup_home" "$KIT_DIR/install.sh" \
     --environment agy --features doc-harness --mode copy --on-exist skip --yes >/dev/null
-  grep -q 'mrcall-ai-kit:agy-agents:start' "$pre_sup_home/.gemini/config/AGENTS.md"
+  grep -q 'pa2s:agy-agents:start' "$pre_sup_home/.gemini/config/AGENTS.md"
   HOME="$pre_sup_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
   test "$(cat "$pre_sup_home/.gemini/config/AGENTS.md")" = 'Operator rule.'
   cmp "$pre_sup_home/.config/pa2s/$support_file" "$TEST_ROOT/pre-sup-before-$support_file"
@@ -448,7 +448,7 @@ python3 - "$malformed_home/.gemini/config/AGENTS.md" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
-p.write_text(p.read_text().replace("<!-- mrcall-ai-kit:agy-agents:end -->", "# operator removed end marker"))
+p.write_text(p.read_text().replace("<!-- pa2s:agy-agents:end -->", "# operator removed end marker"))
 PY
 cp "$malformed_home/.gemini/config/AGENTS.md" "$TEST_ROOT/malformed-before"
 HOME="$malformed_home" "$KIT_DIR/uninstall.sh" --yes > "$TEST_ROOT/malformed-uninst.out"
@@ -472,7 +472,7 @@ python3 - "$shared_mal_home/.agents/AGENTS.md" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
-p.write_text(p.read_text().replace("<!-- mrcall-ai-kit:agy-agents:end -->", "# removed agy end marker"))
+p.write_text(p.read_text().replace("<!-- pa2s:agy-agents:end -->", "# removed agy end marker"))
 PY
 cp "$shared_mal_home/.agents/AGENTS.md" "$TEST_ROOT/shared-malformed-before"
 HOME="$shared_mal_home" "$KIT_DIR/uninstall.sh" --yes > "$TEST_ROOT/shared-malformed-uninst.out"

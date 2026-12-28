@@ -16,7 +16,8 @@ except ImportError:
     import authority
 
 
-CLAUDE_ENVELOPE = '<cross-session-message from-name="ai-kit-supervisor">'
+CLAUDE_ENVELOPE = '<cross-session-message from-name="pa2s-supervisor">'
+LEGACY_CLAUDE_ENVELOPE = '<cross-session-message from-name="ai-kit-supervisor">'
 THRESHOLDS = (0.5, 1.0)
 
 
@@ -25,7 +26,7 @@ def classify(message, known, epoch):
     body = message['text'].lstrip()
     if message.get('client_id') in known:
         return 'kit', 'ledger'
-    if body.startswith(authority.MARKERS) or body.startswith(CLAUDE_ENVELOPE):
+    if body.startswith(authority.MARKERS) or body.startswith((CLAUDE_ENVELOPE, LEGACY_CLAUDE_ENVELOPE)):
         return 'kit', 'envelope'
     if message.get('inter_agent'):
         return 'inter-agent', 'runtime'

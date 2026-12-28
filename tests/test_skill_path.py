@@ -33,7 +33,7 @@ class SkillPathTests(unittest.TestCase):
         argv = [sys.executable, str(script), *map(str, args)]
         result = subprocess.run(argv, cwd=self.repo, env=dict(os.environ, HOME=str(self.home)),
                                 capture_output=True, text=True, timeout=10)
-        log = os.environ.get('MRCALL_SKILL_PATH_TEST_LOG')
+        log = os.environ.get('PA2S_SKILL_PATH_TEST_LOG')
         if log:
             with open(log, 'a') as handle:
                 handle.write(json.dumps({'test': self.id(), 'argv': argv, 'exit': result.returncode,

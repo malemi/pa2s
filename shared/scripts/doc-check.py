@@ -20,6 +20,7 @@ MD_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 # An inline code span: a run of backticks, its content, the same run again.
 INLINE_CODE = re.compile(r"(`+)[^`]*?\1")
 HARNESS_VERSION = 9
+PRE_REBRAND_V9_DELIVERY_SHA256 = "1c1cc934cabe4779a41dbb8a4863a005bc37a6e0ab3cebe9ea41e3f01c76cb55"
 PREVIOUS_V9_DELIVERY_SHA256 = "6fea65231f0e861b04c3d66264b8b5d55cc26322d7eb3e86aae55dae1a675a60"
 UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
 # Bytes per token: a stated convention for English prose, NOT a tokenizer result.
@@ -185,7 +186,7 @@ def read_profile(root: Path) -> tuple[dict[str, str], list[str], bool]:
                 elif profile_version > HARNESS_VERSION:
                     errors.append(
                         f"docs harness version {profile_version} is newer than installed version "
-                        f"{HARNESS_VERSION}; upgrade the installed mrcall-ai-kit commands with "
+                        f"{HARNESS_VERSION}; upgrade the installed PA²S commands with "
                         f"`{UPDATE_COMMAND}`, then restart the client"
                     )
                 else:
@@ -530,7 +531,7 @@ def check_secrets(root: Path, index_file: str, harness_file: str) -> list[str]:
 
 
 def find_harness_template() -> Path | None:
-    configured = os.environ.get("MRCALL_DOC_HARNESS_TEMPLATE")
+    configured = os.environ.get("PA2S_DOC_HARNESS_TEMPLATE") or os.environ.get("MRCALL_DOC_HARNESS_TEMPLATE")
     kit_home = os.environ.get("PA2S_HOME") or os.environ.get("MRCALL_KIT_HOME")
     candidates = [
         Path(configured) if configured else None,
@@ -542,10 +543,10 @@ def find_harness_template() -> Path | None:
 
 
 def managed_block_span(data: bytes, name: bytes = b"delivery") -> tuple[int, int] | None:
-    prefix = b"<!-- mrcall-ai-kit:" + name + b":"
-    start, end = prefix + b"start -->", prefix + b"end -->"
-    marker = prefix[:-1]
-    if marker not in data:
+    prefixes = (b"<!-- pa2s:" + name + b":", b"<!-- mrcall-ai-kit:" + name + b":")
+    pairs = [(prefix + b"start -->", prefix + b"end -->") for prefix in prefixes]
+    markers_to_find = tuple(prefix[:-1] for prefix in prefixes)
+    if not any(marker in data for marker in markers_to_find):
         return None
     markers = []
     offset = 0
@@ -554,25 +555,29 @@ def managed_block_span(data: bytes, name: bytes = b"delivery") -> tuple[int, int
         stripped = line.rstrip(b"\r\n")
         if stripped.lstrip().startswith((b"```", b"~~~")):
             fenced = not fenced
-        if marker in line:
-            if fenced or stripped not in (start, end):
+        if any(marker in line for marker in markers_to_find):
+            if fenced or not any(stripped in pair for pair in pairs):
                 raise ValueError("malformed or fenced managed block delimiter")
             markers.append((stripped, offset, offset + len(stripped)))
         offset += len(line)
-    if len(markers) != 2 or markers[0][0] != start or markers[1][0] != end:
+    if len(markers) != 2 or tuple(marker[0] for marker in markers) not in pairs:
         raise ValueError("expected exactly one ordered managed delivery block")
     return markers[0][1], markers[1][2]
 
 
 def previous_delivery_block_matches(current: bytes, target: bytes) -> bool:
-    """The exact v9 block with PA²S paths and the former environment name."""
-    return (
-        hashlib.sha256(current).hexdigest() == PREVIOUS_V9_DELIVERY_SHA256
-        and current.replace(
-            b"${MRCALL_KIT_HOME:-$HOME/.config/pa2s}",
-            b"${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}",
-        ) == target
-    )
+    """Accept only the exact predecessor v9 blocks with current default paths."""
+    digest = hashlib.sha256(current).hexdigest()
+    if digest not in (PRE_REBRAND_V9_DELIVERY_SHA256, PREVIOUS_V9_DELIVERY_SHA256):
+        return False
+    current = current.replace(b"<!-- mrcall-ai-kit:", b"<!-- pa2s:")
+    if digest == PREVIOUS_V9_DELIVERY_SHA256:
+        current = current.replace(b"${MRCALL_KIT_HOME:-$HOME/.config/pa2s}",
+                                  b"${PA2S_HOME:-$HOME/.config/pa2s}")
+    else:
+        current = current.replace(b"${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}",
+                                  b"${PA2S_HOME:-$HOME/.config/pa2s}")
+    return current == target
 
 
 def check_harness_template(root: Path, harness_file: str) -> list[str]:
@@ -890,7 +895,7 @@ def check_protocol_release(root: Path) -> tuple[list[str], list[str]]:
 
     Only the kit checkout carries `shared/scripts/doc-check.py` at its root, so
     this is silent in every other repository. The installed checkout — the one
-    the machine's `${PA2S_HOME:-${MRCALL_KIT_HOME:-~/.config/pa2s}}/doc-check.py`
+    the machine's `${PA2S_HOME:-~/.config/pa2s}/doc-check.py`
     resolves into — is enforced on every branch and detached HEAD, because
     symlinks expose its working tree machine-wide the moment it changes; any
     other checkout (linked worktree, clone, copy-mode install) is enforced
@@ -1264,7 +1269,7 @@ def main() -> int:
     argv, command = sys.argv[1:], None
     if "--" in argv:
         argv, command = argv[:argv.index("--")], argv[argv.index("--") + 1:]
-    ap = argparse.ArgumentParser(description="Documentation integrity gate (mrcall-ai-kit).", add_help=False,
+    ap = argparse.ArgumentParser(description="Documentation integrity gate (PA²S).", add_help=False,
                                  epilog="Each completion action takes its own flags: --completion ACTION --help.")
     ap.add_argument("-h", "--help", action="store_true", help="show this help")
     ap.add_argument("--repo", help="repo root (default: git toplevel, else cwd)")

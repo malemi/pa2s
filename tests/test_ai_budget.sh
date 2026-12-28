@@ -357,7 +357,7 @@ class Server:
         self.httpd.requests = 0
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
-        env["MRCALL_AI_KIT_OPENROUTER_API"] = f"http://127.0.0.1:{self.httpd.server_port}/api/v1"
+        env["PA2S_OPENROUTER_API"] = f"http://127.0.0.1:{self.httpd.server_port}/api/v1"
     def close(self):
         self.httpd.shutdown()
         self.httpd.server_close()
@@ -408,7 +408,7 @@ before = snapshot()
 before_log = manifest.read_bytes()
 with (kit / ".ai-budget.lock").open("a+b") as lock:
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    unreachable = {"MRCALL_AI_KIT_OPENROUTER_API": "http://127.0.0.1:1/api/v1"}
+    unreachable = {"PA2S_OPENROUTER_API": "http://127.0.0.1:1/api/v1"}
     out = run(budget + ["refresh", "--if-stale"], changes=unreachable)
     assert "in progress" in out
     assert not (kit / "ai-budget.log").exists()

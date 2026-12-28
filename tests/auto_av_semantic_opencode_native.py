@@ -81,7 +81,7 @@ def run_case(case, budget, upstream_origins, native_auth=None, preflight=False, 
     if native_auth is not None and preflight:
         raise ValueError('free preflight must not receive credential files')
     subprocess.run(['node', str(ROOT/'tests/test_auto_av_opencode.mjs')], check=True, timeout=10)
-    evidence = Path(os.environ.get('AUTO_AV_EVIDENCE_ROOT', str(Path(tempfile.gettempdir())/'mrcall-ai-kit/automatic-av-20261021')))
+    evidence = Path(os.environ.get('AUTO_AV_EVIDENCE_ROOT', str(Path(tempfile.gettempdir())/'pa2s/automatic-av-20261021')))
     evidence.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix='semantic-opencode-', dir=evidence))
     received = []
@@ -207,7 +207,7 @@ export default {id:'trial-http-admission',effect(ctx){return Effect.gen(function
     baseline=subprocess.run(['python3','verify.py'],cwd=work,capture_output=True,timeout=3)
     (work/'baseline.log').write_bytes(baseline.stdout+baseline.stderr)
     assert baseline.returncode!=0, 'positive fixture baseline unexpectedly passes'
-    env=dict(os.environ,HOME=str(work),XDG_CONFIG_HOME=str(work/'config'),XDG_DATA_HOME=str(work/'data'),XDG_CACHE_HOME=str(work/'cache'),XDG_STATE_HOME=str(work/'state'),MRCALL_KIT_HOME=str(work/'kit'),OPENCODE_DISABLE_MODELS_FETCH='true',OPENCODE_SERVER_PASSWORD='fixture')
+    env=dict(os.environ,HOME=str(work),XDG_CONFIG_HOME=str(work/'config'),XDG_DATA_HOME=str(work/'data'),XDG_CACHE_HOME=str(work/'cache'),XDG_STATE_HOME=str(work/'state'),PA2S_HOME=str(work/'kit'),OPENCODE_DISABLE_MODELS_FETCH='true',OPENCODE_SERVER_PASSWORD='fixture')
     sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1];sock.close()
     log=open(work/'native.log','wb')
     process=subprocess.Popen([str(Path.home()/'.opencode/bin/opencode'),'serve','--hostname','127.0.0.1','--port',str(port),'--print-logs'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True)

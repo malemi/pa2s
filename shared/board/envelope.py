@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-BOARD_MESSAGE_MARKER = 'AI_KIT_BOARD_MESSAGE '
+BOARD_MESSAGE_MARKER = 'PA2S_BOARD_MESSAGE '
 
 TOKEN_REMINDER = (
     'Conserve tokens: reuse existing evidence, avoid repeated checks and unnecessary delegation, and keep '

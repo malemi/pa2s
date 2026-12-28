@@ -13,7 +13,7 @@ several words (quote it in the shell command below); otherwise run with no argum
 Run, with a shell tool:
 
 ```
-python3 "${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/recall" resume <ID-OR-NAME-OR-NOTHING>
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume <ID-OR-NAME-OR-NOTHING>
 ```
 
 With no argument this finds the project's most recent OTHER session (preferring one it can tell

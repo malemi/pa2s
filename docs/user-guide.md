@@ -31,6 +31,8 @@ This installs the latest release. The installer:
    without hooks, and asks whether to turn the automatic hooks on. Enter leaves
    them off, and the installer prints the command that turns them on later.
 
+Restart the installed clients. If you enabled Codex hooks, trust them in `/hooks`. Then open a Git project and [try the interactive tutorial](#2-interactive-tutorial-inside-your-agent). The options below add features.
+
 ### Common installer flags
 
 Pass flags after `sh -s --`:
@@ -120,7 +122,9 @@ sessions: a handoff written there is not saved, and `recall` does not find it. S
 
 Instead of hunting through old transcripts, ask your agent in plain language:
 
-> *"What did we decide last week about retry idempotency, and what did I reject?"*
+```text
+Use recall to find what we decided in our last session, including the constraints and rejected approaches.
+```
 
 The agent invokes `recall` (a skill on Claude Code and `agy`, `/recall` on
 OpenCode, `$recall` on Codex) to search your past prompts, assistant answers,
@@ -137,7 +141,9 @@ and handoffs for that project (and inspect files or commands from matching turns
 - **Shared in Git:** briefs, execution plans, and `docs/active-context.md` live
   under `docs/` so teammates receive reviewed project context on `git pull`.
 
-### What automatic hooks (`python3 ~/.config/pa2s/recall on`) add
+### What automatic memory hooks add
+
+Ask your agent to enable the automatic PA²S memory hooks for the clients you use. Then trust the Codex definitions in `/hooks` if applicable. [Memory activation reference](memory.md).
 
 - **Turn-end capture:** keeps the local store updated continuously (in repos
   with `docs/.doc-profile`, hooks initialize it on first event; in Git repos
@@ -157,8 +163,19 @@ and handoffs for that project (and inspect files or commands from matching turns
 
 Coding agents lose reliability when `docs/` goes stale or edits start without alignment. With PA²S every new session, and every teammate on `git pull`, starts from `AGENTS.md` and `docs/active-context.md`, and the documents are checked when work closes.
 
-To give a repository durable project memory and review gates, run `/doc-create`
-(Claude Code / `agy` / OpenCode) or `$doc-create` (Codex) inside the repo. Once set up:
+To give a repository durable project memory and review gates, ask your agent in the project:
+
+```text
+Set up this Git project with doc-create.
+```
+
+For subsequent work, include this in the task request:
+
+```text
+Use doc-start before working on my task, follow the project’s review workflow, and run doc-end when finished.
+```
+
+The equivalent explicit commands are `/doc-create`, `/doc-start`, and `/doc-end` in Claude Code, `agy`, and OpenCode, with `$` in place of `/` in Codex. The workflow:
 
 - **Start work (`doc-start`):** loads `AGENTS.md`, `docs/README.md`,
   `docs/active-context.md`, runs `doc-check.py`, a script that checks links,
@@ -182,6 +199,12 @@ To give a repository durable project memory and review gates, run `/doc-create`
 ---
 
 ## 6. Role agents & `/ai-budget`
+
+Ask your agent for an independent specialist when you need one. For example, paste this next to the plan you want reviewed:
+
+```text
+Ask an independent reviewer to check this plan against my requirements. Tell me the verdict and any issues.
+```
 
 Claude Code includes `execute`, `debugger`, `verify` and `reviewer` with `doc-harness`. Codex and Antigravity CLI (`agy`) also include `plan` and inherit the session model. On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
@@ -255,29 +278,10 @@ and refresh results and failures are recorded in `~/.config/pa2s/ai-budget.log`.
 
 ## 7. Multi-session collaboration & cross-runtime supervision
 
-Working in **Codex** and want an **Anthropic Claude** session to perform an independent review — or want to run parallel specialist agents across **Claude Code** and **Codex** under **one project-manager supervisor**, while **OpenCode**, **`agy`**, and **Muse Code** share coordination state? PA²S pairs three local layers to make multi-harness workflows practical without vendor lock-in ([contract & security details](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)):
-
-### Shared local `board` (`--features board`) & local `127.0.0.1` dashboard (`--features dashboard`)
-
-Install with `--features doc-harness,memory,board,dashboard` to add:
-
-- **Shared local message board (`board` skill & CLI):** an owner-only SQLite
-  blackboard defaulting to `~/.local/state/pa2s/board/` (`PA2S_BOARD_HOME` >
-  `MRCALL_KIT_BOARD_HOME` / `XDG_STATE_HOME`, `0700`/`0600`). Any client
-  (`claude`, `codex`, `agy`, `opencode`, `muse`) can post attributed notes,
-  record scope claims, link handoffs, raise or lift `HOLD` / `VETO`
-  coordination markers, wait at zero tokens via OS-level `board wait`, or
-  address peer sessions across Claude Code, Codex, OpenCode, and `agy` via
-  direct push or an optional dormant `board router` (`muse` remains pull-only).
-- **Local operator dashboard (`127.0.0.1`, Linux, dormant by default):** a stdlib
-  Python web server with an ephemeral RAM auth token (`SameSite=Strict` cookie +
-  CSRF checks). It gives you one browser control room over per-project `recall`
-  handoffs and the live `board` feed, while its JSON API (`/api/board` and
-  `/api/overview`) also exposes read-only board presence, delivery, and router
-  status with endpoint secrets stripped. The dashboard alone can read existing
-  supervision tasks and recorded spend.
-  Binding previews, supervision activation and replies to parked questions
-  require the separate `supervision` feature. The browser registers tasks without enabling cron. Board writes require `board`.
+Have your coding agents exchange questions and answers, monitor their work in a
+local browser, or set a completion task for a running session. These are optional
+features. The [board and dashboard contract](board-and-dashboard.md) covers
+storage, transport and security details.
 
 ### Make two agents talk
 
@@ -292,29 +296,55 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --features doc-harness,memory,board --yes
 ```
 
-Open Codex and Claude Code in the same Git repository. The shell commands
-below run **inside the respective agent sessions** using their shell tools.
-You can ask the agents in plain language to use the `board` skill and run the
-commands for you.
+Open Codex and Claude Code in the same Git repository.
+
+**1. In Codex, paste this into its chat:**
+
+```text
+Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.
+```
+
+**2. Once Codex is registered and waiting, paste this into Claude Code:**
+
+```text
+Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
+```
+
+Codex investigates and replies. Claude gives you the answer and can show its
+delivery receipt. The agents handle the session IDs, question ID and wait cursor.
+If several registered Codex sessions match, choose which one to ask. Waiting
+uses no model tokens while the shell command is blocked. Investigation and
+answer generation use your usual model. These exact prompts completed a
+board-only exchange in a disposable project through real Codex 0.180.0 and
+Claude Code 2.1.357 headless sessions on Linux, with both delivery receipts.
+The interactive TUI was not separately exercised.
+
+<details>
+<summary>Exact commands for the agent to run</summary>
+
+These are the shell operations behind the two prompts. They run through the
+respective agent's shell tool, which must be allowed to wait for the specified
+timeout. The sender discovers the registered recipient instead of asking the
+operator to copy IDs.
 
 **1. In Codex, register and wait for a question.**
 
 ```sh
+python3 ~/.config/pa2s/board feed --limit 1
 python3 ~/.config/pa2s/board presence register
-python3 ~/.config/pa2s/board wait --for-me --timeout 300
+python3 ~/.config/pa2s/board wait --for-me --kind question --since M --timeout 300
 ```
 
-Ask Codex to show the session ID returned by registration, wait, and answer
-with a board reply when the question arrives. The waiting shell command sleeps
-until an addressed entry arrives or the timeout expires. It uses no model
-tokens while blocked. Allow the agent's shell tool to run for the full wait
+`M` is the newest sequence from the first command, or zero for an empty board.
+Codex records the cursor before registering, so an addressed question arriving
+before the wait starts is still eligible. Let the shell tool run for the full
 timeout.
 
 **2. In Claude Code, address the question to Codex.**
 
 ```sh
 python3 ~/.config/pa2s/board presence register
-python3 ~/.config/pa2s/board presence list
+python3 ~/.config/pa2s/board presence list --runtime-filter codex
 python3 ~/.config/pa2s/board question --to-runtime codex \
   --to-session CODEX_SESSION_ID --no-push "Which test covers retry idempotency?"
 ```
@@ -324,11 +354,12 @@ Note the numeric sequence (shown as `#N`) and entry ID (shown as `bd-…`) of
 the question. To wait for the answer, replace `N` with that sequence:
 
 ```sh
-python3 ~/.config/pa2s/board wait --for-me --since N --timeout 300
+python3 ~/.config/pa2s/board wait --for-me --kind reply --since N --timeout 300
 ```
 
-Using that cursor also finds an eligible reply written before Claude starts
-waiting. Without `--since`, a new wait begins at the current maximum sequence.
+Using that cursor also finds a reply written before Claude starts waiting.
+Verify that the reply references the question ID and continue within the
+original time limit if a different reply arrives first.
 
 **3. In Codex, answer the question.**
 
@@ -346,10 +377,32 @@ python3 ~/.config/pa2s/board feed --limit 20
 python3 ~/.config/pa2s/board deliveries --limit 20
 ```
 
-`--no-push` keeps these writes on the local board, where the waiting sessions
-consume them and record receipts. The installed CLI's two-way exchange and
-receipt behavior are verified on Linux with isolated client identities.
-Answer generation and investigation still use your usual model.
+`--no-push` keeps these writes on the local board. Waiting sessions consume the
+messages and record receipts.
+
+</details>
+
+### See activity in your browser
+
+Install `dashboard` with the board if you want to see handoffs, messages and
+recorded supervision tasks together. The dashboard is local to your machine,
+Linux-only and dormant until started.
+
+```sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+  sh -s -- --features doc-harness,memory,board,dashboard --yes
+```
+
+Restart your client and paste into its chat:
+
+```text
+Start the local PA²S dashboard and tell me how to sign in.
+```
+
+Open the printed local URL and sign in with the startup token. When finished,
+ask the agent to stop the dashboard. If the client restricts local background
+processes, run the dashboard in your regular terminal. Startup syntax and
+other details are in the [dashboard contract](board-and-dashboard.md).
 
 ### Deliver to receptive sessions automatically
 
@@ -394,9 +447,32 @@ live writes to external client daemons and macOS watcher execution have
 simulated coverage only. See the [board contract](board-and-dashboard.md)
 for transport prerequisites, delivery guards and receipt states.
 
+### Supervise an already-running session
+
+On Linux, optionally install `supervision` alongside the board and dashboard
+for Claude Code and Codex:
+
+```sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+  sh -s -- --clients claude,codex --features doc-harness,memory,board,dashboard,supervision --yes
+```
+
+Restart both clients. Start a task in one session, then ask a separate Claude
+Code or Codex session to supervise it. For example:
+
+```text
+Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.
+```
+
+Adapt the target, task, acceptance criteria and token limit to your work. The
+supervisor discovers the running session and checks the authority and spend
+configuration before creating the task. This feature is experimental. See
+[supervision](supervision.md) for setup, target selection, runtime prerequisites
+and verified limits.
+
 ### `/orchestrator` vs. cross-runtime `supervisor`
 
-These two features solve different problems on different clients:
+Pick the workflow for your client and task:
 
 - **`/orchestrator` (OpenCode only, feature `orchestration`; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`):**
   an in-session autonomous engineering lead inside OpenCode writing plans
@@ -416,13 +492,17 @@ These two features solve different problems on different clients:
   command, skill, role, and opt-in feature (`router`, `shortcuts`, `reread`,
   `scope-guard`, `verification-warnings`, `migrate`).
 - **Update:** re-run `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
-  (existing hooks stay active and refresh in place; Codex users should check
-  `/hooks` if hook definitions changed), then restart open clients.
-  An update moves a default legacy installation from `~/.config/mrcall-ai-kit`,
-  `${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit` and the kit-owned data
-  root `${XDG_DATA_HOME:-$HOME/.local/share}/mrcall-ai-kit` to the corresponding
-  `pa2s` directories. The migration retains installed features, client hooks
-  and activation settings, budget, ownership records, backups and local data.
+  after closing older coding sessions and quiescing any incompatible running
+  board router, wait commands, dashboard or supervision writers. Restart your clients
+  afterward; if hook definitions changed, Codex users should check `/hooks`.
+  An update moves the default predecessor configuration, state and kit-owned
+  data roots to their corresponding `pa2s` directories. The migration retains
+  installed features, client hooks and activation settings, budget, ownership
+  records, backups and local data. An update of an existing PA²S installation
+  also refreshes verified owned assets and registrations carrying predecessor
+  identifiers, including retained optional features. Locally modified or
+  foreign assets are preserved. Owned cron marker and assignment migration
+  preserves the schedule.
   It also installs new dependencies of retained model-budget and supervision
   commands when those features are omitted from the update selection. Explicit
   custom roots outside the moved trees retain their paths. Existing
@@ -439,24 +519,21 @@ These two features solve different problems on different clients:
   checkout and run `./install.sh --mode symlink` with the desired client and
   feature choices. The bootstrap refuses legacy-layout refs while the PA²S
   installation is present.
-  Before updating a running reactive board installation, stop its router
-  (`python3 ~/.config/pa2s/board router stop`), end any old `board wait`
-  commands and let in-flight pushes finish. The next writer upgrades the
-  router database from schema 1 to 2. Restart the router with its usual
-  options when needed.
+  Before updating a running reactive board installation, let in-flight pushes
+  finish, ask an agent to stop the router and end outstanding board waits, or
+  use the router stop command (`~/.config/pa2s/board router stop`) from a normal
+  terminal. The next writer upgrades the router database from schema 1 to 2.
+  Restart the router with its usual options when needed.
   Session workflows report the same update command when a kit helper is missing
   or too old. Select the needed feature, restart the client and retry. A
   repository with an older supported documentation profile still requires an
   explicit `doc-create` upgrade.
   Repositories still carrying the old v9 managed block can be upgraded with the
   [document migration helper](documentation-harness.md#profile-and-version-handshake).
-- **Rename environment overrides:** the active names are `PA2S_HOME`,
-  `PA2S_DIR`, `PA2S_MEMORY_HOME`, `PA2S_BOARD_HOME`,
-  `PA2S_DASHBOARD_HOME`, `PA2S_MEMORY_SLICE_TIMEOUT`,
-  `PA2S_OPENCODE_RUN_TIMEOUT_MS` and `PA2S_SESSION_MEMORY`.
-  A nonempty canonical value has precedence; the corresponding
-  `MRCALL_KIT_*` values continue to work. Preview and migrate your shell
-  profiles using the installed utility:
+- **Migrate environment overrides:** use the canonical `PA2S_*` names for
+  configuration overrides. A nonempty canonical value takes precedence over
+  a recognized predecessor alias. The installed utility can preview and
+  migrate your shell profiles and verified kit cron assignments:
 
   ```sh
   python3 ~/.config/pa2s/env-migrate.py --cron
@@ -473,16 +550,16 @@ These two features solve different problems on different clients:
   file migration leaves legacy HOME definitions by default. Update old
   repository-managed instructions using the document migration helper, then
   add `--include-home` to migrate those definitions and remove the shell alias.
-- **Check memory health:** inside any Git repository, run:
+- **Check memory health:** in your coding session, ask:
 
-```bash
-python3 ~/.config/pa2s/recall status
+```text
+Check PA²S memory health and tell me if any action is needed.
 ```
 
-Look under `Activation` (`'enabled': True`), check `todo` (for example Codex
-`/hooks` trust), and inspect `hook_log` for recent errors. On Python older than
-3.11 it cannot read Codex's trust record, and says so. Full troubleshooting
-lives in [`memory.md`](https://github.com/malemi/pa2s/blob/main/docs/memory.md).
+The agent can inspect `recall status` to check activation, outstanding actions
+(like Codex `/hooks` trust), and recent hook errors. On Python older than 3.11,
+the helper cannot read Codex's trust record and says so. Full troubleshooting
+lives in [memory.md](memory.md).
 
 - **Uninstall:** remove unchanged kit-installed files and kit hook
   registrations (locally modified files, foreign configs, and your local `recall`

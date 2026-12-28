@@ -8,10 +8,9 @@ The `board` and `dashboard` features add local coordination, reactive
 cross-provider messaging, and operator visibility across coding clients while
 keeping state on your machine by default under
 `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/` (each component accepts its own
-override: `PA2S_BOARD_HOME` and `PA2S_DASHBOARD_HOME`, taking precedence over
-legacy `MRCALL_KIT_BOARD_HOME` and `MRCALL_KIT_DASHBOARD_HOME`, with
-`PA2S_HOME` taking precedence over `MRCALL_KIT_HOME` for installed kit
-helpers). Both features are opt-in (`--features board`, `--features dashboard`)
+override: `PA2S_BOARD_HOME` and `PA2S_DASHBOARD_HOME`, with
+`PA2S_HOME` selecting the installed kit helpers). Both features are opt-in
+(`--features board`, `--features dashboard`)
 and dormant after installation: `install.sh` writes code assets only and
 creates no SQLite databases or background processes.
 
@@ -23,7 +22,7 @@ It also explains when to enable native delivery and the optional relay.
 
 ```sh
 ./install.sh --environment codex --features board --mode copy --on-exist backup --yes
-board_cli="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/board"
+board_cli="${PA2S_HOME:-$HOME/.config/pa2s}/board"
 python3 "$board_cli" status
 python3 "$board_cli" active
 ```
@@ -35,7 +34,7 @@ and `$KIT_GLOBAL/session_scan.py` when `supervision`/`memory` are not also
 selected, omitting `supervision/store.py`), and the `board` skill
 (`shared/skills/board/SKILL.md`), usable from Claude Code, Codex, OpenCode,
 Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
-`${PA2S_BOARD_HOME:-${MRCALL_KIT_BOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board}}/board.sqlite3`.
+`${PA2S_BOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board}/board.sqlite3`.
 
 - **Storage split**:
   - `board.sqlite3` stays at `PRAGMA user_version = 1` under an owner-only
@@ -130,7 +129,7 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
       `state='uncertain'` and never blindly resend; `reconcile()` resolves them
       from session history to `delivered` or `unresolved`.
     - **Codex**: validates supervision's private `websockets==16.1` runtime
-      (`$MRCALL_SUPERVISION_RUNTIME` or
+      (`$PA2S_SUPERVISION_RUNTIME` or
       `${XDG_STATE_HOME:-~/.local/state}/pa2s/supervision/runtime`) in stdlib
       without importing `supervision/store.py`, wraps
       `codex/supervision/transport.py`, and gates strictly via
@@ -162,9 +161,10 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
     - **Muse Code (`muse`)**: remains pull-only (`state='pull_only'`, exit 0).
   - **Provenance, autonomy, and loop/spend guards**: every push records
     `kind='board'` in `shared/supervision/ledger.py` before send and renders an
-    `AI_KIT_BOARD_MESSAGE ` envelope (classified as `kit` by
+    `PA2S_BOARD_MESSAGE ` envelope (classified as `kit` by
     `shared/supervision/authority.py`, `shared/supervision/observe.py`, and
-    `shared/memory/origin.py`) carrying non-operator provenance, strict
+    `shared/memory/origin.py`, which also recognize the predecessor envelope)
+    carrying non-operator provenance, strict
     autonomy without operator stop clauses, and a no-courtesy-ACK rule. Before
     send, delivery enforces active `veto` refusal (`blocked_veto`),
     `hop_count <= max_hops` (`blocked_max_hops`), a 3-round-trip / 6-message
@@ -186,7 +186,9 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
     wakeup (`<200ms`), live `board router` start/status/stop, dashboard
     read-only secret redaction, `uninstall.sh` live-router shutdown, and
     non-destructive read-only discovery probes against local `claude`, `codex`,
-    `opencode`, and `agy` installations. Live write pushes into real external
+    `opencode`, and `agy` installations. The current two-prompt user-guide
+    example also completed a board-only exchange with two receipts in real
+    headless Codex 0.180.0 and Claude Code 2.1.357 sessions on Linux. Live write pushes into real external
     client daemons and macOS `kqueue` runtime execution are covered by
     simulated transport and unit suites only (unverified live).
 - **Trust boundary**: Attribution helps cooperative sessions running under the
@@ -200,7 +202,7 @@ Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
 
 ```sh
 ./install.sh --environment codex --features dashboard --mode copy --on-exist backup --yes
-dash_cli="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}/dashboard"
+dash_cli="${PA2S_HOME:-$HOME/.config/pa2s}/dashboard"
 python3 "$dash_cli" start
 python3 "$dash_cli" status
 python3 "$dash_cli" stop
@@ -221,8 +223,8 @@ leaving quiescent WAL databases free of sidecar files). Posting, lifting and
 replying require the `board` package. Both copy and symlink installs look for
 optional packages in the directory containing the installed dashboard command.
 Running `shared/scripts/dashboard.py` directly from a checkout uses packages
-under `shared/`. In either case, an explicit `PA2S_HOME` (or legacy
-`MRCALL_KIT_HOME`) takes precedence for each optional package it provides.
+under `shared/`. In either case, an explicit `PA2S_HOME` takes precedence for
+each optional package it provides.
 
 A per-instance lock prevents duplicate starts in the same dashboard home.
 Stop checks both the PID and process start time.
@@ -263,7 +265,7 @@ tab. Slow reads can extend the interval. Use **Refresh** for a manual update.
 - **Loopback only**: The server binds exclusively to `127.0.0.1` (non-loopback
   `--host` values are rejected with an error) on an ephemeral port by default.
 - **Ephemeral token**: Each `start` generates a fresh random token kept only in
-  process RAM and printed once on startup. `${PA2S_DASHBOARD_HOME:-${MRCALL_KIT_DASHBOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard}}/server.json`
+  process RAM and printed once on startup. `${PA2S_DASHBOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard}/server.json`
   (`0700` dir, `0600` file, symlink-checked) records only `pid`, `start_ticks`,
   `host`, `port`, `started_at`, and allowlisted `supervision_state_dirs`—never
   the bearer token.
@@ -314,7 +316,7 @@ For Codex, run the following setup before preview or launch. The probe
 loads `websockets==16.1` exclusively from the private environment.
 
 ```sh
-kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
+kit_root="${PA2S_HOME:-$HOME/.config/pa2s}"
 python3 "$kit_root/supervision/runtime.py" setup
 ```
 
@@ -374,8 +376,7 @@ different explicit `--dashboard-home` remain running until stopped with that
 path). It then separately verifies ownership and presence of
 `$KIT_GLOBAL/board` and `$KIT_GLOBAL/board_app` before stopping any running
 board router daemon (`board router stop`, guarded on `board_app/router.py` for
-pre-router installs and honoring `PA2S_BOARD_HOME` over
-`MRCALL_KIT_BOARD_HOME`). A missing or modified owned helper aborts non-zero
-before removing installed files. Uninstall preserves
+pre-router installs and honoring `PA2S_BOARD_HOME`). A missing or modified owned
+helper aborts non-zero before removing installed files. Uninstall preserves
 `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board/{board.sqlite3,router.sqlite3}`,
 the `recall` database, supervision state roots, and the account ledger.

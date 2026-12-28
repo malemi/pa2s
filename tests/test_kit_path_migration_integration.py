@@ -320,11 +320,15 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         self.assertEqual(self.codex_trust.read_bytes(), self.trust_before)
         self.assertEqual((self.new / "memory.on").read_bytes(), self.memory_flag)
         self.assertEqual((self.new / "memory-activated-clients.json").read_bytes(), self.memory_clients)
-        plugin = self.home / ".config/opencode/plugins/mrcall-memory.ts"
+        plugin = self.home / ".config/opencode/plugins/pa2s-memory.ts"
         self.assertTrue(plugin.is_symlink())
         self.assertEqual(Path(os.readlink(plugin)), self.new / "memory-opencode/memory.ts")
         for path, before in self.before_global.items():
-            self.assertEqual(path.read_bytes(), before)
+            name = 'codex' if path.parent.name == '.codex' else 'agy'
+            block = (ROOT / name / 'AGENTS.block.md').read_bytes().rstrip(b'\n')
+            self.assertIn(block, path.read_bytes())
+            self.assertIn(f'Foreign {"Codex" if name == "codex" else "agy"} instruction.\n'.encode(), path.read_bytes())
+            self.assertNotIn(b'<!-- mrcall-ai-kit:', path.read_bytes())
 
     def assert_assets(self, mode):
         later = self.manifest(self.new)
@@ -458,7 +462,7 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         self.assertEqual(self.foreign_command.read_text(), "Original operator command.\n")
         self.assertEqual(self.foreign_skill.read_text(), "Original operator skill.\n")
         self.absent(self.new / "recall")
-        self.absent(self.home / ".config/opencode/plugins/mrcall-memory.ts")
+        self.absent(self.home / ".config/opencode/plugins/pa2s-memory.ts")
         self.assertEqual(self.codex_trust.read_bytes(), self.trust_before)
         self.assertEqual(self.query(self.mapped(self.old_board_db), "select * from entries order by sequence"), self.board_rows)
         if archive_upgrade:

@@ -86,8 +86,9 @@ class Repository(unittest.TestCase):
         self.kit_home.mkdir()
         self.outside = Path(temp.name) / "outside.md"
         self.outside.write_text("outside any repository\n", encoding="utf-8")
-        self.env = dict(os.environ, MRCALL_KIT_HOME=str(self.kit_home))
-        for name in ("PA2S_HOME", "PA2S_MEMORY_HOME", "PA2S_MEMORY_SLICE_TIMEOUT"):
+        self.env = dict(os.environ, PA2S_HOME=str(self.kit_home))
+        for name in ("MRCALL_KIT_HOME", "MRCALL_KIT_MEMORY_HOME", "MRCALL_KIT_MEMORY_SLICE_TIMEOUT",
+                     "PA2S_MEMORY_HOME", "PA2S_MEMORY_SLICE_TIMEOUT"):
             self.env.pop(name, None)
 
     @staticmethod
@@ -267,7 +268,7 @@ class DocCheckTests(Repository):
     def test_managed_block_rejects_duplicate_partial_malformed_and_fenced_markers(self):
         index = self.root / "AGENTS.md"
         canonical = index.read_bytes()
-        cases = [canonical + HARNESS_TEMPLATE.read_bytes(), canonical.replace(b"delivery:end", b"delivery:broken"), b"```\n" + canonical + b"```\n", canonical.replace(b"<!-- mrcall-ai-kit:delivery:start -->", b" <!-- mrcall-ai-kit:delivery:start -->")]
+        cases = [canonical + HARNESS_TEMPLATE.read_bytes(), canonical.replace(b"delivery:end", b"delivery:broken"), b"```\n" + canonical + b"```\n", canonical.replace(b"<!-- pa2s:delivery:start -->", b" <!-- pa2s:delivery:start -->"), canonical.replace(b"<!-- pa2s:delivery:start -->", b"<!-- mrcall-ai-kit:delivery:start -->")]
         for data in cases:
             index.write_bytes(data)
             self.assertIn("[HARNESS TEMPLATE]", self.check().stdout)
@@ -457,7 +458,7 @@ class DocCheckTests(Repository):
     def test_incomplete_installed_checker_names_the_update_command(self) -> None:
         checker = self.kit_home / "doc-check.py"
         shutil.copyfile(CHECKER, checker)
-        self.env.pop("MRCALL_DOC_HARNESS_TEMPLATE", None)
+        self.env.pop("PA2S_DOC_HARNESS_TEMPLATE", None)
         for flags, problem in (
             ([], "canonical AGENTS.md managed block is not installed"),
             (["--completion", "check"], "completion helper is not installed"),
@@ -927,7 +928,7 @@ class DocCheckMemoryStartupTests(Repository):
     def test_each_answer_becomes_a_member_an_advisory_or_nothing(self) -> None:
         """A health warning goes to the advisories, which a session already sees, and never
         stays in the member. With nothing else to say there is no member at all."""
-        member = {"text": '<mrcall-kit-memory kind="startup">CANARY</mrcall-kit-memory>', "bytes": 42, "open_total": 3}
+        member = {"text": '<pa2s-memory kind="startup">CANARY</pa2s-memory>', "bytes": 42, "open_total": 3}
         health = ["memory: 2 hook failure(s) were logged; run `recall status` to see them."]
         cases = (
             ("not installed", None, None, None),
@@ -975,7 +976,7 @@ class DocCheckMemoryStartupTests(Repository):
 
     def test_slow_recall_is_an_advisory_never_a_gate_failure(self) -> None:
         self.write_recall("import time\ntime.sleep(60)\n")
-        self.env["MRCALL_KIT_MEMORY_SLICE_TIMEOUT"] = "0.2"
+        self.env["PA2S_MEMORY_SLICE_TIMEOUT"] = "0.2"
         result, facts = self.startup()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("memory", facts)
@@ -1023,7 +1024,7 @@ class RealRecallStartupTests(Repository):
         self.env.update(
             HOME=str(self.home), CODEX_HOME=str(self.home / ".codex"),
             CLAUDE_CONFIG_DIR=str(self.home / ".claude"),
-            MRCALL_KIT_MEMORY_HOME=str(self.store), MRCALL_KIT_MEMORY_SLICE_TIMEOUT="120",
+            PA2S_MEMORY_HOME=str(self.store), PA2S_MEMORY_SLICE_TIMEOUT="120",
         )
 
     def run_recall(self, *args: str, stdin: str | None = None) -> None:

@@ -108,7 +108,7 @@ run() {
       fail "$name: $hook_file still names the kit after uninstall"
     fi
   done
-  local oc_plugin="$home/.config/opencode/plugins/mrcall-memory.ts"
+  local oc_plugin="$home/.config/opencode/plugins/pa2s-memory.ts"
   if [[ -e "$oc_plugin" || -L "$oc_plugin" ]]; then
     fail "$name: $oc_plugin still names the kit after uninstall"
   fi

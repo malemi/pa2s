@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Inventory of what mrcall-ai-kit has installed, read from disk and emitted
+# Inventory of what PA²S has installed, read from disk and emitted
 # ready to print. It lives in its own file rather than inline in the command
 # because Claude Code delimits an injected shell block with backticks, and a
 # script that formats a model column needs backticks of its own.

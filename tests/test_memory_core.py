@@ -73,7 +73,7 @@ class MemoryCase(unittest.TestCase):
             path.mkdir(parents=True)
         isolated = {'HOME': 'home', 'CLAUDE_CONFIG_DIR': 'claude-home', 'CODEX_HOME': 'codex-home',
                     'XDG_DATA_HOME': 'data', 'XDG_STATE_HOME': 'state', 'XDG_CONFIG_HOME': 'config',
-                    'MRCALL_KIT_MEMORY_HOME': 'memory-store', 'MRCALL_KIT_HOME': 'kit'}
+                    'PA2S_MEMORY_HOME': 'memory-store', 'PA2S_HOME': 'kit'}
         patch = mock.patch.dict(os.environ, {name: str(self.base / value) for name, value in isolated.items()})
         patch.start()
         self.addCleanup(patch.stop)
@@ -205,11 +205,13 @@ class MemoryCase(unittest.TestCase):
 
 class OriginRuleTests(unittest.TestCase):
     def test_envelope_and_markers_are_kit(self):
-        origin_, rule = origin.classify('<mrcall-kit-memory kind="startup">\nx\n</mrcall-kit-memory>',
-                                         1.0, None, None, True, False)
-        self.assertEqual((origin_, rule), ('kit', 'envelope-or-marker'))
-        origin_, _ = origin.classify('AI_KIT_SUPERVISION_EVENT abc\nbody', 1.0, None, None, True, False)
-        self.assertEqual(origin_, 'kit')
+        for tag in ('pa2s-memory', 'mrcall-kit-memory'):
+            origin_, rule = origin.classify(f'<{tag} kind="startup">\nx\n</{tag}>',
+                                             1.0, None, None, True, False)
+            self.assertEqual((origin_, rule), ('kit', 'envelope-or-marker'))
+        for prefix in ('PA2S', 'AI_KIT'):
+            origin_, _ = origin.classify(f'{prefix}_SUPERVISION_EVENT abc\nbody', 1.0, None, None, True, False)
+            self.assertEqual(origin_, 'kit')
 
 
 class PasteMatchTests(unittest.TestCase):
@@ -370,7 +372,7 @@ class LedgerConsultationTests(MemoryCase):
         body = 'FIXTURE-SUPERVISOR-NOTICE'
         self.write(self.user('peer-1', f'<cross-session-message from-name="x">{body}</cross-session-message>',
                              origin={'kind': 'peer', 'msg_id': 'evt-known-1', 'body': body}))
-        with mock.patch.dict(os.environ, MRCALL_SUPERVISION_LEDGER=str(path)):
+        with mock.patch.dict(os.environ, PA2S_SUPERVISION_LEDGER=str(path)):
             self.imp()
         self.assertEqual(self.column('SELECT origin FROM messages'), ['kit'])
         after = path.stat()
@@ -409,7 +411,7 @@ class RepeatedPromptAndPasteReferenceTests(MemoryCase):
 
         # A second store that never saw the file: only the prompt history is left.
         path.unlink()
-        self.env['MRCALL_KIT_MEMORY_HOME'] = str(self.base / 'memory-store-2')
+        self.env['PA2S_MEMORY_HOME'] = str(self.base / 'memory-store-2')
         self.imp()
         after = {row['reference']: row for row in self.query(stored)}
         self.assertEqual(set(after), references)
@@ -432,9 +434,9 @@ class StartupAndAfterCompactionSliceTests(MemoryCase):
     def test_no_store_yet_answers_none_and_creates_nothing(self):
         result = slices.startup_slice(self.repo, self.env)
         self.assertIsNone(result)
-        self.assertFalse(Path(self.env['MRCALL_KIT_MEMORY_HOME']).exists())
+        self.assertFalse(Path(self.env['PA2S_MEMORY_HOME']).exists())
         self.assertEqual(slices.after_compaction_slice(self.repo, 'claude', 'nope', self.env), '')
-        self.assertFalse(Path(self.env['MRCALL_KIT_MEMORY_HOME']).exists())
+        self.assertFalse(Path(self.env['PA2S_MEMORY_HOME']).exists())
 
     def test_startup_member_stays_within_the_utf8_bound_with_many_multibyte_open_messages(self):
         self.write(*[self._typed(index, f'FXOPEN{index:02d} ' + 'é€漢' * 40) for index in range(60)])
@@ -1006,7 +1008,7 @@ class InjectedTextIsNeverTheOperatorsTests(MemoryCase):
     context, skill body, task notification, cross-session message, supervision envelope) and one
     per envelope kind memory itself writes. None is stored as the operator's."""
 
-    ENVELOPES = {f'env-kind-{kind}': f'<mrcall-kit-memory kind="{kind}">\nFXM-{kind}\n</mrcall-kit-memory>'
+    ENVELOPES = {f'env-kind-{kind}': f'<pa2s-memory kind="{kind}">\nFXM-{kind}\n</pa2s-memory>'
                  for kind in origin.ENVELOPE_KINDS}
 
     def origins(self):
@@ -1022,7 +1024,7 @@ class InjectedTextIsNeverTheOperatorsTests(MemoryCase):
                                  origin={'kind': 'task-notification'}))
         records.append(self.user('peer-1', '<cross-session-message from-name="x">FXM-PEER</cross-session-message>',
                                  origin={'kind': 'peer', 'msg_id': 'evt-unknown-1', 'body': 'FXM-PEER'}))
-        records.append(self.user('sup-1', 'AI_KIT_SUPERVISION_NOTICE {"event_id": "fxm-notice-1"}'))
+        records.append(self.user('sup-1', 'PA2S_SUPERVISION_NOTICE {"event_id": "fxm-notice-1"}'))
         records += [self.user(uuid, text) for uuid, text in self.ENVELOPES.items()]
         self.write(*records)
         self.imp()
@@ -1034,8 +1036,8 @@ class InjectedTextIsNeverTheOperatorsTests(MemoryCase):
         kinds = {'instr-1': ('agents_md.instructions', 'client'), 'skill-1': ('skills.selected_skill_instructions', 'client'),
                  'env-1': ('environments.environment_context', 'client'), 'task-1': ('user.text', 'unknown')}
         texts = {msg_id: f'FXM-CODEX-{msg_id}' for msg_id in kinds}
-        texts['cross-1'] = 'AI_KIT_SUPERVISION_MESSAGE {"event_id": "fxm-cross-1"}'
-        texts['sup-1'] = 'AI_KIT_SUPERVISOR_EVENT {"event_id": "fxm-sup-1"}'
+        texts['cross-1'] = 'PA2S_SUPERVISION_MESSAGE {"event_id": "fxm-cross-1"}'
+        texts['sup-1'] = 'PA2S_SUPERVISOR_EVENT {"event_id": "fxm-sup-1"}'
         texts.update(self.ENVELOPES)
         # The after-compaction text reaches Codex as a role=developer record, never a message.
         developer = 'env-kind-after-compaction'
@@ -1318,9 +1320,9 @@ class AfterCompactionCarriesTheWorkTests(MemoryCase):
         self.handoff('sown', 1800000000.0, 'FXOWNCK')
         self.assertEqual(
             self.text('sown'),
-            '<mrcall-kit-memory kind="after-compaction">\nFXOWN first\n\nFXOWN second\n\nLatest checkpoint:\n'
+            '<pa2s-memory kind="after-compaction">\nFXOWN first\n\nFXOWN second\n\nLatest checkpoint:\n'
             '## Hand-off\n- Goal: g\n- Constraints: FXOWNCK-HEAD \n- Decided: d\n- Rejected: r\n- State: s\n'
-            '- Next: n\n- Ask: FXOWNCK-TAIL\n</mrcall-kit-memory>')
+            '- Next: n\n- Ask: FXOWNCK-TAIL\n</pa2s-memory>')
 
     def test_an_own_handoff_larger_than_half_the_bound_is_still_fitted_before_the_messages(self):
         self.write_session('sbig', [f'FXBIG{index} ' + 'm' * 900 for index in range(6)])
@@ -1409,7 +1411,7 @@ class AfterCompactionCarriesTheWorkTests(MemoryCase):
 
     def test_a_catalog_that_cannot_be_read_leaves_the_text_without_the_adoption_and_says_so(self):
         self.resumed()
-        plain = '<mrcall-kit-memory kind="after-compaction">\n/ai-resume sa\n</mrcall-kit-memory>'
+        plain = '<pa2s-memory kind="after-compaction">\n/ai-resume sa\n</pa2s-memory>'
         problems = []
         with mock.patch.object(store, 'adoption_for', side_effect=sqlite3.OperationalError('fixture: locked')):
             text = slices.after_compaction_slice(self.repo, 'claude', 'sb', self.env, problems=problems)
@@ -1443,8 +1445,8 @@ class AfterCompactionCarriesTheWorkTests(MemoryCase):
         self.write_session('shead', ['FXTASK do the thing, reference HERON'], typed=False)
         self.assertEqual(
             self.text('shead'),
-            '<mrcall-kit-memory kind="after-compaction">\n' + self.PROMPTS
-            + '\n\nFXTASK do the thing, reference HERON\n</mrcall-kit-memory>')
+            '<pa2s-memory kind="after-compaction">\n' + self.PROMPTS
+            + '\n\nFXTASK do the thing, reference HERON\n</pa2s-memory>')
 
     def test_several_prompts_keep_the_newest_whole_and_count_what_is_left_out(self):
         self.write_session('speer', ['FXROUND1 ' + 'a' * 10000, 'FXROUND2 ' + 'b' * 5900, 'FXROUND3 ' + 'c' * 2800],
@@ -1469,7 +1471,7 @@ class AfterCompactionCarriesTheWorkTests(MemoryCase):
                    self._record('smixed', 1, 'FXTYPED by the operator'), sid='smixed')
         self.imp()
         self.assertEqual(self.text('smixed'),
-                         '<mrcall-kit-memory kind="after-compaction">\nFXTYPED by the operator\n</mrcall-kit-memory>')
+                         '<pa2s-memory kind="after-compaction">\nFXTYPED by the operator\n</pa2s-memory>')
         self.assertEqual(self.text('a-session-with-nothing'), '')
 
 
@@ -2017,9 +2019,9 @@ class RebuildTests(MemoryCase):
     def test_what_only_the_store_holds_survives_once_the_file_is_gone(self):
         """A turn, a compaction, a hand-off and an after-compaction delivery, which no import ever
         writes. The first rebuild still reads the file and must not duplicate any of them."""
-        answer = self.answer('a1', 'FXGONE-ANSWER before the block.\n\n===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+        answer = self.answer('a1', 'FXGONE-ANSWER before the block.\n\n===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
                              '- Goal: goal\n- Constraints: constraint\n- Decided: decision\n- Rejected: rejection\n'
-                             '- State: state\n- Next: next\n- Ask: ask\n===MRCALL-CHECKPOINT-END===\n', edits=self.repo / 'f')
+                             '- State: state\n- Next: next\n- Ask: ask\n===PA2S-CHECKPOINT-END===\n', edits=self.repo / 'f')
         answer['message']['usage'] = {'input_tokens': 10, 'cache_creation_input_tokens': 0,
                                       'cache_read_input_tokens': 0, 'output_tokens': 5}
         path = self.write(self.user('u1', 'FXGONE-FILE decide X'), answer, self.compaction())
@@ -2632,12 +2634,12 @@ class HandoffAndAnswerRebuildTests(MemoryCase):
                 'content': '<USER_REQUEST>\nAGY-ORDER\n</USER_REQUEST>'}
         handoff = {'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'model': 'gemini-4-neon', 'input_tokens': 2000,
                    'cache_read_tokens': 0, 'created_at': '2026-01-01T00:01:10Z',
-                   'content': '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: Keep same-second order\n- Constraints: None\n'
-                              '- Decided: d\n- Rejected: r\n- State: s\n- Next: n\n- Ask: None\n===MRCALL-CHECKPOINT-END==='}
+                   'content': '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n- Goal: Keep same-second order\n- Constraints: None\n'
+                              '- Decided: d\n- Rejected: r\n- State: s\n- Next: n\n- Ask: None\n===PA2S-CHECKPOINT-END==='}
         asked = [dict(handoff, content='Initial reply.', created_at='2026-01-01T00:01:09Z'),
                  {'source': 'SYSTEM', 'type': 'SYSTEM_MESSAGE', 'created_at': '2026-01-01T00:01:10Z',
-                  'content': '<SYSTEM_MESSAGE>\nStop hook blocked termination: <mrcall-kit-memory kind="checkpoint-request">\n'
-                             'Write checkpoint\n</mrcall-kit-memory>\n</SYSTEM_MESSAGE>'}]
+                  'content': '<SYSTEM_MESSAGE>\nStop hook blocked termination: <pa2s-memory kind="checkpoint-request">\n'
+                             'Write checkpoint\n</pa2s-memory>\n</SYSTEM_MESSAGE>'}]
         sessions = {'by-hand': [user, handoff], 'asked-for': [user, *asked, handoff]}
         agy.mkdir(parents=True)
         with contextlib.closing(sqlite3.connect(str(agy / 'conversation_summaries.db'))) as conn:

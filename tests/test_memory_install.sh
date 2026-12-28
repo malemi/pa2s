@@ -54,7 +54,7 @@ for mode in copy symlink; do
   test ! -e "$test_home/.config/pa2s/memory.on"
   test ! -e "$test_home/.claude/settings.json"
   test ! -e "$test_home/.codex/hooks.json"
-  test ! -e "$test_home/.config/opencode/plugins/mrcall-memory.ts"
+  test ! -e "$test_home/.config/opencode/plugins/pa2s-memory.ts"
   test ! -e "$test_home/.gemini/config/hooks.json"
   for legacy_root in .config/mrcall-ai-kit .local/state/mrcall-ai-kit .local/share/mrcall-ai-kit; do
     test ! -e "$test_home/$legacy_root"
@@ -108,7 +108,7 @@ HOME="$test_home" python3 "$register" on >/dev/null
 grep -q 'recall\\" hook Stop' "$test_home/.claude/settings.json"
 grep -q 'recall\\" hook Stop --client agy' "$test_home/.gemini/config/hooks.json"
 grep -q 'recall\\" hook PreInvocation --client agy' "$test_home/.gemini/config/hooks.json"
-test -L "$test_home/.config/opencode/plugins/mrcall-memory.ts"
+test -L "$test_home/.config/opencode/plugins/pa2s-memory.ts"
 [[ "$(cat "$test_home/.codex/hooks.json")" == "$before_codex" ]]
 HOME="$test_home" python3 "$register" on codex >/dev/null
 grep -q 'foreign-stop"' "$test_home/.claude/settings.json"
@@ -116,7 +116,7 @@ grep -q 'recall\\" hook Stop' "$test_home/.claude/settings.json"
 grep -q 'foreign-stop-codex' "$test_home/.codex/hooks.json"
 grep -q 'recall\\" hook Stop' "$test_home/.codex/hooks.json"
 grep -q 'foreign-stop-agy' "$test_home/.gemini/config/hooks.json"
-test -L "$test_home/.config/opencode/plugins/mrcall-memory.ts"
+test -L "$test_home/.config/opencode/plugins/pa2s-memory.ts"
 test "$(cat "$test_home/.config/opencode/plugins/foreign.ts")" = "foreign plugin"
 test -f "$test_home/.config/pa2s/memory.on"
 HOME="$test_home" python3 "$register" off >/dev/null
@@ -126,7 +126,7 @@ after_agy="$(cat "$test_home/.gemini/config/hooks.json")"
 [[ "$before_claude" == "$after_claude" ]]
 [[ "$before_codex" == "$after_codex" ]]
 [[ "$before_agy" == "$after_agy" ]]
-test ! -e "$test_home/.config/opencode/plugins/mrcall-memory.ts"
+test ! -e "$test_home/.config/opencode/plugins/pa2s-memory.ts"
 test "$(cat "$test_home/.config/opencode/plugins/foreign.ts")" = "foreign plugin"
 test ! -e "$test_home/.config/pa2s/memory.on"
 echo "recall on/off round-trips to byte-identical configuration, foreign entries untouched: PASS"
@@ -154,7 +154,7 @@ grep -q 'foreign-stop-codex' "$test_home/.codex/hooks.json"
 must_not_match '/pa2s/recall\|/pa2s/memory' "$test_home/.claude/settings.json"
 must_not_match '/pa2s/recall\|/pa2s/memory' "$test_home/.codex/hooks.json"
 test -f "$test_home/.config/opencode/plugins/foreign.ts"
-test ! -e "$test_home/.config/opencode/plugins/mrcall-memory.ts"
+test ! -e "$test_home/.config/opencode/plugins/pa2s-memory.ts"
 test ! -e "$test_home/.config/pa2s/memory"
 test ! -e "$test_home/.config/pa2s/recall"
 test -f "$fake_store"
@@ -211,7 +211,7 @@ git -C "$test_home/project" init -q
 git -C "$test_home/project" -c user.email=a@b -c user.name=x commit -q --allow-empty -m i
 rm -f "$test_home/.config/pa2s/recall"
 set +e
-output="$(cd "$test_home/project" && HOME="$test_home" MRCALL_KIT_HOME="$test_home/.config/pa2s" \
+output="$(cd "$test_home/project" && HOME="$test_home" PA2S_HOME="$test_home/.config/pa2s" \
   sh -c "$registered_command" <<< '{"session_id":"s","cwd":"'"$test_home/project"'"}' 2>&1)"
 rc=$?
 set -e
@@ -507,10 +507,10 @@ assert data["foreign"] == "keep"
 assert data["hooks"]["enabled"] is False
 assert len(data["hooks"]["Stop"]) == 1
 assert data["hooks"]["Stop"][0]["name"] == "foreign-agy"
-grp = data["mrcall-memory"]
-assert grp["Stop"][0]["name"] == "mrcall-memory"
+grp = data["pa2s-memory"]
+assert grp["Stop"][0]["name"] == "pa2s-memory"
 assert "--client agy; exit 0" in grp["Stop"][0]["command"]
-assert grp["PreInvocation"][0]["name"] == "mrcall-memory"
+assert grp["PreInvocation"][0]["name"] == "pa2s-memory"
 PY
   HOME="$agy_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
   cmp "$agy_home/.gemini/config/hooks.json" "$TEST_ROOT/agy-only-$mode-before.json"
@@ -829,7 +829,7 @@ cat > "$const_only_register_stub/.config/pa2s/memory/register.py" <<'PY'
 import argparse, pathlib, sys
 CLIENTS = ("claude", "codex", "opencode", "agy")
 AGY_EVENTS = ("PreInvocation", "Stop")
-AGY_HOOK_GROUP = "mrcall-memory"
+AGY_HOOK_GROUP = "pa2s-memory"
 def events(runtime):
     if runtime == "claude":
         return ("SessionStart", "PreCompact", "Stop")
@@ -974,16 +974,16 @@ test ! -e "$stale_sup_only/.gemini/config/skills/recall"
 test ! -e "$stale_sup_only/.gemini/config/hooks.json"
 
 # Symlinked MRCALL_KIT_HOME -> ~/.config/pa2s: recall off agy and uninstall.sh without MRCALL_KIT_HOME
-# must still recognize and remove the owned mrcall-memory hooks while keeping foreign entries untouched.
+# must still recognize and remove the owned pa2s-memory hooks while keeping foreign entries untouched.
 sym_off_home="$TEST_ROOT/sym-kithome-off"
 sym_off_link="$TEST_ROOT/sym-kithome-off-link"
 install_memory "$sym_off_home" agy copy >/dev/null
 printf '%s\n' '{"hooks":{"Stop":[{"name":"foreign-sym-off","type":"command","command":"echo keep"}]}}' > "$sym_off_home/.gemini/config/hooks.json"
 ln -s "$sym_off_home/.config/pa2s" "$sym_off_link"
 HOME="$sym_off_home" MRCALL_KIT_HOME="$sym_off_link" python3 "$sym_off_link/recall" on agy >/dev/null
-grep -q 'mrcall-memory' "$sym_off_home/.gemini/config/hooks.json"
+grep -q 'pa2s-memory' "$sym_off_home/.gemini/config/hooks.json"
 env -u MRCALL_KIT_HOME HOME="$sym_off_home" python3 "$sym_off_home/.config/pa2s/recall" off agy >/dev/null
-if grep -q 'mrcall-memory' "$sym_off_home/.gemini/config/hooks.json"; then
+if grep -q 'pa2s-memory' "$sym_off_home/.gemini/config/hooks.json"; then
   echo "expected recall off agy without MRCALL_KIT_HOME to remove hooks registered via symlinked MRCALL_KIT_HOME" >&2; exit 1
 fi
 test ! -e "$sym_off_home/.config/pa2s/memory.on"
@@ -995,9 +995,9 @@ install_memory "$sym_un_home" agy copy >/dev/null
 printf '%s\n' '{"hooks":{"Stop":[{"name":"foreign-sym-un","type":"command","command":"echo keep"}]}}' > "$sym_un_home/.gemini/config/hooks.json"
 ln -s "$sym_un_home/.config/pa2s" "$sym_un_link"
 HOME="$sym_un_home" MRCALL_KIT_HOME="$sym_un_link" python3 "$sym_un_link/recall" on agy >/dev/null
-grep -q 'mrcall-memory' "$sym_un_home/.gemini/config/hooks.json"
+grep -q 'pa2s-memory' "$sym_un_home/.gemini/config/hooks.json"
 env -u MRCALL_KIT_HOME HOME="$sym_un_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-if grep -q 'mrcall-memory' "$sym_un_home/.gemini/config/hooks.json"; then
+if grep -q 'pa2s-memory' "$sym_un_home/.gemini/config/hooks.json"; then
   echo "expected uninstall.sh without MRCALL_KIT_HOME to remove hooks registered via symlinked MRCALL_KIT_HOME" >&2; exit 1
 fi
 test ! -e "$sym_un_home/.config/pa2s/recall"
@@ -1017,11 +1017,11 @@ import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 other_recall = sys.argv[2]
 data = json.loads(p.read_text(encoding='utf-8'))
-grp = data['mrcall-memory']
+grp = data['pa2s-memory']
 for ev in ('PreInvocation', 'Stop'):
     grp[ev].append({
         'type': 'command',
-        'name': 'mrcall-memory',
+        'name': 'pa2s-memory',
         'command': f'python3 "{other_recall}" hook {ev} --client agy; exit 0',
         'timeout': 99,
     })
@@ -1036,7 +1036,7 @@ python3 - "$indep_home/.gemini/config/hooks.json" "$indep_home/.config/pa2s/reca
 import json, pathlib, sys
 data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
 default_recall, other_recall = sys.argv[2], sys.argv[3]
-grp = data.get('mrcall-memory', {})
+grp = data.get('pa2s-memory', {})
 for ev in ('PreInvocation', 'Stop'):
     cmds = [e.get('command', '') for e in grp.get(ev, [])]
     assert not any(default_recall in c for c in cmds), f'default hook remained in {ev}: {cmds}'

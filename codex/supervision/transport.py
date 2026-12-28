@@ -23,7 +23,7 @@ def _load_session_scan():
                   Path(__file__).resolve().parents[2] / 'shared' / 'session_scan.py']
     for source in candidates:
         if source.exists():
-            spec = importlib.util.spec_from_file_location('ai_kit_session_scan', source)
+            spec = importlib.util.spec_from_file_location('pa2s_session_scan', source)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             return module
@@ -354,7 +354,7 @@ class NativeTransport:
         try:
             ws = unix_connect(str(path), uri='ws://localhost', open_timeout=self._left(deadline), close_timeout=1,
                               max_size=MAX_MESSAGE_BYTES)
-            self._rpc(ws, deadline, 'initialize', {'clientInfo': {'name': 'mrcall_ai_kit_supervisor', 'version': '1'},
+            self._rpc(ws, deadline, 'initialize', {'clientInfo': {'name': 'pa2s_supervisor', 'version': '1'},
                                                   'capabilities': {'experimentalApi': True}})
             ws.send(json.dumps({'method': 'initialized', 'params': {}}))
             return ws, deadline

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PA2S_HOME PA2S_MEMORY_HOME MRCALL_KIT_HOME MRCALL_KIT_MEMORY_HOME XDG_STATE_HOME XDG_DATA_HOME || true
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"
@@ -369,15 +370,15 @@ echo "piped uninstall.sh cleans get.sh install: PASS"
 h_url="$TEST_ROOT/url"
 mkdir -p "$h_url"
 tarball="$TEST_ROOT/pa2s.tar.gz"
-git -C "$KIT_DIR" archive --format=tar.gz --prefix=mrcall-ai-kit-test/ HEAD -o "$tarball"
+git -C "$KIT_DIR" archive --format=tar.gz --prefix=pa2s-test/ HEAD -o "$tarball"
 # Inject uncommitted get.sh and updated install.sh into a synthetic tarball for offline test.
-syn="$TEST_ROOT/syn/mrcall-ai-kit-test"
+syn="$TEST_ROOT/syn/pa2s-test"
 mkdir -p "$syn"
 tar -xzf "$tarball" -C "$TEST_ROOT/syn"
 cp "$KIT_DIR/install.sh" "$syn/install.sh"
 cp "$KIT_DIR/get.sh" "$syn/get.sh"
 cp "$KIT_DIR/shared/scripts/env-migrate.py" "$syn/shared/scripts/env-migrate.py"
-tar -czf "$tarball" -C "$TEST_ROOT/syn" mrcall-ai-kit-test
+tar -czf "$tarball" -C "$TEST_ROOT/syn" pa2s-test
 
 python3 - "$KIT_DIR/get.sh" "$tarball" "$h_url" <<'PY'
 import functools, http.server, os, subprocess, sys, threading
@@ -527,7 +528,7 @@ python3 - "$h_pty_agy_off/.gemini/config/hooks.json" <<'PY'
 import json, sys
 p = sys.argv[1]
 d = json.load(open(p, encoding='utf-8'))
-d['mrcall-memory']['enabled'] = False
+d['pa2s-memory']['enabled'] = False
 json.dump(d, open(p, 'w', encoding='utf-8'))
 PY
 python3 - "$KIT_DIR/get.sh" "$KIT_DIR" "$h_pty_agy_off" <<'PY'

@@ -31,7 +31,7 @@ SCOPES = {"explanation", "development", "documentation", "brief", "review", "fas
 LIMIT = "Compatibility is a finite observed configuration policy plus caller attestation; artifact hashes do not authenticate runtime behavior. Whole-lifecycle bypass remains possible."
 NEXT_ACTION = {
     "operation": "resolve-target-layout",
-    "instruction": "Resolve the reported target layout or setup conflict within the authorized upgrade. Preserve customized/foreign files; ask only when ownership or intended content is ambiguous. Do not inspect or edit AI-kit source or client configuration during a downstream task.",
+    "instruction": "Resolve the reported target layout or setup conflict within the authorized upgrade. Preserve customized/foreign files; ask only when ownership or intended content is ambiguous. Do not inspect or edit PA²S source or client configuration during a downstream task.",
 }
 
 
@@ -327,7 +327,7 @@ def validate_stage(root, changes, git_directory):
                 path.unlink(missing_ok=True)
             else:
                 path.write_bytes(base64.b64decode(change["after"]["base64"]))
-        env = dict(os.environ, MRCALL_DOC_HARNESS_TEMPLATE=str(CHECK.find_harness_template()))
+        env = dict(os.environ, PA2S_DOC_HARNESS_TEMPLATE=str(CHECK.find_harness_template()))
         result = subprocess.run([sys.executable, str(SCRIPT.with_name("doc-check.py")), "--repo", str(stage), "--json"], capture_output=True, text=True, env=env)
         try:
             validation = json.loads(result.stdout)
@@ -373,7 +373,7 @@ def atomic_write(path, data, mode, temporary=None):
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "wb") as handle:
-            if os.environ.get("MRCALL_DOC_MIGRATE_TEST_CRASH_DURING") == path.name:
+            if os.environ.get("PA2S_DOC_MIGRATE_TEST_CRASH_DURING") == path.name:
                 handle.write(data[:max(1, len(data) // 2)])
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -505,9 +505,9 @@ def apply(root, transaction, git_directory, changes, compat, adoption=None):
             manifest["completed_steps"].append(change["path"])
             manifest["state"] = "applying"
             manifest_write(transaction, manifest)
-            if os.environ.get("MRCALL_DOC_MIGRATE_TEST_CRASH_AFTER") == change["path"]:
+            if os.environ.get("PA2S_DOC_MIGRATE_TEST_CRASH_AFTER") == change["path"]:
                 os._exit(86)
-            if os.environ.get("MRCALL_DOC_MIGRATE_TEST_FAIL_AFTER") == change["path"]:
+            if os.environ.get("PA2S_DOC_MIGRATE_TEST_FAIL_AFTER") == change["path"]:
                 raise Refusal("injected migration write failure")
         manifest["state"] = "applied"
         manifest_write(transaction, manifest)
@@ -608,12 +608,12 @@ def main():
             result["mechanical_validation"] = exc.validation
             result["next_action"] = {
                 "operation": "repair-target-documentation",
-                "instruction": "Within the authorized migration, reconcile target documentation links, valid statuses and inventory with actual content; retry inspect/dry-run/apply. Preserve project meaning and historical text. Do not modify AI-kit or client configuration."
+                "instruction": "Within the authorized migration, reconcile target documentation links, valid statuses and inventory with actual content; retry inspect/dry-run/apply. Preserve project meaning and historical text. Do not modify PA²S or client configuration."
             }
         elif phase == "compatibility":
             result["next_action"] = {
                 "operation": "review-supplied-compatibility",
-                "instruction": "The explicitly supplied compatibility report failed validation. Correct or recollect its actual evidence; never fabricate results or silently fall back to migration without the requested report. Do not inspect or edit AI-kit source or client configuration."
+                "instruction": "The explicitly supplied compatibility report failed validation. Correct or recollect its actual evidence; never fabricate results or silently fall back to migration without the requested report. Do not inspect or edit PA²S source or client configuration."
             }
         elif args.action != "rollback":
             result["next_action"] = NEXT_ACTION

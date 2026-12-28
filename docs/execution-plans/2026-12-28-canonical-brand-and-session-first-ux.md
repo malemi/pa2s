@@ -86,3 +86,47 @@ loaded hooks and plugins. Preserve in-flight inputs and warn/refuse where
 quiescence is required; do not activate a stale writer over migrated state.
 Source changes are reversible via Git; exercise recovery in isolated homes.
 No external service changes except ordinary authorized release/site publication.
+
+## M1 implementation evidence
+
+- The runtime worker changed emitted notices, checkpoint and memory envelopes,
+  managed blocks and active workflow text, and retains exact predecessor inputs.
+  Generated-agent check reports 46 synchronized profiles; source mechanical
+  check passes. The initial focused suite returned 572 passes plus one stale
+  registration assertion, corrected in the integration. Subsequent targeted
+  canonical-env checks covered 41 checkpoint/resume cases, 47 board, messaging,
+  supervision and upgrade cases, 7 explicit compatibility cases, 121
+  documentation checker/migration/evidence cases, and 50 residual test and
+  hook-guard cases. These are overlapping targeted runs, not an aggregate count.
+- The site, README, user guide, and tutorial show the same two board prompts.
+  Chromium at 1440, 390 and 320 pixels reported no horizontal overflow or JS
+  errors. All six install presets, direct feature links, four client selector
+  states, 12 clipboard targets, disclosures and reference filters passed.
+  Installed dashboard startup, local HTTP 200 and shutdown passed in isolation.
+- A native installed copy run of the exact two site prompts on Codex 0.180.0
+  and Claude Code 2.1.357 (headless sessions) registered the real Codex identity,
+  asked a question from Claude, located the correct retry test, and returned
+  its answer to Claude. Both commands exited zero and two addressed entries
+  were recorded as `delivered` via `wait`, with `deliver=none` and one attempt.
+  No router or native push was used. The interactive TUI remains unexercised.
+- Independent residual audit found no old names in current site, README,
+  active skill text or current filenames. It identified remaining ordinary
+  test-isolation/default issues, repaired with the targeted 50-case run.
+  Remaining predecessor literals support old input recognition, upgrade and
+  uninstall ownership, historical evidence, or preserved legal attribution.
+- Installation verification covers fresh and historical archives, old-root
+  copy and symlink migration (3 prior/archive cases), and current-root
+  v9.27.1 copy and symlink upgrades selecting only default features. Both
+  retained board/supervision, unselected active plugin and hook registrations,
+  foreign collision refusal, modified retained asset preservation, legacy cron
+  path and marker migration, canonical envelope emission, old/new provenance,
+  data preservation and safe uninstall passed. The symlink case exposed a cron
+  invocation identity defect; installed-path identity and exact manifest-backed
+  source aliases now let both modes remove their own cron entries. The old lock
+  address remains a compatibility guard. The protected service is untouched.
+  Runtime setup migrates the ownership marker without rebuilding a working venv.
+- 69 focused cron/path-state/env cases and 37 earlier runtime/cron/env cases
+  passed. The get/memory/agy/scope/budget/Codex role shell suites passed; live
+  board router and dashboard were refused safely prior to a writer upgrade.
+- Integrated review, closure, release, actual maintainer upgrade and public
+  site verification remain pending.

@@ -150,7 +150,7 @@ happens, not a hypothetical.
 
 **The budget**: at most twenty lines, no diff, no file listing, no stack trace,
 no more than three consecutive lines of command output. Evidence longer than
-that goes to `$TMPDIR/mrcall-ai-kit/<task-id>/<worker>.log`, and the report
+that goes to `$TMPDIR/pa2s/<task-id>/<worker>.log`, and the report
 carries the path on its `Evidence:` line. The location is outside the repository
 on purpose: a worker's scratch output is not repository knowledge, and it must
 not be one missing `.gitignore` line away from a commit. It is lost on reboot,

@@ -1,4 +1,4 @@
-<!-- mrcall-ai-kit:codex-agents:start -->
+<!-- pa2s:codex-agents:start -->
 If you are the lead Codex session in a repository with `docs/.doc-profile`,
 follow the managed lifecycle block in that repository's `AGENTS.md`. Before
 source investigation for any repository request, personally run the applicable
@@ -48,4 +48,4 @@ ends with its requested answer/artifact; do not invent implementation work.
 Workers apply this decision to their bounded handoff, not the whole project.
 Preserve the open result, unmet conditions and actual blockers in existing plans
 and resumption handoffs; a prior receipt does not replace missing context.
-<!-- mrcall-ai-kit:codex-agents:end -->
+<!-- pa2s:codex-agents:end -->

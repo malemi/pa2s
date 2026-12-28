@@ -81,7 +81,7 @@ def _load_ledger_module(install_root=None, env=None):
 
 def _ledger_path(env=None):
     env = os.environ if env is None else env
-    explicit = (env.get('MRCALL_SUPERVISION_LEDGER') or '').strip()
+    explicit = ((env.get('PA2S_SUPERVISION_LEDGER') or env.get('MRCALL_SUPERVISION_LEDGER')) or '').strip()
     if explicit:
         return Path(explicit).expanduser().absolute()
     xdg = (env.get('XDG_STATE_HOME') or '').strip()

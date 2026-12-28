@@ -83,7 +83,7 @@ def main():
     if args.budget_lines:
         if len(lines) > args.budget_lines:
             print(f'FAIL: Report is {len(lines)} lines, budget is {args.budget_lines}. '
-                  f'Write long evidence to $TMPDIR/mrcall-ai-kit/<task-id>/ and cite the path.',
+                  f'Write long evidence to $TMPDIR/pa2s/<task-id>/ and cite the path.',
                   file=sys.stderr)
             sys.exit(1)
         diff_markers = ('diff --git', '@@ ', '+++ ', '--- ')

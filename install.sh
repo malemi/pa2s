@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ──────────────────────────────────────────────────────────────────────────
-# mrcall-ai-kit installer
+# PA²S installer
 #
 # Installs reusable AI-tool config into your GLOBAL Claude Code, Codex, OpenCode,
 # and/or Antigravity CLI config. Interactive by default; pass flags for non-interactive / CI use.
@@ -64,7 +64,7 @@ list_entries() { # $1=dir → comma-joined basenames (strip .md), or (none)
 
 print_help() {
   cat <<'EOF'
-mrcall-ai-kit installer — global AI-tool config for Claude Code, Codex, OpenCode, and/or Antigravity CLI.
+PA²S installer — global AI-tool config for Claude Code, Codex, OpenCode, and/or Antigravity CLI.
 Interactive by default; pass flags for non-interactive / CI use.
 
 Usage: ./install.sh [--environment LIST] [--features LIST|all]
@@ -264,7 +264,7 @@ ask_choice() { # $1=prompt $2=default $3..=options ; echoes the chosen value
 }
 
 # ── Detect environments already present ────────────────────────────────────
-echo "mrcall-ai-kit installer"
+echo "PA²S installer"
 echo "  kit:         $SCRIPT_DIR"
 echo -n "  Claude Code: "; [[ -d "$CC_DIR" ]] && echo "found ($CC_DIR)" || echo "not found"
 echo -n "  OpenCode:    "; [[ -d "$OC_DIR" ]] && echo "found ($OC_DIR)" || echo "not found"
@@ -470,7 +470,10 @@ continue_after_migration() {
   local args=(--environment "$clients" --features "$features" --mode "$MODE" --on-exist "$ON_EXIST" --yes)
   [[ -z "$scope" ]] || args+=(--activate-scope-guard "$scope")
   [[ -z "$warnings" ]] || args+=(--activate-verification-warnings "$warnings")
-  exec bash "$SCRIPT_DIR/install.sh" "${args[@]}"
+  # The root migration has already fenced old writers and restarted retained
+  # services with current assets. Do not refuse those newly published processes
+  # when the selected-feature install resumes.
+  PA2S_MIGRATION_PUBLISHED=1 exec bash "$SCRIPT_DIR/install.sh" "${args[@]}"
 }
 
 if $MIGRATION_RECOVERY; then
@@ -921,6 +924,86 @@ if $DO_SHORTCUTS; then
 fi
 [[ ${#PLAN_SRC[@]} -gt 0 ]] || { echo "Nothing to install. Exiting." >&2; exit 1; }
 add_one "$SCRIPT_DIR/shared/scripts/env-migrate.py" "$KIT_GLOBAL/env-migrate.py"
+
+# Current-root upgrades may omit previously installed features. Refresh only
+# manifest-owned assets whose existing predecessor names change in this release.
+# Retained assets are not new feature selections and never activate dormant features.
+RETAINED_DST=() ; RETAINED_MODE=() ; BRAND_MIGRATION=false
+HAD_INSTALLATION=false
+[[ ! -f "$MANIFEST" ]] || HAD_INSTALLATION=true
+RETAINED_CODEX_BLOCK=false ; RETAINED_AGY_BLOCK=false
+if ! $PATH_INVENTORY && ! $MIGRATION_NEEDED && [[ "$ON_EXIST" != skip && -f "$MANIFEST" ]]; then
+  retained_plan="$(PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" retained-brand-inventory --mode "$MODE")"
+  while IFS=$'\t' read -r kind source destination mode; do
+    case "$kind" in
+      PA2S-RETAINED)
+        already_planned=false
+        for planned in "${PLAN_DST[@]}"; do
+          if [[ "$planned" == "$destination" ]]; then already_planned=true; break; fi
+        done
+        if ! $already_planned; then
+          add_one "$source" "$destination"
+          RETAINED_DST+=("$destination") ; RETAINED_MODE+=("$mode")
+        fi
+        BRAND_MIGRATION=true ;;
+      PA2S-RETAINED-BLOCK)
+        if [[ "$source" == codex ]]; then RETAINED_CODEX_BLOCK=true; else RETAINED_AGY_BLOCK=true; fi
+        BRAND_MIGRATION=true ;;
+    esac
+  done <<< "$retained_plan"
+  # This is also needed for source-backed installs whose adapter bytes already
+  # reflect the current checkout while the old live link still remains.
+  legacy_plugins="$(python3 - "$KIT_GLOBAL" "$DO_DOC" "$WANT_OC" <<'PLUGIN_PREFLIGHT'
+from pathlib import Path
+import sys, os
+kit = Path(sys.argv[1])
+plugins = Path.home() / '.config/opencode/plugins'
+for name, adapter in (('memory', 'memory-opencode/memory.ts'),
+                      ('scope-guard', 'scope-guard/opencode/scope-guard.ts'),
+                      ('verification-warnings', 'verification-warnings/opencode/verification-warnings.ts'),
+                      ('auto-av', 'auto-av/opencode-v2')):
+    suffix = '' if name == 'auto-av' else '.ts'
+    old = plugins / ('mrcall-' + name + suffix)
+    current = plugins / ('pa2s-' + name + suffix)
+    expected = (kit / adapter).resolve(strict=False)
+    if old.is_symlink() and old.resolve(strict=False) == expected:
+        if old.lstat().st_uid != os.getuid():
+            print(f'  retain {old}: foreign plugin owner', file=sys.stderr)
+            continue
+        retiring = name == 'auto-av' and sys.argv[2:4] == ['true', 'true']
+        if not retiring and (current.exists() or current.is_symlink()) and (not current.is_symlink() or current.lstat().st_uid != os.getuid() or current.resolve(strict=False) != expected):
+            raise SystemExit(f'PA²S plugin name migration refused: current path occupied by a foreign plugin: {current}')
+        print(name)
+PLUGIN_PREFLIGHT
+)"
+  if [[ -n "$legacy_plugins" ]]; then BRAND_MIGRATION=true; fi
+  # Retain the existing helper only when we can also preserve its registration
+  # ownership. The source refresh below recognizes either exact group name.
+  if [[ -f "$AGY_CONFIG_DIR/hooks.json" && -f "$KIT_GLOBAL/memory/register.py" ]]; then
+    if PYTHONDONTWRITEBYTECODE=1 PA2S_HOME="$KIT_GLOBAL" python3 - "$SCRIPT_DIR/shared/memory/register.py" <<'AGY_BRAND'
+from pathlib import Path
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('register', sys.argv[1])
+register = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(register)
+try:
+    value = register.read_json(register.agy_hooks_path())
+except RuntimeError as error:
+    print(f'  retain Antigravity hooks: {error}', file=sys.stderr)
+    raise SystemExit(1)
+try:
+    raise SystemExit(0 if register._migrate_agy_group(value) else 1)
+except RuntimeError as error:
+    print(f'PA²S hook name migration refused: {error}', file=sys.stderr)
+    raise SystemExit(2)
+AGY_BRAND
+    then BRAND_MIGRATION=true
+    else
+      status=$?
+      [[ "$status" == 1 ]] || exit "$status"
+    fi
+  fi
+fi
 if $PATH_INVENTORY; then
   for ((i=0; i<${#PLAN_SRC[@]}; i++)); do printf 'PA2S-INVENTORY\t%s\t%s\n' "${PLAN_SRC[$i]}" "${PLAN_DST[$i]}"; done
   exit 0
@@ -1040,10 +1123,21 @@ if $DO_DOC && [[ -e "$KIT_GLOBAL/CLAUDE.template.md" || -L "$KIT_GLOBAL/CLAUDE.t
   fi
 fi
 
+retained_index() {
+  local index
+  for ((index=0; index<${#RETAINED_DST[@]}; index++)); do
+    [[ "${RETAINED_DST[$index]}" != "$1" ]] || { echo "$index"; return 0; }
+  done
+  return 1
+}
+
 installation_mode() {
+  local index
   case "$1" in
     "$CODEX_AGENTS_DIR/"*|"$KIT_GLOBAL/supervision/goal_"*.py|"$KIT_GLOBAL/supervision/goal.service"|"$KIT_GLOBAL/supervision/codex_transport.py") echo copy ;;
-    *) echo "$MODE" ;;
+    *)
+      if [[ "$MODE" == symlink ]] && index="$(retained_index "$1")"; then echo "${RETAINED_MODE[$index]}"
+      else echo "$MODE"; fi ;;
   esac
 }
 
@@ -1052,12 +1146,16 @@ echo "── Plan (mode: $MODE, on-exist: $ON_EXIST$($DRY_RUN && echo ', DRY-RUN
 i=0
 while [[ $i -lt ${#PLAN_SRC[@]} ]]; do
   preview_mode="$(installation_mode "${PLAN_DST[$i]}")"
-  printf "  %-8s %s\n" "$preview_mode" "${PLAN_DST[$i]}"
+  if retained_index "${PLAN_DST[$i]}" >/dev/null; then
+    printf "  %-8s %s (retained feature, name migration)\n" "$preview_mode" "${PLAN_DST[$i]}"
+  else
+    printf "  %-8s %s\n" "$preview_mode" "${PLAN_DST[$i]}"
+  fi
   i=$((i+1))
 done
 $ACTIVATE_CC && printf "  %-8s %s\n" "activate" "Claude scope guard -> $CC_DIR/settings.json"
 $ACTIVATE_CODEX && printf "  %-8s %s\n" "activate" "Codex scope guard -> $HOME/.codex/hooks.json"
-$ACTIVATE_OC && printf "  %-8s %s\n" "activate" "OpenCode scope guard -> $OC_DIR/plugins/mrcall-scope-guard.ts"
+$ACTIVATE_OC && printf "  %-8s %s\n" "activate" "OpenCode scope guard -> $OC_DIR/plugins/pa2s-scope-guard.ts"
 echo
 if [[ ${#RET_DST[@]} -gt 0 || ${#WAIT_DST[@]} -gt 0 || ${#KEEP_DST[@]} -gt 0 ]]; then
   echo "── Retired names: files the kit once installed under a name it no longer ships ──"
@@ -1104,6 +1202,33 @@ if $MIGRATION_NEEDED; then
   continue_after_migration
 fi
 
+if [[ -f "$MANIFEST" && "${PA2S_MIGRATION_PUBLISHED:-0}" != 1 ]] && { $DO_BOARD || $DO_SUPERVISION || $DO_MEMORY || $DO_DASHBOARD || $BRAND_MIGRATION; }; then
+  echo "Upgrade: end old board waits, stop its router and dashboard, and pause active supervision writers before replacing their code. Restart coding clients and services before using the refreshed features."
+  if ! $DRY_RUN; then
+    python3 - "$SCRIPT_DIR" "$KIT_GLOBAL" <<'WRITER_QUIESCENCE'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1])
+kit = Path(sys.argv[2])
+sys.path.insert(0, str(source / 'shared/supervision'))
+from path_migration_state import active_processes, board_router_plan, dashboard_plan
+import os
+root = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'pa2s'
+entry = kit / 'board'
+if entry.is_file() and (board_router_plan([root], entry, []) or active_processes({'moves': [], 'sources': [str(entry)]})):
+    raise SystemExit('PA²S upgrade refused: board router or board command is active. Finish the waits/sends and stop the router before retrying.')
+dashboard = kit / 'dashboard'
+if dashboard.is_file():
+    try:
+        running = dashboard_plan([root], dashboard, [])
+    except (OSError, ValueError, RuntimeError) as error:
+        raise SystemExit(f'PA²S upgrade refused: cannot establish dashboard quiescence. Stop the dashboard before retrying ({error}).')
+    if running:
+        raise SystemExit('PA²S upgrade refused: dashboard is active. Stop it and restart it after the update.')
+WRITER_QUIESCENCE
+  fi
+fi
+
 if ! $DRY_RUN && { $DO_DOC || [[ -e "$KIT_GLOBAL/budget_cron.py" || -L "$KIT_GLOBAL/budget_cron.py" ]]; }; then
   PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/budget_cron.py" prepare-lock "$KIT_GLOBAL"
   exec 9<> "$KIT_GLOBAL/.ai-budget.lock"
@@ -1144,6 +1269,10 @@ prior_backup() { # $1=destination -> latest backup recorded for it
 install_item() { # $1=src $2=dst
   local src="$1" dst="$2" bak="" item_mode
   item_mode="$(installation_mode "$dst")"
+  if retained_index "$dst" >/dev/null && ! unchanged_installed_item "$dst"; then
+    echo "Retained feature changed after the name migration preview: $dst; preserved; retry the installer." >&2
+    exit 1
+  fi
   if [[ -e "$dst" || -L "$dst" ]]; then
     case "$ON_EXIST" in
       skip)      echo "  skip     $dst (exists)"; return ;;
@@ -1217,6 +1346,14 @@ if [[ "$ON_EXIST" != skip && ${#RET_DST[@]} -gt 0 ]]; then
   done
 fi
 
+# Rewrite only verified kit cron assignments/markers with their upgraded
+# installed owners. An upgrade never edits the operator's shell profiles.
+if $HAD_INSTALLATION && ! $DRY_RUN && [[ "$ON_EXIST" != skip && -f "$KIT_GLOBAL/env-migrate.py" ]] &&
+   { [[ -f "$KIT_GLOBAL/supervision/cron.py" ]] || [[ -f "$KIT_GLOBAL/budget_cron.py" ]]; } &&
+   cmp -s "$SCRIPT_DIR/shared/scripts/env-migrate.py" "$KIT_GLOBAL/env-migrate.py"; then
+  PYTHONDONTWRITEBYTECODE=1 PA2S_HOME="$KIT_GLOBAL" python3 "$KIT_GLOBAL/env-migrate.py" --cron-only --apply
+fi
+
 # Review round 2, finding 1: this must run here, in the EXECUTE phase, after the Installing
 # loop above has actually written the new files -- never in the planning phase, which ran
 # against whatever `register.py` was PREVIOUSLY on disk (an update's own `active_clients()`
@@ -1258,12 +1395,14 @@ $WANT_OC && SELECTED_CLIENTS="$SELECTED_CLIENTS opencode"
 $WANT_AGY && SELECTED_CLIENTS="$SELECTED_CLIENTS agy"
 if [[ -f "$MEMORY_REGISTER_SOURCE" ]]; then
   MEMORY_REFRESH_ERR="$(mktemp)"
-  if ACTIVE_MEMORY_CLIENTS="$(PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL" python3 -c "
+  if ACTIVE_MEMORY_CLIENTS="$(PA2S_HOME="$KIT_GLOBAL" python3 -c "
 import importlib.util
 spec = importlib.util.spec_from_file_location('register', '$MEMORY_REGISTER_SOURCE')
 register = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(register)
 selected = set('$SELECTED_CLIENTS'.split())
+if '$BRAND_MIGRATION' == 'true':
+    selected.update(('agy', 'opencode'))
 print(' '.join(c for c in register.active_clients() if c in selected))
 " 2>"$MEMORY_REFRESH_ERR")"; then
     if [[ -n "$ACTIVE_MEMORY_CLIENTS" ]]; then
@@ -1272,13 +1411,22 @@ print(' '.join(c for c in register.active_clients() if c in selected))
         MEMORY_REFRESH_STATUS="dry"
       else
         echo "Refreshing the memory hook command/timeout already active for: $ACTIVE_MEMORY_CLIENTS"
-        if PA2S_HOME="$KIT_GLOBAL" MRCALL_KIT_HOME="$KIT_GLOBAL" python3 -c "
+        if PA2S_HOME="$KIT_GLOBAL" python3 -c "
 import importlib.util
 spec = importlib.util.spec_from_file_location('register', '$MEMORY_REGISTER_SOURCE')
 register = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(register)
+from pathlib import Path
+installed = Path('$KIT_GLOBAL/memory/register.py')
+current = installed.is_file() and installed.read_bytes() == Path('$MEMORY_REGISTER_SOURCE').read_bytes()
 for runtime in '$ACTIVE_MEMORY_CLIENTS'.split():
-    register.refresh_registered_commands(runtime, False)
+    rename = current
+    if runtime == 'opencode':
+        adapter = Path('$KIT_GLOBAL/memory-opencode/memory.ts')
+        rename = rename and adapter.is_file() and adapter.read_bytes() == Path('$SCRIPT_DIR/opencode/plugins/memory.ts').read_bytes()
+    register.refresh_registered_commands(runtime, False, rename=rename)
+    if not rename and runtime in ('opencode', 'agy'):
+        print('  retained prior registration until the memory feature is updated; reinstall memory to complete the name migration')
 " 2>"$MEMORY_REFRESH_ERR"; then
           MEMORY_REFRESH_STATUS="refreshed"
         else
@@ -1291,6 +1439,55 @@ for runtime in '$ACTIVE_MEMORY_CLIENTS'.split():
     echo "  warn     could not tell which clients have the memory hook registered, so it was not refreshed; run \`recall on <client>\` by hand if it needs one ($(tail -n1 "$MEMORY_REFRESH_ERR"))" >&2
   fi
   rm -f "$MEMORY_REFRESH_ERR"
+fi
+
+# Preserve the activation state of already-owned OpenCode registrations while
+# switching their filenames once both the installed helper and adapter are current.
+if { $WANT_OC || $BRAND_MIGRATION; } && ! $DRY_RUN; then
+  python3 - "$SCRIPT_DIR" "$KIT_GLOBAL" "$DO_DOC" "$WANT_OC" <<'PLUGIN_NAMES'
+import importlib.util, pathlib, sys, os
+source, kit = map(pathlib.Path, sys.argv[1:3])
+for feature, name, adapter, helper, entry in (
+    ('scope-guard', 'scope-guard', 'scope-guard.ts', 'scope_guard_register.py', 'scope_guard_register.py'),
+    ('verification-warnings', 'verification-warnings', 'verification-warnings.ts', 'register.py', 'verification_warnings_register.py'),
+):
+    old = pathlib.Path.home() / '.config/opencode/plugins' / ('mrcall-' + name + '.ts')
+    installed_helper = kit / feature / helper
+    installed_adapter = kit / feature / 'opencode' / adapter
+    if not old.is_symlink() or old.resolve() != installed_adapter.resolve():
+        continue
+    if not (installed_helper.is_file() and installed_adapter.is_file()
+            and installed_helper.read_bytes() == (source / 'shared/scripts' / entry).read_bytes()
+            and installed_adapter.read_bytes() == (source / 'opencode/plugins' / adapter).read_bytes()):
+        print(f'  retained prior {feature} registration until its installed feature is updated')
+        continue
+    spec = importlib.util.spec_from_file_location('pa2s_' + name.replace('-', '_'), installed_helper)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if feature == 'scope-guard':
+        module.mutate_opencode(True, False)
+    else:
+        module.mutate('opencode', True, False)
+# The retired feature is removed by a selected doc-harness install. A partial
+# install retains its prior activation and changes only the verified filename.
+if sys.argv[3:5] != ['true', 'true']:
+    old = pathlib.Path.home() / '.config/opencode/plugins/mrcall-auto-av'
+    current = old.with_name('pa2s-auto-av')
+    target = kit / 'auto-av/opencode-v2'
+    if old.is_symlink() and old.lstat().st_uid == os.getuid() and old.resolve() == target.resolve():
+        previous = source / 'opencode/plugins/auto-av-v2'
+        helper = kit / 'auto-av/auto_av.py'
+        if (helper.is_file() and helper.read_bytes() == (source / 'shared/scripts/auto_av.py').read_bytes() and
+                all((target / name).is_file() and (target / name).read_bytes() == (previous / name).read_bytes()
+                    for name in ('index.js', 'package.json', 'protocol.js'))):
+            if not current.is_symlink():
+                current.symlink_to(target, target_is_directory=True)
+            elif current.lstat().st_uid != os.getuid() or current.resolve() != target.resolve():
+                raise SystemExit(f'PA²S plugin name migration refused: current path occupied by a foreign plugin: {current}')
+            old.unlink()
+        else:
+            print('  retained prior automatic-av registration until its installed plugin is updated')
+PLUGIN_NAMES
 fi
 
 # A hook that an earlier version registered can stop the client when its script is missing. Correct it
@@ -1313,14 +1510,14 @@ if $DO_SCOPE; then
   }
   $ACTIVATE_CC && register_scope_guard claude "$CC_DIR/settings.json"
 $ACTIVATE_CODEX && register_scope_guard codex "$HOME/.codex/hooks.json"
-  $ACTIVATE_OC && register_scope_guard opencode "$OC_DIR/plugins/mrcall-scope-guard.ts"
+  $ACTIVATE_OC && register_scope_guard opencode "$OC_DIR/plugins/pa2s-scope-guard.ts"
 fi
 for runtime in ${WARNING_RUNTIMES[@]+"${WARNING_RUNTIMES[@]}"}; do
   if $DRY_RUN; then echo "  [dry] register verification warnings for $runtime"
   else python3 "$KIT_GLOBAL/verification-warnings/register.py" "$runtime" on
   fi
 done
-if $DO_DOC && $WANT_CODEX; then
+if { $DO_DOC && $WANT_CODEX; } || $RETAINED_CODEX_BLOCK; then
   if $DRY_RUN; then
     echo "  [dry]    install kit block in $HOME/.codex/AGENTS.md"
   else
@@ -1328,7 +1525,7 @@ if $DO_DOC && $WANT_CODEX; then
       --block "$KIT_GLOBAL/codex-AGENTS.block.md" --on-exist "$ON_EXIST"
   fi
 fi
-if $DO_DOC && $WANT_AGY; then
+if { $DO_DOC && $WANT_AGY; } || $RETAINED_AGY_BLOCK; then
   AGY_BLOCK_SHA="$KIT_GLOBAL/agy-AGENTS.block.sha256"
   if $DRY_RUN; then
     echo "  [dry]    install kit block in $AGY_CONFIG_DIR/AGENTS.md"

@@ -31,10 +31,10 @@ CLI = ROOT / 'shared/scripts/session_recall.py'
 def _block(goal='fixture goal', constraints='fixture constraint', decided='fixture decision',
           rejected='fixture rejection', state='fixture state', next_='fixture next', ask='fixture ask'):
     return (
-        '===MRCALL-CHECKPOINT-BEGIN===\n## Hand-off\n'
+        '===PA2S-CHECKPOINT-BEGIN===\n## Hand-off\n'
         f'- Goal: {goal}\n- Constraints: {constraints}\n- Decided: {decided}\n'
         f'- Rejected: {rejected}\n- State: {state}\n- Next: {next_}\n- Ask: {ask}\n'
-        '===MRCALL-CHECKPOINT-END==='
+        '===PA2S-CHECKPOINT-END==='
     )
 
 
@@ -83,8 +83,8 @@ class CmdResumeCLITests(unittest.TestCase):
         (self.claude_home / 'projects/-fixture-resume').mkdir(parents=True)
         self.env = dict(os.environ, HOME=str(base / 'home'), CLAUDE_CONFIG_DIR=str(self.claude_home),
                         CODEX_HOME=str(base / 'codex-home-unused'),
-                        MRCALL_KIT_HOME=str(base / 'kit-home'),
-                        MRCALL_KIT_MEMORY_HOME=str(base / 'memory-store'),
+                        PA2S_HOME=str(base / 'kit-home'),
+                        PA2S_MEMORY_HOME=str(base / 'memory-store'),
                         XDG_DATA_HOME=str(base / 'data'), XDG_CONFIG_HOME=str(base / 'config'),
                         XDG_STATE_HOME=str(base / 'state'))
         # The session that runs the tests is not the asking session.
@@ -472,7 +472,7 @@ class AdoptionCatalogTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.env = {'MRCALL_KIT_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
+        self.env = {'PA2S_MEMORY_HOME': str(Path(self.tmp.name) / 'memory-store')}
         self.catalog = store.open_catalog_db(self.env)
         self.addCleanup(self.catalog.close)
 
@@ -511,10 +511,10 @@ class CodexHookTrustReadingTests(unittest.TestCase):
         self.fake_codex_home.mkdir()
         self.fake_kit_home = self.base / 'fake-kit-home'
         self.fake_kit_home.mkdir()
-        self._previous_env = {name: os.environ.get(name) for name in ('HOME', 'CODEX_HOME', 'MRCALL_KIT_HOME')}
+        self._previous_env = {name: os.environ.get(name) for name in ('HOME', 'CODEX_HOME', 'PA2S_HOME')}
         os.environ['HOME'] = str(self.fake_home)
         os.environ['CODEX_HOME'] = str(self.fake_codex_home)
-        os.environ['MRCALL_KIT_HOME'] = str(self.fake_kit_home)
+        os.environ['PA2S_HOME'] = str(self.fake_kit_home)
         self.addCleanup(self._restore_env)
 
     def _restore_env(self):

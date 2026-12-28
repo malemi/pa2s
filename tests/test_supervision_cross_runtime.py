@@ -320,8 +320,8 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         self._old_env = os.environ.copy()
         os.environ['HOME'] = str(self.home)
         os.environ['XDG_STATE_HOME'] = str(self.home / '.local/state')
-        os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
-        os.environ['MRCALL_KIT_BOARD_HOME'] = str(self.board_home)
+        os.environ.pop('PA2S_SUPERVISION_LEDGER', None)
+        os.environ['PA2S_BOARD_HOME'] = str(self.board_home)
         self.addCleanup(self._restore_env)
 
     def _restore_env(self):
@@ -632,19 +632,19 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 "d = Path(sys.argv[1])\n"
                 f"(d / 'verdict.json').write_text(json.dumps({{'on_shortest_path': False, 'shortest_path': 'run check', 'cut': [], 'touches_operator': False, 'target': '{OTHER_TGT}', 'intervention': 'Focus now', 'question': None}}))\n"
             )
-            os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = json.dumps([sys.executable, str(rev_script)])
+            os.environ['PA2S_SUPERVISION_REVIEW_COMMAND'] = json.dumps([sys.executable, str(rev_script)])
             with store.transaction():
                 rev_id = store.review_request(task['id'], 'convergence', 'step-bound')
             entry = dict(store.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
             binding = store.binding('lead2')
             pid = review.launch(store, entry, task, binding, str(codex_bin), str(claude_bin), 5000.0)
             self.assertIsNotNone(pid)
-            saved_override = os.environ.pop('MRCALL_SUPERVISION_REVIEW_COMMAND')
+            saved_override = os.environ.pop('PA2S_SUPERVISION_REVIEW_COMMAND')
             try:
                 cmd_built = review.command(binding['runtime'], store.root / 'reviews' / rev_id, 'prompt', str(codex_bin), str(claude_bin))
                 self.assertEqual(cmd_built[0], str(claude_bin))
             finally:
-                os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = saved_override
+                os.environ['PA2S_SUPERVISION_REVIEW_COMMAND'] = saved_override
             updated = dict(store.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
             verdict = review.collect(store, updated, task, 5001.0)
             review.apply_convergence(store, updated, task, verdict, 5001.0)
@@ -907,7 +907,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 store._state(task['id'], review_message={'review_id': 'r1', 'target': TGT_SID, 'text': 'Cut extra work.'})
             observe_module.observe_session(store, t_cx, TGT_SID, 'codex', now)
             t_cx.calls.clear()
-            with mock.patch.dict(os.environ, {'MRCALL_KIT_BOARD_HOME': str(board_dir)}):
+            with mock.patch.dict(os.environ, {'PA2S_BOARD_HOME': str(board_dir)}):
                 self.assertIsNone(review.deliver(store, lambda rt: transports[rt], store.task(task['id']), now=now))
                 self.assertEqual(t_cx.calls, [])
                 self.assertIsNotNone(store.counters(task['id'])['state'].get('review_message'))
@@ -950,7 +950,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
         finally:
             store.close()
 
-        # 4. Cron preserves XDG_STATE_HOME and MRCALL_KIT_BOARD_HOME, and dry_run refuses schema-2 cross-runtime
+        # 4. Cron preserves XDG_STATE_HOME and PA2S_BOARD_HOME, and dry_run refuses schema-2 cross-runtime
         with _tf.TemporaryDirectory() as td:
             cdir = Path(td) / 'cron-state'
             cli_fake = Path(td) / 'cli.py'
@@ -960,7 +960,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             env_custom = {
                 'HOME': str(Path(td) / 'h'),
                 'XDG_STATE_HOME': str(Path(td) / 'xdg'),
-                'MRCALL_KIT_BOARD_HOME': str(Path(td) / 'board'),
+                'PA2S_BOARD_HOME': str(Path(td) / 'board'),
                 'PATH': os.environ.get('PATH', os.defpath),
             }
             cron_obj = Cron(cdir, cli_path=str(cli_fake), interpreter=str(interp_fake), env=env_custom)
@@ -1190,7 +1190,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 veto_entry = bstore.veto(str(repo1.resolve()), 'codex', TGT_A, 'Hold A review')
             with store.transaction():
                 store._state('t-rem', review_message={'review_id': 'rev-a', 'target': TGT_A, 'text': 'Stale A', 'generation': store.task('t-rem')['generation']})
-            with mock.patch.dict(os.environ, {'MRCALL_KIT_BOARD_HOME': str(board1)}):
+            with mock.patch.dict(os.environ, {'PA2S_BOARD_HOME': str(board1)}):
                 self.assertIsNone(review.deliver(store, lambda rt: transports[rt], store.task('t-rem'), now=now))
 
             t_cx.states[TGT_A]['usage'] = {'total': 49999, 'input': 49999, 'cached_input': 0, 'output': 0}
@@ -1217,7 +1217,7 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 bstore.lift('operator', 'op-1', veto_entry['id'], 'Lifted')
             with store.transaction():
                 store._state('t-rem', review_message={'review_id': 'rev-a2', 'target': TGT_A, 'text': 'Should refuse', 'generation': updated['generation']})
-            with mock.patch.dict(os.environ, {'MRCALL_KIT_BOARD_HOME': str(board1)}):
+            with mock.patch.dict(os.environ, {'PA2S_BOARD_HOME': str(board1)}):
                 self.assertEqual(review.deliver(store, lambda rt: transports[rt], store.task('t-rem'), now=now + 3), 'not-delivered')
             self.assertFalse(any(c[:3] == ('send', 'codex', TGT_A) for c in t_cx.calls))
 
@@ -3138,15 +3138,15 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 store.conn.execute("UPDATE reviews SET status='invalidated' WHERE id=?", (rev_id,))
             review_row = dict(store.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
             binding = store.binding('r1')
-            old_env = os.environ.get('MRCALL_SUPERVISION_REVIEW_COMMAND')
-            os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = json.dumps([sys.executable, '-c', 'import time; time.sleep(5)'])
+            old_env = os.environ.get('PA2S_SUPERVISION_REVIEW_COMMAND')
+            os.environ['PA2S_SUPERVISION_REVIEW_COMMAND'] = json.dumps([sys.executable, '-c', 'import time; time.sleep(5)'])
             try:
                 pid = review.launch(store, review_row, task, binding, now=time.time())
             finally:
                 if old_env is None:
-                    os.environ.pop('MRCALL_SUPERVISION_REVIEW_COMMAND', None)
+                    os.environ.pop('PA2S_SUPERVISION_REVIEW_COMMAND', None)
                 else:
-                    os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = old_env
+                    os.environ['PA2S_SUPERVISION_REVIEW_COMMAND'] = old_env
             self.assertIsNone(pid, "launch() must report nothing usable once its own review was invalidated out from under it")
             self.assertEqual(store.conn.execute('SELECT status FROM reviews WHERE id=?', (rev_id,)).fetchone()[0], 'invalidated')
         finally:
@@ -3177,17 +3177,17 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
                 store.conn.execute("UPDATE reviews SET status='invalidated' WHERE id=?", (rev_id,))
             review_row = dict(store.conn.execute('SELECT * FROM reviews WHERE id=?', (rev_id,)).fetchone())
             binding = store.binding('r1')
-            old_env = os.environ.get('MRCALL_SUPERVISION_REVIEW_COMMAND')
+            old_env = os.environ.get('PA2S_SUPERVISION_REVIEW_COMMAND')
             # A nonexistent executable: Popen() itself raises OSError (FileNotFoundError) before any
             # process starts, reaching launch()'s except OSError branch directly.
-            os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = json.dumps(['/no/such/review-runner-binary'])
+            os.environ['PA2S_SUPERVISION_REVIEW_COMMAND'] = json.dumps(['/no/such/review-runner-binary'])
             try:
                 pid = review.launch(store, review_row, task, binding, now=time.time())
             finally:
                 if old_env is None:
-                    os.environ.pop('MRCALL_SUPERVISION_REVIEW_COMMAND', None)
+                    os.environ.pop('PA2S_SUPERVISION_REVIEW_COMMAND', None)
                 else:
-                    os.environ['MRCALL_SUPERVISION_REVIEW_COMMAND'] = old_env
+                    os.environ['PA2S_SUPERVISION_REVIEW_COMMAND'] = old_env
             self.assertIsNone(pid)
             self.assertEqual(store.conn.execute('SELECT status FROM reviews WHERE id=?', (rev_id,)).fetchone()[0], 'invalidated',
                              "launch()'s OSError handler must not overwrite an invalidation with 'unavailable'")

@@ -30,7 +30,7 @@ class AutoAvTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        self.env = mock.patch.dict(os.environ, {'HOME': str(self.base), 'CODEX_HOME': str(self.base / '.codex'), 'MRCALL_KIT_HOME': str(self.base / '.config/pa2s')})
+        self.env = mock.patch.dict(os.environ, {'HOME': str(self.base), 'CODEX_HOME': str(self.base / '.codex'), 'PA2S_HOME': str(self.base / '.config/pa2s')})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.bin = self.base / 'bin'
@@ -201,7 +201,7 @@ class AutoAvTests(unittest.TestCase):
             self.assertEqual(select.call_count, 2)
 
     def test_selector_recursion_never_calls_selector(self):
-        with mock.patch.dict(os.environ, {'MRCALL_AUTO_AV_SELECTOR': '1'}):
+        with mock.patch.dict(os.environ, {'PA2S_AUTO_AV_SELECTOR': '1'}):
             with mock.patch.object(av, 'selection') as select:
                 self.assertEqual(av.hook(self.payload(), 'codex'), {})
                 select.assert_not_called()

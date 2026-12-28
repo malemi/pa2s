@@ -48,13 +48,13 @@ class BoardCoreTests(unittest.TestCase):
             **os.environ,
             'HOME': str(self.home),
             'XDG_STATE_HOME': str(self.home / '.local/state'),
-            'MRCALL_KIT_BOARD_HOME': str(self.board_home),
+            'PA2S_BOARD_HOME': str(self.board_home),
         }
         for key in (
             'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'PYTHONDONTWRITEBYTECODE',
             'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_ROOT_CONVERSATION_ID',
             'PA2S_OPENCODE_SESSION_ID', 'OPENCODE_SESSION_ID',
-            'PA2S_BOARD_HOME', 'PA2S_HOME',
+            'MRCALL_KIT_BOARD_HOME', 'PA2S_HOME', 'MRCALL_KIT_HOME',
         ):
             self.env.pop(key, None)
 
@@ -89,11 +89,13 @@ class BoardCoreTests(unittest.TestCase):
     def test_cli_canonical_board_home_precedes_legacy_alias(self):
         canonical = self.state_parent / 'canonical-board'
         args = ['--json', 'status']
+        legacy = dict(self.env, MRCALL_KIT_BOARD_HOME=str(self.board_home))
+        legacy.pop('PA2S_BOARD_HOME')
         for env, expected in (
-            (self.env, self.board_home),
-            ({**self.env, 'PA2S_BOARD_HOME': ''}, self.board_home),
-            ({**self.env, 'PA2S_BOARD_HOME': str(canonical)}, canonical),
-            ({**self.env, 'MRCALL_KIT_BOARD_HOME': '', 'PA2S_BOARD_HOME': str(canonical)}, canonical),
+            (legacy, self.board_home),
+            ({**legacy, 'PA2S_BOARD_HOME': ''}, self.board_home),
+            ({**legacy, 'PA2S_BOARD_HOME': str(canonical)}, canonical),
+            ({**legacy, 'MRCALL_KIT_BOARD_HOME': '', 'PA2S_BOARD_HOME': str(canonical)}, canonical),
         ):
             status = json.loads(self.run_cli(args, env=env).stdout)['result']
             self.assertEqual(status['path'], str(expected / 'board.sqlite3'))
@@ -295,7 +297,7 @@ class BoardCoreTests(unittest.TestCase):
         other_repo = self.tmp / 'other-repo'
         other_repo.mkdir()
         subprocess.run(['git', 'init', '-q', str(other_repo)], check=True)
-        special_env = {**self.env, 'MRCALL_KIT_BOARD_HOME': str(special_home)}
+        special_env = {**self.env, 'PA2S_BOARD_HOME': str(special_home)}
         # Mismatched --project is refused
         bad_lift = subprocess.run(
             [sys.executable, str(CLI), '--json', '--project', str(other_repo), '--runtime', 'codex', '--session-id', 'cx-1', 'lift', v['id'], 'Wrong project'],

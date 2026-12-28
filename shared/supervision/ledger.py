@@ -126,7 +126,7 @@ def _session_id(value, name='session_id'):
 
 
 def default_path():
-    env = os.environ.get('MRCALL_SUPERVISION_LEDGER')
+    env = os.environ.get('PA2S_SUPERVISION_LEDGER') or os.environ.get('MRCALL_SUPERVISION_LEDGER')
     if env:
         return Path(env).absolute()
     base = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))

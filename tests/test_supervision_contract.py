@@ -216,7 +216,7 @@ class ContractTests(unittest.TestCase):
             ledger_path = native.root / 'ledger.sqlite3'
             elsewhere = native.root / 'elsewhere.sqlite3'
 
-            native.cli(state_dir, 'tick', env={'MRCALL_SUPERVISION_LEDGER': str(elsewhere)})
+            native.cli(state_dir, 'tick', env={'PA2S_SUPERVISION_LEDGER': str(elsewhere)})
             recorded = native.cli(state_dir, 'status', identifier='task')['measured']['ledger']
             self.assertEqual(Path(recorded), ledger_path)
             self.assertFalse(elsewhere.exists())
@@ -224,11 +224,11 @@ class ContractTests(unittest.TestCase):
 
             native.cli(state_dir, 'task-update', {'id': 'task', 'revision': 1, 'changes': {'interval_seconds': 1}})
             time.sleep(1.2)
-            saved = os.environ.pop('MRCALL_SUPERVISION_LEDGER')
+            saved = os.environ.pop('PA2S_SUPERVISION_LEDGER')
             try:
                 native.cli(state_dir, 'tick')
             finally:
-                os.environ['MRCALL_SUPERVISION_LEDGER'] = saved
+                os.environ['PA2S_SUPERVISION_LEDGER'] = saved
             self.assertEqual(len(ledger_rows(ledger_path)), 2)
             self.assertFalse(elsewhere.exists())
 
@@ -240,10 +240,12 @@ class ContractTests(unittest.TestCase):
             wake_client_id = native.cli(state_dir, 'status')['outbox'][0]['client_message_id']
 
             ledger_body = 'already sent by the kit, replayed here'
-            envelope_body = 'AI_KIT_GOAL_EVENT ' + json.dumps({'task': 'goal-1'})
+            envelope_body = 'PA2S_GOAL_EVENT ' + json.dumps({'task': 'goal-1'})
+            legacy_envelope = 'AI_KIT_GOAL_EVENT ' + json.dumps({'task': 'old-goal'})
             old_body = 'a very old operator-looking message'
             native[lead].say(ledger_body, client_id=wake_client_id)
             native[lead].say(envelope_body)
+            native[lead].say(legacy_envelope)
             native[lead].say(old_body, at=0)
 
             native.cli(state_dir, 'registry-scan', {'supervisor_id': 'supervisor'})
@@ -251,6 +253,7 @@ class ContractTests(unittest.TestCase):
             by_text = {text: origin for origin, text, client_id, ref in state_messages(state_dir, lead)}
             self.assertEqual(by_text[ledger_body], 'kit')
             self.assertEqual(by_text[envelope_body], 'kit')
+            self.assertEqual(by_text[legacy_envelope], 'kit')
             self.assertEqual(by_text[old_body], 'unknown')
 
             registry = native.cli(state_dir, 'registry')
@@ -484,7 +487,7 @@ class ContractTests(unittest.TestCase):
                                                       'event_id': str(uuid.uuid4()), 'instruction': 'Do it', 'reason': 'legacy'}, ok=False)
         self.assertEqual(error, LEGACY)
         self.assertEqual(native.accepted, [])
-        self.assertFalse(Path(os.environ['MRCALL_SUPERVISION_LEDGER']).exists())
+        self.assertFalse(Path(os.environ['PA2S_SUPERVISION_LEDGER']).exists())
         self.assertEqual(digest(), baseline)
 
         paused = native.cli(legacy_dir, 'task-state', {'id': task_id, 'revision': 1, 'action': 'pause',

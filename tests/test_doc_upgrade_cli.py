@@ -60,7 +60,7 @@ class UpgradeCLI(unittest.TestCase):
         argv = [sys.executable, str(SCRIPTS / "doc-migrate.py"), action, "--repo", str(self.root), "--json", *map(str, args)]
         started = time.monotonic()
         proc = subprocess.run(argv, text=True, capture_output=True, timeout=20)
-        log = os.environ.get("MRCALL_UPGRADE_CLI_LOG")
+        log = os.environ.get("PA2S_UPGRADE_CLI_LOG")
         if log:
             with open(log, "a") as stream:
                 stream.write(json.dumps({"test": self.id(), "argv": argv, "seconds": time.monotonic() - started, "exit": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr}) + "\n")
@@ -132,11 +132,18 @@ class UpgradeCLI(unittest.TestCase):
         template, previous = self.environment_block_versions()
         self.assert_v9_upgrade_preserves_project_and_profile_exactly(template, previous, compatible=True)
 
+    def test_v9_prebrand_block_is_compatible_and_explicitly_upgradable(self):
+        template, _ = self.environment_block_versions()
+        prebrand = template.replace(b"<!-- pa2s:", b"<!-- mrcall-ai-kit:").replace(
+            b"${PA2S_HOME:-$HOME/.config/pa2s}", b"${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}",
+        )
+        self.assertEqual(hashlib.sha256(prebrand).hexdigest(), "1c1cc934cabe4779a41dbb8a4863a005bc37a6e0ab3cebe9ea41e3f01c76cb55")
+        self.assert_v9_upgrade_preserves_project_and_profile_exactly(template, prebrand, compatible=True)
+
     def environment_block_versions(self):
         template = (ROOT / "shared/templates/AGENTS.block.md").read_bytes().rstrip(b"\n")
-        previous = template.replace(
-            b"${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}",
-            b"${MRCALL_KIT_HOME:-$HOME/.config/pa2s}",
+        previous = template.replace(b"<!-- pa2s:", b"<!-- mrcall-ai-kit:").replace(
+            b"${PA2S_HOME:-$HOME/.config/pa2s}", b"${MRCALL_KIT_HOME:-$HOME/.config/pa2s}",
         )
         self.assertEqual(hashlib.sha256(previous).hexdigest(), "6fea65231f0e861b04c3d66264b8b5d55cc26322d7eb3e86aae55dae1a675a60")
         return template, previous
@@ -370,5 +377,5 @@ if __name__ == "__main__":
     parser.add_argument("--installed", action="store_true")
     options, remaining = parser.parse_known_args()
     if options.installed:
-        SCRIPTS = Path(os.environ.get("MRCALL_KIT_HOME", str(Path.home() / ".config/pa2s")))
+        SCRIPTS = Path(os.environ.get("PA2S_HOME", str(Path.home() / ".config/pa2s")))
     unittest.main(argv=[sys.argv[0], *remaining])

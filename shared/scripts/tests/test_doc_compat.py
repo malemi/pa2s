@@ -109,9 +109,9 @@ sys.exit(1)
         self.env = dict(
             os.environ,
             PATH=f"{self.fake_bin}:{os.environ.get('PATH', '')}",
-            MRCALL_DOC_HARNESS_TEMPLATE=str(TEMPLATES / "AGENTS.block.md"),
+            PA2S_DOC_HARNESS_TEMPLATE=str(TEMPLATES / "AGENTS.block.md"),
         )
-        for name in ("PA2S_HOME", "PA2S_DIR"):
+        for name in ("MRCALL_KIT_HOME", "MRCALL_KIT_DIR", "PA2S_DIR"):
             self.env.pop(name, None)
 
     def tree(self) -> dict[str, tuple[bytes, int]]:
@@ -333,7 +333,7 @@ sys.exit(1)
         self.invoke("prepare")
 
         # Timeout from client
-        env_timeout = dict(self.env, FAKE_OPENCODE_SLEEP="2.0", MRCALL_DOC_COMPAT_TIMEOUT="0.1")
+        env_timeout = dict(self.env, FAKE_OPENCODE_SLEEP="2.0", PA2S_DOC_COMPAT_TIMEOUT="0.1")
         collect_res = self.invoke("collect", env=env_timeout, expected=1)
         self.assertFalse(collect_res["ready"])
         self.assertEqual(collect_res["status"], "failed")
@@ -387,7 +387,7 @@ sys.exit(1)
             (commands_dir / cmd).write_text(f"# {cmd}\n")
         (skills_dir / "SKILL.md").write_text("# critic\n")
 
-        custom_env = dict(self.env, MRCALL_KIT_DIR=str(custom_kit))
+        custom_env = dict(self.env, PA2S_DIR=str(custom_kit))
 
         self.invoke("prepare", env=custom_env)
         collect_res = self.invoke("collect", env=custom_env)

@@ -15,6 +15,19 @@ from shared.supervision.cron import Cron, activate, deactivate, deactivate_owned
 from shared.supervision.store import StateCommittedError, Store, StoreError
 
 
+def test_predecessor_cron_writer_excludes_current_mutation():
+    if not sys.platform.startswith('linux'):
+        return
+    import socket
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as old_writer:
+        old_writer.bind(f'\0mrcall-ai-kit.supervision.cron.{os.getuid()}'.encode())
+        proc = subprocess.run([sys.executable, '-c',
+            'from shared.supervision.cron_lock import mutation_lock; mutation_lock().__enter__()'],
+            capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+        assert proc.returncode != 0
+        assert 'another dashboard launch or cron change is in progress' in proc.stderr
+
+
 class CrontabFixture:
     def __init__(self):
         self.content = 'MAILTO=owner@example.org\n5 * * * * /foreign/job\n'
@@ -39,6 +52,7 @@ class CronTests(unittest.TestCase):
         self.addCleanup(state.cleanup)
         env = patch.dict(os.environ, {'XDG_STATE_HOME': state.name})
         env.start()
+        os.environ.pop('PA2S_SUPERVISION_LEDGER', None)
         os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
         self.addCleanup(env.stop)
 

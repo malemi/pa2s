@@ -31,7 +31,7 @@ class ClaudeCLITests(unittest.TestCase):
         self.log = self.fixture.root / 'cli.log'
 
     def cli(self, command, data=None, ident=None, ok=True):
-        argv = [sys.executable, os.environ.get('AI_KIT_SUPERVISION_TEST_CLI', str(ROOT / 'shared/supervision/cli.py')), '--state-dir', str(self.state),
+        argv = [sys.executable, os.environ.get('PA2S_SUPERVISION_TEST_CLI', str(ROOT / 'shared/supervision/cli.py')), '--state-dir', str(self.state),
                 '--claude-path', str(self.fixture.executable), '--codex-path', '/missing/codex', command]
         if ident:
             argv += ['--id', ident]
@@ -182,7 +182,7 @@ class ClaudeCLITests(unittest.TestCase):
         self.assertEqual(sorted(kinds), ['interrupt', 'intervention', 'question', 'wake'])
         self.assertEqual(sent['interrupt'], 'uncertain')
         # The operator's question went once to the operator session, here the supervisor's.
-        self.assertIn('AI_KIT_OPERATOR_QUESTION', fixture.frames[-1]['message']['content'])
+        self.assertIn('PA2S_OPERATOR_QUESTION', fixture.frames[-1]['message']['content'])
         # The stop is read at the lead's next tool boundary and its turn ends: nothing continues.
         lead.arrive(stop, index=3)
         lead.model('msg_2', (0, 0, 10, 5), stop='end_turn')
@@ -231,7 +231,7 @@ class ClaudeCLITests(unittest.TestCase):
         data = {'id': 'watch', 'supervisor_id': 's', 'mode': 'observation', 'operator_session_id': fixture.thread_id,
                 'target_ids': [watched.thread_id], 'instruction': 'Report what the session does', 'scope': 'fixture', 'acceptance': ['a report']}
         # The configured default is for completion tasks: an observation task has a limit only when the operator gave one.
-        (Path(os.environ['MRCALL_KIT_HOME']) / 'supervision.json').write_text(json.dumps(
+        (Path(os.environ['PA2S_HOME']) / 'supervision.json').write_text(json.dumps(
             {'default_spend_limit': {'unit': 'tokens', 'target': 40000, 'ceiling': 50000}}))
         self.assertIsNone(self.cli('task-create', data, ok=True)['limits']['spend'])
         self.cli('task-state', {'id': 'watch', 'revision': 1, 'action': 'cancel', 'reason': 'replaced by a limited one'})

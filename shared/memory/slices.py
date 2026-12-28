@@ -107,7 +107,7 @@ _BENIGN_UNREADABLE_DETAIL = 'vanished before read'
 
 
 def _envelope(kind, body):
-    return f'<mrcall-kit-memory kind="{kind}">\n{body}\n</mrcall-kit-memory>'
+    return f'<pa2s-memory kind="{kind}">\n{body}\n</pa2s-memory>'
 
 
 def _envelope_overhead(kind):

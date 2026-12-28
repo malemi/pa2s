@@ -25,7 +25,7 @@ def _load_session_scan():
                   Path(__file__).resolve().parents[2] / 'shared' / 'session_scan.py']
     for source in candidates:
         if source.exists():
-            spec = importlib.util.spec_from_file_location('ai_kit_session_scan', source)
+            spec = importlib.util.spec_from_file_location('pa2s_session_scan', source)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             return module
@@ -46,9 +46,9 @@ def session_scan():
 
 PROTOCOL = 1
 MEASURED = ('2.1.296', '2.1.323')
-SENDER = 'ai-kit-supervisor'
-MARKER = 'AI_KIT_SUPERVISION_EVENT '
-MARKED = re.compile(re.escape(MARKER) + '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})')
+SENDER = 'pa2s-supervisor'
+MARKER = 'PA2S_SUPERVISION_EVENT '
+LEGACY_MARKER = 'AI_KIT_SUPERVISION_EVENT '
 USAGE = ('total', 'input', 'cached_input', 'output')
 # What the registry names as the reason a session waits, as the flags the controller knows.
 WAITING = {'permission prompt': 'waitingOnApproval', 'sandbox request': 'waitingOnApproval', 'worker request': 'waitingOnApproval',
@@ -414,7 +414,7 @@ class NativeTransport:
             deadline = time.monotonic() + self.timeout
             self._record(thread_id, deadline)
             _, records, _ = self._history(self._root_path(thread_id), thread_id, deadline)
-            marker = f'{MARKER}{event_id}\n'
+            markers = tuple(f'{prefix}{event_id}\n' for prefix in (MARKER, LEGACY_MARKER))
             for record in records:
                 # A message that starts a turn is a user record; one read while a turn runs is a queued-command attachment.
                 attachment = record.get('attachment') if record.get('type') == 'attachment' else None
@@ -426,7 +426,7 @@ class NativeTransport:
                     continue
                 if not isinstance(origin, dict) or origin.get('kind') != 'peer' or origin.get('msg_id') != event_id:
                     continue
-                if marker in self._text(content):
+                if any(marker in self._text(content) for marker in markers):
                     return {'status': 'delivered', 'location': 'history', 'event_id': event_id,
                             'native_submission_id': event_id, 'turn_id': turn}
             return {'status': 'absent', 'event_id': event_id, 'absence_is_not_permission_to_resend': True}

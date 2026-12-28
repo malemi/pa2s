@@ -10,7 +10,7 @@ SCRIPT = ROOT / 'shared/scripts/env-migrate.py'
 
 def environment(home, **overrides):
     env = {name: value for name, value in os.environ.items()
-           if not name.startswith(('PA2S_', 'MRCALL_KIT_')) and name != 'ZDOTDIR'}
+           if not name.startswith(('PA2S_', 'MRCALL_')) and name != 'ZDOTDIR'}
     return dict(env, HOME=str(home), **overrides)
 
 
@@ -155,7 +155,8 @@ esac
     foreign = '9 * * * * MRCALL_KIT_HOME=foreign printf MRCALL_KIT_BOARD_HOME=unrelated\n'
     source = foreign + budget_prefix + 'start\n' + budget + budget_prefix + 'end\n' + supervision_prefix + 'start\n' + supervision + supervision_prefix + 'end\n'
     expected = source.replace(budget, budget.replace('MRCALL_KIT_HOME=', 'PA2S_HOME=')).replace(
-        supervision, supervision.replace('MRCALL_KIT_BOARD_HOME=', 'PA2S_BOARD_HOME='))
+        supervision, supervision.replace('MRCALL_KIT_BOARD_HOME=', 'PA2S_BOARD_HOME=')).replace(
+        supervision_prefix, supervision_prefix.replace('mrcall-ai-kit', 'pa2s'))
     cron_file.write_text(source)
     for options, persisted in [(['--cron'], source), (['--cron', '--apply'], expected), (['--cron', '--apply'], expected)]:
         result = subprocess.run([sys.executable, str(script), *options], env=env, text=True, capture_output=True)

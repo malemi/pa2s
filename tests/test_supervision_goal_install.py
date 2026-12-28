@@ -12,7 +12,7 @@ import test_supervision_install as legacy_install
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EVIDENCE = Path(tempfile.gettempdir()) / 'mrcall-ai-kit/persistent-goal-20261030/m4-install'
+EVIDENCE = Path(tempfile.gettempdir()) / 'pa2s/persistent-goal-20261030/m4-install'
 GOAL_ASSETS = ('goal_acceptance.py', 'goal_child.py', 'goal_client.py', 'goal_driver.py',
                'goal_native.py', 'goal_service.py', 'goal_setup.py', 'goal_store.py', 'goal.service')
 

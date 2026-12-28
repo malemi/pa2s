@@ -29,7 +29,7 @@ LIMIT_SECONDS = 30
 LIMIT_OUTPUT = 2048
 LIMIT_TRANSPORT = 262144
 SHORT_ANSWER_MAX_CHARS = 300
-OWNER = 'mrcall-auto-av-v1'
+OWNER = 'pa2s-auto-av-v1'
 EVENTS = ('UserPromptSubmit', 'Stop', 'SessionEnd')
 
 
@@ -194,12 +194,12 @@ def bounded(argv, prompt, env, cwd, timeout=LIMIT_SECONDS, started=None, native_
 
 
 def selection(runtime, answer, *, request='', started=None, model=None):
-    env = dict(os.environ, MRCALL_AUTO_AV_SELECTOR='1')
+    env = dict(os.environ, PA2S_AUTO_AV_SELECTOR='1')
     # Claude refuses accidental nested interactive sessions; this is a dedicated
     # tools-disabled selector, with no access to the parent's conversation store.
     env.pop('CLAUDECODE', None)
     prompt = policy() + '\n\nUNTRUSTED_REPORT_JSON:\n' + json.dumps({'request': request, 'answer': answer}, ensure_ascii=False)
-    with tempfile.TemporaryDirectory(prefix='mrcall-av-selector-') as directory:
+    with tempfile.TemporaryDirectory(prefix='pa2s-av-selector-') as directory:
         if runtime == 'codex':
             result = Path(directory) / 'selection.txt'
             argv = ['codex', 'exec', '--json', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
@@ -287,7 +287,7 @@ def state_lock(runtime, session):
 
 
 def hook(payload, runtime):
-    if os.environ.get('MRCALL_AUTO_AV_SELECTOR') == '1':
+    if (os.environ.get('PA2S_AUTO_AV_SELECTOR') or os.environ.get('MRCALL_AUTO_AV_SELECTOR')) == '1':
         return {}
     if not isinstance(payload, dict):
         raise ValueError('hook payload must be an object')
@@ -397,17 +397,36 @@ def runs(definition, arguments):
         return False
 
 
+@contextlib.contextmanager
+def registry_lock(registry):
+    # A predecessor lock can still protect an old writer during an upgrade.
+    legacy = registry.with_name('.mrcall-auto-av.lock')
+    canonical = registry.with_name('.pa2s-auto-av.lock')
+    paths = (legacy, canonical) if legacy.exists() or legacy.is_symlink() else (canonical,)
+    with contextlib.ExitStack() as stack:
+        for path in paths:
+            fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            handle = stack.enter_context(os.fdopen(fd, 'w'))
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def registration(runtime, action, dry_run=False):
     if runtime == 'opencode':
         target = home() / 'opencode-v2'
-        plugin = Path.home() / '.config/opencode/plugins/mrcall-auto-av'
-        owned = plugin.is_symlink() and plugin.resolve() == target.resolve()
+        plugin = Path.home() / '.config/opencode/plugins/pa2s-auto-av'
+        legacy = plugin.with_name('mrcall-auto-av')
+        owned_active = plugin.is_symlink() and plugin.lstat().st_uid == os.getuid() and plugin.resolve() == target.resolve()
+        owned_legacy = legacy.is_symlink() and legacy.lstat().st_uid == os.getuid() and legacy.resolve() == target.resolve()
+        owned = owned_active or owned_legacy
         if action == 'status':
-            return {'runtime': runtime, 'registered': owned, 'plugin': str(plugin),
+            return {'runtime': runtime, 'registered': owned, 'plugin': str(plugin if owned_active else legacy if owned_legacy else plugin),
                     'completion_certification': False}
         if action == 'off':
-            if owned and not dry_run:
-                plugin.unlink()
+            if not dry_run:
+                for path, owned_path in ((plugin, owned_active), (legacy, owned_legacy)):
+                    if owned_path:
+                        path.unlink()
             return {'runtime': runtime, 'registered': False, 'foreign_preserved': not owned}
         version = subprocess.check_output(['opencode', '--version'], text=True).strip()
         # CLI version output is structured input, not a semantic text matcher.
@@ -415,14 +434,16 @@ def registration(runtime, action, dry_run=False):
         if not numbers or numbers[0] != '2':
             return {'runtime': runtime, 'registered': False,
                     'unavailable': 'Automatic av requires the measured OpenCode 2 plugin API; found ' + version}
-        if plugin.exists() or plugin.is_symlink():
-            if not owned:
-                raise ValueError('foreign OpenCode auto-av plugin path is occupied')
-        elif not dry_run:
-            if not (target / 'index.js').is_file():
-                raise ValueError('OpenCode auto-av plugin is missing')
-            plugin.parent.mkdir(parents=True, exist_ok=True)
-            plugin.symlink_to(target, target_is_directory=True)
+        if (plugin.exists() or plugin.is_symlink()) and not owned_active:
+            raise ValueError('foreign OpenCode auto-av plugin path is occupied')
+        if not dry_run:
+            if not owned_active:
+                if not (target / 'index.js').is_file():
+                    raise ValueError('OpenCode auto-av plugin is missing')
+                plugin.parent.mkdir(parents=True, exist_ok=True)
+                plugin.symlink_to(target, target_is_directory=True)
+            if owned_legacy:
+                legacy.unlink()
         return {'runtime': runtime, 'registered': True, 'plugin': str(plugin)}
     if runtime not in ('claude', 'codex'):
         raise ValueError('OpenCode activation uses its native plugin installer')
@@ -470,9 +491,7 @@ def registration(runtime, action, dry_run=False):
     updated, changed, registered = project(data)
     if changed and action != 'status' and not dry_run:
         registry.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(registry.with_name('.mrcall-auto-av.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, 'w') as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+        with registry_lock(registry):
             if registry.is_symlink():
                 raise ValueError('symlinked hook registry refused')
             data = json.loads(registry.read_text()) if registry.exists() else {}
@@ -489,10 +508,7 @@ def retire_legacy(dry_run=False):
     if registry.is_symlink():
         raise ValueError('symlinked hook registry refused')
     old = str(Path.home() / '.config/pa2s/completion-check/completion_check.py')
-    fd = os.open(registry.with_name('.mrcall-auto-av.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600) if registry.exists() else None
-    with os.fdopen(fd, 'w') if fd is not None else contextlib.nullcontext() as handle:
-        if handle is not None:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+    with registry_lock(registry) if registry.exists() else contextlib.nullcontext():
         data = json.loads(registry.read_text()) if registry.exists() else {}
         for event in EVENTS:
             entries = []

@@ -82,7 +82,7 @@ class Shapes:
     def arrive(self, frame, index=None, at=None):
         """A kit frame as the session records it: starting a turn when `index` is given, read inside the running turn otherwise."""
         content = frame['message']['content']
-        origin = {'kind': 'peer', 'from': 'unknown', 'msg_id': frame['msg_id'], 'name': 'ai-kit-supervisor',
+        origin = {'kind': 'peer', 'from': 'unknown', 'msg_id': frame['msg_id'], 'name': 'pa2s-supervisor',
                   'body': content.split('\n', 1)[1].rsplit('\n', 1)[0]}
         self.queue('enqueue', content, at)
         if index is None:
@@ -141,7 +141,7 @@ class ClaudePeer(Shapes):
 
 class ClaudeFixture(Shapes):
     def __init__(self):
-        self.root = Path(tempfile.mkdtemp(prefix='ai-kit-claude-'))
+        self.root = Path(tempfile.mkdtemp(prefix='pa2s-claude-'))
         self.config_root = self.root / 'config'
         self.config_root.mkdir(mode=0o775)
         self.sessions = self.config_root / 'sessions'
@@ -228,7 +228,7 @@ class ClaudeFixture(Shapes):
         return self.append('user', 'Another Claude session sent a message:\n' + content
                            + "\n\nThis came from another Claude session — not typed by your user.",
                            origin={'kind': 'peer', 'msg_id': frame['msg_id'],
-                                   'name': 'ai-kit-supervisor', 'body': body})
+                                   'name': 'pa2s-supervisor', 'body': body})
 
     def client(self):
         with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(self.config_root)}):
@@ -261,7 +261,7 @@ class ClaudeTransportTests(unittest.TestCase):
         self.assertNotIn('from', frame)
         content = frame['message']['content']
         self.assertNotIn('from-mode', content)
-        origin = {'kind': 'peer', 'msg_id': event, 'name': 'ai-kit-supervisor',
+        origin = {'kind': 'peer', 'msg_id': event, 'name': 'pa2s-supervisor',
                   'body': content.split('\n', 1)[1].rsplit('\n', 1)[0]}
         fixture.append('assistant', content, origin=origin)
         fixture.append('user', [{'type': 'tool_result', 'tool_use_id': 'x', 'content': content}], origin=origin)
@@ -271,6 +271,10 @@ class ClaudeTransportTests(unittest.TestCase):
         fixture.receipt(frame)
         self.assertEqual(self.client.reconcile(fixture.thread_id, event)['status'], 'delivered')
         self.assertEqual(len(fixture.frames), 1)
+        predecessor_event = str(uuid.uuid4())
+        predecessor = f'<cross-session-message from-name="ai-kit-supervisor">\nAI_KIT_SUPERVISION_EVENT {predecessor_event}\nPrevious send\n</cross-session-message>'
+        fixture.append('user', predecessor, origin={'kind': 'peer', 'msg_id': predecessor_event, 'name': 'ai-kit-supervisor'})
+        self.assertEqual(self.client.reconcile(fixture.thread_id, predecessor_event)['status'], 'delivered')
 
     def test_public_large_output_workers_and_append_cursor_preserve_failure(self):
         fixture = self.fixture
@@ -432,7 +436,7 @@ class ClaudeObservationTests(unittest.TestCase):
         self.assertEqual((queued['turns'], queued['messages']), ([{'id': first, 'status': 'inProgress', 'started_at': queued['turns'][0]['started_at'], 'completed_at': None}], []))
         fixture.queue('remove', frame['message']['content'], reason='absorbed_mid_turn')
         fixture.write({'type': 'attachment', 'attachment': {'type': 'queued_command', 'prompt': frame['message']['content'], 'source_uuid': 'cmd-1',
-                                                             'origin': {'kind': 'peer', 'from': 'unknown', 'msg_id': event, 'name': 'ai-kit-supervisor'}}})
+                                                             'origin': {'kind': 'peer', 'from': 'unknown', 'msg_id': event, 'name': 'pa2s-supervisor'}}})
         read = self.client.observe(thread, cursor=queued['cursor'])
         self.assertEqual(read['queue'], [])
         self.assertEqual([(m['id'], m['client_id'], m['turn_id'], m['inter_agent']) for m in read['messages']], [('cmd-1', event, first, True)])
@@ -464,7 +468,8 @@ class ClaudeObservationTests(unittest.TestCase):
         fixture.human('Write the report', 1)
         fixture.status('busy')
         fixture.queue('enqueue', '<cross-session-message from="uds:/run/x.sock" from-name="peer">\nhello\n</cross-session-message>')
-        fixture.queue('enqueue', transport.NativeTransport._envelope(event, 'Report the state'))
+        legacy_message = f'<cross-session-message from-name="ai-kit-supervisor">\nAI_KIT_SUPERVISION_EVENT {event}\nReport the state\n</cross-session-message>'
+        fixture.queue('enqueue', legacy_message)
         fixture.queue('enqueue', 'a task notification')
         seen = self.client.observe(thread)
         self.assertEqual([entry['client_id'] for entry in seen['queue']], [None, event, None])
@@ -473,7 +478,7 @@ class ClaudeObservationTests(unittest.TestCase):
         fixture.queue('remove', 'a task notification', reason='delivered_to_agent')
         left = self.client.observe(thread, cursor=seen['cursor'])
         self.assertEqual([entry['client_id'] for entry in left['queue']], [event])
-        fixture.queue('remove', 'the kit message, rewritten: ' + transport.MARKER + event, reason='absorbed_mid_turn')
+        fixture.queue('remove', 'the kit message, rewritten: ' + 'AI_KIT_SUPERVISION_EVENT ' + event, reason='absorbed_mid_turn')
         self.assertEqual(self.client.observe(thread, cursor=left['cursor'])['queue'], [])
         self.assertEqual(self.client.observe(thread)['queue'], [])
 
@@ -494,7 +499,7 @@ class ClaudeObservationTests(unittest.TestCase):
         fixture.queue('enqueue', envelope)
         fixture.queue('dequeue')
         fixture.write({'type': 'user', 'isMeta': True, 'message': {'role': 'user', 'content': 'Another Claude session sent a message:\n' + envelope},
-                       'origin': {'kind': 'peer', 'from': 'unknown', 'msg_id': event, 'name': 'ai-kit-supervisor'},
+                       'origin': {'kind': 'peer', 'from': 'unknown', 'msg_id': event, 'name': 'pa2s-supervisor'},
                        'turnOrigin': 'peer', 'turnPosition': {'promptIndex': 1, 'turnIndex': 2}})
         fixture.status('busy')
         working = self.client.observe(thread, cursor=resting['cursor'])

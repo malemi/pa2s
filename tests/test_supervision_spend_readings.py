@@ -29,7 +29,7 @@ _XDG_GUARD_PREVIOUS = None
 
 def setUpModule():
     global _XDG_GUARD_DIR, _XDG_GUARD_PREVIOUS
-    _XDG_GUARD_DIR = tempfile.TemporaryDirectory(prefix='mrcall-ai-kit-test-xdg-')
+    _XDG_GUARD_DIR = tempfile.TemporaryDirectory(prefix='pa2s-test-xdg-')
     _XDG_GUARD_PREVIOUS = os.environ.get('XDG_STATE_HOME')
     os.environ['XDG_STATE_HOME'] = _XDG_GUARD_DIR.name
 

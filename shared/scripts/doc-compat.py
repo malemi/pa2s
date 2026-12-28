@@ -424,7 +424,7 @@ def prepare(root: Path, output: Path, client: str = "opencode") -> dict:
         subprocess.run([*git_c, "add", "docs/active-context.md"], cwd=fixture_root, check=True, capture_output=True)
         subprocess.run([*git_c, "commit", "-m", "record baseline commit"], cwd=fixture_root, check=True, capture_output=True)
 
-        env = dict(os.environ, MRCALL_DOC_HARNESS_TEMPLATE=str(check_mod.find_harness_template()))
+        env = dict(os.environ, PA2S_DOC_HARNESS_TEMPLATE=str(check_mod.find_harness_template()))
         check_res = subprocess.run(
             [sys.executable, str(checker_script), "--repo", str(fixture_root), "--startup", "--json"],
             capture_output=True,
@@ -513,7 +513,7 @@ def collect(root: Path, output: Path, client: str = "opencode") -> dict:
     match = re.search(r"\b(\d+\.\d+\.\d+)\b", raw_version)
     collected_version = match.group(1) if match else raw_version
 
-    timeout_sec = float(os.environ.get("MRCALL_DOC_COMPAT_TIMEOUT", "180"))
+    timeout_sec = float(os.environ.get("PA2S_DOC_COMPAT_TIMEOUT") or os.environ.get("MRCALL_DOC_COMPAT_TIMEOUT", "180"))
     if not math.isfinite(timeout_sec) or timeout_sec <= 0:
         raise Refusal("collection timeout must be finite and greater than zero")
     raw_dir = output / "raw"

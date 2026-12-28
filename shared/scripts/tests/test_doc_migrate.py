@@ -67,7 +67,7 @@ class MigrationTests(unittest.TestCase):
     def invoke(self, action, *args, expected=0, env=None):
         argv = [sys.executable, str(MIGRATE), action, "--repo", str(self.root), "--json", *map(str, args)]
         result = subprocess.run(argv, text=True, capture_output=True, env=env)
-        log = os.environ.get("MRCALL_MIGRATION_TEST_LOG")
+        log = os.environ.get("PA2S_MIGRATION_TEST_LOG")
         if log:
             with open(log, "a") as handle:
                 handle.write(json.dumps({"test": self.id(), "argv": argv, "exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr}) + "\n")
@@ -129,9 +129,9 @@ class MigrationTests(unittest.TestCase):
         migrate = kit / "doc-migrate.py"
         shutil.copyfile(MIGRATE, migrate)
         checker = kit / "doc-check.py"
-        env = dict(os.environ, MRCALL_KIT_HOME=str(kit))
-        env.pop("PA2S_HOME", None)
-        env.pop("MRCALL_DOC_HARNESS_TEMPLATE", None)
+        env = dict(os.environ, PA2S_HOME=str(kit))
+        env.pop("MRCALL_KIT_HOME", None)
+        env.pop("PA2S_DOC_HARNESS_TEMPLATE", None)
         argv = [sys.executable, str(migrate), "inspect", "--repo", str(self.root), "--mode", "leaf", "--json"]
         before = self.tree()
         for problem, content in (
@@ -269,7 +269,7 @@ class MigrationTests(unittest.TestCase):
     def test_failures_and_crashes_at_every_publish_step_restore_exact_original(self):
         self.legacy()
         before = self.tree()
-        for variable, code in (("MRCALL_DOC_MIGRATE_TEST_FAIL_AFTER", 1), ("MRCALL_DOC_MIGRATE_TEST_CRASH_AFTER", 86)):
+        for variable, code in (("PA2S_DOC_MIGRATE_TEST_FAIL_AFTER", 1), ("PA2S_DOC_MIGRATE_TEST_CRASH_AFTER", 86)):
             for path in ("AGENTS.md", "CLAUDE.md", "docs/.doc-profile"):
                 with self.subTest(variable=variable, path=path):
                     self.run_action(env=dict(os.environ, **{variable: path}), expected=code)
@@ -287,7 +287,7 @@ class MigrationTests(unittest.TestCase):
         before = self.tree()
         for name in ("AGENTS.md", ".doc-profile"):
             with self.subTest(name=name):
-                self.run_action(env=dict(os.environ, MRCALL_DOC_MIGRATE_TEST_CRASH_DURING=name), expected=87)
+                self.run_action(env=dict(os.environ, PA2S_DOC_MIGRATE_TEST_CRASH_DURING=name), expected=87)
                 manifest = json.loads((self.transaction / "manifest.json").read_text())
                 self.assertTrue(any((self.root / change["temporary"]).exists() for change in manifest["changes"]))
                 self.invoke("rollback", "--transaction", self.transaction)
@@ -418,7 +418,7 @@ class MigrationTests(unittest.TestCase):
     def test_rollback_skips_unchanged_profile_in_unwritable_directory(self):
         self.legacy()
         before = self.tree()
-        self.run_action(env=dict(os.environ, MRCALL_DOC_MIGRATE_TEST_CRASH_AFTER="CLAUDE.md"), expected=86)
+        self.run_action(env=dict(os.environ, PA2S_DOC_MIGRATE_TEST_CRASH_AFTER="CLAUDE.md"), expected=86)
         directory = self.root / "docs"
         original_mode = stat.S_IMODE(directory.stat().st_mode)
         directory.chmod(0o555)

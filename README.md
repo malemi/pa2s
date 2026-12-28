@@ -10,7 +10,13 @@ It is for developers whose work on a Git project outlives one session, or moves 
 curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
 ```
 
-This installs the latest release in your user configuration, without `sudo`. It needs bash 3.2 or newer, Python 3.9 or newer (on macOS the Command Line Tools provide it), `tar`, and `curl` or `wget`.
+Run the command above in your terminal, then restart your coding client and open a Git project. Paste this into the agent's chat:
+
+```text
+I want to do a pa2s tutorial
+```
+
+PA²S walks you through short hands-on lessons in your own client. The installer needs Linux or macOS, bash 3.2+, Python 3.9+, `tar`, and `curl` or `wget`. It installs in your user configuration without `sudo`.
 
 You get two features:
 
@@ -44,17 +50,9 @@ The rest is optional:
 
 The installer shows the clients it found and asks whether to turn on the memory hooks. Enter accepts the clients and leaves the hooks off. It backs up replaced foreign or locally edited files and retains recorded backups on update. When it ends, restart your open clients so that they load the new commands.
 
-Handoffs, `recall` and the document workflow do not need the hooks. Background
-jobs require explicit activation. To turn the hooks on later:
+Handoffs, `recall` and the document workflow do not need the hooks. Background jobs require explicit activation. You can ask your agent to enable automatic PA²S memory hooks later. In Codex, trust them in `/hooks` after activation. In a repository that `doc-create` has not set up, the hooks record only after your first `ai-resume` or `recall status`.
 
-```bash
-python3 ~/.config/pa2s/recall on         # Claude Code, OpenCode and agy
-python3 ~/.config/pa2s/recall on codex   # then trust them in Codex with /hooks
-```
-
-In a repository that `/doc-create` has not set up, the hooks record only after your first `/ai-resume` or `recall status`.
-
-The kit installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. An update migrates former default `mrcall-ai-kit` directories, including legacy symlink installations upgraded to standalone copies, and preserves local state and settings. Environment overrides use `PA2S_*` names, with legacy `MRCALL_KIT_*` fallback. Preview the optional shell and cron name migration with `python3 ~/.config/pa2s/env-migrate.py --cron`. See [upgrade details](docs/user-guide.md#8-commands-update-troubleshoot--uninstall).
+PA²S installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. See the [upgrade and migration guide](docs/user-guide.md#8-commands-update-troubleshoot--uninstall) before updating an earlier installation.
 
 <details>
 <summary><strong>Dry run, options, versions and uninstall</strong></summary>
@@ -115,6 +113,12 @@ The handoff has seven fields: `Goal`, `Constraints`, `Decided`, `Rejected`, `Sta
 
 *(¹ The OpenCode handoff commands pass fixture tests and have not been tried with a real model.)*
 
+To recover a past decision without starting a new session, ask:
+
+```text
+Use recall to find what we decided in our last session, including the constraints and rejected approaches.
+```
+
 ### Play 2: Just ask for the guided tutorial
 
 Open **Claude Code**, **Codex**, **Antigravity (`agy`)** or **OpenCode** and say:
@@ -134,24 +138,44 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --features doc-harness,memory,board --yes
 ```
 
-Open Codex and Claude Code in the same Git repository. Ask Codex to use the
-`board` skill, register its presence, tell you its session ID, and wait with
-`board wait --for-me --timeout 300`. Ask Claude Code to send that Codex
-session a question on the board, using `--to-runtime codex --to-session ID --no-push`.
-Codex receives the question through its waiting shell command, can investigate
-it, and replies with `board reply QUESTION_ID --no-push "answer"`. Claude
-Code can wait for the reply or read it from the board feed.
+Open Codex and Claude Code in the same Git repository.
 
-Try the [two-session walkthrough](docs/user-guide.md#make-two-agents-talk)
-for copyable commands and a local-only first conversation. Once you want native
-client delivery, addressed messages can also push to a receptive live session
-or go through the optional relay router.
+**1. In Codex, paste:**
+
+```text
+Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.
+```
+
+**2. Once Codex is waiting, paste into Claude Code:**
+
+```text
+Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
+```
+
+Codex investigates and replies. Claude gives you the answer, and both can
+check their delivery receipts. The agents handle the IDs and shell commands.
+Waiting on the board uses no model tokens while the shell is blocked.
+
+The [two-session walkthrough](docs/user-guide.md#make-two-agents-talk) covers
+this flow, optional native delivery and technical troubleshooting.
 
 ---
 
 ## Harness-Style Docs — Why Your Agent Needs Them
 
-Coding agents break down when they rely on stale Markdown or jump straight into editing without alignment. Harness-style docs give them something to read before they start and to check before they stop:
+Coding agents break down when they rely on stale Markdown or jump straight into editing without alignment. Set up your repository by asking your agent:
+
+```text
+Set up this Git project with doc-create.
+```
+
+Then include this in a task request:
+
+```text
+Use doc-start before working on my task, follow the project’s review workflow, and run doc-end when finished.
+```
+
+Harness-style docs give agents something to read before they start and to check before they stop.
 
 <div align="center">
   <img src="docs/assets/pa2s-harness.svg" alt="Harness-style docs loop: /doc-create, /doc-start, brief/review/plan/build, /doc-end + doc-critic" width="100%" />
@@ -174,14 +198,16 @@ Coding agents break down when they rely on stale Markdown or jump straight into 
 
 - **Shared local `board` (`--features board`):** an owner-only SQLite board where sessions post updates, claim scopes, link handoffs, raise or lift `HOLD` / `VETO` markers, and address questions and replies to peers.
 - **Reactive communication:** Claude Code, Codex, OpenCode and `agy` support addressed peer delivery, with hop and spend guards for native pushes, an optional relay (`board router`, off by default), and recorded delivery receipts. All five clients can pull from the board. Linux CLI wakeup, router lifecycle and read-only client discovery are verified. Live sends into real client daemons and macOS watcher execution have simulated coverage only.
-- **Local `127.0.0.1` dashboard (`--features dashboard`, Linux):** a browser page over handoffs, the live board and recorded spend. You start and stop it.
-- **Cross-runtime `supervisor` (`--features supervision`, experimental, Linux):** checks progress and board vetoes over running Claude Code and Codex sessions.
+- **Local dashboard (`--features dashboard`, Linux):** a browser page over handoffs, the live board and recorded spend. Ask your agent to start the local PA²S dashboard and tell you how to sign in.
+- **Cross-runtime `supervisor` (`--features supervision`, experimental, Linux):** checks progress and board vetoes over running Claude Code and Codex sessions. Give your supervisor the target session, task, success criteria and token limit. For example, “Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.”
 
 See [`docs/board-and-dashboard.md`](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md) and [`docs/supervision.md`](https://github.com/malemi/pa2s/blob/main/docs/supervision.md).
 
 ---
 
 ## Command Reference (at a glance)
+
+Ask your agent for the role you need. For example, “Ask an independent reviewer to check this plan against my requirements. Tell me the verdict and any issues.” Claude Code, Codex and `agy` include the reviewer in the default setup. OpenCode requires the optional `orchestration` feature.
 
 | Category | Commands & Skills | Purpose |
 |---|---|---|

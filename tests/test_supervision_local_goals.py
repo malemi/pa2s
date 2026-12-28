@@ -15,7 +15,7 @@ import test_supervision_goals as goals
 import test_supervision_install as installation
 
 
-EVIDENCE = Path(tempfile.gettempdir()) / 'mrcall-ai-kit/local-goal-controller-20261030'
+EVIDENCE = Path(tempfile.gettempdir()) / 'pa2s/local-goal-controller-20261030'
 LEDGER_SOURCE = Path(__file__).resolve().parents[1] / 'shared/supervision/ledger.py'
 
 
@@ -233,19 +233,19 @@ class LedgerGoalTests(unittest.TestCase):
     def setUp(self):
         self.ledger_temp = tempfile.TemporaryDirectory(prefix='goal-ledger-')
         self.addCleanup(self.ledger_temp.cleanup)
-        self.previous_ledger_env = os.environ.get('MRCALL_SUPERVISION_LEDGER')
+        self.previous_ledger_env = os.environ.get('PA2S_SUPERVISION_LEDGER')
         self.addCleanup(self.restore_ledger_env)
         self.configured_ledger_path = str(Path(self.ledger_temp.name) / 'ledger.sqlite3')
-        os.environ['MRCALL_SUPERVISION_LEDGER'] = self.configured_ledger_path
+        os.environ['PA2S_SUPERVISION_LEDGER'] = self.configured_ledger_path
         LocalGoalTests.setUp(self)
         config = json.loads((self.root / 'config.json').read_text())
         self.assertEqual(config['ledger_path'], self.configured_ledger_path)
 
     def restore_ledger_env(self):
         if self.previous_ledger_env is None:
-            os.environ.pop('MRCALL_SUPERVISION_LEDGER', None)
+            os.environ.pop('PA2S_SUPERVISION_LEDGER', None)
         else:
-            os.environ['MRCALL_SUPERVISION_LEDGER'] = self.previous_ledger_env
+            os.environ['PA2S_SUPERVISION_LEDGER'] = self.previous_ledger_env
 
     def test_installed_ledger_records_each_sent_wake_before_an_uncertain_native_send(self):
         goal, native = self.create_goal()
@@ -266,7 +266,7 @@ class LedgerGoalTests(unittest.TestCase):
         blocker = Path(self.ledger_temp.name) / 'blocker'
         blocker.write_text('a file, not a directory')
         unusable = blocker / 'sub/ledger.sqlite3'
-        os.environ['MRCALL_SUPERVISION_LEDGER'] = str(unusable)
+        os.environ['PA2S_SUPERVISION_LEDGER'] = str(unusable)
         self.stop_service()
         config_path = self.root / 'config.json'
         config = json.loads(config_path.read_text())

@@ -31,10 +31,10 @@ class Fixture(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         # Neither the kit installed on this machine nor the session that runs the tests takes part.
-        for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "MRCALL_KIT_MEMORY_HOME", "PA2S_MEMORY_HOME", "PA2S_HOME"):
+        for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "MRCALL_KIT_MEMORY_HOME", "PA2S_MEMORY_HOME", "MRCALL_KIT_HOME", "PA2S_HOME"):
             if name in os.environ:
                 self.addCleanup(os.environ.__setitem__, name, os.environ.pop(name))
-        environment = mock.patch.dict(os.environ, {"HOME": str(self.base / "home"), "MRCALL_KIT_HOME": str(self.base / "kit")})
+        environment = mock.patch.dict(os.environ, {"HOME": str(self.base / "home"), "PA2S_HOME": str(self.base / "kit")})
         environment.start()
         self.addCleanup(environment.stop)
         self.root = self.base / "repo"
@@ -90,7 +90,7 @@ class Fixture(unittest.TestCase):
     def call(self, action, data=None, *, expected=0, context=True, phase=None, env=None):
         argv = self.command(action, data, context=context, phase=phase)
         result = subprocess.run(argv, text=True, capture_output=True, env=env, timeout=HANG)
-        log = os.environ.get("MRCALL_COMPLETION_TEST_LOG")
+        log = os.environ.get("PA2S_COMPLETION_TEST_LOG")
         if log:
             with open(log, "a") as handle:
                 handle.write(json.dumps({"test": self.id(), "argv": argv, "exit": result.returncode, "stdout": result.stdout, "stderr": result.stderr}) + "\n")
@@ -424,7 +424,7 @@ class CompletionTests(Fixture):
         barrier.mkdir()
         os.mkfifo(barrier / "continue")
         process = subprocess.Popen(self.command("finalize"), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env=dict(os.environ, MRCALL_DOC_COMPLETION_TEST_BARRIER=str(barrier)))
+                                   env=dict(os.environ, PA2S_DOC_COMPLETION_TEST_BARRIER=str(barrier)))
 
         def finish(expected):
             with (barrier / "continue").open("wb") as handle:

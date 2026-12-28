@@ -13,7 +13,7 @@ tool — then write your hand-off in your closing reply in exactly this delimite
 nothing else on its open and close lines:
 
 ```
-===MRCALL-CHECKPOINT-BEGIN===
+===PA2S-CHECKPOINT-BEGIN===
 ## Hand-off
 - Goal: ...
 - Constraints: ...
@@ -22,7 +22,7 @@ nothing else on its open and close lines:
 - State: ...
 - Next: ...
 - Ask: ...
-===MRCALL-CHECKPOINT-END===
+===PA2S-CHECKPOINT-END===
 ```
 
 Write it for an agent that knows nothing about this session and has to start working at once. Give

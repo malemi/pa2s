@@ -1,4 +1,4 @@
-"""Native load trial for every mrcall-ai-kit OpenCode plugin that install.sh drops directly into
+"""Native load trial for every pa2s OpenCode plugin that install.sh drops directly into
 a client's plugin directory (memory.ts + its memory-delivery.js dependency, scope-guard.ts,
 verification-warnings.ts): isolated home, disposable project, local fixture provider that records
 every request. No model spend.
@@ -146,9 +146,9 @@ def main():
     }))
 
     env = dict(os.environ, HOME=str(work), XDG_CONFIG_HOME=str(work / 'config'), XDG_DATA_HOME=str(work / 'data'),
-               XDG_CACHE_HOME=str(work / 'cache'), XDG_STATE_HOME=str(work / 'state'), MRCALL_KIT_HOME=str(kit_home),
-               OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_SERVER_PASSWORD='fixture', MRCALL_MEMORY_DEBUG=str(debug_log),
-               MRCALL_SCOPE_GUARD_CORE=str(ROOT / 'shared/scripts/scope_guard.py'),
+               XDG_CACHE_HOME=str(work / 'cache'), XDG_STATE_HOME=str(work / 'state'), PA2S_HOME=str(kit_home),
+               OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_SERVER_PASSWORD='fixture', PA2S_MEMORY_DEBUG=str(debug_log),
+               PA2S_SCOPE_GUARD_CORE=str(ROOT / 'shared/scripts/scope_guard.py'),
                SCOPE_GUARD_STATE=str(work / 'scope-guard-state'), PWD=str(proj))
     for key in list(env):
         if key.endswith('_API_KEY') or key.endswith('_TOKEN'):

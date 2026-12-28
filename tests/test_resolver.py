@@ -346,7 +346,7 @@ class Degrades(ResolverCase):
     def test_an_endpoint_that_errors(self) -> None:
         kit = self.kit()
         with Server({"/api/v1/models": (500, {"error": "boom"})}) as server:
-            run = kit.run("--apply", env={"MRCALL_AI_KIT_OPENROUTER_API": server.api,
+            run = kit.run("--apply", env={"PA2S_OPENROUTER_API": server.api,
                                           "PATH": str(self.base)})
         self.assert_refused(run, kit, "HTTP 500")
 
@@ -354,7 +354,7 @@ class Degrades(ResolverCase):
         kit = self.kit()
         bin_dir = fake_opencode(self.base / "bin", exit_code=3)
         with Server({"/api/v1/models": (200, {"data": world()})}) as server:
-            run = kit.run("--apply", env={"MRCALL_AI_KIT_OPENROUTER_API": server.api,
+            run = kit.run("--apply", env={"PA2S_OPENROUTER_API": server.api,
                                           "PATH": str(bin_dir)})
         self.assert_refused(run, kit, "`opencode models` exited 3")
 
@@ -463,7 +463,7 @@ class LivePath(ResolverCase):
         saved = self.base / "saved"
         with Server({"/api/v1/models": (200, {"data": catalogue})}) as server:
             run = kit.run("--apply", "--save", str(saved),
-                          env={"MRCALL_AI_KIT_OPENROUTER_API": server.api,
+                          env={"PA2S_OPENROUTER_API": server.api,
                                "PATH": str(bin_dir)})
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(server.auth, {"/api/v1/models": None})
@@ -483,7 +483,7 @@ class LiveWithoutOpencode(ResolverCase):
         kit = Kit(self.base / "no-opencode")
         catalogue = world()
         with Server({"/api/v1/models": (200, {"data": catalogue})}) as server:
-            run = kit.run("--apply", env={"MRCALL_AI_KIT_OPENROUTER_API": server.api,
+            run = kit.run("--apply", env={"PA2S_OPENROUTER_API": server.api,
                                           "PATH": str(self.base)})
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("not checked, opencode is not on the PATH", run.stdout)
@@ -524,7 +524,7 @@ print(json.dumps({'selection': selection, 'warnings': warnings}))
         return subprocess.run([sys.executable, "-B", "-c", self.DRIVER, str(self.script),
                                str(int(if_stale))], input=json.dumps(previous),
                               capture_output=True, text=True, timeout=120,
-                              env=env | {"MRCALL_AI_KIT_OPENROUTER_API": server.api,
+                              env=env | {"PA2S_OPENROUTER_API": server.api,
                                          "PATH": str(path or self.bin)})
 
     def initial(self) -> dict:

@@ -16,8 +16,16 @@ import tempfile
 NAMES = {
     'MRCALL_KIT_' + suffix: 'PA2S_' + suffix
     for suffix in ('HOME', 'DIR', 'MEMORY_HOME', 'BOARD_HOME', 'DASHBOARD_HOME',
-                   'MEMORY_SLICE_TIMEOUT', 'OPENCODE_RUN_TIMEOUT_MS', 'SESSION_MEMORY')
+                   'MEMORY_SLICE_TIMEOUT', 'OPENCODE_RUN_TIMEOUT_MS', 'SESSION_MEMORY',
+                   'SESSION_MEMORY_THRESHOLD_TOKENS', 'SESSION_MEMORY_AGY_HEADLESS_CHECKPOINT')
 }
+NAMES.update({
+    'MRCALL_' + suffix: 'PA2S_' + suffix
+    for suffix in ('SUPERVISION_LEDGER', 'SUPERVISION_RUNTIME', 'SUPERVISION_REVIEW_COMMAND',
+                   'SCOPE_GUARD_CORE', 'VERIFICATION_WARNINGS_STATE', 'MEMORY_DEBUG',
+                   'DOC_HARNESS_TEMPLATE', 'DOC_COMPAT_TIMEOUT', 'AUTO_AV_SELECTOR')
+})
+NAMES['MRCALL_AI_KIT_OPENROUTER_API'] = 'PA2S_OPENROUTER_API'
 IDENTIFIER = re.compile(rb'[A-Za-z_][A-Za-z_0-9]*')
 KNOWN = {name.encode() for name in (*NAMES, *NAMES.values())}
 DECLARATIONS = {b'export', b'unset', b'readonly', b'local', b'typeset', b'declare', b'read', b'printenv'}
@@ -463,22 +471,31 @@ def cron_helpers(kit):
         yield module, str(supervision.with_name('cli.py'))
 
 
+def rename_cron(content, helpers):
+    if content is not None:
+        for helper, owner in helpers:
+            content = helper.rename_environment(content, owner)
+    return content
+
+
 def migrate(args):
-    planned, held_home = plan_files(profiles(args.files), args.include_home)
+    planned, held_home = ([], False) if args.cron_only else plan_files(profiles(args.files), args.include_home)
     kit = Path(os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME') or Path.home() / '.config/pa2s').expanduser().absolute()
     helpers = list(cron_helpers(kit)) if args.cron else []
     if args.cron and not helpers:
         print('No supported kit cron helpers installed.')
+    if args.cron_only and args.apply:
+        preview = read_crontab() if helpers else None
+        if rename_cron(preview, helpers) == preview:
+            print('No cron names to migrate.')
+            return 0
     if helpers:
         lock = importlib.import_module('cron_lock').mutation_lock() if args.apply else nullcontext()
     else:
         lock = nullcontext()
     with lock:
         before = read_crontab() if helpers else None
-        after = before
-        if before is not None:
-            for helper, owner in helpers:
-                after = helper.rename_environment(after, owner)
+        after = rename_cron(before, helpers)
         for path, info, source, _, _ in planned:
             if not unchanged(path, info, source):
                 raise ValueError(f'{path}: changed since preview; retry')
@@ -507,8 +524,13 @@ def main():
     parser.add_argument('--apply', action='store_true', help='apply the previewed changes')
     parser.add_argument('--shell', action='store_true', help='print shell code for eval or source')
     parser.add_argument('--cron', action='store_true', help='also rename verified kit-owned cron assignments')
+    parser.add_argument('--cron-only', action='store_true', help='rename verified kit-owned cron assignments without editing shell profiles')
     parser.add_argument('--include-home', action='store_true', help='retire the old HOME alias after updating repository blocks')
     args = parser.parse_args()
+    if args.cron_only:
+        if args.files or args.include_home:
+            parser.error('--cron-only does not read or edit shell profiles')
+        args.cron = True
     if args.shell:
         if args.files or args.apply or args.cron:
             parser.error('--shell is separate from profile and cron migration')

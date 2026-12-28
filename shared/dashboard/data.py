@@ -651,7 +651,7 @@ def discover_supervision_roots(extra_dirs=None, env=None):
             if not child.is_symlink() and child.is_dir() and (child / 'state.sqlite3').is_file():
                 candidates.append(child)
 
-    ledger_env = env.get('MRCALL_SUPERVISION_LEDGER')
+    ledger_env = (env.get('PA2S_SUPERVISION_LEDGER') or env.get('MRCALL_SUPERVISION_LEDGER'))
     ledger_path = _abs_no_follow(ledger_env) if ledger_env else state_base / 'ledger/ledger.sqlite3'
     if ledger_path.is_file() and not ledger_path.is_symlink():
         try:
@@ -1284,7 +1284,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
     if raw_interval is not None and (isinstance(raw_interval, bool) or not isinstance(raw_interval, int) or not 1 <= raw_interval <= 2**63 - 1):
         raise DashboardError('task.interval_seconds must be a positive integer or null')
 
-    runtime_root = env_map.get('MRCALL_SUPERVISION_RUNTIME') or str(_kit_state_base(env_map) / 'supervision/runtime')
+    runtime_root = (env_map.get('PA2S_SUPERVISION_RUNTIME') or env_map.get('MRCALL_SUPERVISION_RUNTIME')) or str(_kit_state_base(env_map) / 'supervision/runtime')
     codex_ready = False
 
     def tr_fn(runtime):
@@ -1335,7 +1335,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
                 copy.execute("UPDATE meta SET value=? WHERE key='ledger_path'", (str(stage_ledger),))
         ledger_source = real_ledger_hint
         if ledger_source is None:
-            ledger_env = env_map.get('MRCALL_SUPERVISION_LEDGER')
+            ledger_env = (env_map.get('PA2S_SUPERVISION_LEDGER') or env_map.get('MRCALL_SUPERVISION_LEDGER'))
             ledger_source = _abs_no_follow(ledger_env) if ledger_env else (_kit_state_base(env) / 'ledger/ledger.sqlite3')
         if ledger_source is not None and ledger_source.exists() and not ledger_source.is_symlink():
             _backup_sqlite_ro(ledger_source, stage_ledger)
@@ -1410,7 +1410,7 @@ def launch_supervision(payload, allowed_roots=None, transport_for=None, env=None
         except store_mod.StoreError as error:
             raise DashboardError(str(error)) from None
 
-    ledger_override = env_map.get('MRCALL_SUPERVISION_LEDGER') if not existing_db.is_file() else None
+    ledger_override = (env_map.get('PA2S_SUPERVISION_LEDGER') or env_map.get('MRCALL_SUPERVISION_LEDGER')) if not existing_db.is_file() else None
     try:
         with cron_mod.mutation_lock() as lock, closing(store_mod.Store(target_state, ledger_path=ledger_override)) as store:
             return _launch_task(store, mods, binding_data, task_data, validated, mandate_text, payload, tr_fn, cron_obj, lock)

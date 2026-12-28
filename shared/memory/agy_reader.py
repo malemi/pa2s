@@ -28,11 +28,12 @@ COMPLETE_HISTORY = True
 _USER_REQUEST_RE = re.compile(r'<USER_REQUEST>\r?\n?(.*?)\r?\n?</USER_REQUEST>', re.DOTALL)
 _METADATA_RE = re.compile(r'<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>', re.DOTALL)
 _RENAME_RE = re.compile(r'^/rename\s+(.+)$', re.DOTALL)
-_KIT_ENVELOPE_SUB = (
-    r'(<mrcall-kit-memory kind="(?:'
-    + '|'.join(_origin.ENVELOPE_KINDS)
-    + r')">(?:(?!</mrcall-kit-memory>).)*</mrcall-kit-memory>)'
-)
+# Match each tag to its own closing tag: a mixed-brand partial envelope is not a kit message.
+_KIT_ENVELOPE_SUB = '(' + '|'.join(
+    rf'<{tag} kind="(?:' + '|'.join(_origin.ENVELOPE_KINDS)
+    + rf')">(?:(?!</{tag}>).)*</{tag}>'
+    for tag in ('pa2s-memory', 'mrcall-kit-memory')
+) + ')'
 _STOP_KIT_ENVELOPE_RE = re.compile(
     r'^(?:The following is a <SYSTEM_MESSAGE>[^\n]*\n+\s*'
     r'<SYSTEM_MESSAGE>\s*'
@@ -86,7 +87,7 @@ def _parse_timestamp(value):
 
 
 def _unwrap_stop_kit_envelope(text):
-    """Extract `<mrcall-kit-memory ...>` when the entire SYSTEM_MESSAGE wraps only a kit envelope."""
+    """Extract the memory envelope when the entire SYSTEM_MESSAGE wraps only a kit envelope."""
     match_obj = _STOP_KIT_ENVELOPE_RE.match(text)
     if not match_obj:
         return None

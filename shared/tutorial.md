@@ -13,6 +13,10 @@
 Keeps a repository's `docs/` honest across sessions, so the next session starts
 from what is true rather than from what was true in June.
 
+To set up a project, ask your agent: “Set up this Git project with doc-create.”
+For subsequent work, include “Use doc-start before working on my task, follow
+the project’s review workflow, and run doc-end when finished” in your request.
+
 `/doc-start` opens a session: it loads the smallest useful context and reports
 mechanical integrity, working-tree state, and how far commits have moved since
 the baseline. `/doc-end` closes one: it reconciles the docs against what actually
@@ -57,8 +61,8 @@ all four runtimes (Claude Code, Codex, OpenCode, and Antigravity CLI).
 <!-- capability: ai-help | proof: commands/ai-help.md | covers: ai-help ai-tutorial pa2s-tutorial -->
 ## `ai-help` — what you actually have
 
-Lists the commands, skills and agents installed for the runtime you are in right
-now, read from disk rather than from a list someone maintained: invoke `/ai-help`
+Ask your agent “What PA²S skills are installed?” It can list the commands,
+skills and agents for your current runtime from disk. For explicit syntax, invoke `/ai-help`
 (`/ai-help all` for every runtime) on Claude Code and OpenCode, or run
 `~/.config/pa2s/ai-help.sh` (`ai-help.sh all`) on Codex and Antigravity
 CLI (with `~/.config/pa2s/ai-tutorial.sh` for printed capability notes).
@@ -181,6 +185,9 @@ a cheaper one to save money — the cheap wrong answer is the expensive one.
 <!-- capability: reviewer | proof: agents/reviewer.md | covers: reviewer -->
 ## The reviewer role — lifecycle gates
 
+Ask your agent: “Ask an independent reviewer to check this plan against my
+requirements. Tell me the verdict and any issues.”
+
 `reviewer` runs a fresh-context gate over briefs, plans, milestones, and final
 delivery against the artifact and observed checks. It ships with `doc-harness`
 on Claude Code, Codex, and Antigravity CLI, and with `orchestration` on
@@ -289,8 +296,11 @@ Antigravity CLI (`agy`, excluding child subagent conversations), read from the
 clients' own session files and prompt histories, so a session in one client can
 recall what happened in another.
 
-Install the `memory` feature, then run `python3 ~/.config/pa2s/recall on [CLIENT...]`
-to register that client's hooks (Claude Code, Codex, Antigravity CLI's
+Install the `memory` feature, then ask “Use recall to find what we decided in
+our last session, including the constraints and rejected approaches.”
+On-demand recall works without hooks. Ask your agent to enable the automatic
+memory hooks for your clients if you want turn-end capture and compaction
+restore. The helper is `python3 ~/.config/pa2s/recall on [CLIENT...]`, which can register that client's hooks (Claude Code, Codex, Antigravity CLI's
 `PreInvocation`/`Stop` hooks in `~/.gemini/config/hooks.json`) or plugin
 (OpenCode); installing the feature alone creates no flag, no hook, no store.
 Bare `python3 ~/.config/pa2s/recall on` activates installed Claude Code,
@@ -352,8 +362,14 @@ and acceptance you entrusted to them. The dedicated supervisor reads changes,
 retains decisions and failures in SQLite, and sends bounded corrective messages
 to explicitly connected leads. Workers remain under their lead's ownership.
 
-Install the `supervision` feature for Codex or Claude, then invoke the `supervisor` skill
-with the target sessions and authorized scope. The skill prepares the owned
+Install the `supervision` feature for Codex or Claude, then ask a separate
+session to supervise an already-running target. For example:
+
+```text
+Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.
+```
+
+Adapt the target, task, acceptance criteria and token limit. The skill prepares the owned
 Python environment and enables one owned cron entry. Installation, including
 `--yes` or `--features all`, does neither. Cron runs Python each minute; only
 due assessments invoke the model, with a default ten-minute task interval.
@@ -375,6 +391,22 @@ for status updates, scope `claim`/`release`, `handoff`, advisory `hold`, blockin
 `veto`/`lift`, and `question`/`reply`. Install with `--features board`; it creates
 zero directories or databases until the first write.
 
+Restart your installed clients and open Codex and Claude Code in the same Git
+repository. Paste into Codex:
+
+```text
+Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.
+```
+
+Once Codex is registered and waiting, paste into Claude Code:
+
+```text
+Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
+```
+
+Claude presents the answer. The agents handle the IDs and cursor, and can
+inspect the delivery receipts. See the [two-session walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
+
 <!-- capability: dashboard | proof: scripts/dashboard.py | covers: dashboard -->
 ## Local PA²S operator dashboard (`dashboard`)
 
@@ -382,10 +414,19 @@ Reach for it when you want a loopback-only browser UI (`127.0.0.1`) joining
 `recall` hand-offs, live board feeds, supervision parks/spend, and a
 non-spawning cross-runtime launcher over already-live Claude Code and Codex root
 sessions. Board writes require `board`. The dashboard alone can read existing supervision tasks and recorded spend.
-Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. Install with `--features dashboard` and start explicitly with
-`~/.config/pa2s/dashboard start`.
+Binding previews, supervision activation and replies to parked questions require
+the separate `supervision` feature. Install with `--features dashboard`, restart
+your client and ask:
 
-**Try two repositories in one dashboard**
+```text
+Start the local PA²S dashboard and tell me how to sign in.
+```
+
+Open its local URL and sign in with the startup token. If the agent cannot
+start a local background process, run `~/.config/pa2s/dashboard start` in a
+regular terminal.
+
+**Advanced: two repositories in one dashboard**
 
 Use four already-running root chats. In `~/src/api`, ask a Claude Code
 supervisor to oversee a Codex target fixing a failing API test. In

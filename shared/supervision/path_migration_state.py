@@ -20,7 +20,7 @@ import sys
 import time
 import uuid
 
-from cron import Cron, mutation_lock, _owned_state
+from cron import Cron, mutation_lock, _owned_state, cli_aliases
 import goal_acceptance
 import runtime
 
@@ -462,11 +462,12 @@ def cron_plan(old, moves, cli, states):
         return None
     lines = old.splitlines(keepends=True)
     suspended, new = [], []
-    prefix = '# mrcall-ai-kit:supervision:'
+    aliases = cli_aliases(cli)
     index = 0
     while index < len(lines):
         line = lines[index]
-        if not line.startswith(prefix):
+        prefix = next((name for name in ('# pa2s:supervision:', '# mrcall-ai-kit:supervision:') if line.startswith(name)), None)
+        if prefix is None:
             if not line.lstrip().startswith('#') and cron_refers_to_move(line, moves):
                 raise ValueError('unrecognized cron command refers to relocated kit path')
             suspended.append(line)
@@ -480,7 +481,7 @@ def cron_plan(old, moves, cli, states):
         command = lines[index + 1].rstrip('\r\n')
         if lines[index + 2].rstrip('\r\n') != prefix + key + ':end':
             raise ValueError('malformed owned cron block')
-        state = _owned_state(command, str(cli), key)
+        state = _owned_state(command, str(cli), key, aliases=aliases)
         if state is None:
             if cron_refers_to_move(command, moves):
                 raise ValueError('unrecognized owned cron command refers to relocated kit path')
@@ -490,7 +491,9 @@ def cron_plan(old, moves, cli, states):
         tokens = shlex.split(command[len('* * * * * '):].replace('\\%', '%'))
         translated = []
         for token in tokens[:-2]:
-            if '=' in token and not token.startswith('/'):
+            if token in aliases:
+                token = mapped(str(cli), moves)
+            elif '=' in token and not token.startswith('/'):
                 name, value = token.split('=', 1)
                 if name == 'MRCALL_KIT_BOARD_HOME':
                     name = 'PA2S_BOARD_HOME'

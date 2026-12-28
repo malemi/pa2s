@@ -15,7 +15,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 subprocess.run(['node', str(ROOT/'tests/test_auto_av_opencode.mjs')], check=True)
-evidence_root = Path(os.environ.get('AUTO_AV_EVIDENCE_ROOT', str(Path(tempfile.gettempdir())/'mrcall-ai-kit'/'automatic-av-20261021')))
+evidence_root = Path(os.environ.get('AUTO_AV_EVIDENCE_ROOT', str(Path(tempfile.gettempdir())/'pa2s'/'automatic-av-20261021')))
 evidence_root.mkdir(parents=True, exist_ok=True)
 work = Path(tempfile.mkdtemp(prefix='automatic_av_opencode-native-', dir=evidence_root))
 policy_text = (ROOT/'shared/shortcuts/selector.md').read_text()
@@ -86,7 +86,7 @@ assert (assets/'av.md').read_bytes() == (ROOT/'shared/shortcuts/av.md').read_byt
 (config/'agents').mkdir()
 (config/'agents/verify.md').write_text('---\nmodel: fixture/classifier\nmode: subagent\n---\nFree classifier fixture.\n')
 (config/'opencode.json').write_text(json.dumps({'model':'fixture/fixture','plugin':[str(plugin)],'provider':{'fixture':{'npm':'@ai-sdk/openai-compatible','options':{'baseURL':f'http://127.0.0.1:{provider.server_port}/v1','apiKey':'fixture'},'models':{'fixture':{'name':'fixture','limit':{'context':10000,'output':1000}},'classifier':{'name':'classifier','limit':{'context':10000,'output':1000}}}}}}))
-env = dict(os.environ, HOME=str(work), XDG_CONFIG_HOME=str(work/'config'), XDG_DATA_HOME=str(work/'data'), XDG_CACHE_HOME=str(work/'cache'), XDG_STATE_HOME=str(work/'state'), MRCALL_KIT_HOME=str(work/'kit'), OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_SERVER_PASSWORD='fixture')
+env = dict(os.environ, HOME=str(work), XDG_CONFIG_HOME=str(work/'config'), XDG_DATA_HOME=str(work/'data'), XDG_CACHE_HOME=str(work/'cache'), XDG_STATE_HOME=str(work/'state'), PA2S_HOME=str(work/'kit'), OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_SERVER_PASSWORD='fixture')
 for key in list(env):
     if key.endswith('_API_KEY') or key.endswith('_TOKEN'):
         env.pop(key)

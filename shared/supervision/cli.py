@@ -166,7 +166,7 @@ def refresh_task(store, transport_for, task_id):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Persistent ai-kit supervision tasks and memory')
+    parser = argparse.ArgumentParser(description='Persistent PA²S supervision tasks and memory')
     parser.add_argument('--state-dir')
     parser.add_argument('command', choices=COMMANDS)
     parser.add_argument('--id')

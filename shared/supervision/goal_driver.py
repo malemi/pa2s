@@ -188,7 +188,7 @@ class Driver:
             action = ('Check the lead progress and drive the next authorized action toward acceptance. '
                       'An idle unfinished lead requires correction, not merely a blocked report. '
                       'Respect pending messages and do not duplicate a wake already sent by this controller.')
-        return ('AI_KIT_GOAL_EVENT ' + json.dumps(data) + '\n'
+        return ('PA2S_GOAL_EVENT ' + json.dumps(data) + '\n'
                 'This is an automated continuation of the recorded mandate, not new operator authorization.\n'
                 'Goal: ' + goal['intent'] + '\nAuthorized scope: ' + goal['scope'] + '\n'
                 'Remaining: ' + str(goal.get('pending_obligation')) + '\n' + action + '\n'

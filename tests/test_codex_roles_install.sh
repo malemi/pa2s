@@ -18,10 +18,10 @@ for mode in copy symlink; do
     test ! -L "$file"
   done
   grep -q 'Foreign global rule.' "$test_home/.codex/AGENTS.md"
-  test "$(grep -c 'mrcall-ai-kit:codex-agents:start' "$test_home/.codex/AGENTS.md")" -eq 1
+  test "$(grep -c 'pa2s:codex-agents:start' "$test_home/.codex/AGENTS.md")" -eq 1
   HOME="$test_home" "$KIT_DIR/install.sh" --environment codex --features doc-harness \
     --mode "$mode" --on-exist skip --yes > /dev/null
-  test "$(grep -c 'mrcall-ai-kit:codex-agents:start' "$test_home/.codex/AGENTS.md")" -eq 1
+  test "$(grep -c 'pa2s:codex-agents:start' "$test_home/.codex/AGENTS.md")" -eq 1
   HOME="$test_home" python3 "$test_home/.config/pa2s/ai-budget.py" \
     > "$TEST_ROOT/$mode.budget"
   grep -q 'Codex: debugger, execute, plan, reviewer, verify inherit the session model' "$TEST_ROOT/$mode.budget"
@@ -93,7 +93,7 @@ for marker in partial duplicate; do
   test_home="$TEST_ROOT/$marker-block"
   mkdir -p "$test_home/.codex"
   if [[ "$marker" == partial ]]; then
-    printf 'Foreign prefix.\n<!-- mrcall-ai-kit:codex-agents:start -->\n' > "$test_home/.codex/AGENTS.md"
+    printf 'Foreign prefix.\n<!-- pa2s:codex-agents:start -->\n' > "$test_home/.codex/AGENTS.md"
   else
     cat "$KIT_DIR/codex/AGENTS.block.md" "$KIT_DIR/codex/AGENTS.block.md" > "$test_home/.codex/AGENTS.md"
   fi

@@ -23,8 +23,9 @@ class ScanError(RuntimeError):
 
 # The kit's own cross-session envelope marker (duplicated from shared/supervision/observe.py's
 # CLAUDE_ENVELOPE family so this module does not import supervision).
-MARKER = 'AI_KIT_SUPERVISION_EVENT '
-MARKED = re.compile(re.escape(MARKER) + r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})')
+MARKER = 'PA2S_SUPERVISION_EVENT '
+LEGACY_MARKER = 'AI_KIT_SUPERVISION_EVENT '
+MARKED = re.compile('(?:' + '|'.join(map(re.escape, (MARKER, LEGACY_MARKER))) + r')([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})')
 USAGE = ('total', 'input', 'cached_input', 'output')
 
 
@@ -68,7 +69,8 @@ def close_turn(turn, status, memory=False):
 
 
 # Must equal `memory.checkpoint._OPEN_DELIM` (guarded by tests/test_memory_checkpoint.py).
-CHECKPOINT_OPEN_DELIM = '===MRCALL-CHECKPOINT-BEGIN==='
+CHECKPOINT_OPEN_DELIM = '===PA2S-CHECKPOINT-BEGIN==='
+LEGACY_CHECKPOINT_OPEN_DELIM = '===MRCALL-CHECKPOINT-BEGIN==='
 
 FILE_TOOLS = ('Edit', 'Write', 'NotebookEdit', 'MultiEdit')
 COMMAND_TOOLS = ('Bash', 'BashOutput')
@@ -414,7 +416,7 @@ def scan_claude_session(path, state, light=False, deadline=None, memory=False):
                 text = text_of(message.get('content'))
                 if text.strip():
                     turn['final_answer'] = text
-                if CHECKPOINT_OPEN_DELIM in text:
+                if CHECKPOINT_OPEN_DELIM in text or LEGACY_CHECKPOINT_OPEN_DELIM in text:
                     # `ai-new` prints its hand-off block and then goes on (it runs a command and
                     # writes a closing line), so the block is usually not in the turn's final
                     # answer; the latest assistant text carrying one is kept for the reader.

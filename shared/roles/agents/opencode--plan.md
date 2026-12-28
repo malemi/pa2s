@@ -29,7 +29,7 @@ read-only handoff while spending as little CTO attention as the problem allows.
   choice is genuinely missing.
 - An installed-tool refusal or missing external prerequisite stops the blocked
   operation. Report its exact reason; use only documented authorized preflight
-  or recovery. Do not inspect/edit AI-kit through installation symlinks, change
+  or recovery. Do not inspect/edit PA²S through installation symlinks, change
   dependency policy/configuration or manufacture evidence in a downstream task.
 - Match planning depth to scope. A narrow change needs a short focused plan;
   architecture or migration work needs dependency, rollout, and risk detail.

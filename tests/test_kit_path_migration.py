@@ -429,3 +429,118 @@ def test_unrecognized_socket_refuses_without_mutation(home):
     assert result.returncode != 0, result.stdout + result.stderr
     assert 'unsafe object in relocated root' in result.stderr
     assert tree(root) == before
+
+
+@pytest.mark.parametrize('mode', ['copy', 'symlink'])
+def test_current_root_rename_preserves_retained_registrations(tmp_path, mode):
+    import shlex
+    import tarfile
+
+    previous = tmp_path / 'previous'
+    previous.mkdir()
+    archive = tmp_path / 'previous.tar'
+    subprocess.run(['git', 'archive', '-o', str(archive), 'v9.27.1'], cwd=ROOT, check=True)
+    with tarfile.open(archive) as source:
+        source.extractall(previous)
+    root = tmp_path / 'home'
+    root.mkdir()
+    kit = root / '.config/pa2s'
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('PA2S_', 'MRCALL_', 'XDG_', 'CLAUDE', 'CODEX', 'OPENCODE', 'ANTIGRAVITY'))}
+    commands = tmp_path / 'bin'
+    commands.mkdir()
+    cron_file = tmp_path / 'current.crontab'
+    crontab = commands / 'crontab'
+    crontab.write_text('#!/bin/sh\ncase "$1" in\n-l) if [ -f "$CRON_FIXTURE" ]; then cat "$CRON_FIXTURE"; else echo "no crontab for fixture" >&2; exit 1; fi ;;\n-) cat > "$CRON_FIXTURE" ;;\n*) exit 7 ;;\nesac\n')
+    crontab.chmod(0o700)
+    env.update(HOME=str(root), XDG_STATE_HOME=str(root / 'state'), PYTHONDONTWRITEBYTECODE='1',
+               PATH=f'{commands}:{os.environ["PATH"]}', CRON_FIXTURE=str(cron_file))
+
+    def run(*command):
+        proc = subprocess.run(list(map(str, command)), env=env, text=True, capture_output=True, timeout=120)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return proc.stdout
+
+    flags = ['--environment', 'opencode,agy,codex', '--mode', mode, '--on-exist', 'backup', '--yes']
+    run('bash', previous / 'install.sh', *flags, '--features', 'doc-harness,memory,scope-guard,verification-warnings,board,supervision')
+    flags = ['--environment', 'codex', '--mode', mode, '--on-exist', 'backup', '--yes']
+    run(sys.executable, kit / 'recall', 'on', 'opencode', 'agy')
+    run(sys.executable, kit / 'scope-guard/scope_guard_register.py', 'opencode', 'on')
+    run(sys.executable, kit / 'verification-warnings/register.py', 'opencode', 'on')
+    plugins = root / '.config/opencode/plugins'
+    hooks_path = root / '.gemini/config/hooks.json'
+    old = json.loads(hooks_path.read_text())
+    foreign = {'type': 'command', 'name': 'foreign', 'command': 'printf foreign'}
+    old['mrcall-memory']['Stop'].append(foreign)
+    old['mrcall-memory']['enabled'] = False
+    hooks_path.write_text(json.dumps(old))
+    activation = (kit / 'memory.on').read_bytes()
+    project = root / 'project'
+    project.mkdir()
+    run('git', 'init', '-q', project)
+    run(sys.executable, kit / 'board', '--project', project, '--runtime', 'codex', '--session-id', 'retained-fixture', 'post', 'Keep the earlier board entry')
+    board = root / 'state/pa2s/board/board.sqlite3'
+    assert board.is_file()
+    assert (root / '.gemini/config/AGENTS.md').read_text().startswith('<!-- mrcall-ai-kit:agy-agents:start -->')
+    assert (kit / 'supervision/control.py').is_file()
+    supervision_state = root / 'state/retained-supervision'
+    run(sys.executable, kit / 'supervision/cli.py', '--state-dir', supervision_state, 'status')
+    key = hashlib.sha256(str(supervision_state).encode()).hexdigest()[:16]
+    old_prefix = f'# mrcall-ai-kit:supervision:{key}:'
+    foreign_cron = '5 * * * * /foreign/job\n'
+    installed_cli = kit / 'supervision/cli.py'
+    previous_cli = installed_cli.resolve() if mode == 'symlink' else installed_cli
+    command = '* * * * * ' + shlex.join(['/usr/bin/env', '-i', f'HOME={root}', 'CODEX_HOME=' + str(root / '.codex'), 'PATH=/usr/bin', 'MRCALL_KIT_BOARD_HOME=' + str(root / 'state/pa2s/board'), sys.executable, str(previous_cli), '--state-dir', str(supervision_state), 'tick']) + ' >/dev/null 2>&1\n'
+    cron_file.write_text(foreign_cron + old_prefix + 'start\n' + command + old_prefix + 'end\n')
+    modified = root / '.config/opencode/commands/ai-resume.md'
+    modified_content = modified.read_text() + '\nLocal operator instruction.\n'
+    if modified.is_symlink():
+        modified.unlink()
+    modified.write_text(modified_content)
+    for feature in ('memory', 'scope-guard', 'verification-warnings'):
+        assert (plugins / f'mrcall-{feature}.ts').is_symlink()
+    collision = plugins / 'pa2s-memory.ts'
+    collision.write_text('Foreign plugin.')
+    before = tree(root)
+    refused = subprocess.run(['bash', str(ROOT / 'install.sh'), *flags, '--features', 'doc-harness,memory'],
+                             env=env, text=True, capture_output=True, timeout=120)
+    assert refused.returncode != 0 and 'current path occupied by a foreign plugin' in refused.stderr
+    assert tree(root) == before
+    collision.unlink()
+    run('bash', ROOT / 'install.sh', *flags, '--features', 'doc-harness,memory')
+    current = json.loads(hooks_path.read_text())
+    assert cron_file.read_text() == (foreign_cron + old_prefix + 'start\n' + command + old_prefix + 'end\n').replace(old_prefix, old_prefix.replace('mrcall-ai-kit', 'pa2s')).replace('MRCALL_KIT_BOARD_HOME=', 'PA2S_BOARD_HOME=').replace(str(previous_cli), str(installed_cli))
+    assert modified.read_text() == modified_content
+    assert (root / '.gemini/config/AGENTS.md').read_text().startswith('<!-- pa2s:agy-agents:start -->')
+    assert 'Keep the earlier board entry' in run(sys.executable, kit / 'board', '--project', project, 'feed')
+    output = run(sys.executable, '-c', '''
+import sys
+sys.path.insert(0, sys.argv[1])
+from board_app.envelope import render_peer_envelope
+from supervision.authority import CURRENT_MARKERS, LEGACY_MARKERS
+from memory.origin import classify
+message = render_peer_envelope({'id': 'bd-test', 'sequence': 1, 'kind': 'question', 'runtime': 'codex', 'session_id': 's', 'body': 'Question'}, 'event', '/project')
+assert message.startswith('PA2S_BOARD_MESSAGE ')
+assert 'PA2S_SUPERVISION_NOTICE ' in CURRENT_MARKERS and 'AI_KIT_SUPERVISION_NOTICE ' in LEGACY_MARKERS
+assert classify(message, None, None, None, False, True)[0] == 'kit'
+assert classify(message.replace('PA2S_BOARD_MESSAGE ', 'AI_KIT_BOARD_MESSAGE ', 1), None, None, None, False, True)[0] == 'kit'
+print(message.splitlines()[0])
+''', kit)
+    assert output.startswith('PA2S_BOARD_MESSAGE ')
+    assert current['mrcall-memory'] == {'Stop': [foreign], 'enabled': False}
+    assert current['pa2s-memory']['enabled'] is False
+    assert current['pa2s-memory']['Stop'][0]['name'] == 'pa2s-memory'
+    assert (kit / 'memory.on').read_bytes() == activation
+    for feature in ('memory', 'scope-guard', 'verification-warnings'):
+        assert (plugins / f'pa2s-{feature}.ts').is_symlink()
+        assert not os.path.lexists(plugins / f'mrcall-{feature}.ts')
+    run(sys.executable, kit / 'recall', 'on', 'agy')
+    assert json.loads(hooks_path.read_text())['pa2s-memory'].get('enabled') is not False
+    run('bash', ROOT / 'uninstall.sh', '--yes')
+    assert json.loads(hooks_path.read_text()) == {'mrcall-memory': {'Stop': [foreign], 'enabled': False}}
+    assert board.is_file()
+    assert cron_file.read_text() == foreign_cron
+    assert modified.read_text() == modified_content
+    assert not (kit / 'board').exists() and not (kit / 'supervision/control.py').exists()
+    assert not any((plugins / f'pa2s-{feature}.ts').is_symlink()
+                   for feature in ('memory', 'scope-guard', 'verification-warnings'))

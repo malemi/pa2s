@@ -49,6 +49,14 @@ answers no question.
 Delete rather than relocate. Moving unjustified code or text into another file
 lowers one file's line count and raises the system's total cost.
 
+## Put the user’s task first
+
+For tasks a coding agent can carry out, present the in-session request and its
+expected result first. Let the agent handle paths, identifiers, flags and
+coordination. Show setup steps when the user genuinely has to perform them,
+and keep the low-level commands available in the reference for automation and
+troubleshooting.
+
 ## Logs are exempt, entirely
 
 A log is a measurement instrument, and the name is literal: a rope thrown

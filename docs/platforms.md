@@ -17,7 +17,7 @@ rather than assumed uniform.
 | **Claude Code** | `get.sh --clients claude` (`~/.claude/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`; `recall` skill + lifecycle hooks (`Stop`, `StopFailure`, `SessionStart`, `SessionEnd`, `PreCompact`). Real-model handoff verified. After a compaction a resumed session gets its handoff back, a `claude -p` session its prompts, and a subagent nothing of its lead ([contract and evidence](https://github.com/malemi/pa2s/blob/main/docs/memory.md#automatic-uses)). | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/router`. | Pre-rendered `/ai-budget` `.md` roles (`execute`, `verify`, `reviewer`, `debugger`); experimental `supervisor` (same or cross-runtime with Codex). |
 | **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$ai-new`, `$ai-resume`, `$recall`; hooks (`Stop`, `SessionStart`, `SessionEnd`) via per-definition `/hooks` trust (renewed when a definition changes). Real-model handoff verified. | `$doc-create`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `supervisor` (same or cross-runtime with Claude Code). |
 | **Antigravity (`agy`)** | `get.sh --clients agy` (`~/.gemini/config/{skills,agents,AGENTS.md}`; also discovers `~/.agents/skills`) | Skills `/ai-new`, `/ai-resume`, `/recall`; flat hooks (`PreInvocation`, `Stop`) in `~/.gemini/config/hooks.json`, same-turn `after-compaction` restore, turn-end import. [Manual hand-offs and ID-free resume](https://github.com/malemi/pa2s/blob/main/docs/memory.md#the-checkpoint) verified on `1.5.32` and `1.6.2`. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `test-prune`, `ai-update-features`, `pa2s-tutorial`, `board` skill. | Session-model Markdown roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`); no native `supervisor` transport (participates via `recall` and `board`). |
-| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume` (fixture-only; **unverified with a real model**), `/recall`, and `mrcall-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/orchestrator` (`doc-harness`/`workers` for roles) and `/migrate-check`. | Pre-rendered `/ai-budget` `.md` roles (`verify`, `debugger`; plus `orchestration`/`workers`); uses `/orchestrator` rather than `supervisor`. |
+| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume` (fixture-only; **unverified with a real model**), `/recall`, and `pa2s-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/orchestrator` (`doc-harness`/`workers` for roles) and `/migrate-check`. | Pre-rendered `/ai-budget` `.md` roles (`verify`, `debugger`; plus `orchestration`/`workers`); uses `/orchestrator` rather than `supervisor`. |
 | **Muse Code (`muse`)** | No target of its own. Loads `~/.agents/skills` (`get.sh --clients codex`) and `~/.claude/skills` (`get.sh --clients claude`). | No session reader or hooks: a handoff written in Muse is not saved, and `recall` does not find Muse sessions. | Loads every kit skill it finds; none has been tried ([list](#muse-code)). | No role agents. |
 
 On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
@@ -36,7 +36,7 @@ the [user guide](user-guide.md#refresh-model-selections).
   restores context in-turn after automatic compaction, and registered Codex
   hooks require per-definition `/hooks` trust (renewed whenever a registered
   hook definition changes); OpenCode uses a `setup` plugin
-  (`mrcall-memory.ts`) and has no `PostToolUse` hook; Antigravity (`agy`) uses
+  (`pa2s-memory.ts`) and has no `PostToolUse` hook; Antigravity (`agy`) uses
   flat `PreInvocation` and `Stop` hooks in `~/.gemini/config/hooks.json`,
   excludes child subagent sessions, and omits `reread`, `shortcuts`, `scope-guard`,
   `verification-warnings`, and `supervision`.
@@ -70,8 +70,7 @@ the [user guide](user-guide.md#refresh-model-selections).
   web services hosted on another port of `127.0.0.1`. See [Shared board and local operator dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md).
 - **Private machine record vs. shared repo**: `recall` and `board` data stay
   privately on your machine under `~/.local/state/pa2s/` by default
-  (respecting `XDG_STATE_HOME`, `PA2S_MEMORY_HOME`, and `PA2S_BOARD_HOME`, with
-  legacy `MRCALL_KIT_*` fallback). A teammate who
+  (respecting `XDG_STATE_HOME`, `PA2S_MEMORY_HOME`, and `PA2S_BOARD_HOME`). A teammate who
   pulls your Git repository gets committed briefs, plans, and decisions under
   `docs/` and `AGENTS.md`, never your local session store.
 - **macOS**: [GitHub runs](https://github.com/malemi/pa2s/actions/workflows/tests.yml)

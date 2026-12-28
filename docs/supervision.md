@@ -21,15 +21,17 @@ registry, builds the task from them, shows the authority text exactly as Python
 renders it, the operator session and the identities, and creates the task.
 `supervision/POLICY.md` holds what the supervisor judges and
 `supervision/COMMANDS.md` every command, under
-`${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}`.
+`${PA2S_HOME:-$HOME/.config/pa2s}`.
 
 ```sh
-kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
+kit_root="${PA2S_HOME:-$HOME/.config/pa2s}"
 python3 "$kit_root/supervision/runtime.py" setup
 python3 "$kit_root/supervision/runtime.py" run --state-dir /absolute/state-root status
 ```
 
-Setup owns a private virtual environment with `websockets==16.1`. Python with
+Setup owns a private virtual environment with `websockets==16.1`. For an
+existing verified runtime, setup renames its predecessor ownership marker to
+`.pa2s-owned` without rebuilding the environment. Python with
 venv/pip and user crontab are prerequisites. Codex bindings require a running
 Codex app-server and a supervisor whose tools can reach its local control socket
 and the state directory. The kit diagnoses failure; it does not alter sandbox or
@@ -54,7 +56,7 @@ these records alone.
 **Origin of messages.** Every message the kit sends is recorded first in one
 ledger for the account; a send the ledger cannot record is not made. A user
 message is a kit message when the ledger holds it or it opens with a kit
-envelope, inter-agent where the runtime marks it, of unknown origin when it is
+envelope (current or predecessor), inter-agent where the runtime marks it, of unknown origin when it is
 older than the ledger, and the operator's otherwise. Only operator messages enter
 the registry, and only registry entries or operator-written configuration entries
 can be cited. This is provenance for well-behaved runs, not authentication. The
@@ -197,7 +199,7 @@ each `task-state` request to preserve them.
    task. Confirm all are paused across all roots before resuming any.
 
    ```sh
-   kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
+   kit_root="${PA2S_HOME:-$HOME/.config/pa2s}"
    supervision_cli() {
      python3 "$kit_root/supervision/runtime.py" run --state-dir "$state_root" "$@"
    }
@@ -297,7 +299,9 @@ tick dispatches at most ten. Overlapping ticks skip the held lock. Task edits,
 pause, cancellation and detachment invalidate old executions and pending
 convergence reviews. A verdict for a removed target is never redirected.
 Dashboard launches and kit cron changes, including role-model refresh scheduling,
-share a per-user lock. A competing operation fails immediately. Retry after the first finishes. Check
+share a per-user lock, including predecessor kit releases using the existing
+lock address. A competing operation fails immediately. Retry after the first
+finishes. Check
 `ledger_problems` on activation and deactivation results for committed
 binding changes with incomplete ledger cleanup. External crontab writers
 do not share the lock. An uncertain send is
@@ -479,7 +483,7 @@ Ordinary supervision installation supplies dormant assets. Default setup uses th
 current UID, GID and HOME for controller, native bridge, candidate and checker:
 
 ```sh
-kit_root="${PA2S_HOME:-${MRCALL_KIT_HOME:-$HOME/.config/pa2s}}"
+kit_root="${PA2S_HOME:-$HOME/.config/pa2s}"
 goal_root="$HOME/.local/state/pa2s/goals"
 python3 -I "$kit_root/supervision/goal_setup.py" --root "$goal_root" \
   --websockets-source /absolute/websockets --cadence-seconds 180 \
@@ -505,7 +509,8 @@ reserve stop, limits and acceptance changes for the operator.
 The optional `--mode protected` deployment retains root-owned runtime/state,
 distinct non-root agent/verifier UID/GID/home options and Linux PID/mount namespaces.
 It requires root and CAP_SYS_ADMIN. Its shipped `goal.service` is a root systemd
-template for `/var/lib/mrcall-ai-kit-goals`, not a requirement for local mode.
+template for `/var/lib/pa2s-goals`, not a requirement for local mode. A user-level
+kit update does not edit or relocate a previously provisioned protected service.
 Existing configuration without `mode` retains protected behavior. Protected mode
 still cannot protect an agent account with unrestricted sudo. Neither setup mode
 creates users or changes privilege policy. Claude/OpenCode goal targets remain

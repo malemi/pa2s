@@ -80,7 +80,7 @@ def facts(store, task):
 
 
 def command(runtime, directory, prompt, codex_path, claude_path):
-    override = os.environ.get('MRCALL_SUPERVISION_REVIEW_COMMAND')
+    override = (os.environ.get('PA2S_SUPERVISION_REVIEW_COMMAND') or os.environ.get('MRCALL_SUPERVISION_REVIEW_COMMAND'))
     if override:
         return json.loads(override) + [str(directory)]
     if runtime == 'codex':
@@ -383,7 +383,7 @@ def deliver(store, transport, task, now=None):
         return None
     event = str(uuid.uuid4())
     message = authority.render(task, 'THE CONVERGENCE REVIEW', pending['text'], store.registry_message, store.spend(task),
-                               'AI_KIT_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event, 'task_id': task['id'], 'review_id': pending['review_id']}))
+                               'PA2S_SUPERVISION_MESSAGE ' + json.dumps({'event_id': event, 'task_id': task['id'], 'review_id': pending['review_id']}))
     # First transaction: re-validate, then commit the pending message as gone for good and the delivery
     # row as dispatched (uncertain) before anything is actually sent. From here on a failure can delay
     # settling the delivery, but it can never cause a second send, since no retry ever finds a pending

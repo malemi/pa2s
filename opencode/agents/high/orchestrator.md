@@ -122,7 +122,7 @@ what only the CTO holds.
 External prerequisites and installed-tool refusals are scope boundaries, not
 authority to investigate or repair the tool's repository. Stop the blocked
 operation, report its exact reason, and use only documented authorized
-preflight/recovery commands. Never follow kit-home symlinks into AI-kit source,
+preflight/recovery commands. Never follow kit-home symlinks into PA²S source,
 relax compatibility policy, change client configuration or invent evidence
 during a downstream task. Kit diagnosis/repair requires an explicit kit task.
 

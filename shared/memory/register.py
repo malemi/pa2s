@@ -1,4 +1,4 @@
-"""Register the mrcall-ai-kit memory feature (`recall on` / `recall off`).
+"""Register PA²S memory feature (`recall on` / `recall off`).
 
 Owned by the packaging stream of milestone M2
 (docs/execution-plans/2026-12-06-session-recall.md). This module is the one
@@ -175,7 +175,7 @@ GENERIC_HOOK_TIMEOUT_SECONDS = 15
 def hook_for(event: str, runtime: str) -> dict[str, object]:
     hook: dict[str, object] = {"type": "command", "command": command(event, runtime)}
     if runtime == "agy":
-        hook["name"] = "mrcall-memory"
+        hook["name"] = AGY_HOOK_GROUP
     # Claude Code gives a SessionEnd hook about 1.4s (probe,
     # memory-probes-20261207/claude/NOTES.txt); Codex caps SessionEnd at 3s
     # regardless of what is asked (probe, .../codex/FINDINGS.txt Q2 EXTRA SRC).
@@ -400,11 +400,61 @@ def atomic_json(path: Path, value: dict[str, object], dry_run: bool) -> None:
         tmp.unlink(missing_ok=True)
 
 
-AGY_HOOK_GROUP = "mrcall-memory"
+AGY_HOOK_GROUP = "pa2s-memory"
+LEGACY_AGY_HOOK_GROUP = "mrcall-memory"
 
 
 def _hooks_key(runtime: str) -> str:
     return AGY_HOOK_GROUP if runtime == "agy" else "hooks"
+
+
+def _registered_hook_groups(value, runtime):
+    keys = (AGY_HOOK_GROUP, LEGACY_AGY_HOOK_GROUP) if runtime == "agy" else ("hooks",)
+    return [value[key] for key in keys if isinstance(value.get(key), dict)]
+
+
+def _migrate_agy_group(value):
+    """Move only our per-event commands; preserve foreign entries and their group state."""
+    legacy = value.get(LEGACY_AGY_HOOK_GROUP)
+    if not isinstance(legacy, dict):
+        return False
+    owned = {
+        event: [entry for entry in entries if _owned_hook_in_slot(entry, "agy") is not None]
+        for event, entries in legacy.items() if isinstance(entries, list)
+    }
+    owned = {event: entries for event, entries in owned.items() if entries}
+    if not owned:
+        return False
+    current = value.get(AGY_HOOK_GROUP)
+    if current is None:
+        current = {}
+        if "enabled" in legacy:
+            current["enabled"] = legacy["enabled"]
+        value[AGY_HOOK_GROUP] = current
+    elif not isinstance(current, dict):
+        raise RuntimeError("canonical Antigravity memory hook group is foreign or malformed")
+    elif (current.get("enabled") is False) != (legacy.get("enabled") is False):
+        raise RuntimeError("Antigravity memory hook groups have conflicting enabled states")
+    for event, entries in owned.items():
+        target = current.setdefault(event, [])
+        if not isinstance(target, list):
+            raise RuntimeError(f"canonical Antigravity memory event {event} is malformed")
+        # Only one owned handler per event, including an interrupted earlier migration.
+        others = [entry for entry in target if _owned_hook_in_slot(entry, "agy") is None]
+        if event in AGY_EVENTS:
+            others.append(hook_for(event, "agy"))
+        if others:
+            current[event] = others
+        else:
+            current.pop(event, None)
+        remaining = [entry for entry in legacy[event] if _owned_hook_in_slot(entry, "agy") is None]
+        if remaining:
+            legacy[event] = remaining
+        else:
+            del legacy[event]
+    if not any(key != "enabled" for key in legacy):
+        value.pop(LEGACY_AGY_HOOK_GROUP, None)
+    return True
 
 
 def _is_flat_runtime(runtime: str) -> bool:
@@ -421,15 +471,11 @@ def _owned_hook_in_slot(slot: object, runtime: str) -> dict[str, object] | None:
 
 def registered_events(runtime: str) -> set[str]:
     value = read_json(settings_path(runtime))
-    hooks = value.get(_hooks_key(runtime), {})
-    if not isinstance(hooks, dict):
-        return set()
-    found = set()
-    for event in hooks:
-        groups = hooks.get(event)
-        if isinstance(groups, list) and any(_owned_hook_in_slot(group, runtime) is not None for group in groups):
-            found.add(event)
-    return found
+    return {
+        event for hooks in _registered_hook_groups(value, runtime)
+        for event, groups in hooks.items()
+        if isinstance(groups, list) and any(_owned_hook_in_slot(group, runtime) is not None for group in groups)
+    }
 
 
 def _owned_hook_in_group(group: object) -> dict[str, object] | None:
@@ -477,7 +523,7 @@ def current_events(runtime: str) -> set[str]:
     return found
 
 
-def refresh_registered_commands(runtime: str, dry_run: bool) -> bool:
+def refresh_registered_commands(runtime: str, dry_run: bool, *, rename: bool = True) -> bool:
     """Review round 2, finding 2: upgrades the `command`/`timeout` of each event this runtime
     ALREADY has one of the kit's own groups under, to whatever `hook_for` would write right now
     -- never adds an event, and scans every key `hooks` itself actually holds, not only
@@ -491,17 +537,19 @@ def refresh_registered_commands(runtime: str, dry_run: bool) -> bool:
     still remove that stale entry rather than leave it registered (and paid for on every tool
     call) forever.
 
-    `opencode` has no per-event command/timeout to refresh at all (its own group is a single
-    symlink, `mutate_opencode`'s own concern); this is always a no-op for it. Returns whether
-    anything actually changed."""
+    On OpenCode, move the owned predecessor plugin link to the current name.
+    Returns whether anything actually changed."""
     if runtime == "opencode":
-        return False
+        return mutate_opencode(True, dry_run) if rename and opencode_enabled() else False
     path = settings_path(runtime)
     value = read_json(path)
-    hooks = value.get(_hooks_key(runtime))
+    changed = runtime == "agy" and rename and _migrate_agy_group(value)
+    hooks_key = LEGACY_AGY_HOOK_GROUP if runtime == "agy" and not rename else _hooks_key(runtime)
+    if hooks_key not in value:
+        hooks_key = _hooks_key(runtime)
+    hooks = value.get(hooks_key)
     if not isinstance(hooks, dict):
         return False
-    changed = False
     expected = set(events(runtime))
     for event in list(hooks.keys()):
         groups = hooks.get(event)
@@ -517,6 +565,8 @@ def refresh_registered_commands(runtime: str, dry_run: bool) -> bool:
                     hooks.pop(event, None)
             continue
         expected_hook = hook_for(event, runtime)
+        if runtime == "agy":
+            expected_hook["name"] = hooks_key
         for group in groups:
             owned = _owned_hook_in_slot(group, runtime)
             if owned is None:
@@ -529,15 +579,17 @@ def refresh_registered_commands(runtime: str, dry_run: bool) -> bool:
                     owned["type"] = expected_hook["type"]
                 changed = True
     if not hooks:
-        value.pop(_hooks_key(runtime), None)
+        value.pop(hooks_key, None)
     if changed:
         atomic_json(path, value, dry_run)
     return changed
 
 
 def _agy_group_disabled(value: dict[str, object]) -> bool:
-    hooks = value.get(_hooks_key("agy"))
-    return isinstance(hooks, dict) and hooks.get("enabled") is False
+    return any(hooks.get("enabled") is False and any(
+        isinstance(entries, list) and any(_owned_hook_in_slot(entry, "agy") is not None for entry in entries)
+        for entries in hooks.values()
+    ) for hooks in _registered_hook_groups(value, "agy"))
 
 
 def json_enabled(runtime: str) -> bool:
@@ -552,6 +604,31 @@ def json_enabled(runtime: str) -> bool:
 def mutate_json(runtime: str, enable: bool, dry_run: bool) -> bool:
     path = settings_path(runtime)
     value = read_json(path)
+    if runtime == "agy" and not enable:
+        changed = False
+        for key in (AGY_HOOK_GROUP, LEGACY_AGY_HOOK_GROUP):
+            hooks = value.get(key)
+            if not isinstance(hooks, dict):
+                continue
+            removed = False
+            for event, entries in list(hooks.items()):
+                if not isinstance(entries, list):
+                    continue
+                kept = [entry for entry in entries if _owned_hook_in_slot(entry, runtime) is None]
+                if kept != entries:
+                    removed = True
+                    if kept:
+                        hooks[event] = kept
+                    else:
+                        del hooks[event]
+            if removed:
+                changed = True
+                if not any(event != "enabled" for event in hooks):
+                    value.pop(key, None)
+        if changed:
+            atomic_json(path, value, dry_run)
+        return changed
+    changed = runtime == "agy" and _migrate_agy_group(value)
     hooks_key = _hooks_key(runtime)
     hooks = value.get(hooks_key)
     if hooks is None and not enable:
@@ -561,7 +638,6 @@ def mutate_json(runtime: str, enable: bool, dry_run: bool) -> bool:
         value[hooks_key] = hooks
     if not isinstance(hooks, dict):
         raise RuntimeError(f"{path}: `{hooks_key}` must be a JSON object")
-    changed = False
     if runtime == "agy" and enable and hooks.get("enabled") is False:
         hooks.pop("enabled", None)
         changed = True
@@ -602,34 +678,45 @@ def mutate_json(runtime: str, enable: bool, dry_run: bool) -> bool:
 
 
 def opencode_plugin() -> Path:
-    return home() / ".config" / "opencode" / "plugins" / "mrcall-memory.ts"
+    return home() / ".config" / "opencode" / "plugins" / "pa2s-memory.ts"
+
+
+def legacy_opencode_plugin() -> Path:
+    return opencode_plugin().with_name("mrcall-memory.ts")
+
+
+def _owned_plugin(path):
+    return path.is_symlink() and path.lstat().st_uid == os.getuid() and path.resolve(strict=False) == opencode_adapter().resolve(strict=False)
 
 
 def opencode_enabled() -> bool:
-    active = opencode_plugin()
-    source = opencode_adapter()
-    return active.is_symlink() and active.resolve(strict=False) == source.resolve(strict=False)
+    return any(_owned_plugin(path) for path in (opencode_plugin(), legacy_opencode_plugin()))
 
 
 def mutate_opencode(enable: bool, dry_run: bool) -> bool:
     active = opencode_plugin()
+    legacy = legacy_opencode_plugin()
     source = opencode_adapter()
+    owned_active, owned_legacy = _owned_plugin(active), _owned_plugin(legacy)
     if enable:
         if not source.exists():
             raise RuntimeError(f"memory OpenCode plugin is not installed: {source}")
-        if active.exists() or active.is_symlink():
-            if opencode_enabled():
-                return False
+        if (active.exists() or active.is_symlink()) and not owned_active:
             raise RuntimeError(f"refusing to replace foreign OpenCode plugin: {active}")
         if not dry_run:
-            active.parent.mkdir(parents=True, exist_ok=True)
-            active.symlink_to(source)
-        return True
-    if opencode_enabled():
-        if not dry_run:
-            active.unlink()
-        return True
-    return False
+            if not owned_active:
+                active.parent.mkdir(parents=True, exist_ok=True)
+                active.symlink_to(source)
+                if owned_legacy:
+                    legacy.unlink()
+            elif owned_legacy:
+                legacy.unlink()
+        return not owned_active or owned_legacy
+    if not dry_run:
+        for path, owned in ((active, owned_active), (legacy, owned_legacy)):
+            if owned:
+                path.unlink()
+    return owned_active or owned_legacy
 
 
 def _file_contains_all(path: Path, markers: tuple[str, ...]) -> bool:
@@ -646,27 +733,27 @@ def _has_recall_skill(path: Path) -> bool:
     return any(_file_contains_all(path, (name, "recall")) for name in ("PA2S_HOME", "MRCALL_KIT_HOME"))
 
 
+def _has_checkpoint_skill(path):
+    return any(_file_contains_all(path, (marker,)) for marker in (
+        "===PA2S-CHECKPOINT-BEGIN===", "===MRCALL-CHECKPOINT-BEGIN==="
+    ))
+
+
 def _has_kit_client_files(runtime: str) -> bool:
     if runtime == "opencode":
         return opencode_adapter().exists()
     if runtime == "claude":
         return _has_recall_skill(
             home() / ".claude" / "skills" / "recall" / "SKILL.md"
-        ) or _file_contains_all(
-            home() / ".claude" / "commands" / "ai-new.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
-        )
+        ) or _has_checkpoint_skill(home() / ".claude" / "commands" / "ai-new.md")
     if runtime == "codex":
         return _has_recall_skill(
             home() / ".agents" / "skills" / "recall" / "SKILL.md"
-        ) or _file_contains_all(
-            home() / ".agents" / "skills" / "ai-new" / "SKILL.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
-        )
+        ) or _has_checkpoint_skill(home() / ".agents" / "skills" / "ai-new" / "SKILL.md")
     if runtime == "agy":
         return _has_recall_skill(
             agy_config_dir() / "skills" / "recall" / "SKILL.md"
-        ) or _file_contains_all(
-            agy_config_dir() / "skills" / "ai-new" / "SKILL.md", ("===MRCALL-CHECKPOINT-BEGIN===",)
-        )
+        ) or _has_checkpoint_skill(agy_config_dir() / "skills" / "ai-new" / "SKILL.md")
     return False
 
 
@@ -929,7 +1016,7 @@ def state() -> dict[str, object]:
         disabled_in_cfg = runtime == "agy" and bool(present) and _agy_group_disabled(read_json(settings_path("agy")))
         if disabled_in_cfg:
             todo.append(
-                "Antigravity CLI has the `mrcall-memory` hook group disabled (`enabled = false`); "
+                "Antigravity CLI has its PA²S memory hook group disabled (`enabled = false`); "
                 "run `recall on agy` (or remove `enabled = false` in ~/.gemini/config/hooks.json) to re-enable it"
             )
         result[runtime] = {

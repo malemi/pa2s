@@ -1,5 +1,5 @@
 /**
- * mrcall-ai-kit memory plugin for OpenCode 2 (Promise plugin API; no `effect` import needed for
+ * PA²S memory plugin for OpenCode 2 (Promise plugin API; no `effect` import needed for
  * this plugin's own logic — `ctx.session.hook` and `ctx.event.subscribe` both accept the plain
  * async-function/async-iterable shapes the Promise API defines, confirmed against the installed
  * 2.0.32 source).
@@ -60,7 +60,7 @@
  *
  * Client limit, stated rather than worked around: the text this plugin adds through the
  * `context` hook is never stored by OpenCode itself in any `session_message` row, so the
- * client's own record cannot show it; this plugin's own debug log (`MRCALL_MEMORY_DEBUG`) and
+ * client's own record cannot show it; this plugin's own debug log (`PA2S_MEMORY_DEBUG`) and
  * the store's record of the `recall slice after-compaction` call that produced it are the only
  * evidence it was delivered.
  */
@@ -70,7 +70,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { createCompactionDelivery } from "./memory-delivery.js"
 
-const DEBUG = process.env.MRCALL_MEMORY_DEBUG
+const DEBUG = process.env.PA2S_MEMORY_DEBUG || process.env.MRCALL_MEMORY_DEBUG
 function dbg(...args: unknown[]): void {
   if (!DEBUG) return
   try { appendFileSync(DEBUG, JSON.stringify(args) + "\n") } catch {}
@@ -153,7 +153,7 @@ async function checkStoreForCompaction(directory: string, sessionID: string): Pr
 }
 
 export default {
-  id: "mrcall-memory",
+  id: "pa2s-memory",
   async setup(ctx: any) {
     dbg("setup-start")
     const delivery = createCompactionDelivery()

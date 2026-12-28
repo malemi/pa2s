@@ -672,7 +672,7 @@ def finalize(record, checker, context_id):
     try:
         for number, (path, data) in enumerate(changes):
             write_bytes(path, data, original[str(path)][1])
-            barrier = os.environ.get("MRCALL_DOC_COMPLETION_TEST_BARRIER")
+            barrier = os.environ.get("PA2S_DOC_COMPLETION_TEST_BARRIER")
             if barrier and number == 0:
                 signal = Path(barrier)
                 require(signal.is_absolute() and not signal.resolve().is_relative_to(root), "test barrier must be outside repository content")

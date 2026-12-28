@@ -12,7 +12,7 @@ import websockets
 ROOT = Path(__file__).resolve().parents[1]
 # Ends a command that hangs. An install starts a process or more for every asset, and takes a minute on a busy machine.
 COMMAND_LIMIT = 600
-EVIDENCE = Path(tempfile.gettempdir()) / 'mrcall-ai-kit/supervisor-m4-install'
+EVIDENCE = Path(tempfile.gettempdir()) / 'pa2s/supervisor-m4-install'
 
 
 class InstallTests(unittest.TestCase):
@@ -41,7 +41,7 @@ else:
         executable.chmod(0o700)
         self.env = {**os.environ, 'HOME': str(self.home), 'CODEX_HOME': str(self.home / '.codex'),
                     'XDG_STATE_HOME': str(self.home / '.local/state'), 'XDG_CONFIG_HOME': str(self.home / '.config'),
-                    'MRCALL_KIT_HOME': str(self.kit), 'PYTHONDONTWRITEBYTECODE': '1',
+                    'PA2S_HOME': str(self.kit), 'PYTHONDONTWRITEBYTECODE': '1',
                     'PYTHONPATH': str(Path(websockets.__file__).resolve().parent.parent),
                     'PATH': str(binary) + os.pathsep + os.environ['PATH'], 'CRONTAB_FIXTURE_FILE': str(self.crontab)}
         EVIDENCE.mkdir(parents=True, exist_ok=True)
