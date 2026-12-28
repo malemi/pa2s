@@ -58,6 +58,16 @@ status: completed
   original and renewed artifacts, actual result references and raw reports are
   retained under Git metadata `doc-completion/ux-human-first-cli/`.
 
+- Release CI remains open at `3f9e12c`. The exact [release run](https://github.com/malemi/pa2s/actions/runs/52368587604)
+  passes Linux, but both macOS ARM64 attempts end before allocation, with no
+  runner or test steps. The subsequent bounded public-runner probe at 20:10 UTC
+  on 2026-12-28 finds earlier `macos-26` job completions and earlier
+  `macos-15` allocations, with no fresh `macos-15` acquisition or completion
+  after the second failure. This does not establish a general outage or current
+  availability of another pool. The completed development gates remain valid at
+  `49cfb29`; prior macOS success does not satisfy the exact release commit gate.
+  The release-only CI recovery amendment below requires a fresh plan review.
+
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.
 This is substantial work: it changes installed command contracts and persistent
@@ -422,6 +432,54 @@ Use the configured release on `main` only after the closure gate succeeds, with
 release CI and site checks. If P1/P2 are concurrently integrated, coordinate one
 release after all relevant independent gates, never release a partial update as
 complete. Do not commit unrelated untracked reports or data.
+
+### Release CI allocation recovery amendment
+
+Publication remains open while development stays completed. After a fresh
+review approves this amendment, one implementation worker owns only
+`.github/workflows/tests.yml`. Reuse the two existing jobs and add an explicit
+`workflow_dispatch` with a standard hosted macOS runner choice and a
+`macos_only` boolean (default false). Use `macos-15-intel` as the automatic
+push/pull-request runner and manual default: its Apple toolchain passed at
+`baac511`, while the current `macos-15` ARM64 release attempts failed to acquire.
+The permitted runner choices are `macos-15-intel`, `macos-15`, `macos-26`, and
+`macos-26-intel`, the [standard free public-repository labels](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+listed on 2026-12-28. The prior public `macos-26` completion gives a reason to
+try that label, not a guarantee of allocation or portable-toolchain support.
+Use only standard free hosted runners.
+
+Pushes to `main` and pull requests always schedule both jobs. Manual dispatch
+also schedules both by default; only the explicit macOS-only recovery omits
+Linux when an actual successful Linux job for the same candidate already
+exists. Preserve job IDs and names, event-specific exact commit checkout, full
+Git history, permissions, timeouts, Linux commands and conditions, and every
+macOS step, its system-only PATH and Apple Bash 3.2 and Python 3.9 preflight.
+An acquired image with a different system toolchain fails preflight and cannot
+qualify. Change only scheduling and runner choice, with no product, test-command
+or assertion change. Check the exact workflow diff and syntax before integration
+review, including the automatic full and default manual paths and the explicit
+macOS-only condition.
+
+After the workflow integration review, the lead reconciles and rebinds the
+release-preparation documentation completion evidence before freezing the exact
+candidate on `main`. Verify the automatic run for that SHA schedules both jobs.
+Use `gh workflow run tests.yml --ref main -f macos_runner=LABEL -f macos_only=true`
+for an additional macOS allocation when needed and confirm the dispatched run's
+`headSha` is exactly the frozen release SHA. Linux and macOS must both actually
+execute and pass on that same SHA, including the same workflow and test commands.
+They may pass in separate runs. A skipped Linux job in a macOS-only dispatch or
+a canceled/unallocated macOS job supplies no success evidence. If one pool fails
+to allocate or its preflight fails, try another supported label on the same SHA;
+inspect actual test failures as defects. Cancel duplicate attempts only after
+corresponding successful coverage is established. Record run/job IDs, exact
+head SHA, requested label, actual runner allocation, system preflight, all job
+and step conclusions and test counts. Retain the prior failures. Keep exact
+post-freeze CI evidence in the existing task evidence and do not alter the frozen
+commit to record its own test results. Re-run both jobs on a changed candidate.
+No tag is created until both jobs pass on the frozen commit and the release
+preparation gate is valid for it. If no eligible pool completes, publication
+remains pending; the prior development and portable-toolchain evidence remains
+bounded to what actually ran.
 
 ## Failure, rollback and remaining limits
 
