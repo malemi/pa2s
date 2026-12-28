@@ -10,6 +10,22 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: Standard hosted macOS runner
+        type: choice
+        required: true
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-26
+          - macos-26-intel
+      macos_only:
+        description: Run only the macOS job (diagnostic allocation)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +33,7 @@ permissions:
 jobs:
   linux:
     name: Linux, whole suite
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.macos_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -77,9 +94,14 @@ jobs:
 
   macos:
     name: macOS, Apple's bash and Python
-    # The ARM64 pool provides macOS 15 and the portable Apple toolchain validated below.
-    # Its hosted runner allocation is separate from the Intel pool.
-    runs-on: macos-15
+    # The Intel macOS 15 runner has passed the system-toolchain checks below.
+    # A manual dispatch can select another standard hosted runner pool.
+    runs-on: >-
+      ${{ github.event_name == 'workflow_dispatch' &&
+          (inputs.macos_runner == 'macos-15' && 'macos-15' ||
+           inputs.macos_runner == 'macos-26' && 'macos-26' ||
+           inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel') ||
+          'macos-15-intel' }}
     timeout-minutes: 30
     env:
       # Only what every Mac has: nothing from Homebrew or from the runner's own tools.
