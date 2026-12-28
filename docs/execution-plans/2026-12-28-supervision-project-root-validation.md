@@ -59,6 +59,37 @@ non-repository child correctly. Keep the foreign `/tmp/.git` untouched.
   repair and require a fresh amendment review, renewed milestone checks and
   scoped final approval. Release and publication remain pending.
 
+- Renewed M1 is approved at `e84b4af`, integrated at `ad350a7`. The retained
+  refresh verifies the five related supervision modules together, writes
+  dependencies before importers, preserves the group and associated cron when
+  a required member cannot be verified, and converges after interruption.
+  The original three CI failures pass locally. Actual partial updates from
+  v9.27.1 and v9.28.0 pass in copy and symlink modes, as do the v9.25.1
+  compatibility update and v9.24.0 unchanged-package hold in both modes.
+  The seven tagged predecessors pass 164 logical import stages. The final
+  migration suite passes 38 cases and installed integration passes 3.
+  The unchanged dashboard (23), environment migration (13) and original
+  default `/tmp` VETO (1) results carry over from the preceding revision.
+  The dashboard test permits only fixture-scoped read-only Git discovery.
+  The foreign `/tmp/.git` remains untouched. A missing primary without a
+  retained refresh trigger requires explicit reinstall; pre-v9.24.0
+  directory migration with a modified store remains unverified.
+- Renewed M2 is approved at `02a2cbf`. An independent actual v9.28.0 symlink
+  supervision/dashboard installation updated with only `doc-harness` passes
+  all 15 commands, including actual runtime status, CLI/dashboard preview,
+  logical installed imports of all five updated modules and uninstall. User
+  data, installed modes, foreign files/configuration and cron survive; no
+  optional board or memory package leaks from a checkout. The prior six-case
+  resolver/VETO evidence remains applicable by identity of all 11 measured
+  product blobs. The tagged archive lacks Git metadata, so maintenance status
+  correctly reports 18 unavailable source provenances and one earlier unknown
+  dashboard selection. Unselected `COMMANDS.md` remains the predecessor's
+  bytes; the current reference was checked on the earlier fresh copy install.
+  The supervision and user guides document the exact retained-group triggers,
+  hold and explicit recovery. No live model or live cron activation is part
+  of the renewed probe. Renewed reviews and evidence are retained under Git
+  metadata `doc-completion/ux-supervision-project-root-validation-renewal/`.
+
 ## Milestones and ownership
 
 | Milestone | Deliverable | Owner and dependency |
