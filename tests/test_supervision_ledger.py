@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +71,84 @@ class LedgerTests(unittest.TestCase):
         symlinked_parent.symlink_to(parent_link_target)
         with self.assertRaisesRegex(LedgerError, 'symlink'):
             Ledger(symlinked_parent / 'ledger.sqlite3')
+
+    def test_transient_journal_disappearance_during_preflight(self):
+        path = self.root / 'ledger.sqlite3'
+        Ledger(path).close()
+        journal = path.with_name(path.name + '-journal')
+        journal.touch(mode=0o600)
+        checked = []
+        lstat = Path.lstat
+
+        def vanish(leaf, *args, **kwargs):
+            if leaf == journal:
+                checked.append(leaf)
+                journal.unlink(missing_ok=True)
+            return lstat(leaf, *args, **kwargs)
+
+        with patch.object(Path, 'lstat', vanish):
+            store = Ledger(path)
+        try:
+            client_id = str(uuid.uuid4())
+            store.record(client_id, str(uuid.uuid4()), 'board', '/state/root')
+            self.assertEqual(store.known([client_id]), {client_id})
+            self.assertEqual(checked, [journal])
+        finally:
+            store.close()
+
+    def test_unsafe_optional_sidecars_refused(self):
+        path = self.root / 'ledger.sqlite3'
+        Ledger(path).close()
+        target = self.root / 'target'
+        target.touch(mode=0o600)
+        for suffix in ('-wal', '-shm', '-journal'):
+            sidecar = path.with_name(path.name + suffix)
+            with self.subTest(suffix=suffix, kind='dangling symlink'):
+                sidecar.symlink_to(self.root / 'missing')
+                with self.assertRaisesRegex(LedgerError, 'unsafe'):
+                    Ledger(path)
+                self.assertTrue(sidecar.is_symlink())
+                sidecar.unlink()
+            with self.subTest(suffix=suffix, kind='directory'):
+                sidecar.mkdir(mode=0o700)
+                with self.assertRaisesRegex(LedgerError, 'unsafe'):
+                    Ledger(path)
+                sidecar.rmdir()
+            with self.subTest(suffix=suffix, kind='permissions'):
+                sidecar.touch(mode=0o600)
+                sidecar.chmod(0o644)
+                with self.assertRaisesRegex(LedgerError, 'unsafe'):
+                    Ledger(path)
+                sidecar.unlink()
+            with self.subTest(suffix=suffix, kind='hardlink'):
+                os.link(target, sidecar)
+                with self.assertRaisesRegex(LedgerError, 'hard-linked'):
+                    Ledger(path)
+                sidecar.unlink()
+
+    def test_optional_preflight_does_not_ignore_other_errors_or_mandatory_main_leaf(self):
+        path = self.root / 'ledger.sqlite3'
+        journal = path.with_name(path.name + '-journal')
+        lstat = Path.lstat
+
+        def inaccessible(leaf, *args, **kwargs):
+            if leaf == journal:
+                raise PermissionError('sidecar access denied')
+            return lstat(leaf, *args, **kwargs)
+
+        with patch.object(Path, 'lstat', inaccessible):
+            with self.assertRaisesRegex(PermissionError, 'sidecar access denied'):
+                Ledger(path)
+        self.assertFalse(path.exists())
+
+        def remove_after_open(leaf, *args, **kwargs):
+            if leaf == path and path.exists():
+                path.unlink()
+            return lstat(leaf, *args, **kwargs)
+
+        with patch.object(Path, 'lstat', remove_after_open):
+            with self.assertRaises(FileNotFoundError):
+                Ledger(path)
 
     def test_record_is_idempotent_and_refuses_second_session(self):
         store = Ledger(self.root / 'ledger.sqlite3')

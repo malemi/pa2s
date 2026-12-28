@@ -852,9 +852,10 @@ deliver_entry_inline(home, during, transport_for=lambda _: Interrupted())
         def send(entry):
             try:
                 barrier.wait(5)
-                results.append(deliver_entry_inline(
+                result = deliver_entry_inline(
                     self.board_home, entry, env=self.env, transport_for=lambda _: transport,
-                )['state'])
+                )
+                results.append((result['state'], result.get('last_error')))
             except BaseException as exc:
                 errors.append(exc)
 
@@ -865,7 +866,7 @@ deliver_entry_inline(home, during, transport_for=lambda _: Interrupted())
             thread.join(15)
         self.assertFalse(any(thread.is_alive() for thread in threads))
         self.assertEqual(errors, [])
-        self.assertEqual(sorted(results), ['delivered'] * 6 + ['rate_limited'])
+        self.assertEqual(sorted(state for state, _ in results), ['delivered'] * 6 + ['rate_limited'], results)
         with RouterStore(self.board_home, read_only=True) as rs:
             self.assertEqual(rs.recent_push_counts(proj, 'codex', 'race-target'), (6, 12))
 
@@ -884,7 +885,7 @@ deliver_entry_inline(home, during, transport_for=lambda _: Interrupted())
             thread.join(15)
         self.assertFalse(any(thread.is_alive() for thread in threads))
         self.assertEqual(errors, [])
-        self.assertEqual(sorted(results), ['delivered'] * 8 + ['rate_limited'])
+        self.assertEqual(sorted(state for state, _ in results), ['delivered'] * 8 + ['rate_limited'], results)
         with RouterStore(self.board_home, read_only=True) as rs:
             self.assertEqual(rs.recent_push_counts(proj, 'codex', 'race-target'), (6, 20))
 

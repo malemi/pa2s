@@ -158,9 +158,9 @@ class Ledger:
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._private(parent, directory=True)
         for suffix in ('', '-wal', '-shm', '-journal'):
-            p = Path(str(self.path) + suffix)
-            if p.exists() or p.is_symlink():
-                self._private(p)
+            # SQLite can remove a journal or WAL sidecar while another sender is
+            # opening the ledger. Validate an existing leaf in one lstat call.
+            self._private(Path(str(self.path) + suffix), missing_ok=True)
         fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         os.close(fd)
         self._private(self.path)
@@ -175,8 +175,13 @@ class Ledger:
             raise
 
     @staticmethod
-    def _private(path, directory=False):
-        info = path.lstat()
+    def _private(path, directory=False, *, missing_ok=False):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            if missing_ok:
+                return
+            raise
         wanted = stat.S_ISDIR if directory else stat.S_ISREG
         if not wanted(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
             raise LedgerError(f'unsafe ownership, type or permissions: {path}')

@@ -170,3 +170,15 @@ vanished optional journal, and preserve all checks of an existing leaf and
 mandatory opened database. This repair belongs to M2's verified release path;
 repeat the exact concurrent test and verify absence-race and unsafe-leaf cases
 before a new candidate and its CI. Release remains pending.
+
+The M2 repair performs a single metadata read for each optional ledger leaf
+and catches only `FileNotFoundError`. Main database validation after open and
+all existing unsafe-leaf refusals remain mandatory. A deterministic test
+removes an existing journal immediately before `lstat`; the prior code raises
+`FileNotFoundError` and repaired code writes the ledger record. Existing and
+new safety assertions passed, including dangling symlink, nonregular file,
+permissions, hardlink, other lstat errors and missing mandatory post-open
+main file. Ten focused ledger/board tests and ten independent repetitions
+of the exact failing project-rate concurrency test passed, plus a diagnostic
+retest. Failure assertions retain the actual delivery error. The second release
+candidate awaits independent review and CI.

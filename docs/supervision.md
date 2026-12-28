@@ -60,7 +60,10 @@ envelope (current or predecessor), inter-agent where the runtime marks it, of un
 older than the ledger, and the operator's otherwise. Only operator messages enter
 the registry, and only registry entries or operator-written configuration entries
 can be cited. This is provenance for well-behaved runs, not authentication. The
-ledger also coordinates target ownership across state roots.
+ledger also coordinates target ownership across state roots. A transient
+SQLite rollback journal may disappear during another writer's commit; absent
+optional sidecars are allowed, while existing ledger files must pass the
+ownership, mode, type and link-count checks.
 
 **Clock.** An assessment is dispatched only when an observation calls for
 judgment: activation or update, a target's turn ending, a target starting to
