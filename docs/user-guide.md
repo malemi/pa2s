@@ -551,8 +551,9 @@ Pick the workflow for your client and task:
   a custom kit root, define `PA2S_HOME` persistently to that path before
   restarting updated clients. Keep the predecessor HOME alias temporarily for
   older repository instructions. Update those blocks using the document
-  migration helper, then add `--include-home` to migrate the definitions and
-  remove the shell alias.
+  migration helper, then remove the redundant predecessor definition. Use
+  `--include-home` when only the predecessor definition exists in the selected
+  profile; the utility refuses profiles that define both names.
 - **Check memory health:** in your coding session, ask:
 
 ```text
