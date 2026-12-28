@@ -187,6 +187,57 @@ it is created; the ledger is
 store. Tasks, executions, deliveries, registry, counts, parks, append-only audit
 and scoped memory survive restarts and a rotated or lost native history. The installed-directory migration updates structured ledger and state-root paths without resetting records or claims; local goal acceptance retains external executable bindings and their original hashes. The ordinary goal runner verifies those bindings before execution.
 
+### Retained supervision updates
+
+An update of the current PA²S layout can omit an already installed supervision
+feature. When the retained refresh detects a predecessor-name change in the
+supervision dependency group, it verifies the manifest ownership and modes of
+`store.py`, `cron_lock.py`, `control.py`, `cron.py` and `cli.py` and refreshes
+all five in dependency order. A retry also detects
+an incomplete refresh by comparing actual bytes, when a verified `store.py`
+or `control.py` already matches the target and another verified group member
+differs. This can refresh the verified group in a later release even without a
+name change. A board-only installation with just the shared ledger and
+transport helpers has no supervision group to refresh.
+
+If a required member is missing, locally changed or otherwise unverifiable
+when a retained group refresh is needed, the installer names it and preserves
+all retained supervision assets, the supervisor skills and the supervision
+cron registration. Unrelated safe selections and verified model-budget cron
+migration can still proceed. Before replacing any group member, the installer
+rechecks the group and refuses if it detects a change after preview. The
+retained refresh checks its specific triggers. When none applies, it does not recreate a
+missing primary file or update a locally modified current package.
+
+An existing v9.24.0 supervision installation has no `cron_lock.py` companion
+and its retained refresh holds the package. Keep supervision quiesced, resolve
+any reported ownership conflict, and explicitly select `supervision` in an
+update with the current release or checkout. Use the actual installed client
+selection. For example, the following Codex copy installation uses the release
+bootstrap with its backup policy.
+
+```sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+  sh -s -- --clients codex --features supervision --no-activate-memory --yes
+```
+
+For a source-backed symlink installation, run the following from the updated
+persistent PA²S checkout, using the installed clients and mode.
+
+```sh
+./install.sh --environment codex --features supervision --mode symlink --on-exist backup --yes
+```
+
+An explicit reinstall follows the ordinary installer ownership and backup
+policy, adds required missing dependencies, preserves state and does not
+activate a previously dormant supervision feature. Before returning to regular
+operation, check the cron registration and run the installed status command
+for each affected state root.
+
+```sh
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/supervision/runtime.py" run --state-dir /absolute/state-root status
+```
+
 ### Upgrade recovery through v9.16.0
 
 A failed target update on releases through v9.16.0 can leave a live task

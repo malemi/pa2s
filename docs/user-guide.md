@@ -608,9 +608,16 @@ Pick the workflow for your client and task:
   identifiers, including retained optional features. Locally modified or
   foreign assets are preserved. Owned cron marker and assignment migration
   preserves the schedule.
-  It also installs new dependencies of retained model-budget and supervision
-  commands when those features are omitted from the update selection. Explicit
-  custom roots outside the moved trees retain their paths. Existing
+  When moving predecessor directories, the migration also installs required
+  dependencies of retained model-budget and supervision commands. On a partial
+  update of the current PA²S layout, supervision's five related resolver and
+  cron files refresh together after their ownership is verified. If a required
+  companion is missing or changed when that refresh is needed, the installer preserves the retained
+  supervision package and its cron, identifies the problem and can continue
+  unrelated safe updates. This includes v9.24.0 installations missing the
+  later `cron_lock.py`. Follow the [explicit supervision reinstall procedure](supervision.md#retained-supervision-updates)
+  after resolving reported ownership conflicts. Explicit custom roots outside
+  the moved trees retain their paths. Existing
   disjoint data-root entries merge. Conflicting roots, busy writers and
   unsupported archived sidecars produce a diagnostic and preserve the data;
   retry the installer after resolving the reported condition. An interrupted
