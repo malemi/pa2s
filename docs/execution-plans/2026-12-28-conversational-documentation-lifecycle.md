@@ -1,8 +1,22 @@
 ---
-status: planned
+status: active
 ---
 
 # Conversational documentation lifecycle execution
+
+## Progress
+
+- M1: independently approved. All four native baseline exercises pass in
+  their observed headless modes, including Claude Code's ancestor instruction
+  suppression and explicit recovery. The Antigravity lead used ten model
+  responses and its separate reviewer used four.
+- M2: independently approved. The runtime mechanism is retained, 14 focused
+  checks and three installer suites pass, and the installed refusal tests and
+  workflow identity/size checks pass. The OpenCode configurations are
+  installed-content/fixture evidence only.
+- M3: native candidate exercises are in progress. Observed deviations from
+  ordered worker/milestone handling and the fast-path procedure must be
+  assessed before publication. M4 and closure remain pending.
 
 [Approved brief](../briefs/2026-12-28-conversational-documentation-lifecycle.md),
 commit `690326e`. Claude Code, Antigravity CLI and the Codex lead approved the

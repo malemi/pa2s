@@ -1,7 +1,18 @@
 ---
-status: planned
+status: active
 ---
 # Conversational continuity and coordination
+
+## Progress
+
+- M1: candidate and skill changes pass the installed fixture and 225 memory
+  tests. Review returned `REVISE` on the legacy Codex checkpoint replay.
+- M2: independently approved; implementation commit `6960f87` on the UX
+  development branch. Installed waiting and reply-cursor checks pass. Native
+  multi-peer verification remains M5.
+- M3: dashboard lifecycle and security checks pass, including 56 regression
+  tests. Review returned `REVISE` on dead-PID metadata recovery without Linux
+  `/proc`. M4–M6 remain pending.
 
 [Approved brief](../briefs/2026-12-28-conversational-continuity-and-coordination.md)
 
