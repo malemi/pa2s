@@ -1,5 +1,5 @@
 ---
-doc_baseline_commit: ff7850e51ea6f0f725b81cb21b45965d38bed420
+doc_baseline_commit: 66bc8d02377f1db4be4993d9fc39bc56c61ba915
 doc_baseline_date: 2026-12-28
 ---
 
