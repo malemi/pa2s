@@ -53,7 +53,8 @@ BUDGET_FILE="$KIT_GLOBAL/budget"            # this machine's budget; medium when
 AGENT_HOME="$KIT_GLOBAL/agents"             # every budget's rendering, installed: <runtime>/<budget>/<name>.md
 
 ENVIRONMENT="" ; FEATURES="" ; MODE="" ; ON_EXIST="" ; ACTIVATE_SCOPE="" ; ACTIVATE_WARNINGS=""
-ASSUME_YES=false ; DRY_RUN=false ; PATH_INVENTORY=false
+ASSUME_YES=false ; DRY_RUN=false ; PATH_INVENTORY=false ; OWNED_UPDATE=false
+EXPLICIT_RETIRE=()
 
 list_entries() { # $1=dir → comma-joined basenames (strip .md), or (none)
   local d="$1" out="" f
@@ -71,7 +72,7 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
                     [--mode symlink|copy] [--on-exist skip|overwrite|backup]
                     [--activate-scope-guard RUNTIMES|all]
                     [--activate-verification-warnings RUNTIMES|all]
-                    [--yes] [--dry-run] [--path-inventory] [--print-kit-home] [--help]
+                    [--yes] [--dry-run] [--path-inventory] [--print-kit-home] [--owned-update] [--retire-asset PATH] [--help]
 
   --environment: which AI tools to install for. claude, codex, opencode, agy, a
               comma-separated combination (e.g. claude,agy), or a shorthand:
@@ -123,6 +124,10 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
   --path-inventory: print the source and destination inventory used by directory
               migration in tab-separated rows, and exit without writes.
   --print-kit-home: report the default install root and exit without writes.
+  --owned-update: maintenance update; refuse occupied destinations not proved
+              to be unchanged kit assets. Requires copy mode and backup policy.
+  --retire-asset: explicitly retire an omitted owned asset with backup; only
+              available during an owned update.
   --help:     this text.
 
 What gets installed
@@ -229,13 +234,21 @@ while [[ $# -gt 0 ]]; do
     --yes|-y)      ASSUME_YES=true;      shift ;;
     --dry-run)     DRY_RUN=true;         shift ;;
     --path-inventory) PATH_INVENTORY=true; shift ;;
+    --owned-update) OWNED_UPDATE=true; shift ;;
+    --retire-asset) EXPLICIT_RETIRE+=("${2:?--retire-asset requires a path}"); shift 2 ;;
     --print-kit-home) printf '%s\n' "$KIT_GLOBAL"; exit 0 ;;
     --help|-h) print_help; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
 
-if $DRY_RUN; then export PYTHONDONTWRITEBYTECODE=1; fi
+if $DRY_RUN || $PATH_INVENTORY; then export PYTHONDONTWRITEBYTECODE=1; fi
+if [[ -n "${EXPLICIT_RETIRE[0]:-}" ]] && ! $OWNED_UPDATE; then
+  echo "--retire-asset requires --owned-update." >&2; exit 1
+fi
+if $OWNED_UPDATE && [[ "$MODE" != copy || "$ON_EXIST" != backup ]]; then
+  echo "Owned update requires copy mode and backup ownership checks." >&2; exit 1
+fi
 
 is_tty() { [[ -t 0 && -t 1 ]]; }
 
@@ -493,29 +506,15 @@ elif [[ -f "$BUDGET_FILE" ]]; then
 fi
 
 item_digest() {
-  python3 - "$1" <<'DIGEST'
-from pathlib import Path
-import hashlib, json, os, stat, sys
-root = Path(sys.argv[1])
-items = [root]
-if root.is_dir() and not root.is_symlink():
-    for base, directories, files in os.walk(root, followlinks=False):
-        # Kept identical to uninstall.sh's own copy of this function (review A1a): a `__pycache__`
-        # that running `recall` leaves inside an installed copy-mode directory must never enter
-        # either digest, or the two would disagree about this directory's own unchanged content.
-        directories[:] = [name for name in directories if name != '__pycache__']
-        items.extend(Path(base) / name for name in directories + files)
-records = []
-for item in sorted(items):
-    mode = item.lstat().st_mode
-    payload = os.readlink(item) if item.is_symlink() else hashlib.sha256(item.read_bytes()).hexdigest() if item.is_file() else ''
-    records.append([str(item.relative_to(root)), stat.S_IFMT(mode), stat.S_IMODE(mode), payload])
-print(hashlib.sha256(json.dumps(records, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest())
-DIGEST
+  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/install_inventory.py" digest --source "$1"
 }
 
 unchanged_installed_item() { # Only execute/update assets the manifest still owns.
   [[ -f "$MANIFEST" ]] || return 1
+  if $OWNED_UPDATE || [[ "$1" == "$KIT_GLOBAL/pa2s" ]]; then
+    PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/install_inventory.py" owns --kit "$(dirname "$MANIFEST")" --source "$1"
+    return
+  fi
   local entry mode source recorded_hash
   entry="$(D="$1" awk -F'\t' '$3 == ENVIRON["D"] { m=$2; s=$4; h=$6 } END { print m "\t" s "\t" h }' "$MANIFEST")"
   IFS=$'\t' read -r mode source recorded_hash <<< "$entry"
@@ -924,6 +923,20 @@ if $DO_SHORTCUTS; then
 fi
 [[ ${#PLAN_SRC[@]} -gt 0 ]] || { echo "Nothing to install. Exiting." >&2; exit 1; }
 add_one "$SCRIPT_DIR/shared/scripts/env-migrate.py" "$KIT_GLOBAL/env-migrate.py"
+add_one "$SCRIPT_DIR/shared/scripts/pa2s.py" "$KIT_GLOBAL/pa2s"
+add_one "$SCRIPT_DIR/shared/scripts/install_inventory.py" "$KIT_GLOBAL/install_inventory.py"
+
+# These historical paths keep cached hook/plugin entry points safe. The
+# migration inventory also recognizes their current compatibility sources.
+# Refresh only an existing recorded asset during a preserving update.
+if $OWNED_UPDATE && [[ -f "$MANIFEST" ]]; then
+  for pair in shared/scripts/completion_check.py:completion-check/completion_check.py opencode/plugins/auto-av-v2:auto-av/opencode-v2; do
+    destination="$KIT_GLOBAL/${pair#*:}"
+    if D="$destination" awk -F'\t' '$3 == ENVIRON["D"] { m=$2 } END { exit !(m=="copy" || m=="symlink") }' "$MANIFEST"; then
+      add_one "$SCRIPT_DIR/${pair%%:*}" "$destination"
+    fi
+  done
+fi
 
 # Current-root upgrades may omit previously installed features. Refresh only
 # manifest-owned assets whose existing predecessor names change in this release.
@@ -932,7 +945,7 @@ RETAINED_DST=() ; RETAINED_MODE=() ; BRAND_MIGRATION=false
 HAD_INSTALLATION=false
 [[ ! -f "$MANIFEST" ]] || HAD_INSTALLATION=true
 RETAINED_CODEX_BLOCK=false ; RETAINED_AGY_BLOCK=false
-if ! $PATH_INVENTORY && ! $MIGRATION_NEEDED && [[ "$ON_EXIST" != skip && -f "$MANIFEST" ]]; then
+if { ! $PATH_INVENTORY || $OWNED_UPDATE; } && ! $MIGRATION_NEEDED && [[ "$ON_EXIST" != skip && -f "$MANIFEST" ]]; then
   retained_plan="$(PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" retained-brand-inventory --mode "$MODE")"
   while IFS=$'\t' read -r kind source destination mode; do
     case "$kind" in
@@ -1004,7 +1017,7 @@ AGY_BRAND
     fi
   fi
 fi
-if $PATH_INVENTORY; then
+if $PATH_INVENTORY && ! $OWNED_UPDATE; then
   for ((i=0; i<${#PLAN_SRC[@]}; i++)); do printf 'PA2S-INVENTORY\t%s\t%s\n' "${PLAN_SRC[$i]}" "${PLAN_DST[$i]}"; done
   exit 0
 fi
@@ -1094,7 +1107,13 @@ RET_DST=() ; RET_SRC=() ; RET_WHY=() ; WAIT_DST=() ; WAIT_WHY=() ; KEEP_DST=()
 while IFS=$'\t' read -r r_src r_rel || [[ -n "${r_src:-}" ]]; do
   [[ -z "$r_src" || "$r_src" == \#* ]] && continue
   r_dst="$HOME/$r_rel"
-  { [[ -e "$r_dst" || -L "$r_dst" ]] && selected_for "$r_dst"; } || continue
+  selected_for "$r_dst" || continue
+  if [[ ! -e "$r_dst" && ! -L "$r_dst" ]]; then
+    if $OWNED_UPDATE && [[ -f "$MANIFEST" ]] && D="$r_dst" awk -F'\t' '$3 == ENVIRON["D"] { m=$2 } END { exit !(m=="copy" || m=="symlink") }' "$MANIFEST" && installs_roles_for "$r_dst"; then
+      RET_DST+=("$r_dst") ; RET_SRC+=("$SCRIPT_DIR/$r_src") ; RET_WHY+=("recorded retired asset already absent")
+    fi
+    continue
+  fi
   if recorded_by_kit "$r_dst"; then
     r_why="recorded in the install log"
   elif r_commit="$(shipped_in "$r_dst" "$r_src")"; then
@@ -1121,6 +1140,33 @@ if $DO_DOC && [[ -e "$KIT_GLOBAL/CLAUDE.template.md" || -L "$KIT_GLOBAL/CLAUDE.t
   else
     KEEP_DST+=("$KIT_GLOBAL/CLAUDE.template.md")
   fi
+fi
+
+for destination in ${EXPLICIT_RETIRE[@]+"${EXPLICIT_RETIRE[@]}"}; do
+  case "$destination" in "$HOME/"*) ;; *) echo "Retirement destination is outside HOME: $destination" >&2; exit 1 ;; esac
+  case "$destination" in
+    "$KIT_GLOBAL/installation.json"|"$HOME/.local/bin/pa2s"|"$KIT_GLOBAL/agy-AGENTS.block.sha256")
+      echo "Cannot explicitly retire installation metadata or the maintenance alias: $destination" >&2; exit 1 ;;
+  esac
+  # The preserving update validates against all target groups first. Also
+  # prevent a direct installer invocation from retiring a selected destination.
+  for planned in "${PLAN_DST[@]}"; do
+    case "$destination" in "$planned"|"$planned/"*) echo "Cannot retire a selected install asset: $destination" >&2; exit 1 ;; esac
+    case "$planned" in "$destination/"*) echo "Cannot retire a directory containing selected assets: $destination" >&2; exit 1 ;; esac
+  done
+  if [[ ! -f "$MANIFEST" ]] || ! prior_source="$(D="$destination" awk -F'\t' '$3 == ENVIRON["D"] { m=$2; s=$4 } END { if (m!="copy" && m!="symlink") exit 1; print s }' "$MANIFEST")"; then
+    echo "Retirement requires a current install record: $destination" >&2; exit 1
+  fi
+  for retired in ${RET_DST[@]+"${RET_DST[@]}"}; do
+    [[ "$retired" != "$destination" ]] || { echo "Asset already selected for retirement: $destination" >&2; exit 1; }
+  done
+  RET_DST+=("$destination") ; RET_SRC+=("$prior_source") ; RET_WHY+=("explicit owned retirement")
+done
+
+if $PATH_INVENTORY; then
+  for ((i=0; i<${#PLAN_SRC[@]}; i++)); do printf 'PA2S-INVENTORY\t%s\t%s\n' "${PLAN_SRC[$i]}" "${PLAN_DST[$i]}"; done
+  for ((i=0; i<${#RET_SRC[@]}; i++)); do printf 'PA2S-RETIRABLE\t%s\t%s\n' "${RET_SRC[$i]}" "${RET_DST[$i]}"; done
+  exit 0
 fi
 
 retained_index() {
@@ -1204,7 +1250,7 @@ fi
 
 if [[ -f "$MANIFEST" && "${PA2S_MIGRATION_PUBLISHED:-0}" != 1 ]] && { $DO_BOARD || $DO_SUPERVISION || $DO_MEMORY || $DO_DASHBOARD || $BRAND_MIGRATION; }; then
   echo "Upgrade: end old board waits, stop its router and dashboard, and pause active supervision writers before replacing their code. Restart coding clients and services before using the refreshed features."
-  if ! $DRY_RUN; then
+  if ! $DRY_RUN || $OWNED_UPDATE; then
     python3 - "$SCRIPT_DIR" "$KIT_GLOBAL" <<'WRITER_QUIESCENCE'
 import sys
 from pathlib import Path
@@ -1217,6 +1263,9 @@ root = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 
 entry = kit / 'board'
 if entry.is_file() and (board_router_plan([root], entry, []) or active_processes({'moves': [], 'sources': [str(entry)]})):
     raise SystemExit('PA²S upgrade refused: board router or board command is active. Finish the waits/sends and stop the router before retrying.')
+supervision = kit / 'supervision/cli.py'
+if supervision.is_file() and active_processes({'moves': [], 'sources': [str(supervision.parent)]}):
+    raise SystemExit('PA²S upgrade refused: a supervision writer is active. Pause it before retrying.')
 dashboard = kit / 'dashboard'
 if dashboard.is_file():
     try:
@@ -1230,9 +1279,14 @@ WRITER_QUIESCENCE
 fi
 
 if ! $DRY_RUN && { $DO_DOC || [[ -e "$KIT_GLOBAL/budget_cron.py" || -L "$KIT_GLOBAL/budget_cron.py" ]]; }; then
-  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/budget_cron.py" prepare-lock "$KIT_GLOBAL"
-  exec 9<> "$KIT_GLOBAL/.ai-budget.lock"
-  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/budget_cron.py" verify-lock "$KIT_GLOBAL" 9
+  if $OWNED_UPDATE && [[ "${PA2S_OWNED_UPDATE_FD:-}" =~ ^[0-9]+$ ]]; then
+    budget_lock_fd="$PA2S_OWNED_UPDATE_FD"
+  else
+    PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/budget_cron.py" prepare-lock "$KIT_GLOBAL"
+    exec 9<> "$KIT_GLOBAL/.ai-budget.lock"
+    budget_lock_fd=9
+  fi
+  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/budget_cron.py" verify-lock "$KIT_GLOBAL" "$budget_lock_fd"
   current_budget=medium
   if [[ -f "$BUDGET_FILE" ]]; then current_budget="$(tr -d '[:space:]' < "$BUDGET_FILE")"; fi
   if [[ "$current_budget" != "$BUDGET" ]]; then
@@ -1240,6 +1294,31 @@ if ! $DRY_RUN && { $DO_DOC || [[ -e "$KIT_GLOBAL/budget_cron.py" || -L "$KIT_GLO
     exit 1
   fi
 fi
+
+# The maintenance update is deliberately narrower than an explicit install.
+# Refuse occupied foreign destinations before modifying any artifact, then
+# check each destination again immediately before an owned replacement.
+CODEX_OLD_BLOCK=() ; AGY_OLD_BLOCK=()
+if $OWNED_UPDATE; then
+  if { $DO_DOC && $WANT_CODEX; } || $RETAINED_CODEX_BLOCK; then
+    old_digest="$(python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check-owned --home "$HOME" --block "$KIT_GLOBAL/codex-AGENTS.block.md")"
+    CODEX_OLD_BLOCK=(--expected-old-digest "$old_digest")
+  fi
+  if { $DO_DOC && $WANT_AGY; } || $RETAINED_AGY_BLOCK; then
+    old_digest="$(python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check-owned --home "$HOME" --target .gemini/config/AGENTS.md --marker agy-agents --block "$KIT_GLOBAL/agy-AGENTS.block.md")"
+    AGY_OLD_BLOCK=(--expected-old-digest "$old_digest")
+    if [[ -e "$KIT_GLOBAL/agy-AGENTS.block.sha256" || -L "$KIT_GLOBAL/agy-AGENTS.block.sha256" ]] && ! unchanged_installed_item "$KIT_GLOBAL/agy-AGENTS.block.sha256"; then
+      echo "Update refused: changed Antigravity block digest; preserved." >&2; exit 1
+    fi
+  fi
+  for path in ${PLAN_DST[@]+"${PLAN_DST[@]}"} ${RET_DST[@]+"${RET_DST[@]}"}; do
+    if [[ -e "$path" || -L "$path" ]] && ! unchanged_installed_item "$path"; then
+      echo "Update refused: changed or foreign asset $path; preserved." >&2; exit 1
+    fi
+  done
+fi
+INSTALL_START_LINE=0
+if [[ -f "$MANIFEST" ]]; then INSTALL_START_LINE="$(wc -l < "$MANIFEST")"; fi
 
 # ── Execute ────────────────────────────────────────────────────────────────
 record_install() { # $1=mode $2=dest $3=src $4=backup — append one manifest line
@@ -1269,11 +1348,19 @@ prior_backup() { # $1=destination -> latest backup recorded for it
 install_item() { # $1=src $2=dst
   local src="$1" dst="$2" bak="" item_mode
   item_mode="$(installation_mode "$dst")"
+  if [[ "$dst" == "$KIT_GLOBAL/pa2s" && ( -e "$dst" || -L "$dst" ) ]] && ! unchanged_installed_item "$dst"; then
+    echo "  preserve foreign maintenance launcher $dst; resolve it explicitly before using pa2s." >&2
+    if $OWNED_UPDATE; then exit 1; fi
+    return
+  fi
   if retained_index "$dst" >/dev/null && ! unchanged_installed_item "$dst"; then
     echo "Retained feature changed after the name migration preview: $dst; preserved; retry the installer." >&2
     exit 1
   fi
   if [[ -e "$dst" || -L "$dst" ]]; then
+    if $OWNED_UPDATE && ! unchanged_installed_item "$dst"; then
+      echo "Update refused: $dst changed after preview; preserved." >&2; exit 1
+    fi
     case "$ON_EXIST" in
       skip)      echo "  skip     $dst (exists)"; return ;;
       backup)
@@ -1314,6 +1401,17 @@ install_item() { # $1=src $2=dst
 
 retire_item() { # $1=destination $2=the source the kit shipped it from — under skip, never called
   local dst="$1" bak=""
+  if $OWNED_UPDATE; then
+    if [[ ! -e "$dst" && ! -L "$dst" ]]; then
+      bak="$(prior_backup "$dst")"
+      $DRY_RUN || record_install retired "$dst" "$2" "$bak"
+      echo "  retired record $dst (already absent)"
+      return
+    fi
+    if ! unchanged_installed_item "$dst"; then
+      echo "Update refused: retired asset $dst changed after preview; preserved." >&2; exit 1
+    fi
+  fi
   case "$ON_EXIST" in
     backup)
       bak="$(backup_path "$dst")"
@@ -1437,6 +1535,7 @@ for runtime in '$ACTIVE_MEMORY_CLIENTS'.split():
     fi
   else
     echo "  warn     could not tell which clients have the memory hook registered, so it was not refreshed; run \`recall on <client>\` by hand if it needs one ($(tail -n1 "$MEMORY_REFRESH_ERR"))" >&2
+    MEMORY_REFRESH_STATUS="failed"
   fi
   rm -f "$MEMORY_REFRESH_ERR"
 fi
@@ -1494,7 +1593,10 @@ fi
 # whatever features this run selects: a registration outlives the choice of its feature.
 for runtime in claude codex; do
   [[ " $SELECTED_CLIENTS " == *" $runtime "* ]] || continue
-  if $DRY_RUN; then python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" --dry-run --on-exist "$ON_EXIST" || true
+  if $OWNED_UPDATE; then
+    if $DRY_RUN; then python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" --dry-run --on-exist "$ON_EXIST"
+    else python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime"; fi
+  elif $DRY_RUN; then python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" --dry-run --on-exist "$ON_EXIST" || true
   else python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "$runtime" || true  # it has printed its warning
   fi
 done
@@ -1522,7 +1624,7 @@ if { $DO_DOC && $WANT_CODEX; } || $RETAINED_CODEX_BLOCK; then
     echo "  [dry]    install kit block in $HOME/.codex/AGENTS.md"
   else
     python3 "$KIT_GLOBAL/codex-agent-roster.py" on --home "$HOME" \
-      --block "$KIT_GLOBAL/codex-AGENTS.block.md" --on-exist "$ON_EXIST"
+      --block "$KIT_GLOBAL/codex-AGENTS.block.md" --on-exist "$ON_EXIST" ${CODEX_OLD_BLOCK[@]+"${CODEX_OLD_BLOCK[@]}"}
   fi
 fi
 if { $DO_DOC && $WANT_AGY; } || $RETAINED_AGY_BLOCK; then
@@ -1550,7 +1652,7 @@ if { $DO_DOC && $WANT_AGY; } || $RETAINED_AGY_BLOCK; then
     python3 "$KIT_GLOBAL/agy-agent-roster.py" on --home "$HOME" \
       --target .gemini/config/AGENTS.md --marker agy-agents \
       --block "$KIT_GLOBAL/agy-AGENTS.block.md" \
-      --digest-file "$AGY_BLOCK_SHA" --on-exist "$ON_EXIST"
+      --digest-file "$AGY_BLOCK_SHA" --on-exist "$ON_EXIST" ${AGY_OLD_BLOCK[@]+"${AGY_OLD_BLOCK[@]}"}
     if [[ -f "$AGY_BLOCK_SHA" && ! -L "$AGY_BLOCK_SHA" ]]; then
       sha_after="$(item_digest "$AGY_BLOCK_SHA")"
       if [[ -n "$sha_bak" || -z "$sha_before" || "$sha_after" != "$sha_before" ]]; then
@@ -1573,6 +1675,27 @@ if $DO_DOC; then
     if $WANT_CODEX; then python3 "$KIT_GLOBAL/auto-av/auto_av.py" off --runtime codex; fi
     if $WANT_OC; then python3 "$KIT_GLOBAL/auto-av/auto_av.py" off --runtime opencode; fi
   fi
+fi
+
+if $OWNED_UPDATE && [[ "$MEMORY_REFRESH_STATUS" == failed ]]; then
+  echo "Update incomplete: retained memory registration could not be verified; correct the reported problem before retrying." >&2
+  exit 1
+fi
+if ! $DRY_RUN; then
+  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/install_inventory.py" alias --kit "$KIT_GLOBAL"
+  DASHBOARD_CLIENTS=""
+  if $DO_DASHBOARD; then
+    for runtime in $SELECTED_CLIENTS; do DASHBOARD_CLIENTS="${DASHBOARD_CLIENTS:+$DASHBOARD_CLIENTS,}$runtime"; done
+  fi
+  INSTALL_RELEASE=""
+  if [[ "$MODE" == copy && "${PA2S_BOOTSTRAP_TEMP_SOURCE:-0}" == 1 && -n "${PA2S_INSTALL_RELEASE:-}" &&
+        "$(basename "$SCRIPT_DIR")" == "pa2s-${PA2S_INSTALL_RELEASE#v}" ]]; then
+    INSTALL_RELEASE="$PA2S_INSTALL_RELEASE"
+  fi
+  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/install_inventory.py" publish \
+    --kit "$KIT_GLOBAL" --source "$SCRIPT_DIR/shared/scripts/install_inventory.py" \
+    --start-line "$INSTALL_START_LINE" --release "$INSTALL_RELEASE" --dashboard-clients "$DASHBOARD_CLIENTS" \
+    --expected "${PLAN_DST[@]}"
 fi
 
 # ── Summary ────────────────────────────────────────────────────────────────

@@ -15,9 +15,12 @@ PA2S_ARCHIVE_URL="${PA2S_ARCHIVE_URL:-}"
 
 CLIENTS=""
 FEATURES="doc-harness,memory"
+FEATURES_EXPLICIT=0
 ACTIVATE_MEMORY=""
 ASSUME_YES=0
 DRY_RUN=0
+PRESERVE_INSTALLED=0
+RETIRE_ASSETS=""
 
 print_help() {
   cat <<EOF
@@ -42,6 +45,9 @@ Options:
   --no-activate-memory    On a fresh install, keep hooks dormant; on reinstall, preserve active hooks
   --ref REF               Git ref (branch, tag, or commit) to download (default: $DEFAULT_REF)
   --yes, -y               Non-interactive mode (keeps hooks dormant on fresh install; preserves active hooks)
+  --preserve-installed    Update all verified installed selections without activating new hooks
+  --retire-asset PATH     Explicitly back up and retire an omitted owned asset during preserving update
+                         (repeat for more than one asset; preview with --dry-run)
   --dry-run               Preview: downloads the kit to a temporary directory and runs its installer in
                           report-only mode: it executes the downloaded code and writes nothing to
                           your configuration
@@ -76,10 +82,12 @@ while [ "$#" -gt 0 ]; do
     --features)
       [ "$#" -ge 2 ] || die "--features requires a value"
       FEATURES="$2"
+      FEATURES_EXPLICIT=1
       shift 2
       ;;
     --features=*)
       FEATURES="${1#*=}"
+      FEATURES_EXPLICIT=1
       shift
       ;;
     --activate-memory)
@@ -105,6 +113,16 @@ while [ "$#" -gt 0 ]; do
       ASSUME_YES=1
       shift
       ;;
+    --preserve-installed)
+      PRESERVE_INSTALLED=1
+      shift
+      ;;
+    --retire-asset)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || die "--retire-asset requires a path"
+      RETIRE_ASSETS="${RETIRE_ASSETS}${RETIRE_ASSETS:+
+}$2"
+      shift 2
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
@@ -128,6 +146,9 @@ features_has() {
   esac
 }
 
+if [ -n "$RETIRE_ASSETS" ] && [ "$PRESERVE_INSTALLED" -ne 1 ]; then
+  die "--retire-asset requires --preserve-installed"
+fi
 if [ "$ACTIVATE_MEMORY" = "yes" ] && ! features_has memory; then
   die "--activate-memory requires memory in --features"
 fi
@@ -256,6 +277,8 @@ else
 
   if [ -n "$PA2S_ARCHIVE_URL" ]; then
     URL="$PA2S_ARCHIVE_URL"
+  elif [ "$PA2S_REPO" = malemi/pa2s ] && printf '%s\n' "$PA2S_REF" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    URL="https://github.com/${PA2S_REPO}/archive/refs/tags/${PA2S_REF}.tar.gz"
   else
     URL="https://github.com/${PA2S_REPO}/archive/${PA2S_REF}.tar.gz"
   fi
@@ -318,6 +341,30 @@ fi
 INSTALLED_KIT_GLOBAL="$KIT_GLOBAL"
 if [ "$KIT_GLOBAL" = "$NEW_KIT_GLOBAL" ] && [ -f "$LEGACY_KIT_GLOBAL/installed.tsv" ] && [ ! -e "$NEW_KIT_GLOBAL/installed.tsv" ]; then
   INSTALLED_KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
+fi
+
+# A canonical downloaded tag carries release identity; local checkouts,
+# custom archives, forks and development refs never certify a release.
+PA2S_INSTALL_RELEASE=""
+if [ -z "$PA2S_SOURCE_DIR" ] && [ -z "$PA2S_ARCHIVE_URL" ] && [ "$PA2S_REPO" = malemi/pa2s ] &&
+   printf '%s\n' "$PA2S_REF" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' &&
+   [ "$(basename "$SRC_DIR")" = "pa2s-${PA2S_REF#v}" ]; then
+  PA2S_INSTALL_RELEASE="$PA2S_REF"
+fi
+export PA2S_INSTALL_RELEASE
+
+if [ "$PRESERVE_INSTALLED" -eq 1 ]; then
+  [ -z "$CLIENTS" ] && [ "$FEATURES_EXPLICIT" -eq 0 ] && [ "$ACTIVATE_MEMORY" != yes ] ||
+    die "--preserve-installed uses the recorded selections and never activates hooks"
+  [ "$KIT_GLOBAL" = "$NEW_KIT_GLOBAL" ] && [ -f "$SRC_DIR/shared/scripts/install_inventory.py" ] &&
+    grep -q -F -- '--owned-update)' "$SRC_DIR/install.sh" ||
+    die "Selected target does not support verified preserving updates; use an explicit bootstrap selection."
+  if [ "$DRY_RUN" -eq 1 ]; then
+    PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" update --source "$SRC_DIR" --kit "$KIT_GLOBAL" --retire-assets "$RETIRE_ASSETS" --dry-run
+  else
+    PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" update --source "$SRC_DIR" --kit "$KIT_GLOBAL" --retire-assets "$RETIRE_ASSETS"
+  fi
+  exit $?
 fi
 
 ARCHIVE_HAS_AGY=0
@@ -536,6 +583,14 @@ check_path() {
   fi
 }
 
+if [ -f "$SRC_DIR/shared/scripts/install_inventory.py" ]; then
+  check_path "$KIT_GLOBAL/install_inventory.py"
+  if PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" owns --kit "$KIT_GLOBAL" --source "$KIT_GLOBAL/pa2s"; then
+    check_path "$KIT_GLOBAL/pa2s"
+  else
+    printf '  Maintenance launcher unavailable; resolve the occupied or missing path %s before using pa2s.\n' "$KIT_GLOBAL/pa2s" >&2
+  fi
+fi
 if [ -f "$SRC_DIR/shared/scripts/env-migrate.py" ]; then
   check_path "$KIT_GLOBAL/env-migrate.py"
 fi

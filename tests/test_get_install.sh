@@ -378,6 +378,9 @@ tar -xzf "$tarball" -C "$TEST_ROOT/syn"
 cp "$KIT_DIR/install.sh" "$syn/install.sh"
 cp "$KIT_DIR/get.sh" "$syn/get.sh"
 cp "$KIT_DIR/shared/scripts/env-migrate.py" "$syn/shared/scripts/env-migrate.py"
+cp "$KIT_DIR/shared/scripts/install_inventory.py" "$syn/shared/scripts/install_inventory.py"
+cp "$KIT_DIR/shared/scripts/pa2s.py" "$syn/shared/scripts/pa2s.py"
+cp "$KIT_DIR/codex/scripts/agent-roster.py" "$syn/codex/scripts/agent-roster.py"
 tar -czf "$tarball" -C "$TEST_ROOT/syn" pa2s-test
 
 python3 - "$KIT_DIR/get.sh" "$tarball" "$h_url" <<'PY'

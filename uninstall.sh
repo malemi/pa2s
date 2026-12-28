@@ -129,10 +129,27 @@ owned_item() {
   local dest="$1" i source mode hash
   i="$(index_of "$dest")" || return 1
   source="${SRC_AT[$i]}" ; mode="${MODE_AT[$i]}" ; hash="${HASH_AT[$i]}"
+  case "$dest" in
+    "$HOME/.local/bin/pa2s"|"$KIT_GLOBAL/pa2s"|"$KIT_GLOBAL/install_inventory.py"|"$KIT_GLOBAL/installation.json")
+      if ! python3 - "$dest" <<'OWNED_MAINTENANCE'
+import os, sys
+try:
+    raise SystemExit(0 if os.lstat(sys.argv[1]).st_uid == os.getuid() else 1)
+except OSError:
+    raise SystemExit(1)
+OWNED_MAINTENANCE
+      then return 1; fi ;;
+  esac
   if [[ -L "$dest" ]]; then
     [[ "$mode" == symlink && "$(readlink "$dest")" == "$source" ]]
   elif [[ "$mode" == copy && -n "$hash" && -e "$dest" ]]; then
-    [[ "$(item_digest "$dest")" == "$hash" ]]
+    local actual
+    actual="$(item_digest "$dest")"
+    if [[ "$actual" == "$hash" ]]; then return 0; fi
+    # Receipt publication can be interrupted after recording its next digest.
+    # The unchanged prior receipt is still owned when its digest is historical.
+    [[ "$dest" == "$KIT_GLOBAL/installation.json" ]] &&
+      D="$dest" H="$actual" awk -F'\t' '$3 == ENVIRON["D"] && $2 == "copy" && $6 == ENVIRON["H"] { found=1 } END { exit !found }' "$MANIFEST"
   elif [[ "$mode" == copy && -e "$source" ]]; then
     if [[ -d "$dest" && -d "$source" ]]; then diff -qr "$source" "$dest" > /dev/null
     else cmp -s "$source" "$dest"
