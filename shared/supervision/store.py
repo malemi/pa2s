@@ -1,6 +1,7 @@
 import contextlib
 import datetime
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -368,41 +369,54 @@ def normalize_binding_input(data):
     }
 
 
-def canonical_project_path(raw_path):
-    """Resolve canonical Git project root (linked worktree -> main worktree) without spawning subprocesses."""
-    resolved = Path(raw_path).expanduser().resolve()
+def _canonical_project_fallback(project_path):
+    resolved = Path(project_path).expanduser().resolve()
     if not resolved.exists():
         return str(resolved)
-    probe = resolved if resolved.is_dir() else resolved.parent
-    for parent in [probe, *probe.parents]:
-        dot_git = parent / '.git'
-        if dot_git.is_dir():
-            return str(parent.resolve())
-        if dot_git.is_file():
-            try:
-                content = dot_git.read_text(encoding='utf-8', errors='replace')
-            except OSError:
-                return str(parent.resolve())
-            git_dir = None
-            for line in content.splitlines():
-                if line.startswith('gitdir:'):
-                    raw_gd = line.split(':', 1)[1].strip()
-                    gd = Path(raw_gd)
-                    git_dir = (parent / gd).resolve() if not gd.is_absolute() else gd.resolve()
-                    break
-            if git_dir is not None:
-                commondir_file = git_dir / 'commondir'
-                if commondir_file.is_file():
-                    try:
-                        raw_cd = commondir_file.read_text(encoding='utf-8', errors='replace').strip()
-                        cd = Path(raw_cd)
-                        common_dir = (git_dir / cd).resolve() if not cd.is_absolute() else cd.resolve()
-                        if common_dir.name == '.git':
-                            return str(common_dir.parent.resolve())
-                    except OSError:
-                        pass
-            return str(parent.resolve())
-    return str(resolved)
+    try:
+        top = subprocess.run(['git', '-C', str(resolved), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, timeout=10)
+        if top.returncode != 0:
+            return str(resolved)
+        toplevel = str(Path(top.stdout.strip()).resolve())
+        dirs = subprocess.run(
+            ['git', '-C', str(resolved), 'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'],
+            capture_output=True, text=True, timeout=10,
+        )
+        lines = dirs.stdout.splitlines() if dirs.returncode == 0 else []
+        if len(lines) == 2:
+            git_dir, common_dir = Path(lines[0]), Path(lines[1])
+            if git_dir != common_dir and common_dir.name == '.git':
+                return str(common_dir.parent.resolve())
+        return toplevel
+    except (OSError, subprocess.SubprocessError):
+        return str(resolved)
+
+
+def _load_board_store_module():
+    candidates = []
+    kit_home = os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME')
+    if kit_home:
+        candidates.append(Path(kit_home) / 'board_app/store.py')
+    here = Path(__file__).absolute()
+    candidates.append(here.parents[1] / 'board/store.py')
+    candidates.append(here.parents[1] / 'board_app/store.py')
+    for candidate in candidates:
+        if candidate.is_file():
+            spec = importlib.util.spec_from_file_location('pa2s_board_store', candidate)
+            if spec is None or spec.loader is None:
+                raise StoreError(f'board module loader unavailable: {candidate}')
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    return None
+
+
+def canonical_project_path(raw_path):
+    """Use the effective board package's project identity or the standalone Git fallback."""
+    module = _load_board_store_module()
+    if module is not None:
+        return module.canonical_project(raw_path)
+    return _canonical_project_fallback(raw_path)
 
 
 def default_state_dir():
@@ -898,7 +912,15 @@ class Store:
             raise StoreError('this state root uses schema 2 and supports single-runtime bindings only: use a new state root (--state-dir)')
         return op_sid, {'kind': 'session', 'runtime': op_rt, 'session_id': op_sid}
 
-    def _task_payload(self, data, binding, task_id=None):
+    def _task_board_project(self, data):
+        board_project = data.get('board_project')
+        if board_project is None:
+            return None
+        if self.schema_version < 3:
+            raise StoreError('this state root uses schema 2 and does not support board_project: use a new state root (--state-dir)')
+        return canonical_project_path(text(board_project, 'board_project'))
+
+    def _task_payload(self, data, binding, task_id=None, *, board_project):
         authority, _ = modules()
         instruction = text(data.get('instruction'), 'instruction')
         mode = data.get('mode')
@@ -924,11 +946,6 @@ class Store:
                 text(harness.get(key), f'harness.{key}')
             if not Path(harness['repo']).is_absolute() or not Path(harness['git_dir']).is_absolute():
                 raise StoreError('harness repo and git_dir must be absolute')
-        board_project = data.get('board_project')
-        if board_project is not None:
-            if self.schema_version < 3:
-                raise StoreError('this state root uses schema 2 and does not support board_project: use a new state root (--state-dir)')
-            board_project = canonical_project_path(text(board_project, 'board_project'))
         payload = {'contract': 3 if self.schema_version >= 3 else 2, 'mode': mode, 'operator_session_id': operator,
                    'instruction': instruction, 'target_ids': targets, 'acceptance': acceptance, 'scope': scope,
                    'limits': limits, 'ask_first': asks, 'ask_first_changes': record, 'statements': statements,
@@ -1103,7 +1120,9 @@ class Store:
         binding = self.binding(text(data.get('supervisor_id'), 'supervisor_id'))
         if binding['status'] != 'active':
             raise StoreError('binding is detached')
-        return {'id': text(data.get('id'), 'id'), 'supervisor_id': binding['id'], **self._task_payload(data, binding)}
+        board_project = self._task_board_project(data)
+        return {'id': text(data.get('id'), 'id'), 'supervisor_id': binding['id'],
+                **self._task_payload(data, binding, board_project=board_project)}
 
     def create_task(self, data, baseline=None):
         self.current()
@@ -1116,13 +1135,14 @@ class Store:
         now = time.time()
         due = timestamp(data.get('next_run_at', now))
         baseline = baseline or {}
+        board_project = self._task_board_project(data)
         result = None
         try:
             with self.transaction() as staged:
                 binding = self.binding(binding_id)
                 if binding['status'] != 'active':
                     raise StoreError('binding is detached')
-                payload = self._task_payload(data, binding)
+                payload = self._task_payload(data, binding, board_project=board_project)
                 # The creation window starts at the launch observation: each participant's own
                 # target_since is the acquisition time of its creation baseline reading (what
                 # observe.baseline() stamped it with), not the blanket `now` of this insert --
@@ -1187,6 +1207,7 @@ class Store:
                    'operator_session_id', 'operator_channel', 'board_project', 'ask_first', 'statements'}
         if not changes or set(changes) - allowed:
             raise StoreError('unknown or empty task changes')
+        board_project = self._task_board_project(changes) if 'board_project' in changes else None
         update_now = time.time()
         result = None
         try:
@@ -1208,7 +1229,9 @@ class Store:
                     raise StoreError('binding is detached')
                 payload = _dedupe_stored_targets(json.loads(self.conn.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()[0]))
                 old_spend_unit = ((payload.get('limits') or {}).get('spend') or {}).get('unit')
-                new_payload = self._task_payload(merged, binding, task_id)
+                if 'board_project' not in changes:
+                    board_project = old.get('board_project')
+                new_payload = self._task_payload(merged, binding, task_id, board_project=board_project)
                 payload.update(new_payload)
                 if 'board_project' not in new_payload:
                     payload.pop('board_project', None)

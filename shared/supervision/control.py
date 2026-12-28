@@ -1,66 +1,25 @@
-import importlib.util
 import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
-import subprocess
 import time
 from urllib.parse import quote
 import uuid
 
 try:
-    from .store import CURRENT_CONTRACTS, LEGACY, StoreError, identity, number, text
+    from .store import (CURRENT_CONTRACTS, LEGACY, StoreError, identity, number, text,
+                        _canonical_project_fallback, _load_board_store_module)
     from . import authority, observe
 except ImportError:
-    from store import CURRENT_CONTRACTS, LEGACY, StoreError, identity, number, text
+    from store import (CURRENT_CONTRACTS, LEGACY, StoreError, identity, number, text,
+                       _canonical_project_fallback, _load_board_store_module)
     import authority
     import observe
 
 
 def _resolve_transport(transport, runtime):
     return transport(runtime) if callable(transport) else transport
-
-
-def _canonical_project_fallback(project_path):
-    resolved = Path(project_path).expanduser().resolve()
-    if not resolved.exists():
-        return str(resolved)
-    try:
-        top = subprocess.run(['git', '-C', str(resolved), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, timeout=10)
-        if top.returncode != 0:
-            return str(resolved)
-        toplevel = str(Path(top.stdout.strip()).resolve())
-        dirs = subprocess.run(
-            ['git', '-C', str(resolved), 'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'],
-            capture_output=True, text=True, timeout=10,
-        )
-        lines = dirs.stdout.splitlines() if dirs.returncode == 0 else []
-        if len(lines) == 2:
-            git_dir, common_dir = Path(lines[0]), Path(lines[1])
-            if git_dir != common_dir and common_dir.name == '.git':
-                return str(common_dir.parent.resolve())
-        return toplevel
-    except (OSError, subprocess.SubprocessError):
-        return str(resolved)
-
-
-def _load_board_store_module():
-    candidates = []
-    kit_home = os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME')
-    if kit_home:
-        candidates.append(Path(kit_home) / 'board_app/store.py')
-    here = Path(__file__).resolve()
-    candidates.append(here.parents[1] / 'board/store.py')
-    candidates.append(here.parents[1] / 'board_app/store.py')
-    for candidate in candidates:
-        if candidate.is_file():
-            spec = importlib.util.spec_from_file_location('pa2s_board_store', candidate)
-            if spec and spec.loader:
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
-                return module
-    return None
 
 
 def _private_board_path(path, directory=False):

@@ -15,6 +15,9 @@ if __package__:
     from .control import intervene, intervention_status, session_read, reconcile_intervention, current_execution, notice
     from . import authority, ledger as ledger_module, observe
 else:
+    # Python resolves the script symlink for sys.path[0]. Load the installed siblings
+    # from the logical entry path so optional checkout-only modules stay unavailable.
+    sys.path.insert(0, str(Path(__file__).absolute().parent))
     from store import CURRENT_CONTRACTS, TERMINAL, Store, StoreError, default_state_dir, identity, number, object_value, strings, text
     from scheduler import Scheduler, native_transport, execution_read, transport_read, reconcile_execution
     from cron import activate, deactivate, deactivate_owned

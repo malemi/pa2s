@@ -78,7 +78,9 @@ def default_board_home(env=None):
 
 
 def _load_memory_project_root():
-    here = Path(__file__).resolve()
+    # A symlink installation must discover its installed optional features,
+    # rather than the memory package that happens to exist in the source checkout.
+    here = Path(__file__).absolute()
     candidates = [
         here.parents[1] / 'memory' / 'paths.py',
         here.parents[2] / 'shared' / 'memory' / 'paths.py',

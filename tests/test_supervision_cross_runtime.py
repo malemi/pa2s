@@ -25,6 +25,7 @@ if str(SUPERVISION_DIR) not in sys.path:
 
 import cli as supervision_cli  # noqa: E402
 import control as control_module  # noqa: E402
+import store as supervision_store  # noqa: E402
 from control import intervene, reconcile_intervention, session_read  # noqa: E402
 from control import notice as send_notice  # noqa: E402
 from cron import Cron, activate, deactivate_owned  # noqa: E402
@@ -511,6 +512,128 @@ class SupervisionCrossRuntimeTests(unittest.TestCase):
             self.assertEqual(r2['status'], 'delivered')
         finally:
             store.close()
+
+    def test_validated_board_project_identity_matches_optional_board_contract(self):
+        base = Path(self.tmp.name).resolve()
+        plain = base / 'plain'
+        plain.mkdir()
+        for kind in ('empty-directory', 'malformed-pointer'):
+            ancestor = base / kind
+            ancestor.mkdir()
+            if kind == 'empty-directory':
+                (ancestor / '.git').mkdir()
+            else:
+                (ancestor / '.git').write_text('gitdir: nonexistent\n')
+            project = ancestor / 'project'
+            project.mkdir()
+            invalid = subprocess.run(['git', '-C', str(project), 'rev-parse', '--show-toplevel'], capture_output=True)
+            self.assertNotEqual(invalid.returncode, 0)
+
+        def git(*args):
+            subprocess.run(['git', *map(str, args)], check=True, capture_output=True)
+
+        repo = base / 'repo'
+        git('init', '-q', repo)
+        git('-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'init')
+        nested = repo / 'nested'
+        nested.mkdir()
+        explicit_file = nested / 'file.txt'
+        explicit_file.write_text('fixture')
+        linked = base / 'linked'
+        git('-C', repo, 'worktree', 'add', '-qb', 'linked', linked)
+        linked_nested = linked / 'nested'
+        linked_nested.mkdir()
+        custom = base / 'custom'
+        metadata = base / 'metadata'
+        git('init', '-q', '--separate-git-dir', metadata, custom)
+        git('-C', custom, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'init')
+        custom_linked = base / 'custom-linked'
+        git('-C', custom, 'worktree', 'add', '-qb', 'linked', custom_linked)
+
+        cases = [
+            (plain, plain, plain), (base / 'absent', base / 'absent', base / 'absent'),
+            (base / 'empty-directory/project', base / 'empty-directory/project', base / 'empty-directory/project'),
+            (base / 'malformed-pointer/project', base / 'malformed-pointer/project', base / 'malformed-pointer/project'),
+            (repo, repo, repo), (nested, repo, repo), (explicit_file, explicit_file, explicit_file),
+            (linked, repo, repo), (linked_nested, repo, repo),
+            (custom, metadata, custom), (custom_linked, metadata, custom_linked),
+        ]
+        board = supervision_store._load_board_store_module()
+        self.assertIsNotNone(board)
+        for supplied, with_memory, standalone in cases:
+            with self.subTest(path=supplied):
+                self.assertEqual(board.canonical_project(supplied), str(with_memory))
+                self.assertEqual(supervision_store.canonical_project_path(supplied), str(with_memory))
+                with mock.patch.object(supervision_store, '_load_board_store_module', return_value=board), \
+                        mock.patch.object(board, '_load_memory_project_root', return_value=None):
+                    self.assertEqual(board.canonical_project(supplied), str(standalone))
+                    self.assertEqual(supervision_store.canonical_project_path(supplied), str(standalone))
+                with mock.patch.object(supervision_store, '_load_board_store_module', return_value=None):
+                    self.assertEqual(supervision_store.canonical_project_path(supplied), str(standalone))
+                    self.assertEqual(control_module._canonical_project_fallback(supplied), str(standalone))
+
+    def _assert_malformed_marker_veto(self, marker_kind):
+        ancestor = Path(self.tmp.name).resolve() / 'invalid-ancestor'
+        ancestor.mkdir()
+        if marker_kind == 'empty-directory':
+            (ancestor / '.git').mkdir()
+        else:
+            (ancestor / '.git').write_text('gitdir: nonexistent\n')
+        project = ancestor / 'project'
+        project.mkdir()
+        self.assertNotEqual(subprocess.run(['git', '-C', str(project), 'rev-parse', '--show-toplevel'],
+                                           capture_output=True).returncode, 0)
+        with_companion = marker_kind == 'empty-directory'
+        store = Store(Path(self.tmp.name) / 's3-validated-project')
+        try:
+            store.bind({'id': 'lead', 'supervisor': {'runtime': 'claude', 'session_id': SUP_SID}, 'targets': [{'runtime': 'codex', 'session_id': TGT_SID}]})
+            ref = self._register_message(store, SUP_SID)
+            spec = self._task_spec(ref, op_sid=SUP_SID, board_project=str(project))
+            module = supervision_store._load_board_store_module() if with_companion else None
+            with mock.patch.object(supervision_store, '_load_board_store_module', return_value=module):
+                self.assertEqual(store.preview_task(spec)['board_project'], str(project))
+                task = store.create_task(spec, baseline={SUP_SID: ZERO_USAGE, TGT_SID: ZERO_USAGE})
+            self.assertEqual(task['board_project'], str(project))
+            # Earlier versions could persist the invalid ancestor itself. The original child is
+            # lost, so an unrelated update must preserve it and the operator must name the child.
+            payload = json.loads(store.conn.execute('SELECT payload FROM tasks WHERE id=?', (task['id'],)).fetchone()[0])
+            payload['board_project'] = str(ancestor)
+            with store.transaction():
+                store.conn.execute('UPDATE tasks SET payload=? WHERE id=?', (json.dumps(payload), task['id']))
+            with mock.patch.object(supervision_store, 'canonical_project_path', side_effect=AssertionError('unexpected resolution')):
+                task = store.update_task({'id': task['id'], 'revision': task['revision'], 'changes': {'instruction': 'Continue item A.'}})
+            self.assertEqual(task['board_project'], str(ancestor))
+            with mock.patch.object(supervision_store, '_load_board_store_module', return_value=module):
+                task = store.update_task({'id': task['id'], 'revision': task['revision'], 'changes': {'board_project': str(project)}})
+            self.assertEqual(task['board_project'], str(project))
+            transports = {'claude': FakeTransport('claude', {SUP_SID}), 'codex': FakeTransport('codex', {TGT_SID})}
+            with store.transaction():
+                store.trigger(task['id'], 'heartbeat', {})
+            Scheduler(store, transport=transports, now=2000.0).tick()
+            row = store.conn.execute('SELECT id, generation FROM executions WHERE task_id=?', (task['id'],)).fetchone()
+            data = {'execution_id': row['id'], 'generation': row['generation'], 'session_id': TGT_SID,
+                    'instruction': 'Continue item A.', 'reason': 'project gate test'}
+            with mock.patch.object(control_module, '_load_board_store_module', return_value=module):
+                self.assertEqual(intervene(store, lambda rt: transports[rt], data | {'event_id': EVT_UUID_1})['status'], 'delivered')
+                self.assertFalse(self.board_home.exists())
+                with SharedBoardStore(self.board_home) as board:
+                    veto = board.veto(str(project), 'opencode', 'oc-1', 'Pause pending migration', scope_key='project')
+                with self.assertRaisesRegex(StoreError, veto['id']):
+                    intervene(store, lambda rt: transports[rt], data | {'event_id': EVT_UUID_2})
+                self.assertFalse(any(c[0] == 'send' and c[3] == EVT_UUID_2 for c in transports['codex'].calls))
+                with SharedBoardStore(self.board_home) as board:
+                    board.lift('operator', 'op-shell', veto['id'], 'Migration complete')
+                self.assertEqual(intervene(store, lambda rt: transports[rt], data | {'event_id': EVT_UUID_3})['status'], 'delivered')
+            task = store.update_task({'id': task['id'], 'revision': task['revision'], 'changes': {'board_project': None}})
+            self.assertNotIn('board_project', task)
+        finally:
+            store.close()
+
+    def test_empty_git_directory_does_not_redirect_board_veto(self):
+        self._assert_malformed_marker_veto('empty-directory')
+
+    def test_malformed_git_pointer_does_not_redirect_standalone_board_veto(self):
+        self._assert_malformed_marker_veto('malformed-pointer')
 
     def test_dashboard_operator_channel_park_reactivation_and_no_board_mirroring(self):
         store = Store(Path(self.tmp.name) / 's3-dash')
