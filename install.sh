@@ -333,9 +333,12 @@ else:
     version = ''
 print(f"\n── PA²S installation needs attention ──" if facts['issues'] else f'\n── PA²S{version} installed ──')
 for client in installed:
-    print(f"  {NAMES[client]}: {', '.join(pairs[client]) or 'no client assets'}")
+    features = set(pairs[client])
+    if client in facts['dashboard_clients']:
+        features.add('dashboard')
+    print(f"  {NAMES[client]}: {', '.join(sorted(features)) or 'no client assets'}")
 if facts['global_features']:
-    print(f"  All clients: {', '.join(facts['global_features'])}")
+    print(f"  Shared components: {', '.join(facts['global_features'])}")
 if not installed and not facts['global_features']:
     print('  No complete client feature is recorded.')
 for message in facts['issues']:
