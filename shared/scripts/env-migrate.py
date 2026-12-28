@@ -454,7 +454,7 @@ def read_crontab():
     raise RuntimeError(f'Cannot read crontab (exit {result.returncode})')
 
 
-def cron_helpers(kit):
+def cron_helpers(kit, *, preserve_supervision=False):
     budget = kit / 'budget_cron.py'
     supervision = kit / 'supervision' / 'cron.py'
     if budget.is_file():
@@ -463,7 +463,7 @@ def cron_helpers(kit):
         if not callable(getattr(module, 'rename_environment', None)):
             raise RuntimeError('Update the installed doc-harness before renaming budget cron settings')
         yield module, kit
-    if supervision.is_file():
+    if supervision.is_file() and not preserve_supervision:
         sys.path.insert(0, str(supervision.parent))
         module = importlib.import_module('cron')
         if not callable(getattr(module, 'rename_environment', None)):
@@ -481,7 +481,7 @@ def rename_cron(content, helpers):
 def migrate(args):
     planned, held_home = ([], False) if args.cron_only else plan_files(profiles(args.files), args.include_home)
     kit = Path(os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME') or Path.home() / '.config/pa2s').expanduser().absolute()
-    helpers = list(cron_helpers(kit)) if args.cron else []
+    helpers = list(cron_helpers(kit, preserve_supervision=args.preserve_supervision_cron)) if args.cron else []
     if args.cron and not helpers:
         print('No supported kit cron helpers installed.')
     if args.cron_only and args.apply:
@@ -525,8 +525,11 @@ def main():
     parser.add_argument('--shell', action='store_true', help='print shell code for eval or source')
     parser.add_argument('--cron', action='store_true', help='also rename verified kit-owned cron assignments')
     parser.add_argument('--cron-only', action='store_true', help='rename verified kit-owned cron assignments without editing shell profiles')
+    parser.add_argument('--preserve-supervision-cron', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--include-home', action='store_true', help='retire the old HOME alias after updating repository blocks')
     args = parser.parse_args()
+    if args.preserve_supervision_cron and not args.cron_only:
+        parser.error('--preserve-supervision-cron applies only to installer cron migration')
     if args.cron_only:
         if args.files or args.include_home:
             parser.error('--cron-only does not read or edit shell profiles')

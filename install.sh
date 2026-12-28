@@ -1196,17 +1196,20 @@ if $OWNED_UPDATE && [[ -f "$MANIFEST" ]]; then
 fi
 
 # Current-root upgrades may omit previously installed features. Refresh only
-# manifest-owned assets whose existing predecessor names change in this release.
+# manifest-owned assets whose predecessor names change and their verified required companions.
 # Retained assets are not new feature selections and never activate dormant features.
-RETAINED_DST=() ; RETAINED_MODE=() ; BRAND_MIGRATION=false
+RETAINED_DST=() ; RETAINED_MODE=() ; RETAINED_SUPERVISION_DST=() ; BRAND_MIGRATION=false
 HAD_INSTALLATION=false
 [[ ! -f "$MANIFEST" ]] || HAD_INSTALLATION=true
-RETAINED_CODEX_BLOCK=false ; RETAINED_AGY_BLOCK=false
+RETAINED_CODEX_BLOCK=false ; RETAINED_AGY_BLOCK=false ; RETAINED_SUPERVISION_HELD=false
 if { ! $PATH_INVENTORY || $OWNED_UPDATE; } && ! $MIGRATION_NEEDED && [[ "$ON_EXIST" != skip && -f "$MANIFEST" ]]; then
-  retained_plan="$(PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" retained-brand-inventory --mode "$MODE")"
+  retained_options=(--mode "$MODE")
+  $DO_SUPERVISION && retained_options+=(--supervision-selected)
+  retained_plan="$(PYTHONDONTWRITEBYTECODE=1 python3 "$MIGRATION_SCRIPT" retained-brand-inventory "${retained_options[@]}")"
   while IFS=$'\t' read -r kind source destination mode; do
     case "$kind" in
-      PA2S-RETAINED)
+      PA2S-RETAINED|PA2S-RETAINED-SUPERVISION)
+        if [[ "$kind" == PA2S-RETAINED-SUPERVISION ]]; then RETAINED_SUPERVISION_DST+=("$destination"); fi
         already_planned=false
         for planned in "${PLAN_DST[@]}"; do
           if [[ "$planned" == "$destination" ]]; then already_planned=true; break; fi
@@ -1216,6 +1219,7 @@ if { ! $PATH_INVENTORY || $OWNED_UPDATE; } && ! $MIGRATION_NEEDED && [[ "$ON_EXI
           RETAINED_DST+=("$destination") ; RETAINED_MODE+=("$mode")
         fi
         BRAND_MIGRATION=true ;;
+      PA2S-RETAINED-SUPERVISION-HELD) RETAINED_SUPERVISION_HELD=true ;;
       PA2S-RETAINED-BLOCK)
         if [[ "$source" == codex ]]; then RETAINED_CODEX_BLOCK=true; else RETAINED_AGY_BLOCK=true; fi
         BRAND_MIGRATION=true ;;
@@ -1697,6 +1701,16 @@ retire_item() { # $1=destination $2=the source the kit shipped it from — under
   $DRY_RUN || record_install retired "$dst" "$2" "$bak"
 }
 
+# Recheck the whole retained dependency group before any member is written.
+# The inventory declares its order, including store and cron_lock before their importers.
+for destination in ${RETAINED_SUPERVISION_DST[@]+"${RETAINED_SUPERVISION_DST[@]}"}; do
+  if ! index="$(retained_index "$destination")" || [[ ! -f "$destination" || ! -f "$SCRIPT_DIR/shared/supervision/${destination##*/}" ]] ||
+     [[ "$(D="$destination" awk -F'\t' '$3 == ENVIRON["D"] { m=$2 } END { print m }' "$MANIFEST")" != "${RETAINED_MODE[$index]}" ]] ||
+     ! PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/install_inventory.py" owns --kit "$KIT_GLOBAL" --source "$destination"; then
+    echo "Retained supervision companion changed after preview: $destination; no group member replaced. Resolve ownership and retry." >&2
+    exit 1
+  fi
+done
 if $VERBOSE; then echo "── Installing ──"
 elif [[ "${PA2S_BOOTSTRAP_SUMMARY:-0}" != 1 ]]; then echo "Installing PA²S (${#PLAN_SRC[@]} items) for:$SELECTED_CLIENTS ..."
 fi
@@ -1722,7 +1736,9 @@ fi
 if $HAD_INSTALLATION && ! $DRY_RUN && [[ "$ON_EXIST" != skip && -f "$KIT_GLOBAL/env-migrate.py" ]] &&
    { [[ -f "$KIT_GLOBAL/supervision/cron.py" ]] || [[ -f "$KIT_GLOBAL/budget_cron.py" ]]; } &&
    cmp -s "$SCRIPT_DIR/shared/scripts/env-migrate.py" "$KIT_GLOBAL/env-migrate.py"; then
-  PYTHONDONTWRITEBYTECODE=1 PA2S_HOME="$KIT_GLOBAL" quiet python3 "$KIT_GLOBAL/env-migrate.py" --cron-only --apply
+  cron_options=(--cron-only --apply)
+  $RETAINED_SUPERVISION_HELD && cron_options+=(--preserve-supervision-cron)
+  PYTHONDONTWRITEBYTECODE=1 PA2S_HOME="$KIT_GLOBAL" quiet python3 "$KIT_GLOBAL/env-migrate.py" "${cron_options[@]}"
 fi
 
 # Review round 2, finding 1: this must run here, in the EXECUTE phase, after the Installing

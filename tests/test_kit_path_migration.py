@@ -431,6 +431,52 @@ def test_unrecognized_socket_refuses_without_mutation(home):
     assert tree(root) == before
 
 
+SUPERVISION_GROUP = ('store.py', 'cron_lock.py', 'control.py', 'cron.py', 'cli.py')
+
+
+def supervision_manifest_rows(kit):
+    paths = {str(kit / 'supervision' / name) for name in SUPERVISION_GROUP}
+    return {row[2]: row for line in (kit / 'installed.tsv').read_text().splitlines()
+            if (row := line.split('\t'))[2] in paths}
+
+
+def assert_current_retained_supervision(kit, mode, run, *, dashboard=False):
+    # Use a logical installed package entry, independent of Python's script-symlink sys.path.
+    output = run(sys.executable, '-c', '''
+import json, pathlib, runpy, sys
+kit = pathlib.Path(sys.argv[1])
+if sys.argv[2] == 'dashboard':
+    entry = runpy.run_path(str(kit / 'dashboard'))
+    entry['_load_dashboard_pkg']()
+    import dashboard_app.data as data
+    mods = data._load_supervision_package()
+    mods['cron_lock'] = sys.modules[mods['cron'].__package__ + '.cron_lock']
+else:
+    sys.path.insert(0, str(kit))
+    from supervision import store, cron_lock, control, cron, cli
+    mods = {'store': store, 'cron_lock': cron_lock, 'control': control, 'cron': cron, 'cli': cli}
+print(json.dumps({name: {'path': mod.__file__, 'resolved': str(pathlib.Path(mod.__file__).resolve())}
+                  for name, mod in mods.items() if name in ('store', 'cron_lock', 'control', 'cron', 'cli')}))
+''', kit, 'dashboard' if dashboard else 'package')
+    loaded = json.loads(output)
+    rows = supervision_manifest_rows(kit)
+    assert set(rows) == {str(kit / 'supervision' / name) for name in SUPERVISION_GROUP}
+    all_rows = (kit / 'installed.tsv').read_text().splitlines()
+    group_positions = {name: max(i for i, line in enumerate(all_rows)
+                                  if line.split('\t')[2] == str(kit / 'supervision' / name))
+                       for name in SUPERVISION_GROUP}
+    assert list(group_positions.values()) == sorted(group_positions.values())
+    for filename in SUPERVISION_GROUP:
+        path = kit / 'supervision' / filename
+        name = path.stem
+        source = ROOT / 'shared/supervision' / path.name
+        assert rows[str(path)][1] == mode
+        assert path.read_bytes() == source.read_bytes()
+        assert Path(loaded[name]['path']) == path
+        assert Path(loaded[name]['resolved']) == (source if mode == 'symlink' else path)
+    assert not (kit / 'supervision/codex_transport.py').is_symlink()
+
+
 @pytest.mark.parametrize('mode', ['copy', 'symlink'])
 def test_current_root_rename_preserves_retained_registrations(tmp_path, mode):
     import shlex
@@ -508,6 +554,8 @@ def test_current_root_rename_preserves_retained_registrations(tmp_path, mode):
     assert tree(root) == before
     collision.unlink()
     run('bash', ROOT / 'install.sh', *flags, '--features', 'doc-harness,memory')
+    assert_current_retained_supervision(kit, mode, run)
+    assert json.loads(run(sys.executable, kit / 'supervision/cli.py', '--state-dir', supervision_state, 'status'))['ok']
     current = json.loads(hooks_path.read_text())
     assert cron_file.read_text() == (foreign_cron + old_prefix + 'start\n' + command + old_prefix + 'end\n').replace(old_prefix, old_prefix.replace('mrcall-ai-kit', 'pa2s')).replace('MRCALL_KIT_BOARD_HOME=', 'PA2S_BOARD_HOME=').replace(str(previous_cli), str(installed_cli))
     assert modified.read_text() == modified_content
@@ -545,6 +593,235 @@ print(message.splitlines()[0])
     assert not any((plugins / f'pa2s-{feature}.ts').is_symlink()
                    for feature in ('memory', 'scope-guard', 'verification-warnings'))
 
+
+
+def tagged_predecessor(tmp_path_factory, tag):
+    import tarfile
+
+    previous = tmp_path_factory.mktemp(f'published-{tag}')
+    archive = previous / 'predecessor.tar'
+    subprocess.run(['git', 'archive', '-o', str(archive), tag], cwd=ROOT, check=True)
+    with tarfile.open(archive) as source:
+        source.extractall(previous)
+    archive.unlink()
+    return previous
+
+
+@pytest.fixture(scope='module')
+def published_predecessor(tmp_path_factory):
+    return tagged_predecessor(tmp_path_factory, 'v9.28.0')
+
+
+@pytest.fixture(scope='module', params=['v9.24.0', 'v9.25.1'])
+def older_supervision_predecessor(tmp_path_factory, request):
+    return request.param, tagged_predecessor(tmp_path_factory, request.param)
+
+
+@pytest.fixture
+def retained_home(tmp_path):
+    root = tmp_path / 'home'
+    root.mkdir()
+    kit = root / '.config/pa2s'
+    commands = tmp_path / 'bin'
+    commands.mkdir()
+    cron_file = tmp_path / 'current.crontab'
+    crontab = commands / 'crontab'
+    crontab.write_text('#!/bin/sh\ncase "$1" in\n-l) if [ -f "$CRON_FIXTURE" ]; then cat "$CRON_FIXTURE"; else echo "no crontab for fixture" >&2; exit 1; fi ;;\n-) cat > "$CRON_FIXTURE" ;;\n*) exit 7 ;;\nesac\n')
+    crontab.chmod(0o700)
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('PA2S_', 'MRCALL_', 'XDG_', 'CLAUDE', 'CODEX', 'OPENCODE', 'ANTIGRAVITY', 'GIT_'))}
+    env.update(HOME=str(root), XDG_STATE_HOME=str(root / 'state'), PYTHONDONTWRITEBYTECODE='1',
+               PATH=f'{commands}:{os.environ["PATH"]}', CRON_FIXTURE=str(cron_file))
+
+    def run(*command):
+        proc = subprocess.run(list(map(str, command)), env=env, text=True, capture_output=True, timeout=120)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return proc
+
+    return root, kit, cron_file, run
+
+
+def seed_retained_cron(root, kit, cron_file, state, *, cli_path=None):
+    import shlex
+
+    state_key = hashlib.sha256(str(state).encode()).hexdigest()[:16]
+    kit_key = hashlib.sha256(os.fsencode(kit)).hexdigest()[:16]
+    budget_prefix = f'# pa2s:ai-budget:{kit_key}:'
+    supervision_prefix = f'# mrcall-ai-kit:supervision:{state_key}:'
+    budget = '23 * * * * ' + shlex.join(['/usr/bin/env', '-i', f'HOME={root}', 'PATH=/usr/bin',
+        f'MRCALL_KIT_HOME={kit}', '/usr/bin/python3', str(kit / 'ai-budget.py'), 'refresh', '--if-stale']) + ' >/dev/null 2>&1\n'
+    cli_path = cli_path or kit / 'supervision/cli.py'
+    supervision = '* * * * * ' + shlex.join(['/usr/bin/env', '-i', f'HOME={root}',
+        f'CODEX_HOME={root / ".codex"}', 'PATH=/usr/bin', f'MRCALL_KIT_BOARD_HOME={root / "board"}',
+        '/usr/bin/python3', str(cli_path), '--state-dir', str(state), 'tick']) + ' >/dev/null 2>&1\n'
+    foreign = '9 * * * * MRCALL_KIT_HOME=foreign printf MRCALL_KIT_BOARD_HOME=unrelated\n'
+    before = foreign + budget_prefix + 'start\n' + budget + budget_prefix + 'end\n' + supervision_prefix + 'start\n' + supervision + supervision_prefix + 'end\n'
+    budget_migrated = before.replace(budget, budget.replace('MRCALL_KIT_HOME=', 'PA2S_HOME='))
+    all_migrated = budget_migrated.replace(supervision, supervision.replace('MRCALL_KIT_BOARD_HOME=', 'PA2S_BOARD_HOME='))
+    all_migrated = all_migrated.replace(supervision_prefix, supervision_prefix.replace('mrcall-ai-kit', 'pa2s'))
+    all_migrated = all_migrated.replace(str(cli_path), str(kit / 'supervision/cli.py'))
+    cron_file.write_text(before)
+    return before, budget_migrated, all_migrated
+
+
+@pytest.mark.parametrize('mode', ['copy', 'symlink'])
+def test_published_predecessor_retained_supervision_package(published_predecessor, retained_home, mode):
+    root, kit, cron_file, run = retained_home
+    flags = ['--environment', 'codex', '--mode', mode, '--on-exist', 'backup', '--yes']
+    run('bash', published_predecessor / 'install.sh', *flags, '--features', 'doc-harness,supervision,board,dashboard')
+    state = root / 'state/retained-supervision'
+    run(sys.executable, kit / 'supervision/cli.py', '--state-dir', state, 'status')
+    project = root / 'project'
+    project.mkdir()
+    run('git', 'init', '-q', project)
+    run(sys.executable, kit / 'board', '--project', project, '--runtime', 'codex', '--session-id', 'retained-fixture', 'post', 'Keep the earlier board entry')
+    foreign = kit / 'supervision/foreign.conf'
+    foreign.write_text('operator-owned configuration')
+    _, _, migrated = seed_retained_cron(root, kit, cron_file, state)
+    run('bash', ROOT / 'install.sh', *flags, '--features', 'doc-harness')
+    assert_current_retained_supervision(kit, mode, lambda *args: run(*args).stdout, dashboard=True)
+    assert json.loads(run(sys.executable, kit / 'supervision/cli.py', '--state-dir', state, 'status').stdout)['ok']
+    assert cron_file.read_text() == migrated
+    assert 'Keep the earlier board entry' in run(sys.executable, kit / 'board', '--project', project, 'feed').stdout
+    assert foreign.read_text() == 'operator-owned configuration'
+    run('bash', ROOT / 'uninstall.sh', '--yes')
+    assert foreign.read_text() == 'operator-owned configuration'
+    assert (root / 'state/pa2s/board/board.sqlite3').is_file()
+    assert (state / 'state.sqlite3').is_file()
+    assert cron_file.read_text() == '9 * * * * MRCALL_KIT_HOME=foreign printf MRCALL_KIT_BOARD_HOME=unrelated\n'
+
+
+@pytest.mark.parametrize('mode', ['copy', 'symlink'])
+def test_older_retained_supervision_cron_dependency(older_supervision_predecessor, retained_home, mode):
+    tag, previous = older_supervision_predecessor
+    root, kit, cron_file, run = retained_home
+    flags = ['--environment', 'codex', '--mode', mode, '--on-exist', 'backup', '--yes']
+    run('bash', previous / 'install.sh', *flags, '--features', 'doc-harness,supervision,dashboard')
+    state = root / 'state/retained-supervision'
+    cli = kit / 'supervision/cli.py'
+    run(sys.executable, cli, '--state-dir', state, 'status')
+    before = tree(kit / 'supervision')
+    before_rows = supervision_manifest_rows(kit)
+    _, budget_migrated, migrated = seed_retained_cron(root, kit, cron_file, state, cli_path=cli.resolve())
+    outcome = run('bash', ROOT / 'install.sh', *flags, '--features', 'doc-harness')
+    if tag == 'v9.24.0':
+        # The predecessor does not own cron_lock.py, so no partial refresh is safe.
+        assert f'required companion {kit / "supervision/cron_lock.py"}' in outcome.stderr
+        assert tree(kit / 'supervision') == before
+        assert supervision_manifest_rows(kit) == before_rows
+        assert cron_file.read_text() == budget_migrated
+        assert not (kit / 'supervision/cron_lock.py').exists()
+        output = run(sys.executable, '-c', 'import sys; sys.path.insert(0, sys.argv[1]); from supervision import store, control, cron, cli; print("held package imports")', kit).stdout
+        assert output.strip() == 'held package imports'
+    else:
+        assert_current_retained_supervision(kit, mode, lambda *args: run(*args).stdout, dashboard=True)
+        assert cron_file.read_text() == migrated
+    assert json.loads(run(sys.executable, cli, '--state-dir', state, 'status').stdout)['ok']
+    run('bash', ROOT / 'uninstall.sh', '--yes')
+    assert (state / 'state.sqlite3').is_file()
+    assert cron_file.read_text() == '9 * * * * MRCALL_KIT_HOME=foreign printf MRCALL_KIT_BOARD_HOME=unrelated\n'
+
+
+def test_interrupted_retained_resolver_refresh_converges(published_predecessor, retained_home):
+    root, kit, _, run = retained_home
+    flags = ['--environment', 'codex', '--mode', 'symlink', '--on-exist', 'backup', '--yes']
+    run('bash', published_predecessor / 'install.sh', *flags, '--features', 'supervision,dashboard')
+    state = root / 'state/retained-supervision'
+    run(sys.executable, kit / 'supervision/cli.py', '--state-dir', state, 'status')
+    # Model interruption after the new store, lock, and control were installed,
+    # using the same recorded links a real installer would publish.
+    manifest = kit / 'installed.tsv'
+    old_rows = supervision_manifest_rows(kit)
+    with manifest.open('a') as output:
+        for name in ('store.py', 'cron_lock.py', 'control.py'):
+            path = kit / 'supervision' / name
+            source = ROOT / 'shared/supervision' / name
+            path.unlink()
+            path.symlink_to(source)
+            row = list(old_rows[str(path)])
+            row[3] = str(source)
+            output.write('\t'.join(row) + '\n')
+    assert (kit / 'supervision/cli.py').resolve() == published_predecessor / 'shared/supervision/cli.py'
+    run('bash', ROOT / 'install.sh', *flags, '--features', 'doc-harness')
+    assert_current_retained_supervision(kit, 'symlink', lambda *args: run(*args).stdout, dashboard=True)
+    assert json.loads(run(sys.executable, kit / 'supervision/cli.py', '--state-dir', state, 'status').stdout)['ok']
+    run('bash', ROOT / 'uninstall.sh', '--yes')
+    assert (state / 'state.sqlite3').is_file()
+
+
+def test_current_retained_modified_store_needs_no_name_refresh(retained_home):
+    _, kit, _, run = retained_home
+    flags = ['--environment', 'codex', '--mode', 'copy', '--on-exist', 'backup', '--yes']
+    run('bash', ROOT / 'install.sh', *flags, '--features', 'supervision')
+    store = kit / 'supervision/store.py'
+    store.write_bytes(store.read_bytes() + b'\n# local operator change\n')
+    before = tree(kit / 'supervision')
+    rows = supervision_manifest_rows(kit)
+    outcome = run('bash', ROOT / 'install.sh', *flags, '--features', 'doc-harness')
+    assert 'required companion' not in outcome.stderr
+    assert tree(kit / 'supervision') == before
+    assert supervision_manifest_rows(kit) == rows
+
+
+@pytest.mark.parametrize('mode,companion', [('copy', 'modified'), ('symlink', 'modified'),
+                                             ('copy', 'missing'), ('symlink', 'missing'), ('copy', 'modified-control')])
+def test_unverified_retained_supervision_companion_preserves_group(published_predecessor, retained_home, mode, companion):
+    root, kit, cron_file, run = retained_home
+    flags = ['--environment', 'codex', '--mode', mode, '--yes']
+    run('bash', published_predecessor / 'install.sh', *flags, '--on-exist', 'backup', '--features', 'doc-harness,supervision')
+    state = root / 'state/retained-supervision'
+    run(sys.executable, kit / 'supervision/cli.py', '--state-dir', state, 'status')
+    before_cron, budget_migrated, migrated = seed_retained_cron(root, kit, cron_file, state)
+    filename = {'modified': 'store.py', 'missing': 'cli.py', 'modified-control': 'control.py'}[companion]
+    affected = kit / 'supervision' / filename
+    if companion.startswith('modified'):
+        original = affected.read_bytes()
+        if affected.is_symlink():
+            affected.unlink()
+        affected.write_bytes(original + b'\n# local operator change\n')
+    else:
+        affected.unlink()
+    before = tree(kit / 'supervision')
+    before_rows = supervision_manifest_rows(kit)
+    if mode == 'copy' and companion == 'modified':
+        run('bash', ROOT / 'install.sh', *flags, '--on-exist', 'skip', '--features', 'shortcuts')
+        assert tree(kit / 'supervision') == before
+        assert cron_file.read_text() == before_cron
+    outcome = run('bash', ROOT / 'install.sh', *flags, '--on-exist', 'backup', '--features', 'doc-harness')
+    assert f'required companion {affected}' in outcome.stderr
+    assert 'reinstall supervision' in outcome.stderr
+    assert tree(kit / 'supervision') == before
+    assert supervision_manifest_rows(kit) == before_rows
+    assert cron_file.read_text() == budget_migrated
+    assert (state / 'state.sqlite3').is_file()
+    assert (kit / 'doc-check.py').read_bytes() == (ROOT / 'shared/scripts/doc-check.py').read_bytes()
+    # Explicit selection keeps the existing normal replacement and backup policy.
+    policy = 'backup' if companion.startswith('modified') else 'overwrite'
+    run('bash', ROOT / 'install.sh', *flags, '--on-exist', policy, '--features', 'supervision')
+    if companion.startswith('modified'):
+        assert affected.with_name(affected.name + '.bak').read_bytes() == original + b'\n# local operator change\n'
+    for name in SUPERVISION_GROUP:
+        path = kit / 'supervision' / name
+        assert path.read_bytes() == (ROOT / 'shared/supervision' / name).read_bytes()
+    assert cron_file.read_text() == migrated
+    assert json.loads(run(sys.executable, kit / 'supervision/cli.py', '--state-dir', state, 'status').stdout)['ok']
+
+
+def test_board_only_retained_helpers_are_not_supervision_group(published_predecessor, retained_home):
+    root, kit, _, run = retained_home
+    flags = ['--environment', 'codex', '--mode', 'symlink', '--on-exist', 'backup', '--yes']
+    run('bash', published_predecessor / 'install.sh', *flags, '--features', 'board')
+    assert (kit / 'supervision/ledger.py').is_file()
+    project = root / 'project'
+    project.mkdir()
+    run(sys.executable, kit / 'board', '--project', project, '--runtime', 'codex', '--session-id', 'board-only', 'post', 'Keep board-only data')
+    outcome = run('bash', ROOT / 'install.sh', *flags, '--features', 'doc-harness')
+    assert 'required companion' not in outcome.stderr
+    for name in SUPERVISION_GROUP:
+        assert not (kit / 'supervision' / name).exists()
+    assert 'Keep board-only data' in run(sys.executable, kit / 'board', '--project', project, 'feed').stdout
+    run('bash', ROOT / 'uninstall.sh', '--yes')
+    assert (root / 'state/pa2s/board/board.sqlite3').is_file()
 
 
 def test_retained_codex_block_renamed_by_downloaded_archive_after_symlink_source_update(tmp_path):

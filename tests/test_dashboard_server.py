@@ -880,8 +880,35 @@ console.log(true);
         port = srv.actual_port
         headers = {'Authorization': f'Bearer {srv.state.auth_token}', 'Content-Type': 'application/json'}
 
-        # Verify non-root refusal, preview, cron rollback, live launch, park-reply, board post/reply/lift, and unreadable DB resilience
-        with mock.patch('subprocess.Popen', side_effect=AssertionError('must never spawn client binaries')):
+        # Project validation may inspect these fixture repositories with Git. All client
+        # processes, shell commands and other executables must still be rejected.
+        original_popen = subprocess.Popen
+        common_dir = str((main_repo / '.git').resolve())
+        discovery_commands = {
+            ('git', '-C', str(repo.resolve()), *command)
+            for repo in (main_repo, wt_repo)
+            for command in (
+                ('rev-parse', '--show-toplevel'),
+                ('rev-parse', '--path-format=absolute', '--absolute-git-dir'),
+                ('rev-parse', '--path-format=absolute', '--git-common-dir'),
+            )
+        }
+        discovery_commands.add(('git', '--git-dir', common_dir, 'config', '--get', 'core.worktree'))
+        observed_git = []
+
+        def git_discovery_only(args, *popen_args, **kwargs):
+            command = tuple(args) if isinstance(args, (tuple, list)) else (args,)
+            if command not in discovery_commands or kwargs.get('shell') or kwargs.get('executable') is not None:
+                raise AssertionError(f'forbidden process in dashboard test: {command}')
+            observed_git.append(command)
+            return original_popen(args, *popen_args, **kwargs)
+
+        # Verify non-root refusal, preview, cron rollback, live launch, park-reply, board post/reply/lift, and unreadable DB resilience.
+        with mock.patch('subprocess.Popen', side_effect=git_discovery_only):
+            for command in (['codex', '--version'], ['claude', '--version'], ['sh', '-c', 'true'],
+                            ['git', '-C', str(wt_repo), 'commit', '--allow-empty'], ['git', '-C', '/tmp', 'rev-parse', '--show-toplevel']):
+                with self.assertRaisesRegex(AssertionError, 'forbidden process'):
+                    subprocess.Popen(command)
             st, _, bad_resp = _raw_http(port, 'POST', '/api/supervision/launch', headers=headers, body=json.dumps({
                 'state_dir': str(sup_dir),
                 'mandate_text': 'Finish feature X within 50000 tokens.',
@@ -924,6 +951,14 @@ console.log(true);
                 'task': {'id': 't-live', 'mode': 'completion', 'target_ids': [TGT_SID], 'instruction': 'Finish feature X.', 'scope': 'Repo', 'board_project': str(wt_repo), 'acceptance': [{'text': 'Done', 'owner': TGT_SID}], 'limits': {'spend': {'unit': 'tokens', 'target': 40000, 'ceiling': 50000}}},
             }))
             self.assertEqual(st, 200, ok_resp)
+
+        required_discovery = {
+            ('git', '-C', str(wt_repo.resolve()), 'rev-parse', '--show-toplevel'),
+            ('git', '-C', str(wt_repo.resolve()), 'rev-parse', '--path-format=absolute', '--absolute-git-dir'),
+            ('git', '-C', str(wt_repo.resolve()), 'rev-parse', '--path-format=absolute', '--git-common-dir'),
+            ('git', '--git-dir', common_dir, 'config', '--get', 'core.worktree'),
+        }
+        self.assertTrue(required_discovery.issubset(observed_git), observed_git)
 
         # Park the task and verify GET /api/overview + park-reply + board question/veto/reply/lift
         sup_store = mods['store'].Store(sup_dir)
