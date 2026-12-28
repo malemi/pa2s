@@ -35,10 +35,11 @@ the [user guide](user-guide.md#refresh-model-selections).
   `~/.config/pa2s/pa2s` and uses a safe, unshadowed user-owned `~/.local/bin`
   PATH entry where available. Linux installed-copy and source-backed maintenance
   checks cover read-only status, local release-shaped updates, legacy upgrades
-  and ownership refusals. The remote [macOS CI job](https://github.com/malemi/pa2s/actions/runs/52345552220/job/161899591760)
-  on Apple Bash and Python verifies the installed launcher with system PATH
+  and ownership refusals. The remote [final macOS ARM64 CI job](https://github.com/malemi/pa2s/actions/runs/52360907801/job/161952336255)
+  on Apple Bash 3.2.57 and system Python 3.9.6 verifies the installed launcher with system PATH
   fallback and a durable user PATH, `--version`, help, offline `status --json`
-  and uninstall. All 14 job steps pass. See the
+  and uninstall. All 14 job steps pass. An earlier [Intel macOS job](https://github.com/malemi/pa2s/actions/runs/52345552220/job/161899591760)
+  also passes those launcher checks on the preceding candidate. See the
   [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
 - **Conversational continuity:** controlled native TUI trials on Claude Code 2.1.357,
   Codex 0.180.0 and Antigravity CLI 1.6.4 cover save and earlier-task resume in both directions

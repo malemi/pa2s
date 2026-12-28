@@ -47,8 +47,16 @@ status: active
   procedure were exercised at `baac511`; subsequent preserving copy updates
   use the integrated launcher-bearing fixtures. The macOS workflow selects
   the alternate ARM64 hosted pool (`b6e5d9d`) with every Apple toolchain check
-  and test step intact. M5 requires the exact [final CI](https://github.com/malemi/pa2s/actions/runs/52360907801)
-  at `49cfb29` before its reviewer can approve.
+  and test step intact.
+- M5: independently approved at `49cfb29`. The exact [final CI](https://github.com/malemi/pa2s/actions/runs/52360907801)
+  passes Linux (23 shell tests, 1212 Python tests, 28 skipped, 737 subtests)
+  and every macOS step (14/14, macOS 15.8.3, Apple Bash 3.2.57 and Python 3.9.6).
+  The launcher works through the fallback path and the durable PATH alias,
+  including offline status and uninstall. The public HTML remains byte-identical
+  to the real browser checks. The same reviewer renews the exact integrated
+  M1–M3 artifact approvals after the independently approved P1 changes. The
+  original and renewed artifacts, actual result references and raw reports are
+  retained under Git metadata `doc-completion/ux-human-first-cli/`.
 
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.

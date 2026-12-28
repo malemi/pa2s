@@ -1,3 +1,7 @@
+## 2026-12-28 — Integrated CI awaiting final results
+
+The final gate uses the [Linux/macOS CI](https://github.com/malemi/pa2s/actions/runs/52360907801) with an alternate hosted Mac runner after two allocation failures.
+
 ## 2026-12-28 — Dashboard process identity before the continuity program
 
 - `watchdog-cli` and `watchdog.py` find no worker on OpenCode 2, and `dashboard stop` leaves the server running where `/proc` is missing, as on macOS ([backlog](harness-backlog.md)).
