@@ -33,8 +33,10 @@ helpers (`$KIT_GLOBAL/supervision/{ledger.py,claude_transport.py,codex_transport
 and `$KIT_GLOBAL/session_scan.py` when `supervision`/`memory` are not also
 selected, omitting `supervision/store.py`), and the `board` skill
 (`shared/skills/board/SKILL.md`), usable from Claude Code, Codex, OpenCode,
-Antigravity (`agy`), and Muse Code (`muse`). Every state mutation opens
-`${PA2S_BOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board}/board.sqlite3`.
+Antigravity (`agy`), and Muse Code (`muse`). Board entries are stored in
+`board.sqlite3` under `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board` by
+default. `--board-home` and `PA2S_BOARD_HOME` select another directory, with
+predecessor environment overrides recognized for compatibility.
 
 - **Storage split**:
   - `board.sqlite3` stays at `PRAGMA user_version = 1` under an owner-only
@@ -265,7 +267,9 @@ tab. Slow reads can extend the interval. Use **Refresh** for a manual update.
 - **Loopback only**: The server binds exclusively to `127.0.0.1` (non-loopback
   `--host` values are rejected with an error) on an ephemeral port by default.
 - **Ephemeral token**: Each `start` generates a fresh random token kept only in
-  process RAM and printed once on startup. `${PA2S_DASHBOARD_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard}/server.json`
+  process RAM and printed once on startup. `server.json` in the resolved
+  dashboard state directory (`${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/dashboard`
+  by default, overridable with `--dashboard-home` or `PA2S_DASHBOARD_HOME`)
   (`0700` dir, `0600` file, symlink-checked) records only `pid`, `start_ticks`,
   `host`, `port`, `started_at`, and allowlisted `supervision_state_dirs`—never
   the bearer token.

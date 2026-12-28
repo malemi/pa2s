@@ -8,6 +8,10 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **PA²S naming.** Current messages, handoff delimiters, memory wrappers, managed instructions, plugins, environment override names and user-facing help use PA²S. Historical messages and checkpoints retain their provenance and readability. Existing manifest-owned releases, including retained optional features and archive-based symlink upgrades, migrate verified identifiers while preserving custom files and local state. Stop active board wait/router, dashboard and supervision writers before updating and restart clients afterward.
+- **Session-first onboarding.** The site, README, user guide and tutorials present installation and copyable prompts for daily tasks, including a two-prompt cross-client board exchange verified through real Codex and Claude Code headless sessions. Low-level commands remain in the reference.
+- **Mixed-version ownership safety.** Cron migration and uninstall recognize verified installed and source-backed invocation paths; predecessor and current writers share exclusion guards. A verified existing supervision runtime can refresh its ownership marker without rebuilding dependencies.
+
 ## v9.27.1 — 2026-12-27
 
 - **Board delivery and recovery.** Automatic routing requires explicit metadata, retains a single selected target across restarts, coordinates filtered waiters with durable delivery receipts, recovers interrupted submissions conservatively, and reserves rate capacity at submission time. Router schema v1 upgrades transactionally to v2; stop old router and waiter processes and finish in-flight pushes before the update.

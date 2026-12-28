@@ -128,8 +128,7 @@ No external service changes except ordinary authorized release/site publication.
 - 69 focused cron/path-state/env cases and 37 earlier runtime/cron/env cases
   passed. The get/memory/agy/scope/budget/Codex role shell suites passed; live
   board router and dashboard were refused safely prior to a writer upgrade.
-- Integrated review, closure, release, actual maintainer upgrade and public
-  site verification remain pending.
+- Closure, release and public site verification remain pending.
 
 The first integration review returned REVISE after reproducing two mixed-version
 failures and a stale tutorial claim. The repair recognizes the four distinct
@@ -141,3 +140,15 @@ the predecessor file is initially absent. The independent subprocess regression
 proves neither lock can be taken concurrently, and both are reacquirable after
 release. The targeted archive case and all 44 auto-av helper/retired/installed
 cases pass. The tutorial now records the measured native board prompt exchange.
+
+The M1 gate approved commit `39b1336` after those repairs. The maintainer's
+normal full-feature copy installation completed with exit zero. The dashboard
+was stopped during upgrade and restarted on its existing loopback port (HTTP
+200), the board router remained stopped, and `runtime.py setup` renamed the
+existing ownership marker without reinstalling its dependency. Installed
+help has zero old-brand matches, both global managed blocks are canonical,
+the canonical OpenCode memory plugin exists and its predecessor link is gone,
+and installed `recall resume` recovered a predecessor-format checkpoint.
+The local Claude setting and two equivalent checker permission paths migrated
+without changing other values; shell/cron migration preview reported no names
+left to migrate. Installed startup returned a clean mechanical gate.

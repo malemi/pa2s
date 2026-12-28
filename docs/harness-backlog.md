@@ -154,3 +154,10 @@ that settled it. A document listed here is never asked about again.
 - `docs/test-audits/2026-12-24-memory-gate-and-slow-tests.md` — **keep whole**,
   1,452 lines, 2026-12-24. A dated record in five parts, looked up by the name
   of a test; whoever looks for a removed one does not know its part.
+- `docs/user-guide.md` — **keep whole**, 572 lines, 2026-12-28. The guide is
+  retrieved by task in the end-to-end user journey. The exact board commands
+  are in optional disclosure, and deeper capability contracts have their own
+  existing reference pages.
+- `docs/execution-plans/2026-12-27-installed-path-migration.md` — **keep whole**,
+  402 lines, 2026-12-28. The dated migration plan holds one installation
+  transaction's dependencies, recovery invariants and verification results.

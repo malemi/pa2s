@@ -547,9 +547,12 @@ Pick the workflow for your client and task:
   refused profile manually. The cron option
   covers verified kit-owned commands, preserving their schedule and other
   lines. The shell command retains the legacy HOME alias for custom kit roots;
-  file migration leaves legacy HOME definitions by default. Update old
-  repository-managed instructions using the document migration helper, then
-  add `--include-home` to migrate those definitions and remove the shell alias.
+  file migration leaves predecessor HOME definitions by default. If you use
+  a custom kit root, define `PA2S_HOME` persistently to that path before
+  restarting updated clients. Keep the predecessor HOME alias temporarily for
+  older repository instructions. Update those blocks using the document
+  migration helper, then add `--include-home` to migrate the definitions and
+  remove the shell alias.
 - **Check memory health:** in your coding session, ask:
 
 ```text
