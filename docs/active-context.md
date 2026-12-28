@@ -1,5 +1,5 @@
 ---
-doc_baseline_commit: 776f26437deb53f23c0dc9d76f8f5c2d6d63fdcf
+doc_baseline_commit: 3411cea404ec66be77d18b1b8fb1c1667c3299dd
 doc_baseline_date: 2026-12-28
 ---
 
@@ -11,7 +11,7 @@ Scope: Volatile snapshot of current verified state, unresolved work, and immedia
 
 ## State now
 
-PA²S emits canonical `PA2S_*` notices, checkpoint and memory envelopes, managed markers, plugin identifiers and environment overrides. Readers preserve predecessor-format hand-offs and message provenance; exact old managed blocks remain migratable. The [upgrade contract](user-guide.md#8-commands-update-troubleshoot--uninstall) includes shell/cron migration, retained assets and registrations, copy/symlink installation and mixed-version writer exclusion. The maintainer's full copy installation is refreshed: installed help contains no old product names, global Codex and Antigravity blocks and OpenCode memory plugin are canonical, an existing predecessor hand-off still resumes, and supervision's existing private runtime has the canonical ownership marker. The old default roots are absent; the earlier directory migration preserved local databases and ownership records and moved 12 downstream repository paths ([results](execution-plans/2026-12-27-installed-path-migration.md#results)). Restart open clients; Codex requires normal hook re-trust when definitions change.
+[PA²S v9.28.0](https://github.com/malemi/pa2s/releases/tag/v9.28.0) is published with Linux/macOS CI passed. PA²S emits canonical `PA2S_*` notices, checkpoint and memory envelopes, managed markers, plugin identifiers and environment overrides. Readers preserve predecessor-format hand-offs and message provenance; exact old managed blocks remain migratable. The [upgrade contract](user-guide.md#8-commands-update-troubleshoot--uninstall) includes shell/cron migration, retained assets and registrations, copy/symlink installation and mixed-version writer exclusion. The maintainer's full copy installation is refreshed: installed help contains no old product names, global Codex and Antigravity blocks and OpenCode memory plugin are canonical, an existing predecessor hand-off still resumes, and supervision's existing private runtime has the canonical ownership marker. The old default roots are absent; the earlier directory migration preserved local databases and ownership records and moved 12 downstream repository paths ([results](execution-plans/2026-12-27-installed-path-migration.md#results)). Restart open clients; Codex requires normal hook re-trust when definitions change.
 
 Claude Code and OpenCode role choices use the free OpenRouter catalogue with embedded Artificial Analysis scores ([role policy](../shared/roles/README.md)). A copy update replaces unchanged manifest-owned assets while retaining recorded backups. The installed medium budget selects Opus 5.6 for review and Sonnet 5.6 for execution on both clients; OpenCode planning and leads select GPT-6.1 Terra under their $6 output-price cap. `ai-budget refresh` updates owned role files and offline tier renderings, and status shows each client’s date of choice. The maintainer’s hourly refresh is enabled and verified by a real scheduled cache-reuse run ([M2 results](execution-plans/2026-12-16-unified-role-model-selection.md#m2--daily-refresh)).
 
@@ -40,8 +40,8 @@ pushes before a writer transactionally upgrades v1 router state. The public READ
 site and [two-session walkthrough](user-guide.md#make-two-agents-talk)
 explain board-only dialogue using two copyable chat prompts. Those exact prompts
 completed an exchange with real Codex 0.180.0 and Claude Code 2.1.357 headless
-sessions on Linux, with two `delivered` wait receipts. The site has desktop and
-mobile browser checks. The interactive TUI was not separately exercised.
+sessions on Linux, with two `delivered` wait receipts. The public site serves the reviewed page, with desktop and mobile browser
+checks and exact published-byte verification. The interactive TUI was not separately exercised.
 Standalone `--features board` installs ledger and native transport helpers
 without `supervision/store.py`, and dashboard `/api/board` projects redacted
 router/presence/delivery state strictly read-only. Dashboard supervision

@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 
 # Canonical branding and session-first UX execution
@@ -187,3 +187,25 @@ Independent M2 review approved `9336d6f`, including three independently executed
 regressions. The normal board/supervision copy refresh completed on the
 maintainer installation; the installed ledger bytes match the reviewed source,
 and the restarted dashboard at its previous loopback port returns HTTP 200.
+
+## M2 final results
+
+- Fresh final development review approved the ledger repair and installed
+  runtime verification. Corrective release candidate `3411cea` passed the
+  [full CI](https://github.com/malemi/pa2s/actions/runs/52298283232): Linux 23
+  shell tests, 1,181 Python tests, 702 subtests, 28 skips; macOS all steps passed.
+- The [corrective Pages deployment](https://github.com/malemi/pa2s/actions/runs/52298281030)
+  succeeded; live HTTPS returned 200 and the page's SHA-256 remained
+  `36cf1ea5767eb3e04864ef016ad42fc67e405a824d840d181c13191ddd923484`, identical
+  to the reviewed page and exact candidate.
+- [PA²S v9.28.0](https://github.com/malemi/pa2s/releases/tag/v9.28.0) is published
+  at `3411cea404ec66be77d18b1b8fb1c1667c3299dd`, with `get.sh` and `uninstall.sh`
+  verified by `release.sh --publication-status`. Local duplicate release tests
+  were deferred after the exact GitHub Linux/macOS jobs passed. The maintainer
+  installation includes the checked ledger repair; dashboard HTTP 200 on the
+  previous port, board relay stopped, protected service untouched.
+- The final case-insensitive audit has zero active predecessor product names in
+  the current public pages, active skills or help. Remaining literals in the
+  tracked tree support exact predecessor input/ownership and migration, regression
+  and historical fixtures, dated historical records, and original copyright
+  attribution. Existing hand-offs are readable.
