@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 
 # Supervision project-root validation
