@@ -89,6 +89,14 @@ non-repository child correctly. Keep the foreign `/tmp/.git` untouched.
   hold and explicit recovery. No live model or live cron activation is part
   of the renewed probe. Renewed reviews and evidence are retained under Git
   metadata `doc-completion/ux-supervision-project-root-validation-renewal/`.
+- Extra focused verification passes the actual held v9.24.0 installation's
+  explicit supervision reinstall and subsequent uninstall in copy and symlink
+  modes, preserving state and foreign configuration. A separate older
+  v9.24.0 symlink case with retained board exposes a pre-existing uninstall
+  failure (the old launcher dispatches the old CLI without `router`). The
+  published v9.28.0 and repaired inventories select the same board package
+  and leave the same launcher; this is outside the approved retained
+  supervision repair. Explicit board recovery on that combination is untested.
 
 ## Milestones and ownership
 
