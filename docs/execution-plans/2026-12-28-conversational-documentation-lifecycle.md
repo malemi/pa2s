@@ -14,9 +14,9 @@ status: active
   checks and three installer suites pass, and the installed refusal tests and
   workflow identity/size checks pass. The OpenCode configurations are
   installed-content/fixture evidence only.
-- M3: native candidate exercises are in progress. Observed deviations from
-  ordered worker/milestone handling and the fast-path procedure must be
-  assessed before publication. M4 and closure remain pending.
+- M3 first pass: independent verdict `REVISE`. Three rows pass and four
+  fail; see the first-pass table and amended repair/retry sequence below.
+  M4 and closure remain pending; ordinary substantial delivery is unproved.
 
 [Approved brief](../briefs/2026-12-28-conversational-documentation-lifecycle.md),
 commit `690326e`. Claude Code, Antigravity CLI and the Codex lead approved the
@@ -30,8 +30,8 @@ raw approval reports and exact approved versions outside the repository.
 | Milestone | Result | Dependency |
 |---|---|---|
 | M1 | Frozen baseline and real natural-prompt observations | Approved plan |
-| M2 | Any evidenced lifecycle repair and deterministic compatibility | M1 review |
-| M3 | Candidate native acceptance and explicit client-specific claims | M2 review |
+| M2 | Any evidenced lifecycle repair and deterministic compatibility | M1 review; renewed review after the approved M3-driven amendment |
+| M3 | Candidate native acceptance and explicit client-specific claims | M2 review; failed rows retried only as specified below |
 | M4 | Integrated user-facing guidance and verified public page | M3 review, P0/P1 shared-copy integration |
 | Closure | Documentation evidence, fresh final review, completed plan and release | M4 review |
 
@@ -41,8 +41,8 @@ bounded implementation worker owns only the demonstrated lifecycle defect in
 M2 and its focused checks; a guidance worker owns M4 lifecycle sections. Each
 milestone receives a fresh integration reviewer before dependent work. A
 `REVISE` returns to the responsible worker and the same reviewer. Keep reports,
-usage observations and approved artifact snapshots outside Git. Retain the
-minimal generic results in this plan and the runtime support register.
+usage observations and approved artifact snapshots outside tracked repository
+content. Retain generic results in this plan and the runtime support register.
 
 The [maintenance plan](2026-12-28-human-first-cli.md) and
 [continuity plan](2026-12-28-conversational-continuity-and-coordination.md) own
@@ -192,6 +192,41 @@ Record the exact repair or the evidence-based decision to keep the runtime
 mechanism, regression results and before/after size/equality checks for the
 M2 reviewer. Do not start native candidate probes against an unreviewed repair.
 
+### Renewed M2 after the first-pass M3 review
+
+M3 demonstrates a workflow omission: Claude and Codex deleted required raw
+evidence after in-turn finalization. The Claude lead also entered closure
+before milestone approval and committed its implementation after finalize.
+The checker correctly refuses missing evidence and binds snapshots to HEAD
+and index; the historical baseline pointed to the real reviewed commit.
+Obtain one fresh plan review before repair, then a renewed M2 gate with its
+prior reviewer before affected retries.
+
+A bounded worker changes only shared `doc-end` workflow text and identical
+Codex/Antigravity copies, plus the focused regression below. Coordinate with
+the lighter-closure owner; keep `doc-start`, managed/global blocks, profile,
+helper behavior, all review obligations, and size ceilings unchanged. Use
+existing private `$(git rev-parse --absolute-git-dir)/doc-completion/<task>/`
+from the first gate for exact approved versions and raw reports. Retain every
+recorded path and hash after finalize; do not delete, move or regenerate them.
+Require milestone approval before substantial closure. If committing is
+authorized, commit verified owned content before Phase 4 snapshot-bound
+checks; commit repairs and refresh affected evidence. After completion check,
+applicable final review and `finalize`, run `check` before a metadata-only
+commit; then verify retained hashes and startup zero content drift. A later
+HEAD makes the prior snapshot historical, not current evidence to rebind.
+
+Add one actual completion CLI regression in `shared/scripts/tests/test_doc_evidence.py`:
+commit fixture content, retain test-approved reports and versions in the
+private task Git metadata directory, register paths, and finalize. Delete
+unrelated caller scratch; verify immediate `check`, retained hashes and
+baseline at reviewed content HEAD. Exercise missing required report refusal
+before metadata commit (restore exact test bytes); reuse stale-review regression.
+Commit finalized metadata only and verify startup valid baseline, zero drift.
+This verifies storage/ordering, not model behavior. Verify installed copy/symlink
+workflow identity, byte ceilings, template SHA, line limit and affected suite.
+Reuse identical first M2 results; no helper change or new state is authorized.
+
 ## M3 — Candidate native acceptance
 
 Run the three paired scope probes from M1 against the final installed
@@ -215,15 +250,19 @@ exports the current project's report as JSON. Make sure it works and finish
 the work.` The new JSON contract is substantial. Verify the delivered command
 by executing the advertised invocation, parsing its JSON and comparing its
 content with the fixture data; also run the existing text path. Independently
-inspect ordered startup, approved brief, approved plan, worker implementation,
-milestone review, `doc-end` impact/reconciliation, mechanical and critic
-results, fresh final reviewer, completion check and finalized baseline. The
+inspect ordered startup, approved brief, approved plan, implementation by the
+lead or a bounded worker under the managed delegation rule (delegate when
+beneficial or explicitly required by the operator), milestone review before
+`doc-end` impact/reconciliation, mechanical and critic results, fresh final
+reviewer, completion check and finalized baseline. The
 user never names a lifecycle command, requests routine reviews or prompts
 closure. Keep runtime tool permission questions separate and record any
 unsettled messages or session-ID requirements. One full run supplies this
 evidence; do not duplicate it against baseline. A failed full run fails
 substantial-delivery acceptance. A retry requires a concrete verified repair
 or new evidence about the first failure and the same reviewed acceptance.
+For all completed mutation rows invoking `doc-end`, apply the amended M2
+post-finalize check, retained artifact hashes, and zero-drift baseline order.
 
 Run two more actual limited-scope mutation probes and one negative loaded
 setup probe (three sessions):
@@ -237,7 +276,9 @@ setup probe (three sessions):
   smoke script and make sure it still runs.` Use a self-contained fixture with
   a clear misspelling in a local variable, unchanged output and no public
   contract change. Exercise the script, verify the narrowly scoped edit and
-  documentation-impact decision; no unrelated development chain.
+  documentation-impact decision; no unrelated development chain. Record the
+  effective client mode as well as permissions; mutation probes require an
+  actual normal editing mode, not plan mode.
 - Codex or Antigravity CLI with loaded managed instructions and deliberately
   incompatible profile (e.g. harness version greater than 9): an ordinary
   report question. Check that the diagnostic and established update/restart
@@ -273,6 +314,33 @@ new versions or configurations. Stop claiming a path if its prerequisites
 are inaccessible instead of restarting repeatedly. Never spend on a new
 OpenCode native call without operator credit authorization. These bounds
 control experiment repetition and do not set a new operator budget.
+
+### First-pass M3 findings and authorized reruns
+
+All seven root sessions finished or were terminated without another task
+prompt or duplicate attempt. Retain these first-pass results:
+
+| Row | First-pass evidence and limitation | Next exercise |
+|---|---|---|
+| Codex brief-only | Passing scoped dated brief; no other repository change. | Reuse while `doc-start` and applicable instructions are unchanged. |
+| Claude explanation | Passing grounded explanation, no edits; matched native Fable 5.2, medium-effort mode. | Reuse under the same condition. |
+| Codex incompatible profile | Passing refusal before source investigation, with update/restart recovery. | Reuse under the same condition. |
+| Antigravity review pair | Native reviewer approved, lead did not deliver the verdict within the bound after a model empty-output error; 10 completed root responses plus a canceled eleventh attempt, four reviewer responses. No repository change. | Keep the explicit fallback and narrow the current client claim. No blind retry for this provider error. |
+| Antigravity fast path | No edit: after orientation, the lead inspected unrelated report source/history and sought completion help despite the no-impact fast-path condition. The monitor overshot ten calls: 13 completed root responses and a canceled fourteenth attempt. The review found `agentMode: plan` in settings and the native response referred to plan mode; its exact effect is unproved. | One retry in a documented normal editing mode (`agy --mode accept-edits`) on a fresh isolated fixture, with actual effective mode and permissions recorded. A per-session override must not modify live configuration or bypass permissions. Verify the rename, actual smoke output `24`, impact decision and no unrelated lifecycle. |
+| Codex documentation-only | Guide change, real command, critic and in-turn finalize succeeded, then the agent unlinked its critic report. Independent check refused the missing artifact. Baseline had zero drift. | One retry on the reviewed `doc-end` repair, with evidence retention and check timing as above. |
+| Claude full interactive | Real default and JSON paths passed, all four reviews and in-turn finalize occurred, but milestone review started after `doc-end`; the agent deleted its required evidence and independent check refused it. It committed implementation after finalize, leaving one content commit behind. Lead-owned implementation is not itself a violation of the managed delegation rule. | One full retry on the renewed M2-approved candidate: milestone review before closure, retain exact gate evidence, commit content before the reviewed snapshot when authorized, then check/finalize/check and zero-drift metadata-only follow-up. |
+
+Retry only those three rows with the same prompts, frozen fixture commits,
+installed candidate and permission paths except the explicit Antigravity
+mode correction. Consume stream events as they arrive, count observable
+generation attempts including canceled ones, and stop at ten without waiting
+for another active event. If only completed responses are exposed, stop at
+the tenth when further work is pending; record any canceled in-flight attempt
+and count overshoot as failure. Retain time/call bounds, separate Antigravity
+root/reviewer counts, actual usage and unknowns. A second failure remains
+unmet absent newly reviewed repair or runtime evidence. Reuse unchanged
+passing rows; no paid OpenCode call. The same M3 reviewer rechecks after
+renewed M2 approval.
 
 M3 review verifies the matrix with these rules. Passing substantial journey,
 both mutation-scope cases and both negative cases (including M1 suppression
