@@ -124,15 +124,31 @@ addressing, safe receipt recovery and native transport prerequisites.
 Most day-to-day work happens inside your agent with `/...` or `$...`. Keep these
 handy for setup and troubleshooting in a terminal:
 
-- **Install or update defaults (`doc-harness,memory`):**
+- **Discover:** `pa2s help` (or `pa2s --help`). Use `pa2s status --help` and
+  `pa2s update --help` for the subcommands. The maintained executable is
+  `~/.config/pa2s/pa2s` if the short command is unavailable or shadowed.
+- **Inspect without changes:** `pa2s status` (`--json` for structured output)
+  reports installation, memory, optional services and project health offline.
+  `pa2s --version` reports the same local version observation. No session store
+  is created or imported.
+- **Update:** `pa2s update --dry-run`, then `pa2s update`, retain verified
+  selections for a copy installation. `--ref REF`, `--yes` and repeatable
+  `--retire-asset PATH` are supported; preview any explicit retirement first.
+  A symlink installation prints its manual checkout/reinstall procedure.
+  Resolve refused or unknown selections using the
+  [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
+- **Install defaults (`doc-harness,memory`):**
   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
+  For an older installation without the launcher, explicitly select the
+  retained clients and features instead of taking defaults.
 - **Add shared board & local `127.0.0.1` dashboard:**
   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes`
 - **Dry run:**
   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --dry-run`
   downloads the kit to a temporary directory and runs its installer in report-only
   mode: it executes the downloaded code and writes nothing to your configuration.
-- **Check memory & hook health inside any Git repo:**
+  Add `--verbose` for per-file installation details.
+- **Detailed memory recording diagnostics inside a Git repo (may import and initialize the store):**
   `python3 ~/.config/pa2s/recall status`
 - **Preview legacy environment-name migration:**
   `python3 ~/.config/pa2s/env-migrate.py --cron`. Add `--apply` to migrate

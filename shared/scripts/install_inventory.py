@@ -352,6 +352,28 @@ def publish(kit: Path, source: Path, start_line: int, release: str, dashboard_cl
         tmp.unlink(missing_ok=True)
 
 
+def alias_destination(home: Path, kit: Path, entries: dict) -> tuple[bool, str | None]:
+    """Whether the PATH alias can be created, and why it may be unavailable."""
+    canonical = kit / 'pa2s'
+    directory = home / '.local/bin'
+    alias = directory / 'pa2s'
+    path_dirs = [Path(p) for p in os.environ.get('PATH', '').split(os.pathsep) if p.startswith('/')]
+    if directory not in path_dirs or not directory.is_dir() or directory.is_symlink():
+        return False, 'no suitable durable PATH entry'
+    for p in (home / '.local', directory):
+        if (p.is_symlink() or p.stat().st_uid != os.getuid() or p.stat().st_mode & stat.S_IWOTH
+                or not os.access(p, os.W_OK | os.X_OK)):
+            return False, 'unsafe PATH destination'
+    for p in path_dirs[:path_dirs.index(directory)]:
+        if (p / 'pa2s').is_file() and os.access(p / 'pa2s', os.X_OK):
+            return False, 'an earlier PATH command shadows the launcher'
+    if exists(alias):
+        if alias in entries and entries[alias][1] == 'symlink' and unchanged(alias, entries[alias]) and os.readlink(alias) == str(canonical):
+            return False, None
+        return False, 'a foreign pa2s command was preserved'
+    return True, None
+
+
 def install_alias(home: Path, kit: Path) -> None:
     canonical = kit / 'pa2s'
     entries = read_manifest(kit / 'installed.tsv')
@@ -359,26 +381,12 @@ def install_alias(home: Path, kit: Path) -> None:
     if canonical not in entries or not unchanged(canonical, entries[canonical]) or not canonical.is_file():
         print(f'PA²S: maintenance launcher unavailable at {canonical}; preserved foreign content. Resolve it and retry the installer.', file=sys.stderr)
         return
-    directory = home / '.local/bin'
-    alias = directory / 'pa2s'
-    path_dirs = [Path(p) for p in os.environ.get('PATH', '').split(os.pathsep) if p.startswith('/')]
-    if directory not in path_dirs or not directory.is_dir() or directory.is_symlink():
-        print(f'PA²S: no suitable durable PATH entry. {fallback}')
+    create, reason = alias_destination(home, kit, entries)
+    if reason:
+        print(f'PA²S: {reason}. {fallback}')
+    if not create:
         return
-    for p in (home / '.local', directory):
-        if (p.is_symlink() or p.stat().st_uid != os.getuid() or p.stat().st_mode & stat.S_IWOTH
-                or not os.access(p, os.W_OK | os.X_OK)):
-            print(f'PA²S: unsafe PATH destination. {fallback}')
-            return
-    for p in path_dirs[:path_dirs.index(directory)]:
-        if (p / 'pa2s').is_file() and os.access(p / 'pa2s', os.X_OK):
-            print(f'PA²S: an earlier PATH command shadows the launcher. {fallback}')
-            return
-    if exists(alias):
-        if alias in entries and entries[alias][1] == 'symlink' and unchanged(alias, entries[alias]) and os.readlink(alias) == str(canonical):
-            return
-        print(f'PA²S: a foreign pa2s command was preserved. {fallback}')
-        return
+    alias = home / '.local/bin/pa2s'
     try:
         alias.symlink_to(canonical)
     except FileExistsError:

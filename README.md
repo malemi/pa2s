@@ -54,6 +54,20 @@ Handoffs, `recall` and the document workflow do not need the hooks. Background j
 
 PA²S installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. See the [upgrade and migration guide](docs/user-guide.md#8-commands-update-troubleshoot--uninstall) before updating an earlier installation.
 
+After installation, these terminal commands handle discovery and maintenance:
+
+```sh
+pa2s help
+pa2s status
+pa2s update --dry-run
+```
+
+Status works offline and creates no session store. `pa2s update` updates the
+verified installed selections on a copy installation. If your shell cannot
+find `pa2s`, use `~/.config/pa2s/pa2s` directly. An earlier installation without
+the launcher needs one explicit bootstrap upgrade with your retained clients
+and features. See the [maintenance guide](docs/user-guide.md#8-commands-update-troubleshoot--uninstall).
+
 <details>
 <summary><strong>Dry run, options, versions and uninstall</strong></summary>
 
@@ -74,6 +88,7 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
 ```
 
 A dry run downloads the kit to a temporary directory and runs its installer in report-only mode: it executes the downloaded code and writes nothing to your configuration.
+Add `--verbose` to the bootstrap for per-file installation details.
 
 The [user guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#common-installer-flags) explains every option. From a Git checkout, run `./install.sh --help`.
 
@@ -213,6 +228,7 @@ Ask your agent for the role you need. For example, “Ask an independent reviewe
 |---|---|---|
 | **Continuity & memory** | `ai-new`, `ai-resume`, `recall` | Save a handoff, resume the latest session or one you name, search the project's history. |
 | **Tutorial & discovery** | `pa2s-tutorial`, `ai-help`, `ai-tutorial` | Walk through the kit, list what is installed, explain it. |
+| **Terminal maintenance** | `pa2s help`, `pa2s status`, `pa2s update` | Discover the kit, inspect health, and update verified installed selections. |
 | **Project documents** | `doc-create`, `doc-start`, `doc-end`, `doc-critic` | Set up `docs/`, read the current state, close the work, compare documents with code. |
 | **Roles & budgets** | `execute`, `debugger`, `verify`, `plan`, `reviewer`, `/ai-budget` | Specialized agents. `/ai-budget low\|medium\|high` switches tiers offline on Claude Code and OpenCode. `/ai-budget refresh` updates model choices without an API key. On Codex and `agy` they use the session's model. |
 | **Coordination** *(optional)* | `board`, dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Ask and reply across sessions, wait for addressed messages, share claims, inspect deliveries, watch or supervise sessions, lead a team of agents inside OpenCode. |

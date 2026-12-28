@@ -30,6 +30,12 @@ have `/ai-help`; Codex and Antigravity (`agy`) can run the installed
 `ai-help.sh` helper through their shell tools. In Muse Code, check
 `~/.agents/skills/` directly.
 
+For terminal maintenance, `pa2s help` lists the available operations and
+`pa2s status` checks local installation, hook and project health without
+importing sessions. If the short command is unavailable, use
+`~/.config/pa2s/pa2s status`. Follow any reported recovery action before
+claiming a capability is ready.
+
 **What to remember:**
 - Codex invokes skills with `$name` (`$ai-new`, `$ai-resume`, `$doc-start`).
 - Claude Code, `agy`, and OpenCode use `/name` (`/ai-new`, `/ai-resume`, `/doc-start`; note `ai-help.sh`/`ai-tutorial.sh` are global scripts on Codex and `agy`).

@@ -19,6 +19,7 @@ FEATURES_EXPLICIT=0
 ACTIVATE_MEMORY=""
 ASSUME_YES=0
 DRY_RUN=0
+VERBOSE=0
 PRESERVE_INSTALLED=0
 RETIRE_ASSETS=""
 
@@ -48,6 +49,7 @@ Options:
   --preserve-installed    Update all verified installed selections without activating new hooks
   --retire-asset PATH     Explicitly back up and retire an omitted owned asset during preserving update
                          (repeat for more than one asset; preview with --dry-run)
+  --verbose               List every installed and verified file
   --dry-run               Preview: downloads the kit to a temporary directory and runs its installer in
                           report-only mode: it executes the downloaded code and writes nothing to
                           your configuration
@@ -125,6 +127,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --dry-run)
       DRY_RUN=1
+      shift
+      ;;
+    --verbose)
+      VERBOSE=1
       shift
       ;;
     --help|-h)
@@ -353,18 +359,35 @@ if [ -z "$PA2S_SOURCE_DIR" ] && [ -z "$PA2S_ARCHIVE_URL" ] && [ "$PA2S_REPO" = m
 fi
 export PA2S_INSTALL_RELEASE
 
+# Current installers report once, on request; historical ones print their own report.
+# PA2S_BOOTSTRAP_SUMMARY tells the installer to leave the closing report to this script.
+HAS_SUMMARY=0
+if grep -q -F -- '--summary)' "$SRC_DIR/install.sh"; then
+  HAS_SUMMARY=1
+  export PA2S_BOOTSTRAP_SUMMARY=1
+fi
+VERBOSE_OPTION=""
+if [ "$VERBOSE" -eq 1 ] && grep -q -F -- '--verbose)' "$SRC_DIR/install.sh"; then
+  VERBOSE_OPTION="--verbose"
+fi
+export PA2S_SUMMARY_UNINSTALL="curl -fsSL https://github.com/$PA2S_REPO/releases/latest/download/uninstall.sh | bash -s -- --yes"
+
 if [ "$PRESERVE_INSTALLED" -eq 1 ]; then
   [ -z "$CLIENTS" ] && [ "$FEATURES_EXPLICIT" -eq 0 ] && [ "$ACTIVATE_MEMORY" != yes ] ||
     die "--preserve-installed uses the recorded selections and never activates hooks"
   [ "$KIT_GLOBAL" = "$NEW_KIT_GLOBAL" ] && [ -f "$SRC_DIR/shared/scripts/install_inventory.py" ] &&
     grep -q -F -- '--owned-update)' "$SRC_DIR/install.sh" ||
     die "Selected target does not support verified preserving updates; use an explicit bootstrap selection."
+  # The update runs the installer itself; --verbose reaches it through this wrapper's environment.
   if [ "$DRY_RUN" -eq 1 ]; then
-    PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" update --source "$SRC_DIR" --kit "$KIT_GLOBAL" --retire-assets "$RETIRE_ASSETS" --dry-run
+    PA2S_PREVIEW=1 PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" update --source "$SRC_DIR" --kit "$KIT_GLOBAL" --retire-assets "$RETIRE_ASSETS" --dry-run
+    printf 'Dry-run completed; no files were written to your user configuration.\n'
   else
-    PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" update --source "$SRC_DIR" --kit "$KIT_GLOBAL" --retire-assets "$RETIRE_ASSETS"
+    printf 'Updating the installed PA²S selections...\n'
+    PA2S_VERBOSE="$VERBOSE" PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" update --source "$SRC_DIR" --kit "$KIT_GLOBAL" --retire-assets "$RETIRE_ASSETS"
+    [ "$HAS_SUMMARY" -eq 0 ] || bash "$SRC_DIR/install.sh" --summary </dev/null
   fi
-  exit $?
+  exit 0
 fi
 
 ARCHIVE_HAS_AGY=0
@@ -549,11 +572,10 @@ fi
 
 # Run the underlying installer in standalone copy mode with backups.
 printf '\nInstalling PA²S for: %s (features: %s, mode: copy, on-exist: backup)\n' "$CLIENTS" "$FEATURES"
-if [ "$DRY_RUN" -eq 1 ]; then
-  bash "$SRC_DIR/install.sh" --environment "$CLIENTS" --features "$FEATURES" --mode copy --on-exist backup --yes --dry-run </dev/null
-else
-  bash "$SRC_DIR/install.sh" --environment "$CLIENTS" --features "$FEATURES" --mode copy --on-exist backup --yes </dev/null
-fi
+set -- --environment "$CLIENTS" --features "$FEATURES" --mode copy --on-exist backup --yes
+[ -z "$VERBOSE_OPTION" ] || set -- "$@" "$VERBOSE_OPTION"
+[ "$DRY_RUN" -eq 0 ] || set -- "$@" --dry-run
+bash "$SRC_DIR/install.sh" "$@" </dev/null
 
 # Activate memory hooks/plugin if requested.
 if [ -n "$ACTIVATE_TARGETS" ]; then
@@ -561,28 +583,29 @@ if [ -n "$ACTIVATE_TARGETS" ]; then
     printf '[dry-run] Would activate automatic session memory for: %s\n' "$ACTIVATE_TARGETS"
   else
     # Pass explicit client names so Codex (NAMED_ONLY in register.py) is activated when selected.
+    # The closing report states the resulting state, so the helper's own line is detail.
     # shellcheck disable=SC2086
-    kit_python "$KIT_GLOBAL" "$KIT_GLOBAL/recall" on $ACTIVATE_TARGETS
+    ACTIVATION="$(kit_python "$KIT_GLOBAL" "$KIT_GLOBAL/recall" on $ACTIVATE_TARGETS)" ||
+      die "files are installed, but turning on memory hooks failed for: $ACTIVATE_TARGETS${ACTIVATION:+ ($ACTIVATION)}"
+    [ "$VERBOSE" -eq 0 ] || printf '%s\n' "$ACTIVATION"
   fi
 fi
 
-# Verify installed files and report status (works outside any Git repository).
-printf '\n── PA²S Verification ──\n'
+# Verify installed files (works outside any Git repository).
 if [ "$DRY_RUN" -eq 1 ]; then
-  printf '  Dry-run completed; no files were written to your user configuration.\n'
+  printf '\nDry-run completed; no files were written to your user configuration.\n'
   exit 0
 fi
 
 VERIFY_FAIL=0
 check_path() {
   if [ -e "$1" ]; then
-    printf '  ok   %s\n' "$1"
+    [ "$VERBOSE" -eq 0 ] || printf '  ok   %s\n' "$1"
   else
     printf '  FAIL missing %s\n' "$1" >&2
     VERIFY_FAIL=1
   fi
 }
-
 if [ -f "$SRC_DIR/shared/scripts/install_inventory.py" ]; then
   check_path "$KIT_GLOBAL/install_inventory.py"
   if PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" owns --kit "$KIT_GLOBAL" --source "$KIT_GLOBAL/pa2s"; then
@@ -635,86 +658,16 @@ for c in $CLIENTS_SPACE; do
   esac
 done
 
-CODEX_NEEDS_TRUST=0
-if features_has memory && [ -f "$KIT_GLOBAL/memory/register.py" ]; then
-  REG_REPORT="$(kit_python "$KIT_GLOBAL" - "$KIT_GLOBAL/memory/register.py" "$CLIENTS" <<'PY'
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location('register', sys.argv[1])
-reg = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reg)
-st = reg.state()
-selected = sys.argv[2].split(',')
-codex_trust_needed = 0
-dormant = []
-for client in selected:
-    info = st.get(client, {})
-    enabled = info.get('enabled', False)
-    todo_items = info.get('todo', [])
-    missing_trust = client == 'codex' and enabled and any(
-        item.startswith("trust the kit's hook definitions") for item in todo_items
-    )
-    disabled_trust = client == 'codex' and enabled and any(
-        item.startswith("Codex has the trusted hook") for item in todo_items
-    )
-    unverified_trust = client == 'codex' and enabled and any(
-        item == "trust present, current definition match not verified" for item in todo_items
-    )
-    unreadable_trust = client == 'codex' and enabled and any(
-        item.startswith("Codex's trust record cannot be read") for item in todo_items
-    )
-    if not enabled:
-        status = 'hooks dormant (on-demand skills/commands active)'
-        dormant.append(client)
-    elif missing_trust:
-        status = 'hooks registered (trust in Codex /hooks to run)'
-        codex_trust_needed = 1
-    elif disabled_trust:
-        status = 'hooks registered (re-enable in Codex /hooks to run)'
-        codex_trust_needed = 1
-    elif unverified_trust:
-        status = 'hooks registered (trust entries present; check Codex /hooks if definitions changed)'
-        codex_trust_needed = 1
-    elif unreadable_trust:
-        status = 'hooks registered (this Python cannot read their trust; check it in Codex /hooks)'
-        codex_trust_needed = 1
-    else:
-        status = 'hooks active'
-    print(f'  {client}: {status}')
-if dormant:
-    print(f'  To turn the hooks on: python3 "{reg.recall_entry()}" on {" ".join(dormant)}')
-print(f'__CODEX_TRUST__={codex_trust_needed}')
-PY
-)"
-  printf '%s\n' "$REG_REPORT" | grep -v '^__CODEX_TRUST__='
-  case "$REG_REPORT" in
-    *"__CODEX_TRUST__=1"*) CODEX_NEEDS_TRUST=1 ;;
-  esac
-fi
-
 [ "$VERIFY_FAIL" -eq 0 ] || die "verification failed: expected files are missing"
 
-printf '\n── Next Steps ──\n'
-step=1
-printf '  %d. Restart any open coding client session so it loads the new skills and commands.\n' "$step"
-step=$((step + 1))
-if [ "$CODEX_NEEDS_TRUST" -eq 1 ]; then
-  printf '  %d. Codex users: open Codex once, run /hooks, and trust or re-enable the PA²S hooks so turn-end recording runs.\n' "$step"
-  step=$((step + 1))
+if [ "$HAS_SUMMARY" -eq 1 ]; then
+  bash "$SRC_DIR/install.sh" --summary --environment "$CLIENTS" </dev/null
+  exit 0
 fi
+
+# A historical installer has printed its own report above and offers no state-based one.
+printf '\nRestart any open coding client session so it loads the new skills and commands.\n'
 if features_has memory; then
-  printf '  %d. Try a handoff in any Git project:\n' "$step"
-  for c in $CLIENTS_SPACE; do
-    case "$c" in
-      claude)   printf '     - Claude Code:     /ai-new  ->  /clear             ->  /ai-resume\n' ;;
-      codex)    printf '     - Codex:           $ai-new  ->  /new               ->  $ai-resume\n' ;;
-      opencode) printf '     - OpenCode:        /ai-new  ->  start new session  ->  /ai-resume\n' ;;
-      agy)      printf '     - Antigravity CLI: /ai-new  ->  start new session  ->  /ai-resume\n' ;;
-    esac
-  done
-  printf '     - Or ask your agent in plain language about an earlier session decision.\n'
-  step=$((step + 1))
+  printf 'Check the memory hooks with: python3 "%s/recall" status (Codex hooks also need trust in /hooks).\n' "$KIT_GLOBAL"
 fi
-if features_has doc-harness; then
-  printf '  %d. To add project docs & review gates to a repo: /doc-create (Claude/OpenCode/Antigravity CLI) or $doc-create (Codex).\n' "$step"
-fi
-printf '  To uninstall later: curl -fsSL https://github.com/%s/releases/latest/download/uninstall.sh | bash -s -- --yes\n' "$PA2S_REPO"
+printf 'To uninstall later: %s\n' "$PA2S_SUMMARY_UNINSTALL"
