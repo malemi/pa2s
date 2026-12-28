@@ -524,15 +524,28 @@ class FlagTests(Fixture):
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return json.loads(result.stdout) if expected != 2 else result.stderr
 
-    def development_by_flags(self):
+    def development_by_flags(self, *, report_dir=None, retain_dir=None):
         source, plan = "docs/briefs/task.md", "docs/execution-plans/task.md"
         self.flags("init", "--kind", "development", "--scope", *self.config["scope"], "--base", self.config["base"], "--plan-transition", plan,
                    "--brief", source, "--plan", plan, "--milestone", "M1", plan, *[part for item in self.workflows.items() for part in ("--workflow", *item)])
-        report = self.base / "report.txt"
+        report_dir = report_dir or self.base
+        if retain_dir is not None:
+            retain_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+        def retain(path):
+            if retain_dir is None:
+                return path
+            destination = retain_dir / path.name
+            shutil.copyfile(path, destination)
+            return destination
+
+        report = report_dir / "report.txt"
         report.write_text("Fixture report.\n")
+        report = retain(report)
         for gate, path, extra in (("brief-review", source, ()), ("plan-review", plan, ()), ("milestone-review", plan, ("--gate-id", "M1"))):
-            approved = self.base / (gate + ".md")
+            approved = report_dir / (gate + ".md")
             shutil.copyfile(self.root / path, approved)
+            approved = retain(approved)
             self.flags("result", "--gate", gate, "--producer", "fixture-reviewer", "--outcome", "APPROVED", "--report", report, "--artifact", approved, *extra)
         self.flags("attest", "--obligation", "startup", "--producer", "lead", "--available", "--document", *self.documents)
         self.flags("attest", "--obligation", "impact", "--producer", "lead", "--doc-impact", "yes", "--affected-doc", "docs/contract.md", "--reason", "Fixture impact.", "--work-trace", "fixture")
@@ -578,6 +591,58 @@ class FlagTests(Fixture):
         self.assertEqual(by_flags, by_json)
         self.call("check")
         self.call("finalize")
+
+    def test_retained_evidence_survives_scratch_cleanup_and_metadata_commit(self):
+        (self.root / "src/tool.py").write_text("print('updated fixture CLI')\n")
+        (self.root / "docs/contract.md").write_text("# Contract\nThe tool prints updated fixture CLI.\n")
+        self.git("add", "src/tool.py", "docs/contract.md")
+        self.git("commit", "-m", "Reviewed fixture content")
+        reviewed_head = self.git("rev-parse", "HEAD").stdout.strip()
+
+        caller_scratch = self.base / "caller-scratch"
+        caller_scratch.mkdir()
+        evidence = self.record().with_suffix("")
+        self.development_by_flags(report_dir=caller_scratch, retain_dir=evidence)
+        self.call("check", phase="pre-review")
+        self.final(self.call("snapshot"), *self.compared)
+        self.call("check")
+        finalized = self.call("finalize")
+        self.assertEqual(finalized["state"], "finalized")
+        self.assertEqual(finalized["baseline"], reviewed_head)
+        self.assertIn("status: completed", (self.root / "docs/execution-plans/task.md").read_text())
+        self.assertEqual(stat.S_IMODE(evidence.stat().st_mode), 0o700)
+
+        shutil.rmtree(caller_scratch)
+        record = json.loads(self.record().read_text())
+        references = [result[label] for result in record["results"].values()
+                      for label in ("report", "artifact", "envelope") if label in result]
+        self.assertTrue(references)
+        for reference in references:
+            path = Path(reference["path"])
+            self.assertTrue(path.is_relative_to(evidence))
+            self.assertEqual(sha(path), reference["sha256"])
+        self.call("check")
+
+        report = Path(record["results"]["critic"]["report"]["path"])
+        approved_report = report.read_bytes()
+        report.unlink()
+        self.assertIn("critic: missing report artifact", self.call("check", expected=1)["reasons"])
+        report.write_bytes(approved_report)
+        self.call("check")
+
+        self.git("add", "docs/active-context.md", "docs/execution-plans/task.md")
+        self.git("commit", "-m", "Finalize checked metadata")
+        self.assertEqual(set(self.git("diff", "--name-only", reviewed_head, "HEAD").stdout.splitlines()),
+                         {"docs/active-context.md", "docs/execution-plans/task.md"})
+        startup = subprocess.run([sys.executable, str(CHECKER), "--repo", str(self.root), "--startup", "--json"],
+                                 text=True, capture_output=True, timeout=HANG)
+        self.assertEqual(startup.returncode, 0, startup.stdout + startup.stderr)
+        baseline = json.loads(startup.stdout)["baseline"]
+        self.assertEqual(baseline["commit"], reviewed_head)
+        self.assertTrue(baseline["valid"])
+        self.assertEqual(baseline["content_drift_commits"], 0)
+        for reference in references:
+            self.assertEqual(sha(Path(reference["path"])), reference["sha256"])
 
     def test_digests_and_judgments_of_a_reviewer_are_never_filled_in(self):
         self.development_by_flags()
