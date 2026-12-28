@@ -74,6 +74,19 @@ mkdir -p "$TEST_ROOT/kit-copy"
 tar -C "$KIT_DIR" --exclude=.git -cf - . | tar -C "$TEST_ROOT/kit-copy" -xf -
 install_kit "$home" copy "$TEST_ROOT/kit-copy"
 mv "$TEST_ROOT/kit-copy" "$TEST_ROOT/kit-moved-away"
+before="$(state "$home")"
+paths_before="$(find "$home" -print | sort)"
+for flag in -h --help; do
+  ai_budget "$home" "$flag" > "$TEST_ROOT/out" 2> "$TEST_ROOT/err" || fail "budget $flag failed"
+  grep -q '^usage: ai-budget' "$TEST_ROOT/out" || fail "budget $flag did not show usage"
+  grep -qF 'refresh --if-stale' "$TEST_ROOT/out" || fail "budget $flag did not describe refresh options"
+  [[ ! -s "$TEST_ROOT/err" ]] || fail "budget $flag wrote to stderr"
+  ai_budget "$home" --report "$flag" > "$TEST_ROOT/out" 2> "$TEST_ROOT/err" || fail "report $flag failed"
+  grep -q '^usage: ai-budget' "$TEST_ROOT/out" || fail "report $flag did not show usage"
+  [[ ! -s "$TEST_ROOT/err" ]] || fail "report $flag wrote to stderr"
+done
+[[ "$(state "$home")" == "$before" && "$(find "$home" -print | sort)" == "$paths_before" ]] \
+  || fail "budget help changed the installed state"
 for level in low high medium; do
   ai_budget "$home" "$level" > "$TEST_ROOT/out" || fail "copy: switching to $level failed with the checkout gone"
   check_level "$home" copy "$level" ""

@@ -135,7 +135,9 @@ def _build_parser():
     p_deliv.add_argument('--limit', type=int, default=50, help='Maximum delivery rows (1..500)')
 
     sub.add_parser('active', help='List active claims, HOLDs, VETOes, and open questions')
-    sub.add_parser('status', help='Show board summary and store status')
+    p_status = sub.add_parser('status', help='Show board summary and store status')
+    p_status.add_argument('--json', action='store_true', default=argparse.SUPPRESS,
+                          help='Emit structured JSON output')
     return parser
 
 

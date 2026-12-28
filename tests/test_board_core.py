@@ -101,6 +101,15 @@ class BoardCoreTests(unittest.TestCase):
             self.assertEqual(status['path'], str(expected / 'board.sqlite3'))
             self.assertFalse(expected.exists())
 
+    def test_cli_status_json_flag_before_or_after_subcommand(self):
+        expected = json.loads(self.run_cli(['--json', 'status']).stdout)
+        for args in (['status', '--json'], ['--json', 'status', '--json']):
+            result = self.run_cli(args)
+            self.assertEqual(json.loads(result.stdout), expected)
+            self.assertEqual(result.stderr, '')
+        self.assertIn('Store:', self.run_cli(['status']).stdout)
+        self.assertFalse(self.board_home.exists())
+
     def test_symlink_hardlink_and_unsafe_permissions_refused(self):
         with BoardStore(self.board_home) as store:
             store.post(str(self.repo), 'muse', 'muse-1', 'init', attribution_source='self-declared')
