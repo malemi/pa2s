@@ -152,3 +152,21 @@ and installed `recall resume` recovered a predecessor-format checkpoint.
 The local Claude setting and two equivalent checker permission paths migrated
 without changing other values; shell/cron migration preview reported no names
 left to migrate. Installed startup returned a clean mechanical gate.
+
+## M2 release verification and repair
+
+The first release candidate `272af98` deployed the public site successfully
+([Pages run](https://github.com/malemi/pa2s/actions/runs/52292753691)); HTTPS
+returned 200 and the live HTML matched the reviewed file byte-for-byte, with
+both prompts and their copy controls present and zero predecessor brand names.
+Its [CI run](https://github.com/malemi/pa2s/actions/runs/52292756558) passed
+macOS and all 23 Linux shell tests, but Linux Python returned 1 failure, 1,177
+passes, 28 skips and 690 passing subtests. The concurrent board project-rate
+reservation test returned `failed` instead of `rate_limited` in one thread.
+An independent local repetition reproduced `FileNotFoundError` for a transient
+SQLite rollback journal removed between the ledger's existence test and
+`lstat`. The ledger must inspect optional leaves with one `lstat`, allow a
+vanished optional journal, and preserve all checks of an existing leaf and
+mandatory opened database. This repair belongs to M2's verified release path;
+repeat the exact concurrent test and verify absence-race and unsafe-leaf cases
+before a new candidate and its CI. Release remains pending.
