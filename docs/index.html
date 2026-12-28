@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>pa2s — Persistent Agents Across Sessions</title>
-  <meta name="description" content="Handoffs, searchable session history and checked project documents for Claude Code, Codex, OpenCode and Antigravity. An optional local board lets live agents exchange questions and replies." />
+  <title>pa2s — Coding agents, one persistent team</title>
+  <meta name="description" content="Build a persistent team across Claude Code, Codex, OpenCode and Antigravity. One lead, independent agent reviews, shared memory and an optional local board." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -1286,11 +1286,11 @@
             <span>Claude Code · Codex · Antigravity (agy) · OpenCode · Muse Code (skills)</span>
           </div>
           <h1 class="hero-title">
-            Your agent forgot<span class="accent-red">.</span><br />
-            <span class="accent-blue">We didn’t</span><span class="accent-red">.</span>
+            Many agents<span class="accent-red">.</span><br />
+            <span class="accent-blue">One team</span><span class="accent-red">.</span>
           </h1>
           <p class="hero-lead">
-            <strong>pa2s (Persistent Agents Across Sessions)</strong> helps your coding agents remember decisions, keep project docs current, and resume work across clients. With the optional board, they can talk to each other. Install once, then use PA²S in your chat.
+            <strong>pa2s (Persistent Agents Across Sessions)</strong> helps coding agents work as a persistent team across clients and sessions. Give one lead your goals and priorities. It can delegate planning, implementation and independent review, and coordinate peers through the optional board. The aim is fewer mistakes and less coordination work for you.
           </p>
         </div>
         <div class="hero-setup">
@@ -1392,23 +1392,23 @@
           <div class="pillar-eyebrow">01 · Session Continuity</div>
           <h2>Beat compact.</h2>
           <span class="pillar-pill">Save → resume</span>
-          <p>Save decisions before <code>compact</code>, or close one coding tool and resume in another.</p>
+          <p>Keep the team's decisions across sessions. Save before <code>compact</code>, or close one coding tool and resume in another.</p>
           <a href="#continuity" class="pillar-link">See how handoffs work ↓</a>
         </article>
 
         <article class="pillar-card pillar-blue reveal" style="--delay:90ms;">
           <div class="pillar-eyebrow">02 · Harness-Style Docs</div>
-          <h2>Check docs.</h2>
+          <h2>Check each other.</h2>
           <span class="pillar-pill">Project tasks · reviewed delivery</span>
-          <p>A thin <code>AGENTS.md</code> index, a living snapshot, reviewed briefs and plans. The managed instructions guide the agent through the appropriate checks for your task when loaded.</p>
+          <p>Fresh reviewers check briefs and plans for substantial work. Agents can implement, verify and revise the work, using shared living project docs. The managed instructions guide the lead through these checks when loaded.</p>
           <a href="#harness" class="pillar-link">See the doc loop ↓</a>
         </article>
 
         <article class="pillar-card pillar-red reveal" style="--delay:180ms;">
           <div class="pillar-eyebrow">03 · Optional coordination</div>
-          <h2>Multi-client.</h2>
+          <h2>Work together.</h2>
           <span class="pillar-pill">board · dashboard · supervisor</span>
-          <p>Ask another live session a question, receive its answer, and share work claims. On Linux, supervise Claude Code and Codex from a local dashboard.</p>
+          <p>One lead can ask live peers independent questions, collect answers and share work claims. On Linux, supervise Claude Code and Codex from a local dashboard.</p>
           <a href="#board" class="pillar-link">Make two agents talk ↓</a>
         </article>
       </div>
@@ -1505,7 +1505,7 @@
       <div class="container">
         <div class="section-head">
           <h2>02 · Keep your project docs <span class="em-red">current</span></h2>
-          <p class="section-sub">Coding agents break down on stale Markdown. PA²S gives them documents to read before the work and a check against the code after it.</p>
+          <p class="section-sub">The team shares current project knowledge. PA²S gives agents documents to read before work, independent reviews during it, and checks against the code after it.</p>
         </div>
 
         <div class="scenario-card">
@@ -1581,7 +1581,7 @@
           <h3>One lead, more peers</h3>
           <p>Prepare two receiving sessions with the waiting prompt above. Once both are waiting, give your lead two independent questions:</p>
           <div class="session-prompt"><span id="board-lead">Ask our two waiting agents independently about the questions below, then give me their combined answers. Use the board only.</span><button type="button" class="copy-btn" aria-label="Copy single lead board prompt" data-copy-target="board-lead">Copy</button></div>
-          <p>The lead finds ready waiters and reports which questions are saved, delivered and answered. Waiting is bounded; the agents handle addressing and matching replies.</p>
+          <p>The lead finds ready peers and reports which questions are saved, delivered and answered. Waiting is bounded; the agents handle addressing and matching replies. You discuss the combined answer with your lead.</p>
         </div>
         <p>Headless Linux trials cover the two-prompt exchange and a single Claude Code lead coordinating two Claude Code/Codex peers. The latter records two questions, two matching answers and four delivered receipts.</p>
         <details class="advanced-guide">
@@ -1663,7 +1663,7 @@
       <div class="container">
         <div class="section-head">
           <h2>Get independent <em>review</em></h2>
-          <p class="section-sub">Ask your agent to use an installed role for a focused task.</p>
+          <p class="section-sub">Independent perspectives help the team catch mistakes early. In the managed workflow, the lead uses specialists to plan, implement, challenge and verify work, then reconciles findings and directs revisions.</p>
         </div>
         <div class="scenario-card">
           <div class="session-prompt"><span id="role-prompt">Ask an independent reviewer to check this plan against my requirements. Tell me the verdict and any issues.</span><button type="button" class="copy-btn" aria-label="Copy independent review prompt" data-copy-target="role-prompt">Copy</button></div>
@@ -1703,7 +1703,7 @@
         <div>
           <h2 id="mind-title">One voice.<br><span>Many processes.</span></h2>
           <p>When you solve a riddle, you notice the answer. How many clues did your mind try first? Unconscious processes can work in parallel while you hear just one voice.</p>
-          <p>Consciousness is a design analogy for pa2s. You talk to <strong>one project manager session per project</strong>. It can coordinate specialists already at work and bring you one answer.</p>
+          <p>Consciousness is a design analogy for pa2s. You talk to <strong>one project manager session per project</strong>. You set the vision, choose priorities and make product decisions. Your lead can coordinate specialists, work through disagreements using evidence, and bring you one answer.</p>
           <p>Every session has limited context. Your client may compact the conversation into a summary. For a handoff, run <code>ai-new</code> to save key clues, then <code>ai-resume</code> in a fresh session. It’s like waking from sleep with a thread to follow.</p>
           <details class="mind-notes">
             <summary>Books and research behind the analogy</summary>
