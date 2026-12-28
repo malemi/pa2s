@@ -186,15 +186,21 @@ def observe(home: Path, kit: Path | None = None) -> dict:
     manifest = kit / 'installed.tsv'
     result = {'mode': 'unknown', 'version': 'unknown', 'release': None, 'clients': [], 'features': [],
               'pairs': {}, 'global_features': [], 'dashboard_clients': [], 'selection_known': False,
-              'issues': [], 'source': None}
+              'issues': [], 'issue_codes': [], 'source': None, 'source_backed': (kit / 'pa2s').is_symlink()}
+
+    def issue(code, message):
+        result['issue_codes'].append(code)
+        result['issues'].append(message)
+
     try:
         entries = read_manifest(manifest)
         receipt = read_receipt(kit, entries)
         if exists(kit / RECEIPT) and not receipt_owned(kit):
-            result['issues'].append('Installation receipt is modified or foreign; version cannot be established')
+            issue('receipt-unverified', 'Installation receipt is modified or foreign; version cannot be established')
         alias = home / '.local/bin/pa2s'
         ignored = {kit / RECEIPT, alias}
         active = {path: entry for path, entry in entries.items() if entry[1] != 'retired' and path not in ignored}
+        result['source_backed'] = result['source_backed'] or any(entry[1] == 'symlink' for entry in active.values())
         if any(not path.is_relative_to(home) for path in active):
             raise Refusal('Manifest contains an unrecognized destination outside the installation home')
         pairs = declared_pairs(home, active)
@@ -208,31 +214,32 @@ def observe(home: Path, kit: Path | None = None) -> dict:
                       clients=[c for c in CLIENTS if pairs[c] or c in dashboard_clients],
                       features=sorted(set(globals_).union(*(set(f) for f in pairs.values()))))
         if not active:
-            result['issues'].append('No installed assets are recorded')
+            issue('no-assets', 'No installed assets are recorded')
             return result
         result['selection_known'] = bool(result['features'])
         if 'dashboard' in globals_ and not dashboard_clients:
             # Older dashboard installs had no client-specific assets. A future
             # target may introduce them, so selection cannot be safely guessed.
             result['selection_known'] = False
-            result['issues'].append('Dashboard client selection predates installation provenance; specify it explicitly')
+            issue('dashboard-selection-unknown', 'Dashboard client selection predates installation provenance; specify it explicitly')
         states, roots, releases = set(), set(), set()
         partial = bool(receipt.get('unverified', []))
         if partial:
             result['selection_known'] = False
-            result['issues'].append('An earlier install preserved missing or unverified assets; explicit recovery is required')
+            issue('previous-partial-install', 'An earlier install preserved missing or unverified assets; explicit recovery is required')
         for path, entry in active.items():
             if not unchanged(path, entry):
                 partial = True
-                result['issues'].append('Missing or changed installed asset: ' + str(path.relative_to(home) if path.is_relative_to(home) else path))
+                issue('asset-changed', 'Missing or changed installed asset: ' + str(path.relative_to(home) if path.is_relative_to(home) else path))
                 continue
             if entry[1] == 'symlink':
                 if not path.exists():
                     partial = True
-                    result['issues'].append('Broken source-backed installed asset: ' + str(path.relative_to(home)))
+                    issue('source-broken', 'Broken source-backed installed asset: ' + str(path.relative_to(home)))
                 root = checkout_root(Path(entry[3]))
                 if root is None:
                     partial = True
+                    issue('source-unavailable', 'Source checkout unavailable for a recorded symlink asset')
                 else:
                     roots.add(root)
                 states.add('symlink')
@@ -261,10 +268,10 @@ def observe(home: Path, kit: Path | None = None) -> dict:
                 result['version'] = 'mixed'
         if result['mode'] not in ('copy', 'symlink'):
             result['selection_known'] = False
-            result['issues'].append('Cannot establish one installation mode')
+            issue('mode-unknown', 'Cannot establish one installation mode')
     except (OSError, ValueError, Refusal) as error:
         result['selection_known'] = False
-        result['issues'].append(str(error))
+        issue('inventory-unreadable', str(error))
     return result
 
 
@@ -473,10 +480,21 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
                      if entry[1] != 'retired' and path not in expected | known_extra | retirement)
     if omitted:
         paths = '\n'.join(f'  {path}' for path in omitted)
-        options = ' '.join('--retire-asset ' + shlex.quote(str(path)) for path in omitted)
+        retire_options = [option for path in (*explicit_retire, *omitted) for option in ('--retire-asset', str(path))]
+        launcher = os.environ.get('PA2S_UPDATE_ENTRY')
+        if launcher:
+            preview = [launcher, 'update']
+            if os.environ.get('PA2S_UPDATE_REF'):
+                preview.extend(('--ref', os.environ['PA2S_UPDATE_REF']))
+            if os.environ.get('PA2S_UPDATE_YES') == '1':
+                preview.append('--yes')
+            instruction = 'Run this preview:\n  ' + shlex.join([*preview, *retire_options, '--dry-run'])
+        else:
+            instruction = ('Rerun the original get.sh invocation, keeping its ref and source options. '
+                           'Pass these options (after `sh -s --` when piping the bootstrap):\n  ' +
+                           shlex.join(['--preserve-installed', *retire_options, '--dry-run']))
         raise Refusal(f'Installed assets omitted from the target:\n{paths}\n'
-                      'To confirm they can be retired, run the same bootstrap with --preserve-installed '
-                      f'{options} --dry-run; then repeat without --dry-run. Unchanged assets are backed up; '
+                      f'{instruction}\nThen repeat without --dry-run to confirm retirement. Unchanged assets are backed up; '
                       'modified or foreign assets must be resolved separately.')
     retired_before = {path: entries.get(path) for path in retirement if exists(path)}
     for command in commands:
