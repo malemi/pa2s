@@ -107,30 +107,39 @@ What your teammate gets on `git pull` is the signal you chose to commit:
 - The architectural decision to enforce idempotency on the notification queue
 - The current state in `docs/active-context.md`
 
-When their agent starts in the repo, `doc-start` loads those documents in one
-step so nobody re-debates settled choices.
+If their client loads the managed root `AGENTS.md` instructions of the v9
+harness, those instructions guide `doc-start` before source investigation.
+Use `pa2s status` to inspect setup. If instruction loading is uncertain or
+orientation is omitted, explicitly invoke `/doc-start` (`$doc-start` in Codex)
+and confirm the project state before giving the agent the task. Use
+`/doc-create` (`$doc-create` in Codex) if the repository has no harness.
 
 ---
 
 ## 05 · DISCIPLINE — *“All tests passed.” Which ones?*
 
-Before writing a line of code for a substantial change, an independent
-**reviewer** checks the brief and plan for hidden gaps. During implementation,
-**debugger**, **execute**, and **verify** keep diagnosis separate from fixes.
+For a substantial change, the harness calls for independent **reviewer** gates
+on the brief and plan before implementation. During implementation, the agent
+can use **debugger**, **execute**, and **verify** for bounded, independent work.
 
 Claude Code and OpenCode use role models selected by `/ai-budget`. Switch tiers
 offline, refresh model choices from the free catalogue with `/ai-budget refresh`,
 or opt into automatic refresh with `/ai-budget auto on` on a copy installation.
 Codex and Antigravity (`agy`) roles inherit the session model. On OpenCode,
 `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and
-`orchestration` for `build`, `plan`, `reviewer` and `orchestrator`. Meanwhile, the
-harness-style docs loop — a thin `AGENTS.md`
-index plus a living `docs/active-context.md` snapshot — keeps every fresh session
-grounded. When work wraps up, `doc-end` runs a script that checks links, metadata
-and structure, and `doc-critic`, a model that compares the documents affected by
-the work with the code. The workflow asks for a check through the path your user
-takes, not only unit tests.
+`orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
 
+With the managed instructions loaded, ask for the checkout fix in your own
+words. The thin `AGENTS.md` index and living `docs/active-context.md` snapshot
+provide context for orientation. For substantial work, approved milestones
+precede `doc-end`. Applicable closure runs a mechanical check of links, metadata
+and structure, `doc-critic` to compare affected documents with the code, and a
+separate final development review before advancing the baseline. The workflow
+asks for a check through the path your user takes. Explicit `/doc-end`
+(`$doc-end` in Codex) remains available when closure is needed. A client can
+still omit a workflow.
+
+[Measured request scopes and setup fallback](user-guide.md#verified-ordinary-request-scopes) ·
 [Follow the full lifecycle](https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md)
 
 ---

@@ -10,19 +10,27 @@
 <!-- capability: doc-harness | proof: commands/doc-start.md | covers: doc-start doc-create doc-end doc-critic -->
 ## The documentation harness
 
-Keeps a repository's `docs/` honest across sessions, so the next session starts
-from what is true rather than from what was true in June.
+Keeps a repository's documentation current across sessions. With the v9 harness
+set up and the client loading its managed root `AGENTS.md`, state your actual
+task. For example:
 
-To set up a project, ask your agent: “Set up this Git project with doc-create.”
-For subsequent work, include “Use doc-start before working on my task, follow
-the project’s review workflow, and run doc-end when finished” in your request.
+```text
+Add a command that exports the current project's report as JSON. Make sure it works and finish the work.
+```
 
-`/doc-start` opens a session: it loads the smallest useful context and reports
-mechanical integrity, working-tree state, and how far commits have moved since
-the baseline. `/doc-end` closes one: it reconciles the docs against what actually
-changed, runs `doc-critic` to check semantic drift against the code, and advances
-the baseline commit. `/doc-create` bootstraps the whole structure in a repository
-that has none.
+The full substantial example passed on Claude Code 2.1.357, Fable 5.2 medium,
+interactive auto. Codex and Antigravity have separately measured limited scopes
+([runtime evidence](https://github.com/malemi/pa2s/blob/main/docs/harness-runtime-support.md#ordinary-task-evidence)).
+
+For an unmanaged repository, ask “Set up this Git project with doc-create.”
+Inspect setup with `pa2s status`. If loading is uncertain or orientation was
+omitted, explicitly invoke `doc-start`, confirm loaded instructions, then ask for
+your task. The explicit entries are `/doc-create`, `/doc-start`, `/doc-end` in
+Claude Code, Antigravity and OpenCode. In Codex use `$doc-create`, `$doc-start`
+and `$doc-end`. Follow the reported recovery for a missing workflow or incompatible
+profile before work. `doc-start` reports mechanical integrity, working-tree
+state, and drift. `doc-end` reconciles applicable docs, runs `doc-critic`,
+retains gate evidence, and advances the baseline after passing checks.
 
 Reach for it when you are about to do real work in a repository you will come
 back to. The pay-off is not the writing; it is that six weeks later nobody has

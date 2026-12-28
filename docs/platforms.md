@@ -35,8 +35,11 @@ the [user guide](user-guide.md#refresh-model-selections).
   `~/.config/pa2s/pa2s` and uses a safe, unshadowed user-owned `~/.local/bin`
   PATH entry where available. Linux installed-copy and source-backed maintenance
   checks cover read-only status, local release-shaped updates, legacy upgrades
-  and ownership refusals. Native macOS launcher execution remains unverified.
-  See the [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
+  and ownership refusals. The remote [macOS CI job](https://github.com/malemi/pa2s/actions/runs/52345552220/job/161899591760)
+  on Apple Bash and Python verifies the installed launcher with system PATH
+  fallback and a durable user PATH, `--version`, help, offline `status --json`
+  and uninstall. All 14 job steps pass. See the
+  [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
 - **Conversational continuity:** controlled native TUI trials on Claude Code 2.1.357,
   Codex 0.180.0 and Antigravity CLI 1.6.4 cover save and earlier-task resume in both directions
   through Codex, constraints, pending outputs, Claude adoption and negative ordinary-work
@@ -44,6 +47,14 @@ the [user guide](user-guide.md#refresh-model-selections).
   uses natural prompts and installed explicit paths, with no native slash-command trial
   or verified current hook-definition match. OpenCode and Muse retain their existing reader
   and workflow limits. See the [measured handoff evidence](memory.md#the-checkpoint).
+- **Ordinary documentation tasks:** a passing substantial journey on Claude Code
+  2.1.357 (Fable 5.2, medium, interactive auto) and distinct limited-scope
+  observations on Codex 0.180.0 and Antigravity CLI 1.6.4 cover their recorded
+  modes only. The client must load the managed root `AGENTS.md`; neither the
+  installed command inventory nor mechanical status establishes instruction
+  loading or runtime interception. See the [measured scope matrix and
+  explicit setup fallback](user-guide.md#5-harness-style-team-workflow-doc-)
+  and [native outcomes](harness-runtime-support.md#ordinary-task-evidence).
 - **No cross-client hook parity**: Claude Code supports pre-delivery stop
   hooks. Hand-offs require an explicit save request across clients (`/ai-new`, `$ai-new` on Codex).
   Codex `Stop` and `SessionEnd` run at turn and session boundaries. `SessionStart` (`source=compact`)

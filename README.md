@@ -21,7 +21,7 @@ PA²S walks you through short hands-on lessons in your own client. The installer
 You get two features:
 
 - **Handoffs and recall.** Ask your agent to save your progress for a fresh session or another client, then ask the new session to continue the earlier work. `ai-new` records the handoff, `ai-resume` restores it, and `recall` searches past decisions. The record stays on your machine, outside Git.
-- **Project documents.** `/doc-create` gives a repository a short index and a snapshot of its current state. Agents read them first with `/doc-start`, then update and check them with `/doc-end`.
+- **Project documents.** Set up a shared index and current-state snapshot with `doc-create`. In a client that loads the managed `AGENTS.md` instructions, describe your task normally and the harness guides orientation, reviews and applicable closure.
 
 In Codex, type `$` in place of `/`.
 
@@ -193,25 +193,23 @@ The [walkthrough](docs/user-guide.md#make-two-agents-talk) covers both flows, op
 
 ## Harness-Style Docs — Why Your Agent Needs Them
 
-Coding agents break down when they rely on stale Markdown or jump straight into editing without alignment. Set up your repository by asking your agent:
+In a Git repository with the v9 documentation harness and the client loading its managed root `AGENTS.md` instructions, describe your actual task. For example:
 
 ```text
-Set up this Git project with doc-create.
+Add a command that exports the current project's report as JSON. Make sure it works and finish the work.
 ```
 
-Then include this in a task request:
+A complete run of this substantial example passed on Claude Code 2.1.357 (Fable 5.2, medium effort, interactive auto mode). Codex and Antigravity have narrower [verified request scopes](docs/harness-runtime-support.md#ordinary-task-evidence). The lifecycle depends on instruction loading and model compliance. Host permission prompts can still occur.
 
-```text
-Use doc-start before working on my task, follow the project’s review workflow, and run doc-end when finished.
-```
+For a repository without the harness, ask `Set up this Git project with doc-create.` Run `pa2s status` to inspect setup. If instruction loading is uncertain or the agent skips orientation, invoke `/doc-start` explicitly (`$doc-start` in Codex), confirm the current state, then ask for your task. `/doc-create` and `/doc-end` (`$doc-create` and `$doc-end` in Codex) remain available for setup and applicable closure. Resolve any version or missing-workflow diagnostic before work.
 
-Harness-style docs give agents something to read before they start and to check before they stop.
+Harness-style docs give the agent context to read before work and evidence to check before closing it.
 
 <div align="center">
   <img src="docs/assets/pa2s-harness.svg" alt="Harness-style docs loop: /doc-create, /doc-start, brief/review/plan/build, /doc-end + doc-critic" width="100%" />
 </div>
 
-- **High-signal context without bloat:** a thin root `AGENTS.md` index and a living snapshot (`docs/active-context.md`) give every fresh session, and every teammate on `git pull`, the current state without the history.
+- **High-signal context without bloat:** a thin root `AGENTS.md` index and living snapshot (`docs/active-context.md`) give oriented sessions and teammates the current state without the history.
 - **Catch bad framing before writing code:** substantial work starts with a written brief and a plan, each checked by an independent `reviewer`. Small reversible fixes stay on a lightweight fast path.
 - **Two different checks at the end:** `doc-check.py`, a script, checks links, metadata and structure. `doc-critic`, a model, compares the documents affected by the work with the code and reports what does not match, such as dead code documented as live. Being a model, it can miss a mismatch.
 - **Tool-agnostic team memory:** it is plain Markdown in Git, so any agent and any teammate can read it.

@@ -44,11 +44,19 @@ Handoffs require an explicit save-for-new-session request or `ai-new`. The kit d
 
 ## 3. Repository workflow (`doc-harness`)
 
+With the v9 harness set up and the managed root `AGENTS.md` instructions loaded by your client, ask for the task itself. For example:
+
+```text
+Add a command that exports the current project's report as JSON. Make sure it works and finish the work.
+```
+
+This substantial example passed on Claude Code 2.1.357, Fable 5.2 medium, interactive auto mode. See the [measured request scopes](user-guide.md#verified-ordinary-request-scopes) for Codex and Antigravity limits. Inspect setup with `pa2s status`. Use the explicit `doc-create` entry if the repository has no harness, and the explicit `doc-start` entry when instruction loading is uncertain or orientation is omitted. Confirm startup before the task. The commands below also provide direct troubleshooting and applicable closure; a client can still bypass an omitted workflow.
+
 | Command / Skill | Claude Code | Codex | Antigravity (`agy`) | OpenCode | What it does | Feature |
 |---|---|---|---|---|---|---|
 | **`doc-create`** | `/doc-create` | `$doc-create` | `/doc-create` | `/doc-create` | Bootstraps `AGENTS.md`, `docs/README.md`, `docs/active-context.md`, `docs/briefs/`, and `docs/execution-plans/` in a Git repo. | `doc-harness` *(default)* |
-| **`doc-start`** | `/doc-start` | `$doc-start` | `/doc-start` | `/doc-start` | Loads the project's documents at session start, runs `doc-check.py`, a script that checks links, metadata and structure, and surfaces open plans and open session requests. | `doc-harness` *(default)* |
-| **`doc-end`** | `/doc-end` | `$doc-end` | `/doc-end` | `/doc-end` | Updates the living docs, settles the session's open operator messages, runs `doc-check.py` and `doc-critic`, runs final checks, advances the doc baseline, and cuts a release when configured. | `doc-harness` *(default)* |
+| **`doc-start`** | `/doc-start` | `$doc-start` | `/doc-start` | `/doc-start` | Loads the project's documents before work, runs `doc-check.py` for links, metadata and structure, and surfaces open plans and available open session requests. | `doc-harness` *(default)* |
+| **`doc-end`** | `/doc-end` | `$doc-end` | `/doc-end` | `/doc-end` | Reconciles applicable docs, runs `doc-check.py`, `doc-critic` and applicable reviews, retains gate evidence, and advances the baseline after passing checks. Settles messages when the store and session are available and writable. Cuts a release when configured and eligible. | `doc-harness` *(default)* |
 | **`doc-critic`** | `doc-critic` skill | `$doc-critic` | `doc-critic` skill | `doc-critic` skill | A model compares the documents affected by the work with the code and reports what does not match. It also checks the shape of `docs/active-context.md`. | `doc-harness` *(default)* |
 
 ---

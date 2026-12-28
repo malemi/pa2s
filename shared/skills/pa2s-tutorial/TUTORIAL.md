@@ -105,9 +105,22 @@ A decision-only question uses search. The agent uses `recall` to search your loc
 
 ## Lesson 4 — Harness-style docs & team memory (`doc-*`)
 
-**Goal:** Give every agent documents to read before the work, and check them after it.
+**Goal:** Give the coding agent project documents to read before work, and checks for applicable closure.
 
 **Why it matters:** Stale docs make coding agents hallucinate dead flags, miss constraints, and repeat solved mistakes. At the end of the work, `doc-check.py`, a script, checks links, metadata and structure, and `doc-critic`, a model, compares the documents affected by the work with the code.
+
+When this project has the v9 harness and the client loads its managed root
+`AGENTS.md` instructions, ask for the work itself. For example, in a project
+with an existing report command:
+
+```text
+Add a command that exports the current project's report as JSON. Make sure it works and finish the work.
+```
+
+This complete substantial example passed on Claude Code 2.1.357 (Fable 5.2,
+medium effort, interactive auto). Codex and `agy` have distinct limited-scope
+results in the [runtime evidence](https://github.com/malemi/pa2s/blob/main/docs/harness-runtime-support.md#ordinary-task-evidence).
+A model can still omit the workflow. Normal tool permissions can require input.
 
 **Try it now (optional, in a test or working repo):**
 
@@ -115,19 +128,22 @@ A decision-only question uses search. The agent uses `recall` to search your loc
 Set up this Git project with doc-create, then load its current state with doc-start.
 ```
 
-The agent bootstraps the index, living snapshot, briefs and plans, then loads
-the project context. For your next real task, ask:
+This creates the index, living snapshot, briefs and plans, then loads project
+context. Use `pa2s status` to inspect setup. If instruction loading is uncertain
+or the agent skips orientation, run `/doc-start` (`$doc-start` in Codex),
+confirm it loaded the project instructions and then ask for the task. Explicit
+`/doc-create` and `/doc-end` (`$doc-create` and `$doc-end` in Codex) remain
+available for setup and applicable closure. Follow any reported version or
+missing-workflow recovery before work.
 
-```text
-Use doc-start before working on my task, follow the project’s review workflow, and run doc-end when finished.
-```
-
-In Muse Code, ask for the same skills by name, then continue to Lesson 6.
+In Muse Code, the skills can be requested by name. Native invocation has not
+been tested there. Continue to Lesson 6 if using Muse.
 
 **Two speeds of work:**
 
 - **Fast path** (local, obvious, reversible fix): implement, run one real check, state doc impact.
-- **Substantial change**: `brief` → fresh `reviewer` (`APPROVED`) → `execution plan` → fresh `reviewer` (`APPROVED`) → milestone checks → `/doc-end` (`$doc-end`) + `doc-critic`.
+- **Substantial change**: `brief` → fresh `reviewer` (`APPROVED`) → `execution plan` → fresh `reviewer` (`APPROVED`) → milestone approval → `/doc-end` (`$doc-end`) with `doc-critic` and a separate final review before baseline finalization.
+- **Other scopes:** explanations, brief-only and review-only stay at the requested result. Documentation-only changes use documentation closure without a development review chain.
 
 *Reply `next` for Lesson 5.*
 

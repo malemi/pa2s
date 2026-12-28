@@ -180,37 +180,55 @@ Ask your agent to enable the automatic PA²S memory hooks for the clients you us
 
 ## 5. Harness-style team workflow (`doc-*`)
 
-Coding agents lose reliability when `docs/` goes stale or edits start without alignment. With PA²S every new session, and every teammate on `git pull`, starts from `AGENTS.md` and `docs/active-context.md`, and the documents are checked when work closes.
+Once your Git repository has the v9 documentation harness and the client loads its managed root `AGENTS.md` instructions, give your agent an ordinary task. For example, in a project with an existing report command:
 
-To give a repository durable project memory and review gates, ask your agent in the project:
+```text
+Add a command that exports the current project's report as JSON. Make sure it works and finish the work.
+```
+
+State the result you need. The loaded instructions guide the agent to read the project state, classify the request and perform the appropriate checks. Model compliance still needs observation, and normal host permission prompts can occur.
+
+**Setup and fallback:** inspect `pa2s status` in the project. Its mechanical status does not establish that the current client loaded the instructions. For an unmanaged repository, ask:
 
 ```text
 Set up this Git project with doc-create.
 ```
 
-For subsequent work, include this in the task request:
+If loading is absent or uncertain, or the agent skips orientation, explicitly invoke `/doc-start` in Claude Code, `agy` or OpenCode (`$doc-start` in Codex) and confirm that it read `AGENTS.md` and the relevant docs before repeating the task. This recovers the tested Claude ancestor-`CLAUDE.md` suppression case without altering the foreign instructions. Resolve missing-workflow or incompatible-profile diagnostics as reported. Update the kit and restart the client for a newer profile. The equivalent explicit setup and closure commands are `/doc-create` and `/doc-end`, with `$` in place of `/` in Codex. Ask for the named `reviewer` role and collect its verdict for an explicit review-only request in `agy`. If a fresh reviewer is absent, use a separate review pass and disclose the limitation.
 
-```text
-Use doc-start before working on my task, follow the project’s review workflow, and run doc-end when finished.
-```
+### Verified ordinary request scopes
 
-The equivalent explicit commands are `/doc-create`, `/doc-start`, and `/doc-end` in Claude Code, `agy`, and OpenCode, with `$` in place of `/` in Codex. The workflow:
+| Client and measured mode | Passing request scopes |
+|---|---|
+| Claude Code 2.1.357, Fable 5.2 medium, interactive auto | Substantial development (the JSON-export example above), including all applicable reviews and documentation closure. |
+| Claude Code 2.1.357, Fable 5.2 medium, headless auto | Explanation only. |
+| Codex 0.180.0, `gpt-6.2-sol` high, headless `danger-full-access`, approvals never | Brief-only, documentation-only and incompatible-profile refusal. The default workspace sandbox is outside these measured mutation results. |
+| Antigravity CLI 1.6.4, `gemini-4-neon-high`, single-model interactive `accept-edits` | Fast-path variable rename, with one-time host permissions. The passing run exhausts its ten-generation test limit. Orchestrator/headless fast-path trials and the candidate review-only trial did not pass. |
+
+OpenCode 2.5.0 has current installed-content and fixture evidence for this workflow. Its default role set lacks a dedicated `reviewer`. Use a separate review pass and disclose the limitation. Earlier native trials apply to their recorded versions. Renewed mutation trials use dormant memory hooks and establish no message settlement. See the [full runtime evidence](harness-runtime-support.md#ordinary-task-evidence), including failed attempts. These are configuration-specific observations, not a guarantee of automatic or unattended closure.
+
+### How the workflow runs
 
 - **Start work (`doc-start`):** loads `AGENTS.md`, `docs/README.md`,
   `docs/active-context.md`, runs `doc-check.py`, a script that checks links,
   metadata and structure, and surfaces open plans and open session requests.
+- **Read-only, brief-only and review-only requests:** return the requested answer, artifact or verdict within scope.
 - **Small fixes:** follow the fast path (implement, run one focused real check,
-  state documentation impact).
+  state documentation impact), closing docs proportionately if affected.
+- **Documentation-only changes:** run reconciliation, mechanical and semantic checks, and completion without a development review chain.
 - **Substantial changes:** write a brief (`docs/briefs/YYYY-MM-DD-<slug>.md`) →
   fresh reviewer `APPROVED` → write an execution plan
   (`docs/execution-plans/YYYY-MM-DD-<slug>.md`) → fresh reviewer `APPROVED` →
-  implement with milestone reviews → close.
-- **Close work (`doc-end`):** updates `docs/active-context.md`, runs `doc-critic`,
+  implement with milestone reviews → enter closure after milestone approval.
+- **Close applicable work (`doc-end`):** updates `docs/active-context.md`, runs `doc-critic`,
   a model that compares the documents affected by the work with the code and
   reports what does not match, runs independent final review for
   substantial development (other applicable closures still run completion checks),
-  advances the documentation baseline, and — when `release` is configured and
-  not withheld — cuts a release on the release branch with no unrelated tracked
+  retains exact approved versions and reports in private Git metadata, and advances the
+  baseline after passing checks. When commits are authorized, commit content before the
+  reviewed snapshot, check again immediately after finalization, then commit metadata alone.
+  When `release` is configured and the operator has not withheld it, the
+  workflow cuts a release on the release branch with no unrelated tracked
   changes if `Unreleased` is non-empty (or retries the newest pending version,
   including incomplete kit publication even when `Unreleased` is empty; see
   [`documentation-harness.md`](https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md)).
