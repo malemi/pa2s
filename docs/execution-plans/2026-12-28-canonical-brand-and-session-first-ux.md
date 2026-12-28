@@ -182,3 +182,8 @@ main file. Ten focused ledger/board tests and ten independent repetitions
 of the exact failing project-rate concurrency test passed, plus a diagnostic
 retest. Failure assertions retain the actual delivery error. The second release
 candidate awaits independent review and CI.
+
+Independent M2 review approved `9336d6f`, including three independently executed
+regressions. The normal board/supervision copy refresh completed on the
+maintainer installation; the installed ledger bytes match the reviewed source,
+and the restarted dashboard at its previous loopback port returns HTTP 200.
