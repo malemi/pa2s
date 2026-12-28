@@ -79,7 +79,9 @@ the 22 that the [latest audit](test-audits/2026-12-24-memory-gate-and-slow-tests
 lists, and the files added since it: memory turn ownership, lead reminder,
 hook guards, the three installed-path migration test modules, environment
 migration, and the two reactive board messaging test modules
-(`tests/test_board_messaging.py` and `tests/test_board_transports.py`). The documentation
+(`tests/test_board_messaging.py` and `tests/test_board_transports.py`), plus the
+maintenance installation inventory and CLI modules (`tests/test_install_inventory.py`
+and `tests/test_pa2s_cli.py`). The documentation
 gate refuses a document that holds a private key or a full-length service key,
 and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
@@ -100,7 +102,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Next
 
-- Finish the coordinated human-first UX release ([maintenance](execution-plans/2026-12-28-human-first-cli.md), [continuity](execution-plans/2026-12-28-conversational-continuity-and-coordination.md), [lifecycle](execution-plans/2026-12-28-conversational-documentation-lifecycle.md)). The integrated source, native journeys and independent gates are recorded in the plans; the release requires passing exact integrated CI, published-page verification and all applicable closure gates (op-8307f7d995).
+- Finish the coordinated human-first UX release ([maintenance](execution-plans/2026-12-28-human-first-cli.md), [continuity](execution-plans/2026-12-28-conversational-continuity-and-coordination.md), [lifecycle](execution-plans/2026-12-28-conversational-documentation-lifecycle.md)). Exact integrated CI and the published page pass; maintenance final closure and release/archive verification remain (op-8307f7d995).
 
 - The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) has M3 and M4 pending for the session-model roles on Codex and Antigravity CLI.
 
