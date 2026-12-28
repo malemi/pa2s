@@ -22,6 +22,28 @@ repository, so the intended board project is lost before intervention.
 The optional board module and existing SQL fallback both resolve the
 non-repository child correctly. Keep the foreign `/tmp/.git` untouched.
 
+## Progress
+
+- M1: independently approved, commit `98a01d6`. The original unchanged
+  default-temporary-directory test passes. The full affected cross-runtime
+  suite (61 tests), board core (8 tests) and four focused review/clock tests
+  pass. Actual symlink installs select their own board and memory modules or
+  the standalone fallback with explicit kit-home and with `PA2S_HOME` unset.
+- M2: independently approved, product commit `98a01d6`, durable contract
+  commit `617b583`. Six installed copy/symlink configurations pass all 78
+  project identity checks and 52 board comparisons through 237 actual
+  `runtime.py run` invocations with controlled transport. Real board VETO and
+  lift, blocked-event no-send, missing-board no-init, explicit old-value
+  correction and assessment invalidation, four dashboard previews and two
+  private generated cron launches pass. Two early fixture mandates predate the
+  newly created ledger epoch; initialization through actual `ledger-backfill`
+  resolves those fixture rows without changing product bytes. The original
+  default `/tmp` test runs with `TMPDIR`, `TMP` and `TEMP` unset and passes;
+  the foreign marker's metadata and entries are unchanged. The final installed
+  command reference matches its committed bytes. Raw reviews and verification
+  references are retained under Git metadata
+  `doc-completion/ux-supervision-project-root-validation/`.
+
 ## Milestones and ownership
 
 | Milestone | Deliverable | Owner and dependency |
