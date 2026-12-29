@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.30.1 — 2026-12-29
+
 - Preserving updates show the current client and phase, with elapsed-time messages during slow installer steps.
 
 ## v9.30.0 — 2026-12-29
