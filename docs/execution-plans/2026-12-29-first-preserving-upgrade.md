@@ -30,6 +30,40 @@ milestone is approved at `cfcb4a8` and integrated at `dd7982a`. Its exact
 review and evidence remain valid historical records. Obtain fresh plan
 amendment approval before the additional implementation.
 
+## Progress
+
+- Legacy M1 approved `cfcb4a8`: effective ownership excludes six superseded
+  records in the actual legacy inventory, all four groups resolve, and 13
+  genuine/controlled historical regressions pass on those bytes. The earlier
+  affected inventory (15), CLI (4), bootstrap shell (27), migration (4) and
+  receipt/race checks pass with recorded source correspondence. The real abort
+  and borrowed-closing failures are recorded alongside their passing cases.
+- The first independent live candidate preview reaches the actual active
+  dashboard guard and exits 1 without writes. The genuine isolated full
+  v9.28.0 upgrade on `cfcb4a8` passes 16 actual commands, four-group apply,
+  217 installed identities, all four dashboard clients, existing active and
+  dormant hooks, user data and second preview. Exact 216/217 installed source
+  paths carry over; only the inventory helper's preview environment changes.
+- Renewed M1 approved `1586f11`: actual active/unverifiable service preview,
+  strict all-group refusal, late service-start recovery, quiescent apply and
+  focused receipt/copy regressions pass. The actual live dashboard remains
+  unchanged. The final independent live release-shaped preview exits 0 with
+  exact four groups, 219 planned assets, dashboard apply preconditions and no
+  retirement. The manifest, all 239 recorded destinations, receipt absence,
+  activation, cron and 18,147 runtime paths are unchanged; the running dashboard
+  retains its process identity. No live upgrade or service stop is performed.
+- Independent renewed M2 approved at `6ccb0d1`. The exact `1586f11` uneven
+  install passes initial preview, a deliberately failed second group, preserved
+  two-client dashboard receipt, retry preview and real retry, 87 exact installed
+  identities, status and second preview. Prior manifest rows, activation,
+  backups, board record and foreign state survive. The old full result is
+  historical with source correspondence, and custom archive versions are
+  correctly unknown. Fixture extraction-mode and ambiguous marker-backup
+  failures remain in the verification record, as does the unobservable exact
+  feature-boundary abort limitation. Raw reviewed evidence is retained under
+  Git metadata `doc-completion/first-preserving-upgrade/`. Scoped final closure
+  and exact release/publication gates remain pending.
+
 ## Milestones and ownership
 
 | Milestone | Deliverable | Owner and dependency |
