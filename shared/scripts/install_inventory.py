@@ -236,6 +236,94 @@ def legacy_doc_block(home, kit, clients, budget, workers):
     return sequence
 
 
+def legacy_memory_block(home, kit, clients):
+    sequence = [('shared/scripts/session_recall.py', kit / 'recall'),
+                ('shared/session_scan.py', kit / 'session_scan.py'), ('shared/memory', kit / 'memory')]
+    for client in LEGACY_ORDER:
+        if client not in clients:
+            continue
+        client_root = home / ROOTS[client]
+        if client != 'opencode':
+            sequence.append((client + '/skills/recall', client_root / 'skills/recall'))
+            names = ('ai-new', 'ai-resume')
+        else:
+            names = ('recall', 'ai-new', 'ai-resume')
+        for name in names:
+            rel = f'commands/{name}.md' if client in ('claude', 'opencode') else f'skills/{name}'
+            sequence.append((client + '/' + rel, client_root / rel))
+        if client == 'opencode':
+            sequence.extend([('opencode/plugins/memory.ts', kit / 'memory-opencode/memory.ts'),
+                             ('opencode/plugins/memory-delivery.js', kit / 'memory-opencode/memory-delivery.js')])
+    return sequence
+
+
+def legacy_board_block(home, kit, clients, layout, supervision, memory):
+    sequence = [('shared/scripts/board.py', kit / 'board'), ('shared/board', kit / 'board_app')]
+    if layout.board_helpers and not supervision:
+        sequence.extend([('shared/supervision/ledger.py', kit / 'supervision/ledger.py'),
+                         ('claude/supervision/transport.py', kit / 'supervision/claude_transport.py'),
+                         ('codex/supervision/transport.py', kit / 'supervision/codex_transport.py')])
+        if not memory:
+            sequence.append(('shared/session_scan.py', kit / 'session_scan.py'))
+    sequence.extend(('shared/skills/board', marker(home, client, 'board'))
+                    for client in LEGACY_ORDER if client in clients)
+    return sequence
+
+
+def legacy_doc_intermediate(home, kit, clients, layout, memory, warnings, supervision):
+    """Optional v9.26–28 blocks between selected doc-harness and dashboard."""
+    router = []
+    if 'claude' in clients:
+        router = [('claude/scripts/router-hook.py', kit / 'router-hook.py'),
+                  ('claude/commands/router.md', marker(home, 'claude', 'router'))]
+    reread = [('shared/roles/reread-checklist.md', kit / 'reread-checklist.md')]
+    if clients & {'codex', 'opencode'}:
+        reread.append(('shared/shortcuts/sc-core.md', kit / 'sc-core.md'))
+    if 'claude' in clients:
+        reread.append(('claude/scripts/reread-hook.py', kit / 'reread-hook.py'))
+        reread.append(('claude/commands/sc.md', marker(home, 'claude', 'reread')))
+    if 'opencode' in clients:
+        reread.append(('opencode/commands/sc.md', marker(home, 'opencode', 'reread')))
+    if 'codex' in clients:
+        reread.append(('codex/skills/sc', marker(home, 'codex', 'reread')))
+    registration = ('shared/scripts/verification_warnings_register.py', kit / 'verification-warnings/register.py')
+    warning_block = [('shared/scripts/verification_warnings.py', kit / 'verification-warnings/verification_warnings.py'), registration]
+    if 'claude' in clients:
+        warning_block.extend([('claude/scripts/verification-warnings-hook.py', kit / 'verification-warnings/claude/verification-warnings.py'),
+                              ('claude/commands/verification-warnings.md', marker(home, 'claude', 'verification-warnings')),
+                              ('claude/scripts/lead-reminder-hook.py', kit / 'verification-warnings/claude/lead-reminder.py'),
+                              ('claude/commands/lead-reminder.md', home / ROOTS['claude'] / 'commands/lead-reminder.md')])
+    if 'codex' in clients:
+        warning_block.extend([('codex/scripts/verification-warnings-hook.py', kit / 'verification-warnings/codex/verification-warnings.py'),
+                              ('codex/skills/verification-warnings', marker(home, 'codex', 'verification-warnings'))])
+    if 'opencode' in clients:
+        warning_block.extend([('opencode/plugins/verification-warnings.ts', kit / 'verification-warnings/opencode/verification-warnings.ts'),
+                              ('opencode/commands/verification-warnings.md', marker(home, 'opencode', 'verification-warnings'))])
+    if not clients & {'claude', 'codex', 'opencode'}:
+        reread = warning_block = []
+    repair = [registration] if clients & {'claude', 'codex'} else []
+    supervisor = []
+    if clients & {'claude', 'codex'}:
+        assets = ('__init__.py', '__main__.py', 'cli.py', 'store.py', 'scheduler.py', 'cron.py', 'cron_lock.py',
+                  'harness.py', 'control.py', 'runtime.py', 'ledger.py', 'observe.py', 'authority.py', 'review.py',
+                  'requirements.txt', 'POLICY.md', 'COMMANDS.md', 'goal_acceptance.py', 'goal_child.py', 'goal_client.py',
+                  'goal_driver.py', 'goal_native.py', 'goal_service.py', 'goal_setup.py', 'goal_store.py', 'goal.service')
+        supervisor = [(f'shared/supervision/{asset}', kit / 'supervision' / asset) for asset in assets]
+        supervisor.extend([('codex/supervision/transport.py', kit / 'supervision/codex_transport.py'),
+                           ('claude/supervision/transport.py', kit / 'supervision/claude_transport.py')])
+        if not memory:
+            supervisor.append(('shared/session_scan.py', kit / 'session_scan.py'))
+        for client in ('codex', 'claude'):
+            if client in clients:
+                supervisor.append((client + '/skills/supervisor', marker(home, client, 'supervision')))
+        if not warnings:
+            supervisor.append(('shared/scripts/verification_warnings.py', kit / 'verification-warnings/verification_warnings.py'))
+    return [(router, None), (reread, None), (warning_block if warnings else repair, None),
+            (supervisor if supervision else [], None),
+            (legacy_memory_block(home, kit, clients) if memory else [], (2, layout.memory)),
+            (legacy_board_block(home, kit, clients, layout, supervision, memory), (1, layout.board_app))]
+
+
 def legacy_suffix(home, kit, clients, budget):
     """The ordered optional feature blocks after the legacy dashboard pair."""
     scope = [('shared/scripts/scope_guard.py', kit / 'scope-guard/scope_guard.py'),
@@ -409,50 +497,49 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
             return True
         # Board marker writes are consecutive and immediately precede the
         # dashboard block. Every available client is positive proof.
-        board = [('shared/scripts/board.py', kit / 'board'), ('shared/board', kit / 'board_app')]
-        helpers = [('shared/supervision/ledger.py', kit / 'supervision/ledger.py'),
-                   ('claude/supervision/transport.py', kit / 'supervision/claude_transport.py'),
-                   ('codex/supervision/transport.py', kit / 'supervision/codex_transport.py')]
-        board_markers = [('shared/skills/board', marker(home, c, 'board')) for c in LEGACY_ORDER]
         board_variants = []
         if not layout.board_helpers or locate([('shared/supervision/store.py', kit / 'supervision/store.py')]) is not None:
-            board_variants.append(board + board_markers)
+            board_variants.append(legacy_board_block(home, kit, set(CLIENTS), layout, True, False))
         if layout.board_helpers:
-            if locate([('shared/scripts/session_recall.py', kit / 'recall'), ('shared/session_scan.py', kit / 'session_scan.py'),
-                       ('shared/memory', kit / 'memory')]) is not None:
-                board_variants.append(board + helpers + board_markers)
-            board_variants.append(board + helpers + [('shared/session_scan.py', kit / 'session_scan.py')] + board_markers)
+            if locate(legacy_memory_block(home, kit, set(CLIENTS))[:3]) is not None:
+                board_variants.append(legacy_board_block(home, kit, set(CLIENTS), layout, False, True))
+            board_variants.append(legacy_board_block(home, kit, set(CLIENTS), layout, False, False))
         if all_suffix:
             complete_board = False
             for sequence in board_variants:
                 offset = len(batch) - len(sequence)
                 if (matches(sequence, offset) and batch[offset + 1][5] == layout.board_app
-                        and established_boundary(offset, len(board))):
+                        and established_boundary(offset, 2)):
                     complete_board = True
                     break
             if complete_board:
                 known.update(CLIENTS)
                 continue
-        memory = [('shared/scripts/session_recall.py', kit / 'recall'), ('shared/session_scan.py', kit / 'session_scan.py'),
-                  ('shared/memory', kit / 'memory')]
-        memory_markers = []
-        for c in LEGACY_ORDER:
-            if c == 'opencode':
-                memory_markers.extend((f'opencode/commands/{name}.md', home / ROOTS[c] / f'commands/{name}.md')
-                                      for name in ('recall', 'ai-new', 'ai-resume'))
-                memory_markers += [('opencode/plugins/memory.ts', kit / 'memory-opencode/memory.ts'),
-                                   ('opencode/plugins/memory-delivery.js', kit / 'memory-opencode/memory-delivery.js')]
-            else:
-                memory_markers += [(c + '/skills/recall', home / ROOTS[c] / 'skills/recall')]
-                memory_markers.extend((c + '/' + ('commands/' + name + '.md' if c == 'claude' else 'skills/' + name),
-                                       home / ROOTS[c] / ('commands/' + name + '.md' if c == 'claude' else 'skills/' + name))
-                                      for name in ('ai-new', 'ai-resume'))
-        memory_block = memory + memory_markers
+        memory_block = legacy_memory_block(home, kit, set(CLIENTS))
         memory_offset = len(batch) - len(memory_block)
         if (all_suffix and matches(memory_block, memory_offset) and batch[memory_offset + 2][5] == layout.memory
-                and established_boundary(memory_offset, len(memory))):
+                and established_boundary(memory_offset, 3)):
             known.update(CLIENTS)
             continue
+        def complete_intermediate(offset, clients):
+            # A failed feature can leave rows before a later invocation writes
+            # the dashboard and closing asset. Every intervening row must fit
+            # a complete ordered selected block. An abort exactly between
+            # features leaves indistinguishable history in these old layouts.
+            def first_offset(src, dest):
+                return next((i for i in range(offset, len(batch)) if recorded(batch[i], root / src, dest)), len(batch))
+            memory = first_offset('shared/scripts/session_recall.py', kit / 'recall') < len(batch)
+            supervisor_pos = first_offset('shared/supervision/__init__.py', kit / 'supervision/__init__.py')
+            # Supervision alone also writes the verification script, after
+            # its block. Only a preceding script is the warnings block.
+            warnings = first_offset('shared/scripts/verification_warnings.py', kit / 'verification-warnings/verification_warnings.py') < supervisor_pos
+            supervision = supervisor_pos < len(batch)
+            for block, anchor in legacy_doc_intermediate(home, kit, clients, layout, memory, warnings, supervision):
+                if block and matches(block, offset):
+                    if anchor is not None and batch[offset + anchor[0]][5] != anchor[1]:
+                        return False
+                    offset += len(block)
+            return offset == len(batch)
         doc_clients = selected('doc-harness')
         doc_start = None
         if doc_clients:
@@ -462,7 +549,8 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
                     sequence = legacy_doc_block(home, kit, doc_clients, budget, workers)
                     doc_start = next((offset for offset in range(len(batch))
                                       if matches(sequence, offset) and batch[offset][5] == layout.doc_check
-                                      and established_boundary(offset, len(DOC_SHARED))), None)
+                                      and established_boundary(offset, len(DOC_SHARED))
+                                      and complete_intermediate(offset + len(sequence), doc_clients)), None)
                     if doc_start is not None:
                         break
         if doc_start is None:

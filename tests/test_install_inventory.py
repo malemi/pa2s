@@ -571,6 +571,94 @@ class InstallInventoryTests(unittest.TestCase):
         self.assertFalse(self.inventory()['selection_known'])
         self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
 
+    def test_genuine_aborted_doc_memory_cannot_borrow_dashboard_closing(self):
+        foreign = self.home / '.claude/commands/ai-new.md'
+        foreign.parent.mkdir(parents=True)
+        foreign.write_text('foreign command')
+        backup = foreign.with_suffix('.md.bak')
+        backup.write_text('existing backup')
+        output = self.run_command('bash', self.predecessor() / 'install.sh', '--environment', 'claude',
+                                  '--features', 'doc-harness,memory', '--mode', 'copy', '--on-exist', 'backup',
+                                  '--yes', expected=1)
+        self.assertIn('Cannot back up ' + str(foreign), output)
+        manifest = self.kit / 'installed.tsv'
+        partial = MODULE.manifest_rows(manifest)
+        self.assertEqual([Path(row[2]).name for row in partial[-4:]], ['recall', 'session_scan.py', 'memory', 'recall'])
+        self.assertFalse(any(Path(row[2]).name == 'env-migrate.py' for row in partial))
+        self.old_install('codex', 'dashboard')
+        report = self.inventory()
+        self.assertEqual(report['dashboard_clients'], [])
+        self.assertFalse(report['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        self.assertEqual(foreign.read_text(), 'foreign command')
+        self.assertEqual(backup.read_text(), 'existing backup')
+
+    def test_genuine_complete_intermediate_blocks_and_controlled_partial_rows(self):
+        self.old_install('claude,codex', 'doc-harness,router,reread,verification-warnings,supervision,memory,board,dashboard')
+        report = self.inventory()
+        self.assertEqual(report['dashboard_clients'], ['claude', 'codex'])
+        self.assertTrue(report['selection_known'])
+        manifest = self.kit / 'installed.tsv'
+        original = manifest.read_text()
+        rows = MODULE.manifest_rows(manifest)
+        # Controlled omissions from an actual complete selected batch: shared
+        # memory only, partial client memory, and shared board without skills.
+        memory_markers = {self.home / '.claude/skills/recall', self.home / '.claude/commands/ai-new.md',
+                          self.home / '.claude/commands/ai-resume.md', self.home / '.agents/skills/recall',
+                          self.home / '.agents/skills/ai-new', self.home / '.agents/skills/ai-resume'}
+        board_markers = {self.home / '.claude/skills/board', self.home / '.agents/skills/board'}
+        for omitted in (memory_markers, memory_markers - {self.home / '.claude/skills/recall'}, board_markers):
+            with self.subTest(omitted=sorted(map(str, omitted))):
+                manifest.write_text(''.join('\t'.join(row) + '\n' for row in rows if Path(row[2]) not in omitted))
+                self.assertFalse(self.inventory()['selection_known'])
+                self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        # An unrecognized row between the actual doc block and dashboard must
+        # also invalidate the proof even if every known selected marker exists.
+        dashboard_index = next(i for i, row in enumerate(rows) if Path(row[2]) == self.kit / 'dashboard')
+        extra = rows[0].copy()
+        extra[2] = str(self.kit / 'unrecognized-migration-fixture')
+        manifest.write_text(''.join('\t'.join(row) + '\n' for row in [*rows[:dashboard_index], extra, *rows[dashboard_index:]]))
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        manifest.write_text(original)
+        self.assertEqual(self.inventory()['dashboard_clients'], ['claude', 'codex'])
+        self.assertTrue(self.inventory()['selection_known'])
+
+    def test_genuine_complete_standalone_board_and_supervision_fallback_blocks(self):
+        self.old_install('claude', 'doc-harness,supervision,board,dashboard', tag='v9.26.0')
+        self.assertEqual(self.inventory()['dashboard_clients'], ['claude'])
+        self.assertTrue(self.inventory()['selection_known'])
+        shutil.rmtree(self.home)
+        self.bin.mkdir(parents=True)
+        self.old_install('opencode,agy', 'doc-harness,memory,board,dashboard')
+        self.assertEqual(self.inventory()['dashboard_clients'], ['agy', 'opencode'])
+        self.assertTrue(self.inventory()['selection_known'])
+
+    def test_genuine_controlled_retained_brand_and_path_migration_refresh_rows(self):
+        self.old_install('claude', 'doc-harness,dashboard')
+        manifest = self.kit / 'installed.tsv'
+        before = MODULE.manifest_rows(manifest)
+        self.assertEqual(self.inventory()['dashboard_clients'], ['claude'])
+        self.old_install('agy', 'memory')
+        after = MODULE.manifest_rows(manifest)
+        tail = after[len(before):]
+        pair = [row for row in before if Path(row[2]) in (self.kit / 'dashboard', self.kit / 'dashboard_app')]
+        helper = next(row for row in before if Path(row[2]) == self.kit / 'doc-check.py')
+        # Controlled record variants reproduce the append-order distinction:
+        # retained-brand writes follow a selected closing, and path migration
+        # can append individually refreshed previous assets. All the rows use
+        # identities emitted by the actual old installer. The later memory
+        # invocation is also genuine and cannot close either refresh.
+        for label, refreshed in (('retained-brand', pair), ('path-migration', [helper, *pair])):
+            with self.subTest(refresh=label):
+                manifest.write_text(''.join('\t'.join(row) + '\n' for row in [*before, *refreshed, *tail]))
+                report = self.inventory()
+                self.assertEqual(report['dashboard_clients'], ['claude'])
+                self.assertFalse(report['selection_known'])
+                self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        manifest.write_text(''.join('\t'.join(row) + '\n' for row in after))
+        self.assertTrue(self.inventory()['selection_known'])
+
     def test_genuine_dashboard_shortcuts_and_legacy_migration_refusal(self):
         self.old_install('claude,agy', 'shortcuts,dashboard')
         self.assertFalse(self.inventory()['selection_known'])
