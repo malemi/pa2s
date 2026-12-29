@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 
 # First preserving upgrade from a legacy copy installation
