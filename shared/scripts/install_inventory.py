@@ -120,45 +120,240 @@ def effective_entries(rows: list[list[str]]) -> dict[Path, list[str]]:
 
 
 # v9.26 introduced the closing selected-assets row, before retained refresh.
-# The copied dashboard package, selected shared asset and closing script bind
-# the proof to one reviewed layout, including when a checkout path is reused.
-# These item digests establish row evidence; release provenance is separate.
+# These item digests bind the tagged files and directories (including their
+# content, type, paths and permission bits) to one reviewed layout. Variants
+# come from actual Git archive extraction and cp -r under umask 000/002/007/
+# 022/027/077, unmasked Git archive modes, and the recorded tarfile data-filter
+# directory/file mode combinations. Release provenance is separate.
 class LegacyLayout(NamedTuple):
-    closing: str
+    app: frozenset[str]
+    closing: frozenset[str]
     board_helpers: bool
-    doc_check: str
-    board_app: str
-    memory: str
+    doc_check: frozenset[str]
+    board_app: frozenset[str]
+    memory: frozenset[str]
 
 
-LEGACY_LAYOUTS = {
+LEGACY_LAYOUTS = {digest: layout for layout in (
     # v9.26.0
-    '45c0a5b20974b13242c2d9e7efff6c52acfae55e503614ad2041cb625834bbdf': LegacyLayout(
-        '45745b47e398d706679d9472605737db4f15481f60d44287c1f705d9291d41b6', False,
-        'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
-        'c49aa13f6efaee1e0f8403252eb5f34a6cec878e23b3b48e570027ba47763395',
-        '643c7edfa09699f9310dae206e41f77cb0edb031d6914f6293f527dc619d332f'),
+    LegacyLayout(
+        app=frozenset((
+            '45c0a5b20974b13242c2d9e7efff6c52acfae55e503614ad2041cb625834bbdf',
+            '89df37aec58bff3581fbfde12e9abc532700260405f769c5a08de206aca9ee28',
+            '66aa7a7ed2537371055f31ca81ff4d08163824fc3eddbc20f682b9fa1281cbd4',
+            '54c160668e48eef4afddf3a2990f1f22bc1c183da6fd8c3485c73f11a3783137',
+            '257a9d5561d25b21443fed6c1c55cb9dbcd57853cc0b2ad8b336f2541134d6bb',
+            '8e28a21549df328398e1b91ef1f5f8a1f4e2b9e1bec2fc6487f4b2e445d0196d',
+            '3a0fe2cb2abb78fa376df9fda93e29ee6753b5f9fc67b814491f25fee4e8fdf9',
+            'ec2bf2918c53f533fe70af674b37408d885cb457404c555bda499e0d085f0411',
+        )),
+        closing=frozenset((
+            '45745b47e398d706679d9472605737db4f15481f60d44287c1f705d9291d41b6',
+            '79e8a786633509ea8078bcf86e5c1f09692bc2a429404036b96bebc1342ebae8',
+            '2896f9a480b47a9bb3e6fe00e4ff373e6df8a830a5852295d884e6a9459c4144',
+            '64d1db499676bbd810a9c0a801ac9dc4703c6153455bf60440d6b9e37809fa97',
+            'e009744b7d6e6381dc4219d226f96eb69201c60a0baab3c4a3f4b7a621d4f425',
+            'b756254641f1c6ae98fe088f9c298ea619a8f8e93ed40cbfaa773e02c1b196d7',
+        )),
+        board_helpers=False,
+        doc_check=frozenset((
+            'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
+            '6b18c9ccfeb4a330a2af904cb455fff3f40f7982be6374b3d7dacfd886a922db',
+            '63e43875105a841e6836b101e8f2d1fd2807e517caa4cc84200de18a5555d794',
+            'b86becd183d0f4b0b98888f178a526153c41dc3cc5476b3ec584c5532435e056',
+            '2564d1007a215e9b6806e48378c1f2e31e686d99710fee8db6fc3370f4a09676',
+            '627eaa5ba7b173fba95764d70b517417a06ec6c5befb43a07d5de6e7881697d8',
+        )),
+        board_app=frozenset((
+            'c49aa13f6efaee1e0f8403252eb5f34a6cec878e23b3b48e570027ba47763395',
+            '98a386157774b051c4cfdc99b6e4bb74d4771ae3b72cd3e91b2f18a668ff3c5e',
+            'df9c933b7200170b18154604cc9c56e24a2ac1a6c1b784c7c0fd8a33b7afb714',
+            'efb2ddc49e50cd950aec59f162bd21c38deb11cb72fd5bf2657eb5ff8dc04506',
+            '5be01ea31cab66069e4f282f44d4921ecab62b1017a67528d94199c903cf6cbb',
+            '9f677796a3fc2ba328a64185ce9f04ba43239a8c71c0b81c4d74282130c35216',
+            '9b16d0abc473577957e71b1f6b5cf5fbafec0744c54bafbff53de79d40219c35',
+            'd53315315b1f619e60b021990ec54b471ab6c492df9bf08f89c125ccc5e82192',
+        )),
+        memory=frozenset((
+            '643c7edfa09699f9310dae206e41f77cb0edb031d6914f6293f527dc619d332f',
+            '87aa19ec835362305a97160d16e8bc37ef6f294c9e55d154c8fee3600f7d76a0',
+            'c65ebd1519464061f801ca5aa9a307340905fc0b5ff208e3517b329c287d0cca',
+            '81cee0b22f86c29c5873e3d05a2de44fb1d67376fc46f4d051c7c6994330d448',
+            '86ba22e5ec9abda1af8476f4d88037792dd2290307c8bbfce7d61ac37bc13299',
+            '9ed3a6c1dc1befb5f3532db11429b597776aaf3c7a457b9fe306680c3ab8da00',
+            'e30b8fa33ac49093996b0b420656fc5144911a8cd9d6220ee7019fb65b4f9e3b',
+            'c52266c852265d6ebe61ad4c76f732ad2ca195be5313d9b2d25de97c013a8c4f',
+        )),
+    ),
     # v9.27.0
-    '7e5f79a1b71c85d87433580b6353f185f22162eef4646f1ad8e0ad3f0322146f': LegacyLayout(
-        '45745b47e398d706679d9472605737db4f15481f60d44287c1f705d9291d41b6', True,
-        'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
-        'c1d70bb67b5f109a4dfb11be47086e8ee38cd05543685e64360ba748012921db',
-        '7da7cb88869c8a89f9889274a6acb5f4a100ec8b0b9119f80ae58b928c7be045'),
+    LegacyLayout(
+        app=frozenset((
+            '7e5f79a1b71c85d87433580b6353f185f22162eef4646f1ad8e0ad3f0322146f',
+            'e9226173a1bbdafa39ca53995dbefa3cf9cce43e833f5dea7aafce63fbb38651',
+            '5e8704b2616d38028313c80c930ab06c9c93821d3376b6e1c85383b92934975d',
+            'd784db4aa56490c853046d14c30b0731b69b9eb45effb959fbe31ff219bc8ed4',
+            'b7098a457579c9fb4782ab0c15aa3cc5101ef030645bfa0602a6cfec0edaec77',
+            '0016600e82293d8a1dfbe217b821a552de0f7e87f80b843fe2d72cc837634058',
+            'c79ae6f046f718b409eeb1903fea83ebe42bdd6852b2e09dd1b079f73f92fcad',
+            '4b75f8389ae88c6bfcfd46e73618a1c4447f0e427862b5c3f308199f7573c2aa',
+        )),
+        closing=frozenset((
+            '45745b47e398d706679d9472605737db4f15481f60d44287c1f705d9291d41b6',
+            '79e8a786633509ea8078bcf86e5c1f09692bc2a429404036b96bebc1342ebae8',
+            '2896f9a480b47a9bb3e6fe00e4ff373e6df8a830a5852295d884e6a9459c4144',
+            '64d1db499676bbd810a9c0a801ac9dc4703c6153455bf60440d6b9e37809fa97',
+            'e009744b7d6e6381dc4219d226f96eb69201c60a0baab3c4a3f4b7a621d4f425',
+            'b756254641f1c6ae98fe088f9c298ea619a8f8e93ed40cbfaa773e02c1b196d7',
+        )),
+        board_helpers=True,
+        doc_check=frozenset((
+            'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
+            '6b18c9ccfeb4a330a2af904cb455fff3f40f7982be6374b3d7dacfd886a922db',
+            '63e43875105a841e6836b101e8f2d1fd2807e517caa4cc84200de18a5555d794',
+            'b86becd183d0f4b0b98888f178a526153c41dc3cc5476b3ec584c5532435e056',
+            '2564d1007a215e9b6806e48378c1f2e31e686d99710fee8db6fc3370f4a09676',
+            '627eaa5ba7b173fba95764d70b517417a06ec6c5befb43a07d5de6e7881697d8',
+        )),
+        board_app=frozenset((
+            'c1d70bb67b5f109a4dfb11be47086e8ee38cd05543685e64360ba748012921db',
+            '9c23f63286a6962f73631ff297653e777a04461212abdd8fcb15a6e9fd7e441e',
+            '4c0a29308dba5b3256a9c70526cb75fb21f87371a2c080cd66a1cfa66d2c9c1b',
+            '4aa8f92af9acfd0bc53d3e7dff79816ac1a211ff7c1ab581c2d612216bae39bc',
+            '71cf2a1c27d0e3fccd15fa18e5094b8146aa7e986900a0fb3987c3cf13f86b05',
+            '097840162bcc5f2eaf2756aeb8360125bbc1fc1185859acddc0770b4f7dc0e53',
+            '0856e2f03878c555a322abcdfffe111a812d1e54ef930a1a90a7ee314e455be2',
+            '858308a5ca7647896a1b20bab8dfd345cee7af583328ca51f855a851a1021eaf',
+        )),
+        memory=frozenset((
+            '7da7cb88869c8a89f9889274a6acb5f4a100ec8b0b9119f80ae58b928c7be045',
+            '3c10258a8fbed1a9e349d8d9ad860b9726cc93f3d117348a7dbc3c322e7e4984',
+            '0c07af13116d0d70eab2b07ac08455953d079969ce73656c40c746c64ff6dc68',
+            '87c019e126cf0b1438d9ebb7115ce856a1780396fc44c78c227bde3d05314c32',
+            'a632f283e7daad464d6e1f6b0668604222807bf62918c1515af90a88a37e1828',
+            '973b61e08d03dcdc06eb2d58064d12df2787d7c34d414f51fb431e443c1fe127',
+            'afd4c2450c7fa49f6a2b0f479c5d20b9596c6f1f94d256f0a84035d11a715864',
+            '9023ebff65dbd9e0f57584678829291c78b1764564e137a72f1d75db1f7c579d',
+        )),
+    ),
     # v9.27.1
-    '84e456fc072bcc5dbe0cf0da0d4c9921d6abae15c440d8eb236c46345e9f83bd': LegacyLayout(
-        '5747d26a12a9d829cafe4d413945cc1189c188bf3050dd9b153524574f615392', True,
-        'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
-        '9e31deec51c30b1fa6f9cc0ce085bc8a3046fae136d77cb3ee62fba2d6a5ef84',
-        '7da7cb88869c8a89f9889274a6acb5f4a100ec8b0b9119f80ae58b928c7be045'),
+    LegacyLayout(
+        app=frozenset((
+            '84e456fc072bcc5dbe0cf0da0d4c9921d6abae15c440d8eb236c46345e9f83bd',
+            'edf7a7c956ee52d2fe881755e68e50eb636758cc81a9734c28fdb4cd11238232',
+            'f2dd55ff50a1e6ad733d35040952db2f7105396195095316f03603e04a85b7fc',
+            '52877a89d5c0fe0f95701eb8f4b60436ccabdf0843fd433f870d3790c7904359',
+            'dc0cd7e521f1ed7d65eb2ee4aa1d5545397d59916c84991acfcb6a1b713904e6',
+            '39d7878382b1ad9a9f3d02b1647db72b6702da960db440b2a6e8b0956e346ee1',
+            '67384f2517649116afd9b873465816bc71627be4859c0888fda6ffa3ec78f280',
+            'eb79846efac7f8f0886209455ee762db65f931f67775d8f6905b469f0d8e7a28',
+        )),
+        closing=frozenset((
+            '5747d26a12a9d829cafe4d413945cc1189c188bf3050dd9b153524574f615392',
+            '90076cbc1b7c20e15ba99dbac5b2283109dc049b8a0905c06e723add9e8826a1',
+            'bb377c390ed5b38e73f149ab09f01f8cc8b004e5df58c145c98f2f3af5fbaaf0',
+            '72918775522b53c897e31f0d2fafd00c89f61704dd03c5e029492d9b5df05e05',
+            '4687411f686bbcacaadce358acf577b7f6294b8e09eac678340791284f7f4d20',
+            '9883255542033fbef41b5f13736ad1df6dfb79d00b66eedcb08965b079654892',
+        )),
+        board_helpers=True,
+        doc_check=frozenset((
+            'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
+            '6b18c9ccfeb4a330a2af904cb455fff3f40f7982be6374b3d7dacfd886a922db',
+            '63e43875105a841e6836b101e8f2d1fd2807e517caa4cc84200de18a5555d794',
+            'b86becd183d0f4b0b98888f178a526153c41dc3cc5476b3ec584c5532435e056',
+            '2564d1007a215e9b6806e48378c1f2e31e686d99710fee8db6fc3370f4a09676',
+            '627eaa5ba7b173fba95764d70b517417a06ec6c5befb43a07d5de6e7881697d8',
+        )),
+        board_app=frozenset((
+            '9e31deec51c30b1fa6f9cc0ce085bc8a3046fae136d77cb3ee62fba2d6a5ef84',
+            'ae07e03563dd509dfddb9de95c4728d99c351329e9f37abc0f1d6e0b9b0762f4',
+            'bfc018e2c43414e30af990df7fee54fffcae3906ec27efdc91baa9f49acb4bc8',
+            'fea053148476483767919905221214f1f92cdd3cadb2afc4a45958cd8b92b653',
+            '52100edd9b6e540eea6137dcbf90a0405d5d09e0a03415834f5b2000de568c20',
+            'ecaf88c94ef0b815770ac64f3f86029d4740b211baa1779245ec7de06ccf9c44',
+            '0c24c3b786b0ad4d1959bb28a9e1460198cd66a7a2945a3f687afde773426183',
+            '56633fa7926ea366085938ff69f7cf81221b49834e23b46d49eadd2fd0e4b351',
+        )),
+        memory=frozenset((
+            '7da7cb88869c8a89f9889274a6acb5f4a100ec8b0b9119f80ae58b928c7be045',
+            '3c10258a8fbed1a9e349d8d9ad860b9726cc93f3d117348a7dbc3c322e7e4984',
+            '0c07af13116d0d70eab2b07ac08455953d079969ce73656c40c746c64ff6dc68',
+            '87c019e126cf0b1438d9ebb7115ce856a1780396fc44c78c227bde3d05314c32',
+            'a632f283e7daad464d6e1f6b0668604222807bf62918c1515af90a88a37e1828',
+            '973b61e08d03dcdc06eb2d58064d12df2787d7c34d414f51fb431e443c1fe127',
+            'afd4c2450c7fa49f6a2b0f479c5d20b9596c6f1f94d256f0a84035d11a715864',
+            '9023ebff65dbd9e0f57584678829291c78b1764564e137a72f1d75db1f7c579d',
+        )),
+    ),
     # v9.28.0
-    'c3e011b5551b499d6fdb5c078a962f8a08253a8869a9af14b216fce3476e2ee5': LegacyLayout(
-        'c8d865803aec91d7e263b813d2f77e9bfe60f3d610477297d14a82c723f7e4e9', True,
-        '7c867483322937e1ba4a3cb0ff63b3fd3cdc5a8982690196949b1c5c41ac72f3',
-        'ac2f7a0a53deef1868559ab6f779c10ade79e8981f82ee655aa14b6029ecde00',
-        '1e17d405f65c74cb0ec910f4df98f58b71669a5ec2286553e9b2b28d806c12a1'),
-}
-LEGACY_ENTRY = '44f93ed450687748ce46ab8fa71f51fb13179de14af2ad5a63333bd7625f1e0f'
-V929_APP = '1678cefa1205b08efcb8a86e522c5033b8df9c22d81df9cd79339f51ae1ceb5a'
+    LegacyLayout(
+        app=frozenset((
+            'c3e011b5551b499d6fdb5c078a962f8a08253a8869a9af14b216fce3476e2ee5',
+            '5428924cdd7030a4caa7e4d8ccba2338a2a7a74a2dff34019749770ed6f2456f',
+            '908b10f2c6c38fb79e7e7ffb1042e81b1f6d97806b82de860e4fea34ee0a0a64',
+            'd97f23a3db1ec7f6fb4fd09e3f88f0a9be6ee6dcb488588bdbfc07e017c9bf97',
+            'e32ab0652474f7bb37fd5a12a62d51aa7cca19ed7d333b652cb7a7d4324609f6',
+            '1f47a199f53fe254d2c333b53f3422ddf7600ce1a86c22f69421f81c2346d493',
+            '6179999493276c9604b00e50152152f16d5f348cd5d6b7f1ebaf16ae6b3ab5a3',
+            '5e43c590d532d36215312890daa7db75b39f733a3f581c6d4beba30f6114e9ea',
+        )),
+        closing=frozenset((
+            'c8d865803aec91d7e263b813d2f77e9bfe60f3d610477297d14a82c723f7e4e9',
+            '5a42478fd7df31306087eadc3fcb1ba488cc4712a39d5f56e1a6a74372f6f41a',
+            'cbcbeaaf2d852e6da4f58ed9b0364285cd0560b9d82eb62d5c6fd97061f6f3e6',
+            '652e92d1cbea55211acb15c8de3d4e19dd24ce1bd1af88c2cad8f036c567f1fb',
+            '6a4439962f4374933475c2a09e8b0a4103c62aa5e69848ecb37813b68320bce1',
+            '69199b60a9acbcecde18f834f153bbf1250f03b4bd99ffb60530376decb1771a',
+        )),
+        board_helpers=True,
+        doc_check=frozenset((
+            '7c867483322937e1ba4a3cb0ff63b3fd3cdc5a8982690196949b1c5c41ac72f3',
+            '0126740db4f456575814b6775e689a65d39af88dcb5c81e39ea5ae7c2de5b4c0',
+            'a0efcf72d63efacdc69118aab2c79a2ec38265d4587a336337513f4048964a99',
+            'ebd541f534b8a5284d51e6c1695438ce3ea1412d2745121fdd06354a7629c4ed',
+            'fbdccbd90514ff62889eb7b1860895e7b27ac40248fc7da80aec1aa15f54bc25',
+            '474d7a50adde0f9b17f463023b3e9b751e0bf092209f5c53651da30e76d8af2f',
+        )),
+        board_app=frozenset((
+            'ac2f7a0a53deef1868559ab6f779c10ade79e8981f82ee655aa14b6029ecde00',
+            '4bb3106b4ee955dd073f4fec7030aea880c50982015701a8a2f87d1520eea9b8',
+            '0af2a8c7567f8b8d1eb5317305e2d0f8ddb0ef85bbbe25f7e81ba16abe31ca02',
+            'cd6cdec59fecc1410c60f66fcc8d95b698aaff40ec5dfcccde2ba4237190639c',
+            '9a6c8f640a152f65ddee2eaa6dc405ee79a3d82a7dab54d7dd833facf107d66b',
+            '0656fe561a0019f4e047f2672a80b08f3d87803c95975f5c19b0165bcacd9a16',
+            '371ba2ec8837449f193080c10d35fb47f6ddab2928ababd2577a9a5dae7cf1be',
+            '2ba7d3255db55335348780113c7925bc352f585e04c0a5fb67c3a82d80f350a4',
+        )),
+        memory=frozenset((
+            '1e17d405f65c74cb0ec910f4df98f58b71669a5ec2286553e9b2b28d806c12a1',
+            'fec1484f10f000afc12ab9a3a8dd7f020e140f596b76189e172cabb45f0b1334',
+            'd5f9d5cf327a4a00d554a17232899aa0888824396e09d87eb5fad58c11195be1',
+            '9b1fdfa95b5b83e8dfd8c91a517448b9e92e777ff3603795f40fb5657fb7a11b',
+            '3b668907158dc5a4f79cb7727127df0c3a70829260216b5eb9fca4061baf18b0',
+            '0c27fee1863f93401ce2ede68a73b566cbed95576615156d57f641075bdf856a',
+            '169a01dca1722aee7cf66cb2f2b6e21a829dd1ebb22aa2ea7be4868dd3faa0b8',
+            'a9bd12b2d6cd8deab3d8d8ff1a225209dbe8fb3912a2b66126d72c5a2a3313c1',
+        )),
+    ),
+) for digest in layout.app}
+LEGACY_ENTRY = frozenset((
+    '44f93ed450687748ce46ab8fa71f51fb13179de14af2ad5a63333bd7625f1e0f',
+    '7e4576a62ede813723520d96c802e96f9386f1319542d67a52cae49099746c76',
+    'edc5fc0130d0b74f3071cbe3511ed5b8d7727389f37a2dc623bb84aad68b8270',
+    '7fcffecb3c71f86241f37e836055626e3ab1417031b5f515c1d4ecba3fb56a4f',
+    'ee9a36de237c51bd6cca647ba3a7d74154f854905a289dc25172d44453583a14',
+    '4d190a89c5cd6bc11657afaac14d6f2d165ba884312b664e19ffb99a1084d926',
+))
+V929_APP = frozenset((
+    '1678cefa1205b08efcb8a86e522c5033b8df9c22d81df9cd79339f51ae1ceb5a',
+    '6543b5d2d81f6c5ac762db22a5e11d50aa4de6b4439bcaac4e0a2fbe2bcd6209',
+    'c1a35df2fd9b76273c789533400b33a41ec8afd7ba41069448f9724be6488d3e',
+    '3a04e5c1f3dcd87b76e6996a81a09d52089cd69b8fb934240c47d218855709b4',
+    '7737eb60277887d2116788f4eccb395c4660f4cc550ed9553d4ec130b63f53e9',
+    '9d875408d072bf976d702d03f5c9fe9873dab6f6f1bbcfd54b2e8314addef198',
+    'ae65f370e07a0adffb812ed31b59f5c10ab1fdf89e0c394b0847d64477cacd77',
+    'ff64fcb079aeb4b584e9d6219101ee4da8eb571e5792fd1ab1f8217c87983910',
+))
 LEGACY_ORDER = ('claude', 'codex', 'agy', 'opencode')
 LEVELS = ('low', 'medium', 'high')
 DOC_SHARED = (
@@ -433,7 +628,7 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
         # before receipt publication. Its app identity is distinct from every
         # reviewed old app, so a later modern invocation cannot retroactively
         # turn an older unbounded dashboard write into a modern one.
-        if app_row[5] == V929_APP and row[5] == LEGACY_ENTRY:
+        if app_row[5] in V929_APP and row[5] in LEGACY_ENTRY:
             if any(recorded(entry, root / 'shared/skills/dashboard', marker(home, c, 'dashboard'))
                    for c in CLIENTS for entry in rows[index + 2:index + 6]):
                 continue
@@ -451,8 +646,8 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
                             for entry in rows[index + 2:end])):
                 continue
         layout = LEGACY_LAYOUTS.get(app_row[5])
-        if (not layout or row[5] != LEGACY_ENTRY or end == len(rows)
-                or not recorded(rows[end], root / 'shared/scripts/env-migrate.py', closing) or rows[end][5] != layout.closing):
+        if (not layout or row[5] not in LEGACY_ENTRY or end == len(rows)
+                or not recorded(rows[end], root / 'shared/scripts/env-migrate.py', closing) or rows[end][5] not in layout.closing):
             unknown = True
             continue
         # Exact optional feature blocks after the dashboard, with their
@@ -508,7 +703,7 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
             complete_board = False
             for sequence in board_variants:
                 offset = len(batch) - len(sequence)
-                if (matches(sequence, offset) and batch[offset + 1][5] == layout.board_app
+                if (matches(sequence, offset) and batch[offset + 1][5] in layout.board_app
                         and established_boundary(offset, 2)):
                     complete_board = True
                     break
@@ -517,7 +712,7 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
                 continue
         memory_block = legacy_memory_block(home, kit, set(CLIENTS))
         memory_offset = len(batch) - len(memory_block)
-        if (all_suffix and matches(memory_block, memory_offset) and batch[memory_offset + 2][5] == layout.memory
+        if (all_suffix and matches(memory_block, memory_offset) and batch[memory_offset + 2][5] in layout.memory
                 and established_boundary(memory_offset, 3)):
             known.update(CLIENTS)
             continue
@@ -536,7 +731,7 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
             supervision = supervisor_pos < len(batch)
             for block, anchor in legacy_doc_intermediate(home, kit, clients, layout, memory, warnings, supervision):
                 if block and matches(block, offset):
-                    if anchor is not None and batch[offset + anchor[0]][5] != anchor[1]:
+                    if anchor is not None and batch[offset + anchor[0]][5] not in anchor[1]:
                         return False
                     offset += len(block)
             return offset == len(batch)
@@ -548,7 +743,7 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
                 if suffix_complete:
                     sequence = legacy_doc_block(home, kit, doc_clients, budget, workers)
                     doc_start = next((offset for offset in range(len(batch))
-                                      if matches(sequence, offset) and batch[offset][5] == layout.doc_check
+                                      if matches(sequence, offset) and batch[offset][5] in layout.doc_check
                                       and established_boundary(offset, len(DOC_SHARED))
                                       and complete_intermediate(offset + len(sequence), doc_clients)), None)
                     if doc_start is not None:

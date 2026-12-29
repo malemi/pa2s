@@ -60,6 +60,17 @@ class InstallInventoryTests(unittest.TestCase):
         return self.run_command('bash', self.predecessor(tag) / 'install.sh', '--environment', clients,
                                 '--features', features, '--mode', 'copy', '--on-exist', policy, '--yes')
 
+    def bootstrap_predecessor(self, clients, features, tag='v9.28.0'):
+        archive = Path(self.scratch.name) / f'{tag}.tar.gz'
+        if not archive.exists():
+            with archive.open('wb') as stream:
+                subprocess.run(['git', 'archive', '--format=tar.gz', f'--prefix=pa2s-{tag[1:]}/', tag],
+                               cwd=ROOT, stdout=stream, check=True)
+        env = {**self.env, 'PA2S_ARCHIVE_URL': archive.as_uri()}
+        env.pop('PA2S_SOURCE_DIR', None)
+        return self.run_command('sh', ROOT / 'get.sh', '--ref', tag, '--clients', clients, '--features', features,
+                                '--no-activate-memory', '--yes', env=env)
+
     def preview(self, expected=0):
         before = self.snapshot()
         output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes', '--dry-run', expected=expected)
@@ -576,7 +587,7 @@ class InstallInventoryTests(unittest.TestCase):
         self.assertIn('Dry-run completed', self.preview())
 
     def test_genuine_full_legacy_with_superseded_nested_records(self):
-        self.old_install('all', 'all')
+        self.bootstrap_predecessor('all', 'all')
         manifest = self.kit / 'installed.tsv'
         source = self.predecessor()
         original = manifest.read_text()
@@ -698,7 +709,7 @@ class InstallInventoryTests(unittest.TestCase):
         manifest.write_text(original)
 
     def test_genuine_v926_complete_and_incomplete_selection_evidence(self):
-        self.old_install('codex', 'doc-harness,dashboard', tag='v9.26.0')
+        self.bootstrap_predecessor('codex', 'doc-harness,dashboard', tag='v9.26.0')
         self.assertEqual(MODULE.groups(self.inventory()), [('codex', 'dashboard,doc-harness')])
         manifest = self.kit / 'installed.tsv'
         original = manifest.read_text()
@@ -713,6 +724,34 @@ class InstallInventoryTests(unittest.TestCase):
         self.assertFalse(self.inventory()['selection_known'])
         hidden.unlink()
         self.assertTrue(self.inventory()['selection_known'])
+        # A controlled manifest row with a new verified digest for changed
+        # dashboard content must still fail historical layout recognition.
+        app = self.kit / 'dashboard_app'
+        changed = app / 'server.py'
+        content = changed.read_bytes()
+        changed.write_bytes(content + b'\n# unrelated fixture content\n')
+        rows = MODULE.manifest_rows(manifest)
+        for row in rows:
+            if Path(row[2]) == app:
+                row[5] = MODULE.item_digest(app)
+        manifest.write_text(''.join('\t'.join(row) + '\n' for row in rows))
+        self.assertTrue(MODULE.unchanged(app, MODULE.read_manifest(manifest)[app]))
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        changed.write_bytes(content)
+        manifest.write_text(original)
+        self.assertIn('Dry-run completed', self.preview())
+
+    def test_genuine_v929_partial_dashboard_receipt_preserving_update(self):
+        self.bootstrap_predecessor('claude', 'dashboard', tag='v9.29.0')
+        receipt = self.kit / MODULE.RECEIPT
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(json.loads(receipt.read_text())['dashboard_clients'], ['claude'])
+        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard')])
+        self.assertIn('Dry-run completed', self.preview())
+        self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard')])
         self.assertIn('Dry-run completed', self.preview())
 
     def test_genuine_opencode_agy_doc_and_all_memory_proof(self):
