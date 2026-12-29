@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.30.0 — 2026-12-29
+
 - Preserving updates automatically suspend and restore verified running dashboards, including custom homes, with recovery after interrupted or partial updates.
 - Public maintenance commands are discoverable through `pa2s help` and the bootstrap `--maintenance` fallback. Update failures identify the blocking service or process and give supported recovery and retry commands.
 
