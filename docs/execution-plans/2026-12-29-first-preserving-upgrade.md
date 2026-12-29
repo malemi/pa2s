@@ -58,8 +58,8 @@ amendment approval before the additional implementation.
   identities, status and second preview. Prior manifest rows, activation,
   backups, board record and foreign state survive. The old full result is
   historical with source correspondence, and custom archive versions are
-  correctly unknown. Fixture extraction-mode and ambiguous marker-backup
-  failures remain in the verification record, as does the unobservable exact
+  correctly unknown. The first permission-variant refusal and the ambiguous
+  marker-backup fixture remain in the verification record, as does the unobservable exact
   feature-boundary abort limitation. Raw reviewed evidence is retained under
   Git metadata `doc-completion/first-preserving-upgrade/`. Scoped final closure
   and exact release/publication gates remain pending.
@@ -71,6 +71,25 @@ amendment approval before the additional implementation.
   also differed. Renew the affected inventory proof, genuine `002`/`022`
   predecessor and receipt tests, live preview, M1/M2 reviews and final closure
   before publication. Keep the prior approved evidence as dated results.
+- Renewed permission M1 approved `98b4f0d`: fixed content-bound layout
+  fingerprints recognize the reviewed archive/copy permission variants.
+  Genuine explicit `022` (14 tests) and `002` (10 focused tests) pass, including
+  full predecessor bootstrap previews, v9.29.0 partial receipt preview/apply,
+  changed-content refusal and historical ambiguity controls. Exact actual
+  anchor modes/digests match both masks. The original mixed permission failure
+  is retained as a product defect. Unusual permission combinations can still
+  require explicit selection; ordinary ownership verification is unchanged.
+- Renewed permission M2 approved at `ee5b03a`: exact `98b4f0d` actual live
+  preview exits 0 with all four groups, 219 assets, explicit dashboard stop
+  guidance, no retirement or writes and unchanged dashboard process. The real
+  normal `022` full v9.28.0 upgrade passes all 16 commands, including preview,
+  full four-group apply, status and second preview, 217 exact content paths,
+  218 receipt entries and six measured historical mode-aware anchors. User
+  state, backups and active/dormant hooks survive. The prior uneven interrupted
+  upgrade at `1586f11` remains historical, with 86/87 installed sources exact
+  and only the inventory fingerprint sets changed. Its interruption itself
+  was exercised under `002`; additive and partial receipt cases pass both
+  masks. Fresh closure and the exact release/publication gates remain owed.
 
 ## Milestones and ownership
 
