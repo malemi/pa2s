@@ -638,12 +638,30 @@ Pick the workflow for your client and task:
   installed asset ownership and content checks still require the exact
   recorded identity. The inventory combines positively established
   dashboard clients across batches, verified receipt records and installed
-  client-specific dashboard skills. The old manifest has no invocation ID.
+  client-specific dashboard skills. For the earlier launcher-bearing
+  development build `64b636b` between v9.28.0 and v9.29.0, it also recognizes
+  the reviewed immediate closing, launcher and inventory writes followed by
+  the receipt record. Their exact content and permission fingerprints must
+  match, and the receipt's recorded digest must verify the selected clients,
+  using the owned receipt or its historical publication evidence. Earlier
+  unknown dashboard writes still require their own proof. That development
+  build's dashboard installs with `scope-guard` or `shortcuts` can require
+  explicit selection because the additional writes differ from this reviewed
+  layout.
+
+  The old manifest has no invocation ID.
   An abort exactly between complete feature blocks can leave history
-  indistinguishable from a genuine complete run. Other partial, skipped,
+  indistinguishable from a genuine complete run. The earlier receipt-bearing
+  build has a similar limit if a run aborts just before receipt publication
+  and a same-source rerun skips existing assets. Other partial, skipped,
   unrecognized or older unbounded dashboard writes can leave the selection
   unresolved unless every supported dashboard client is already positively
   established. A partial receipt does not erase the earlier proven choices.
+  Keep the installation receipt and its manifest records. Removing both can
+  leave the full historical selection genuinely ambiguous, even after the
+  current client-specific dashboard skills are installed. In that case the
+  inventory retains the positively proven clients and requests explicit
+  recovery for the unresolved selection.
 
   If the preview reports an unresolved dashboard selection, confirm all
   intended dashboard clients (including those already established). Replace
