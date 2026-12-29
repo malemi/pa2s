@@ -129,10 +129,11 @@ amendment approval before the additional implementation.
   both Linux and macOS jobs on that commit. Linux reports 23 shell tests,
   1250 Python passes, 28 skips and 766 passing subtests. The 14 macOS steps
   pass on macOS 15.8.3 with Apple Bash 3.2.57 and system Python 3.9.6. After
-  the exact full CI pass, the operator explicitly defers the duplicated
-  local shell and Python suites using the documented `release.sh v9.29.1
-  --skip-tests`. All other normal release checks pass, the script exits 0,
-  and the read-only publication-status check exits 0.
+  the exact full CI pass, the duplicated local shell and Python suites are
+  deferred at the operator's request to avoid repeated tests, using the
+  documented `release.sh v9.29.1 --skip-tests`. All other normal release
+  checks pass, the script exits 0, and the read-only publication-status check
+  exits 0.
 - [v9.29.1](https://github.com/malemi/pa2s/releases/tag/v9.29.1) is published
   on 2026-12-29 at tag commit `1cea62d`. Both attached scripts match their
   expected tagged release digests. The independent verification downloads
