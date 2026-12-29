@@ -314,7 +314,11 @@ class MaintenanceCliTests(unittest.TestCase):
         self.run_command(*preview, env=env)
         self.assertEqual(self.snapshot(), before)
         direct = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes', expected=1, env=env)
-        self.assertIn('after `sh -s --`', direct.stderr)
+        direct_preview = next(line.strip() for line in direct.stderr.splitlines() if line.strip().startswith('curl -fsSL '))
+        self.assertIn(' | sh -s -- --preserve-installed ', direct_preview)
+        self.assertIn('--dry-run', direct_preview)
+        for path in omitted:
+            self.assertIn(str(path), direct_preview)
         self.run_command(*preview[:-1], env=env)
         entries = inventory.read_manifest(self.kit / 'installed.tsv')
         for path in omitted:

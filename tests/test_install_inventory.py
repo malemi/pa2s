@@ -173,7 +173,7 @@ class InstallInventoryTests(unittest.TestCase):
         self.run_command('bash', ROOT / 'uninstall.sh', '--yes')
         self.assertEqual(foreign.read_text(), '#!/bin/sh\necho foreign\n')
 
-    def test_shadowing_and_unavailable_durable_path_use_canonical_fallback(self):
+    def test_shadowing_and_unavailable_durable_path_use_public_fallback(self):
         earlier = self.home / 'other-bin'
         earlier.mkdir()
         foreign = earlier / 'pa2s'
@@ -182,7 +182,8 @@ class InstallInventoryTests(unittest.TestCase):
         shadowed = {**self.env, 'PATH': f'{earlier}{os.pathsep}{self.env["PATH"]}'}
         output = self.install('codex', 'memory', env=shadowed)
         self.assertIn('an earlier PATH command shadows the launcher', output)
-        self.assertIn(str(self.kit / 'pa2s'), output)
+        self.assertIn('--maintenance help', output)
+        self.assertNotIn(str(self.kit / 'pa2s') + ' help', output)
         self.assertFalse((self.bin / 'pa2s').exists())
         self.assertEqual(foreign.read_text(), '#!/bin/sh\necho unrelated\n')
         no_path = {**self.env, 'PATH': '/usr/bin:/bin', 'PA2S_HOME': str(self.home / 'runtime-override')}
@@ -320,12 +321,21 @@ class InstallInventoryTests(unittest.TestCase):
         manifest.write_text(''.join(line for line in manifest.read_text().splitlines(keepends=True)
                                     if line.split('\t')[2] != str(receipt)))
         self.assertEqual(MODULE.groups(self.inventory()), [('codex', 'memory')])
+        self.old_install('claude', 'dashboard', tag='v9.29.1')
+        receipt.unlink()
+        manifest.write_text(''.join(line for line in manifest.read_text().splitlines(keepends=True)
+                                    if line.split('\t')[2] != str(receipt)))
+        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard'), ('codex', 'memory')])
         self.install('claude', 'dashboard')
         receipt.unlink()
         manifest.write_text(''.join(line for line in manifest.read_text().splitlines(keepends=True)
                                     if line.split('\t')[2] != str(receipt)))
-        # Current dashboard skills establish client selection without metadata.
-        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard'), ('codex', 'memory')])
+        # Current skills positively identify Claude, but deleting the receipt
+        # and its ownership history leaves the full selection unproven.
+        inventory = self.inventory()
+        self.assertEqual(inventory['dashboard_clients'], ['claude'])
+        self.assertFalse(inventory['selection_known'])
+        self.assertEqual(MODULE.groups({**inventory, 'selection_known': True}), [('claude', 'dashboard'), ('codex', 'memory')])
         # Simulate the older global-only dashboard install: no skill and no
         # receipt means there is no evidence for the selected dashboard client.
         legacy_skill = self.home / '.claude/skills/dashboard'
