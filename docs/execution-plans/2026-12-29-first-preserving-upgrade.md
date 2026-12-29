@@ -123,6 +123,36 @@ amendment approval before the additional implementation.
   carries over for unchanged paths as recorded. Renewed evidence is retained
   under Git metadata `doc-completion/first-preserving-upgrade-receipt-renewal/`.
   Renewed final closure and exact release/publication gates remain owed.
+- Renewed independent final closure completes at `969a3d8`; the exact
+  release-preparation candidate is `1cea62d`. [CI run
+  52541104971](https://github.com/malemi/pa2s/actions/runs/52541104971) passes
+  both Linux and macOS jobs on that commit. Linux reports 23 shell tests,
+  1250 Python passes, 28 skips and 766 passing subtests. The 14 macOS steps
+  pass on macOS 15.8.3 with Apple Bash 3.2.57 and system Python 3.9.6. After
+  the exact full CI pass, the operator explicitly defers the duplicated
+  local shell and Python suites using the documented `release.sh v9.29.1
+  --skip-tests`. All other normal release checks pass, the script exits 0,
+  and the read-only publication-status check exits 0.
+- [v9.29.1](https://github.com/malemi/pa2s/releases/tag/v9.29.1) is published
+  on 2026-12-29 at tag commit `1cea62d`. Both attached scripts match their
+  expected tagged release digests. The independent verification downloads
+  the exact versioned and latest bootstrap assets and confirms identical
+  bytes, verifies the annotated tag and 577 official archive member
+  identities against the commit, including file content, links and
+  executable bits. The literal public latest `curl | sh` preserving preview
+  against the current-root v9.28.0 maintainer installation exits 0 with all
+  four retained groups, 219 planned assets and explicit dashboard stop
+  guidance. The manifest, all 239 recorded destinations, receipt absence,
+  activation, cron, configuration and all 18,147 runtime metadata paths stay
+  unchanged. The running dashboard retains its identity and no stop command
+  is executed. In an isolated genuine v9.28.0 installation extracted with
+  normal `022` permissions, the same official release bootstrap passes
+  preserving preview and apply, 81 exact installed identities and 81
+  v9.29.1 receipt entries, installed status `ready`, and second preview.
+  Existing registration, data, two recorded backups, raw manifest prefix and
+  foreign configuration survive; both previews leave the fixture unchanged.
+  There are no native model calls or live upgrade. The completed plan retains
+  the earlier refusal, ambiguity and permission evidence and its limits.
 
 ## Milestones and ownership
 

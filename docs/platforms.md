@@ -43,7 +43,12 @@ the [user guide](user-guide.md#refresh-model-selections).
   with system PATH fallback and a durable user PATH, `--version`, help,
   offline `status --json` and uninstall. All 14 job steps pass. The earlier
   [ARM64 macOS job](https://github.com/malemi/pa2s/actions/runs/52360907801/job/161952336255)
-  passes those launcher checks on the preceding integrated candidate. See the
+  passes those launcher checks on the preceding integrated candidate. The
+  official [v9.29.1 bootstrap](https://github.com/malemi/pa2s/releases/tag/v9.29.1)
+  passes the actual preserving dry-run with a running Linux dashboard and an
+  isolated genuine v9.28.0 copy upgrade, including status and second preview.
+  Its exact [macOS job](https://github.com/malemi/pa2s/actions/runs/52541104971/job/162558844071)
+  passes all 14 steps on the same Apple Bash and Python versions. See the
   [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
 - **Conversational continuity:** controlled native TUI trials on Claude Code 2.1.357,
   Codex 0.180.0 and Antigravity CLI 1.6.4 cover save and earlier-task resume in both directions
