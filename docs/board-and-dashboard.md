@@ -11,8 +11,8 @@ keeping state on your machine by default under
 override: `PA2S_BOARD_HOME` and `PA2S_DASHBOARD_HOME`, with
 `PA2S_HOME` selecting the installed kit helpers). Both features are opt-in
 (`--features board`, `--features dashboard`)
-and dormant after installation: `install.sh` writes code assets only and
-creates no SQLite databases or background processes.
+and dormant after a fresh installation: `install.sh` writes code assets only
+and creates no SQLite databases or background processes.
 
 ## Shared local coordination board (`board`)
 
@@ -22,9 +22,8 @@ It also explains when to enable native delivery and the optional relay.
 
 ```sh
 ./install.sh --environment codex --features board --mode copy --on-exist backup --yes
-board_cli="${PA2S_HOME:-$HOME/.config/pa2s}/board"
-python3 "$board_cli" status
-python3 "$board_cli" active
+pa2s board status
+pa2s board active
 ```
 
 The `board` feature installs `$KIT_GLOBAL/board` (`shared/scripts/board.py`),
@@ -268,14 +267,13 @@ of coding chat, URLs and command arguments.
 
 ```sh
 ./install.sh --environment codex --features dashboard --mode copy --on-exist backup --yes
-dash_cli="${PA2S_HOME:-$HOME/.config/pa2s}/dashboard"
-python3 "$dash_cli" --json status
+pa2s dashboard --json status
 # In your own terminal, when stopped:
-python3 "$dash_cli" start
+pa2s dashboard start
 # In your own terminal, if the running dashboard's login token is lost:
-python3 "$dash_cli" restart
+pa2s dashboard restart
 # Stop when finished:
-python3 "$dash_cli" stop
+pa2s dashboard stop
 ```
 
 The `dashboard` feature installs `$KIT_GLOBAL/dashboard`
@@ -299,6 +297,12 @@ each optional package it provides.
 
 ### Process identity and login recovery
 
+- A preserving copy update verifies running installed dashboards, including
+  custom homes, before suspending and restoring them on their original port
+  and routing configuration. Dry-run leaves the process and its files intact.
+  A private recovery record retains the restart obligation if an update is
+  interrupted or restoration cannot be safely completed. A restart expires
+  browser sessions; the update gives terminal login instructions.
 - Dashboard startup requires Linux `/proc`. A read-only `status` creates no
   files and verifies the owner, PID and start ticks, launcher path and
   arguments, dashboard home, and actual loopback listener before reporting a
@@ -349,7 +353,7 @@ each optional package it provides.
    form.
 
 ```sh
-~/.config/pa2s/dashboard start \
+pa2s dashboard start \
   --supervision-state-dir "$HOME/.local/state/api-sup" \
   --supervision-state-dir "$HOME/.local/state/web-sup"
 ```
@@ -441,8 +445,7 @@ For Codex, run the following setup before preview or launch. The probe
 loads `websockets==16.1` exclusively from the private environment.
 
 ```sh
-kit_root="${PA2S_HOME:-$HOME/.config/pa2s}"
-python3 "$kit_root/supervision/runtime.py" setup
+pa2s supervision-runtime setup
 ```
 
 Use the default supervision root, a discovered schema 3 root or an

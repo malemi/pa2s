@@ -81,7 +81,7 @@ of pinning per-budget models.
 | **`verify`** | Independently checks runtime behavior and truth claims. | `maximise` on Claude Code & OpenCode; inherits session model on Codex & `agy`. | Claude Code, Codex, `agy`, OpenCode | `doc-harness` or OpenCode `workers` |
 | **`plan`** | Produces milestone plans from an approved brief (read-only). | `maximise` on OpenCode (`orchestration`); inherits session model on Codex & `agy`. | Codex, `agy`, OpenCode (`orchestration`) | `doc-harness` (Codex, `agy`); `orchestration` (OpenCode) |
 | **`reviewer`** | Judges briefs, plans, milestones, and final delivery (`APPROVED` / `REVISE`). | `maximise` on Claude Code & OpenCode (`orchestration`); inherits session model on Codex & `agy`. | Claude Code, Codex, `agy`, OpenCode (`orchestration`) | `doc-harness` (Claude Code, Codex, `agy`); `orchestration` (OpenCode) |
-| **`ai-budget`** | `/ai-budget [low\|medium\|high\|refresh\|auto on\|auto off]` (Claude Code, OpenCode) or `python3 ~/.config/pa2s/ai-budget.py` with the same arguments. | Inspect models and selection dates, switch tiers offline, refresh from the free catalogue without an API key, or enable/disable hourly refresh (off by default). | Claude Code, OpenCode | `doc-harness` *(default)* |
+| **`ai-budget`** | `/ai-budget [low\|medium\|high\|refresh\|auto on\|auto off]` (Claude Code, OpenCode) or `pa2s ai-budget` with the same arguments. | Inspect models and selection dates, switch tiers offline, refresh from the free catalogue without an API key, or enable/disable hourly refresh (off by default). | Claude Code, OpenCode | `doc-harness` *(default)* |
 
 Refresh applies to copy installations. See the [user guide](user-guide.md#refresh-model-selections)
 for cache behavior, automatic scheduling and symlink checkouts.
@@ -95,17 +95,17 @@ The dashboard alone can read existing supervision tasks and recorded spend. Bind
 | Capability | Invoke as | Supported clients | What it does | Feature |
 |---|---|---|---|---|
 | **`board`** | `board` skill (or local `board` CLI) | Claude Code, Codex, `agy`, OpenCode, Muse Code (`muse` pull-only) | Owner-only local message board (`~/.local/state/pa2s/board/` by default; honors `PA2S_BOARD_HOME`, `0700`/`0600`) with reactive four-client peer push (`claude`, `codex`, `opencode`, `agy`), zero-token OS-level `board wait`, optional dormant `board router`, `presence`, `deliveries`, loop/spend guards, claims, handoffs, and `HOLD`/`VETO` markers. | `board` *(opt-in)* |
-| **Local Dashboard** | Ask `Open the PA²S dashboard.` (`dashboard` skill), or local CLI (`~/.config/pa2s/dashboard`) | Selected Claude Code, Codex, `agy`, OpenCode skills; local browser on Linux | Credential-free status and verified URL, operator-terminal first startup or lost-token restart. Displays existing `recall`, `board` and `supervision` data. Board writes require `board`, supervision previews, launch and park replies require `supervision` ([contract](board-and-dashboard.md)). | `dashboard` *(opt-in, dormant)* |
+| **Local Dashboard** | Ask `Open the PA²S dashboard.` (`dashboard` skill), or `pa2s dashboard` | Selected Claude Code, Codex, `agy`, OpenCode skills; local browser on Linux | Credential-free status and verified URL, operator-terminal first startup or lost-token restart. Displays existing `recall`, `board` and `supervision` data. Board writes require `board`, supervision previews, launch and park replies require `supervision` ([contract](board-and-dashboard.md)). | `dashboard` *(opt-in, dormant)* |
 | **`supervisor`** | `supervisor` skill (Codex `$supervisor` / Claude Code) | Claude Code & Codex on Linux (same-runtime or cross-runtime Claude ↔ Codex) | Experimental external cron watcher over already-running sessions. Tracks spend, checks acceptance progress, and sends bounded wake-ups (`supervision.md`). | `supervision` *(opt-in, experimental)* |
 | **`/orchestrator`** | `/orchestrator` | OpenCode only | In-session OpenCode engineering lead writing plans directly and delegating to `execute` (when `workers` is installed), `verify` and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`, `general`, and `scout` through review gates inside one workspace. | `orchestration` *(opt-in; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`)* |
 
-For the board CLI, run `python3 ~/.config/pa2s/board --help` or add
+For the board CLI, run `pa2s board --help` or add
 `--help` after a subcommand. Common operations are `presence register`,
 `presence list --wait-kind question`, `question --to-runtime codex --to-session ID "question"`,
 `reply ENTRY_ID "answer"`, `wait --for-me --timeout 300 --progress`,
 `feed --limit 20`, `deliveries --limit 20`, and `router start|status|stop`.
 Use `--no-push` on addressed writes for a board-only exchange. Follow the
-[walkthrough](user-guide.md#make-two-agents-talk) for one lead with one or several waiting peers, addressing, safe receipt recovery and native transport prerequisites. For the dashboard use `status` (credential-free), `start`, `restart` and `stop`. Run token-printing `start` and `restart` only in your own ordinary terminal and enter the token directly into the local browser. Recovery ends existing browser sessions.
+[walkthrough](user-guide.md#make-two-agents-talk) for one lead with one or several waiting peers, addressing, safe receipt recovery and native transport prerequisites. For the dashboard use `pa2s dashboard status` (credential-free), `start`, `restart` and `stop`. Run token-printing `start` and `restart` only in your own ordinary terminal and enter the token directly into the local browser. Recovery ends existing browser sessions.
 
 ---
 
@@ -132,15 +132,18 @@ Most day-to-day work happens inside your agent with `/...` or `$...`. Keep these
 handy for setup and troubleshooting in a terminal:
 
 - **Discover:** `pa2s help` (or `pa2s --help`). Use `pa2s status --help` and
-  `pa2s update --help` for the subcommands. The maintained executable is
-  `~/.config/pa2s/pa2s` if the short command is unavailable or shadowed.
+  `pa2s update --help`, `pa2s dashboard --help`, `pa2s board --help`, and
+  `pa2s recall --help` for the public subcommands. The optional feature
+  dispatchers `pa2s ai-budget`, `pa2s env-migrate`, `pa2s supervision`, and
+  `pa2s supervision-runtime` also provide their own help.
 - **Inspect without changes:** `pa2s status` (`--json` for structured output)
   reports installation, memory, optional services and project health offline.
   `pa2s --version` reports the same local version observation. No session store
   is created or imported.
 - **Update:** `pa2s update --dry-run` previews verified selections for a copy
-  installation, including service preconditions. Quiesce affected services
-  before running `pa2s update`. `--ref REF`, `--yes` and repeatable
+  installation, including the automatic restart of a verified active dashboard
+  and concrete recovery actions for any remaining service preconditions. Apply
+  with `pa2s update`. `--ref REF`, `--yes` and repeatable
   `--retire-asset PATH` are supported; preview any explicit retirement first.
   A symlink installation prints its manual checkout/reinstall procedure.
   Resolve refused or unknown selections using the
@@ -150,6 +153,11 @@ handy for setup and troubleshooting in a terminal:
   Review the groups, resolve apply preconditions and repeat without `--dry-run`.
   If the inventory cannot establish the selections or predecessor paths need
   migration, follow its explicit recovery instructions and the maintenance guide.
+- **Maintenance when the launcher is missing or too old:**
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --maintenance dashboard status`
+  runs the verified installed dashboard command without reinstalling. The same
+  form supports `board`, `recall`, `env-migrate`, `ai-budget`, `supervision`,
+  and `supervision-runtime`, followed by their normal arguments.
 - **Install defaults (`doc-harness,memory`):**
   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
 - **Add shared board & local `127.0.0.1` dashboard:**
@@ -160,11 +168,11 @@ handy for setup and troubleshooting in a terminal:
   mode: it executes the downloaded code and writes nothing to your configuration.
   Add `--verbose` for per-file installation details.
 - **Detailed memory recording diagnostics inside a Git repo (may import and initialize the store):**
-  `python3 ~/.config/pa2s/recall status`
+  `pa2s recall status`
 - **Preview legacy environment-name migration:**
-  `python3 ~/.config/pa2s/env-migrate.py --cron`. Add `--apply` to migrate
+  `pa2s env-migrate --cron`. Add `--apply` to migrate
   selected shell profiles and owned cron commands. See the [upgrade guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
 - **Enable or disable automatic memory hooks:**
-  `python3 ~/.config/pa2s/recall on` (Claude Code, OpenCode, `agy`; leaves Codex in its pre-existing state — use `recall on codex` plus `/hooks` trust for Codex) / `python3 ~/.config/pa2s/recall off`
+  `pa2s recall on` (Claude Code, OpenCode, `agy`; leaves Codex in its pre-existing state — use `pa2s recall on codex` plus `/hooks` trust for Codex) / `pa2s recall off`
 - **Uninstall cleanly (keeps foreign configs and your local store intact):**
   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/uninstall.sh | bash -s -- --yes`

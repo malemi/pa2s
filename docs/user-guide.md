@@ -34,8 +34,9 @@ This installs the latest release. The installer:
 Restart the installed clients. If you enabled Codex hooks, trust them in `/hooks`. Then open a Git project and [try the interactive tutorial](#2-interactive-tutorial-inside-your-agent). The options below add features.
 
 Run `pa2s help` to discover the terminal maintenance commands or `pa2s status`
-to inspect your installation. If the short command is unavailable, run
-`~/.config/pa2s/pa2s status`. The installer links the launcher into a safe,
+to inspect your installation. If the short command is unavailable, inspect the installation with
+`curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --maintenance status`.
+The installer links the launcher into a safe,
 user-owned `~/.local/bin` already on PATH, without replacing an earlier or
 foreign `pa2s` executable. To enable the short command, put a safe
 `~/.local/bin` on PATH and reinstall with your chosen clients and features.
@@ -49,6 +50,10 @@ Pass flags after `sh -s --`:
 - `--features LIST` — comma-separated features or `all` (default: `doc-harness,memory`; add `board`, `dashboard`, `workers`, and `supervision` for multi-client coordination, the `127.0.0.1` dashboard, OpenCode `execute` role, and cross-runtime supervision).
 - `--activate-memory` / `--no-activate-memory` — enable or keep automatic hooks dormant without prompting (`--no-activate-memory` leaves already-active hooks enabled on re-install).
 - `--yes` — non-interactive install (keeps hooks dormant on a fresh install unless `--activate-memory` is also set; preserves existing active hooks on re-install).
+- `--maintenance COMMAND [ARGS...]` — run an installed public maintenance command
+  through the bootstrap when the local launcher is missing or too old.
+  For example, `--maintenance dashboard status` performs the same operation as
+  `pa2s dashboard status` without reinstalling.
 - `--preserve-installed` — update the verified client and feature selections of an existing copy installation in the current layout, including older installations without the maintenance launcher. Combine with `--dry-run` to preview.
 - `--dry-run` — downloads the kit to a temporary directory and runs its installer in report-only
   mode: it executes the downloaded code and writes nothing to your configuration.
@@ -263,7 +268,7 @@ choices for **Claude Code** and **OpenCode** across three budget tiers
 (`~/.gemini/config/agents/*.md`) roles inherit your active session model:
 
 - Run **`/ai-budget`** on **Claude Code** or **OpenCode** (or
-  `python3 ~/.config/pa2s/ai-budget.py`) to inspect the active budget
+  `pa2s ai-budget`) to inspect the active budget
   and each installed role's model, the selection date and age for each
   budgeted client, and automatic refresh status.
 - Switch Claude Code and OpenCode role tiers offline anytime with
@@ -282,7 +287,7 @@ from OpenRouter's free catalogue using the installed role requirements. It needs
 network access and makes no model calls. No API key is needed. It saves the choices in
 `~/.config/pa2s/models.json` and updates the model line in installed budget
 renderings and active agent files. Run the same command from a shell with
-`python3 ~/.config/pa2s/ai-budget.py refresh`.
+`pa2s ai-budget refresh`.
 
 - `/ai-budget refresh --if-stale` reuses a complete client selection made with the current
   requirements less than 24 hours ago (and a verified OpenCode route listing
@@ -376,10 +381,10 @@ operator to copy IDs.
 **1. In Codex, register and wait for a question.**
 
 ```sh
-python3 ~/.config/pa2s/board active
-python3 ~/.config/pa2s/board feed --limit 1
-python3 ~/.config/pa2s/board presence register
-python3 ~/.config/pa2s/board wait --for-me --kind question --since M --timeout 300 --progress
+pa2s board active
+pa2s board feed --limit 1
+pa2s board presence register
+pa2s board wait --for-me --kind question --since M --timeout 300 --progress
 ```
 
 `M` is the newest sequence from `feed --limit 1`, or zero for an empty board.
@@ -390,18 +395,18 @@ timeout.
 **2. In Claude Code, address the question to Codex.**
 
 ```sh
-python3 ~/.config/pa2s/board active
-python3 ~/.config/pa2s/board presence register
-python3 ~/.config/pa2s/board --json presence list --runtime-filter codex --wait-kind question
-python3 ~/.config/pa2s/board feed --limit 1
-python3 ~/.config/pa2s/board question --to-runtime codex \
+pa2s board active
+pa2s board presence register
+pa2s board --json presence list --runtime-filter codex --wait-kind question
+pa2s board feed --limit 1
+pa2s board question --to-runtime codex \
   --to-session CODEX_SESSION_ID --no-push "Which test covers retry idempotency?"
 ```
 
 Choose a matching `board_wait_ready: true` receiver and replace `CODEX_SESSION_ID` with its ID. Save the newest feed sequence as `N` before sending any questions (zero for an empty board). Record each committed question's ID and sequence. After all sends, wait once on the lead identity using the original cursor:
 
 ```sh
-python3 ~/.config/pa2s/board --json wait --for-me --kind reply --since N --timeout 300 --progress
+pa2s board --json wait --for-me --kind reply --since N --timeout 300 --progress
 ```
 
 This also finds a reply written before a later question or the first wait. Match `ref_id` against every saved question ID, ignore unrelated replies, and advance only to `last_sequence` with the time remaining under the original deadline. `deliveries --entry-id ENTRY_ID` confirms delivery when its state is `delivered`. A matching reply confirms an answer. The progress line is on stderr.
@@ -409,7 +414,7 @@ This also finds a reply written before a later question or the first wait. Match
 **3. In Codex, answer the question.**
 
 ```sh
-python3 ~/.config/pa2s/board reply QUESTION_ENTRY_ID --no-push \
+pa2s board reply QUESTION_ENTRY_ID --no-push \
   "The integration test for a replayed payment request covers it."
 ```
 
@@ -418,8 +423,8 @@ received. The reply automatically addresses the original sender. Claude's wait
 returns the reply, and both sessions can inspect the conversation:
 
 ```sh
-python3 ~/.config/pa2s/board feed --limit 20
-python3 ~/.config/pa2s/board deliveries --limit 20
+pa2s board feed --limit 20
+pa2s board deliveries --limit 20
 ```
 
 `--no-push` keeps these writes on the local board. Waiting sessions consume the
@@ -447,13 +452,13 @@ Open the PA²S dashboard.
 The agent checks credential-free status and returns the verified local URL if the dashboard is running. Existing browser sessions remain signed in. If the dashboard is stopped, run the exact start command it supplies in your own ordinary terminal:
 
 ```sh
-python3 "${PA2S_HOME:-$HOME/.config/pa2s}/dashboard" start
+pa2s dashboard start
 ```
 
 Enter the displayed token directly in the local browser's login form. For a lost token, ask the agent for the recovery command and run it in your own terminal:
 
 ```sh
-python3 "${PA2S_HOME:-$HOME/.config/pa2s}/dashboard" restart
+pa2s dashboard restart
 ```
 
 Restart invalidates the old token and all existing browser sessions while keeping the same verified port, configuration and local data. Include the original `--dashboard-home` for a custom instance. Never send the token to the agent or run token-printing commands in the coding session. If the optional skill is missing for the selected client, add `dashboard` while retaining your other desired features and restart the client. The [dashboard contract](board-and-dashboard.md) covers Linux process identity, permissions and safe recovery.
@@ -477,16 +482,16 @@ if running. Muse Code pulls messages from the board.
   `agy` session to capture its private endpoint. Codex native push requires
   supervision's private transport environment (`websockets==16.1`).
   Installing the optional `supervision` feature provides
-  `python3 ~/.config/pa2s/supervision/runtime.py setup` to prepare it.
+  `pa2s supervision-runtime setup` to prepare it.
 - If a sender is sandboxed or the target cannot currently accept native input,
   start the optional local relay from a regular terminal with the necessary
   access. It remains off until explicitly started and can use existing sessions:
 
   ```sh
-  python3 ~/.config/pa2s/board router start --max-project-tokens 200000
-  python3 ~/.config/pa2s/board router status
-  python3 ~/.config/pa2s/board deliveries --limit 20
-  python3 ~/.config/pa2s/board router stop
+  pa2s board router start --max-project-tokens 200000
+  pa2s board router status
+  pa2s board deliveries --limit 20
+  pa2s board router stop
   ```
 
 - Inspect the committed message with `board feed` and its receipt with
@@ -568,12 +573,12 @@ Pick the workflow for your client and task:
   different clients. It keeps active memory hooks active and dormant hooks
   dormant and retains the chosen optional features. Activating a dormant
   service requires a separate explicit action. The preview reports
-  applicable service preconditions for apply and
-  prints stop commands for verified running board routers and dashboards,
-  including their configured roots. Finish active board waits and sends,
-  stop the router and dashboard, pause supervision writers, and resolve any
-  unverified service status as reported. Close older coding sessions before
-  applying:
+  planned dashboard suspension and restoration, and provides public recovery
+  commands for remaining apply preconditions. A verified running dashboard is
+  stopped and restarted automatically, with its routing and original port.
+  Finish active board waits and sends, stop the router if active, pause
+  supervision writers, and resolve any unverified service status as reported.
+  Close older coding sessions before applying:
 
   ```sh
   pa2s update
@@ -581,6 +586,12 @@ Pick the workflow for your client and task:
 
   The apply checks every selected group for required quiescence before
   writing installed assets and rechecks before each group's actual install.
+  If a process interruption leaves a dashboard launcher transition pending
+  and an older launcher cannot resolve the installed selections, run the
+  preserving bootstrap below to resume the transition.
+  A restored dashboard creates a fresh login token and expires old browser
+  sessions. Follow the terminal login instructions or run `pa2s dashboard restart`
+  in your own terminal if you need a new token.
   If a service starts during a multi-group update, a later group may refuse
   after earlier groups have committed. Resolve the condition, preview again
   and retry the preserving update. Already established dashboard clients
@@ -610,9 +621,10 @@ Pick the workflow for your client and task:
     sh -s -- --preserve-installed --dry-run
   ```
 
-  Review the retained groups and apply preconditions. Once you resolve the
-  preconditions and close older coding sessions, run the same preserving
-  bootstrap without `--dry-run`:
+  Review the retained groups, planned dashboard restart and any remaining apply
+  preconditions. Use the printed public recovery instructions, which include
+  a bootstrap maintenance command when the local launcher is too old. Close
+  older coding sessions and run the same preserving bootstrap without `--dry-run`:
 
   ```sh
   curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
@@ -732,7 +744,7 @@ Pick the workflow for your client and task:
   installation is present.
   Before updating a running reactive board installation, let in-flight pushes
   finish, ask an agent to stop the router and end outstanding board waits, or
-  use the router stop command (`~/.config/pa2s/board router stop`) from a normal
+  use the router stop command (`pa2s board router stop`) from a normal
   terminal. The next writer upgrades the router database from schema 1 to 2.
   Restart the router with its usual options when needed.
   Session workflows report a bootstrap recovery command when a kit helper is missing
@@ -748,9 +760,9 @@ Pick the workflow for your client and task:
   migrate your shell profiles and verified kit cron assignments:
 
   ```sh
-  python3 ~/.config/pa2s/env-migrate.py --cron
-  python3 ~/.config/pa2s/env-migrate.py --apply --cron
-  eval "$(python3 ~/.config/pa2s/env-migrate.py --shell)"
+  pa2s env-migrate --cron
+  pa2s env-migrate --apply --cron
+  eval "$(pa2s env-migrate --shell)"
   ```
 
   Pass explicit shell file paths to select other profiles. The utility reports

@@ -63,9 +63,10 @@ pa2s update --dry-run
 ```
 
 Status works offline and creates no session store. `pa2s update` updates the
-verified installed selections on a copy installation. Review the preview's
-service preconditions and resolve them before applying. If your shell cannot
-find `pa2s`, use `~/.config/pa2s/pa2s` directly. For an older copy installation
+verified installed selections on a copy installation. A verified running dashboard
+is automatically stopped and restored during the update. The preview explains that
+transition and reports any remaining service preconditions with recovery commands.
+For an older copy installation
 in the current layout with a missing launcher or an earlier launcher that
 cannot establish the installed selections, start with the latest bootstrap:
 
@@ -251,7 +252,7 @@ Ask your agent for the role you need. For example, “Ask an independent reviewe
 |---|---|---|
 | **Continuity & memory** | `ai-new`, `ai-resume`, `recall` | Ask to save work, continue an earlier task or recover recorded decisions. Explicit commands remain available. |
 | **Tutorial & discovery** | `pa2s-tutorial`, `ai-help`, `ai-tutorial` | Walk through the kit, list what is installed, explain it. |
-| **Terminal maintenance** | `pa2s help`, `pa2s status`, `pa2s update` | Discover the kit, inspect health, and update verified installed selections. |
+| **Terminal maintenance** | `pa2s help`, `pa2s status`, `pa2s update`, `pa2s dashboard`, `pa2s board` | Discover the kit, inspect health, and update verified installed selections. |
 | **Project documents** | `doc-create`, `doc-start`, `doc-end`, `doc-critic` | Set up `docs/`, read the current state, close the work, compare documents with code. |
 | **Roles & budgets** | `execute`, `debugger`, `verify`, `plan`, `reviewer`, `/ai-budget` | Specialized agents. `/ai-budget low\|medium\|high` switches tiers offline on Claude Code and OpenCode. `/ai-budget refresh` updates model choices without an API key. On Codex and `agy` they use the session's model. |
 | **Coordination** *(optional)* | `board`, dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Ask and reply across sessions, wait for addressed messages, share claims, inspect deliveries, watch or supervise sessions, lead a team of agents inside OpenCode. |

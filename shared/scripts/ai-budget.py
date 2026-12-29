@@ -595,7 +595,7 @@ Show or manage the Claude Code and OpenCode role-model budget.
   refresh --if-stale Refresh only if the saved selection needs updating.
   auto on|off        Enable or disable daily refresh.
   -h, --help         Show this help.
-Terminal example: python3 ~/.config/pa2s/ai-budget.py medium
+Terminal example: pa2s ai-budget medium
 In Claude Code and OpenCode: /ai-budget medium
 Codex and Antigravity CLI roles inherit the session model.""")
         return 0

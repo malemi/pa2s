@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from itertools import combinations
 import datetime
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import stat
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1065,12 +1067,12 @@ def sync_directory(path: Path) -> None:
         os.close(fd)
 
 
-def append_record(kit: Path, mode: str, dest: Path, source: Path, digest: str = '') -> None:
+def append_record(kit: Path, mode: str, dest: Path, source: Path, digest: str = '', backup: str = '') -> None:
     manifest = kit / 'installed.tsv'
     manifest_rows(manifest)
     before = manifest.read_bytes() if manifest.exists() else b''
     now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    line = f'{now}\t{mode}\t{dest}\t{source}\t\t{digest}\n'.encode('utf-8')
+    line = f'{now}\t{mode}\t{dest}\t{source}\t{backup}\t{digest}\n'.encode('utf-8')
     fd, name = tempfile.mkstemp(prefix='.installed.', dir=kit)
     tmp = Path(name)
     try:
@@ -1089,7 +1091,7 @@ def append_record(kit: Path, mode: str, dest: Path, source: Path, digest: str = 
 
 
 def publish(kit: Path, source: Path, start_line: int, release: str, dashboard_clients: list[str], expected: list[Path],
-            resolve_legacy_dashboard: bool = False) -> None:
+            resolve_legacy_dashboard: bool = False, account_dashboard_fence: bool = False) -> None:
     path = kit / RECEIPT
     manifest = kit / 'installed.tsv'
     rows = manifest_rows(manifest)
@@ -1125,7 +1127,7 @@ def publish(kit: Path, source: Path, start_line: int, release: str, dashboard_cl
             and all(dest in active and unchanged(dest, active[dest]) for dest in expected)):
         unresolved = False
     launcher = active.get(kit / 'pa2s')
-    if launcher and launcher[1] == 'copy':
+    if account_dashboard_fence or (launcher and launcher[1] == 'copy'):
         document['dashboard_history'] = {'rows': len(rows), 'digest': manifest_prefix(rows, len(rows)),
                                          'unresolved': unresolved}
     elif 'dashboard_history' in previous:
@@ -1224,12 +1226,389 @@ def installer_command(source: Path, clients: str, features: str) -> list[str]:
             '--mode', 'copy', '--on-exist', 'backup', '--yes', '--owned-update']
 
 
+def retry_command(dry_run=False):
+    entry = os.environ.get('PA2S_UPDATE_ENTRY')
+    ref = os.environ.get('PA2S_UPDATE_REF') or os.environ.get('PA2S_REF')
+    args = ['update'] if entry else ['--preserve-installed']
+    if ref:
+        args.extend(('--ref', ref))
+    if os.environ.get('PA2S_UPDATE_YES') == '1':
+        args.append('--yes')
+    for path in os.environ.get('PA2S_UPDATE_RETIRE_ASSETS', '').splitlines():
+        args.extend(('--retire-asset', path))
+    if dry_run:
+        args.append('--dry-run')
+    if entry:
+        return shlex.join(['pa2s', *args])
+    return 'curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- ' + shlex.join(args)
+
+
+def maintenance_command(*args):
+    if os.environ.get('PA2S_PUBLIC_MAINTENANCE') == '1':
+        return shlex.join(['pa2s', *args])
+    return 'curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- ' + shlex.join(['--maintenance', *args])
+
+
+def run_installer(command, phase, env, *, capture=False, extra=(), pass_fds=()):
+    result = subprocess.run([*command, *extra], stdin=subprocess.DEVNULL, env=env,
+                            pass_fds=pass_fds, capture_output=capture, text=capture, check=False)
+    if result.returncode:
+        if capture:
+            diagnostics = [row for row in result.stdout.splitlines() if not row.startswith(('PA2S-INVENTORY\t', 'PA2S-RETIRABLE\t'))]
+            if diagnostics:
+                print('\n'.join(diagnostics), file=sys.stderr)
+            if result.stderr:
+                print(result.stderr.rstrip(), file=sys.stderr)
+        client = command[command.index('--environment') + 1]
+        raise Refusal(f'{client} update {phase} failed (exit {result.returncode}). Resolve the message above, then retry:\n  {retry_command()}')
+    return result
+
+
+def dashboard_module(source, kit):
+    sys.path.insert(0, str(source / 'shared'))
+    from dashboard import server
+    server._ENTRY_PATH = str(kit / 'dashboard')
+    return server
+
+
+def verify_dashboard_assets(kit):
+    entries = effective_entries(manifest_rows(kit / 'installed.tsv'))
+    for path in (kit / 'dashboard', kit / 'dashboard_app'):
+        entry = entries.get(path)
+        if not entry or entry[1] != 'copy' or not unchanged(path, entry):
+            raise Refusal(f'Cannot verify ownership of installed dashboard asset: {path}. Inspect installation status and resolve the asset conflict before retrying:\n  {maintenance_command("status")}\n  {retry_command()}')
+
+
+def dashboard_fence_path(kit):
+    return kit / '.dashboard-launcher-update'
+
+
+def checked_private_file(path):
+    st = path.lstat()
+    return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1
+
+
+def fence_conflict(path):
+    return Refusal(f'Dashboard launcher recovery is pending; preserve the conflicting recovery files at {path}. '
+                   f'Inspect installation status, resolve the reported ownership conflict, then run:\n  {maintenance_command("status")}\n  {retry_command()}')
+
+
+def read_dashboard_fence(kit):
+    root = dashboard_fence_path(kit)
+    if not exists(root):
+        return None
+    try:
+        info = root.lstat()
+        record = root / 'record.json'
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700
+                or not checked_private_file(record) or stat.S_IMODE(record.stat().st_mode) != 0o600
+                or {path.name for path in root.iterdir()} - {'record.json', 'old', 'next'}):
+            raise fence_conflict(root)
+        state = json.loads(record.read_text(encoding='utf-8'))
+        original = state['original']
+        digest = state['target_digest']
+        rows = manifest_rows(kit / 'installed.tsv')
+        start = state['start_line']
+        if (set(state) != {'original', 'target_digest', 'source', 'start_line', 'prefix', 'release'} or not isinstance(original, list)
+                or len(original) != 6 or original[1] != 'copy' or original[2] != str(kit / 'dashboard')
+                or not original[5] or not isinstance(digest, str) or len(digest) != 64
+                or not Path(state['source']).is_absolute() or not isinstance(state['release'], str)
+                or type(start) is not int or not 1 <= start <= len(rows) or original not in rows[:start]
+                or state['prefix'] != manifest_prefix(rows, start)):
+            raise fence_conflict(root)
+        for row in rows[start:]:
+            if (row[2] == str(kit / 'dashboard') and row[1] == 'copy' and row[3] == state['source']
+                    and row[4] == original[4] and row[5] == digest):
+                continue
+            if row[2] != str(kit / RECEIPT) or row[1] != 'copy':
+                raise fence_conflict(root)
+        for name, expected in (('old', original[5]), ('next', digest)):
+            path = root / name
+            if exists(path) and (not checked_private_file(path) or item_digest(path) != expected):
+                raise fence_conflict(root)
+        return state
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise fence_conflict(root) from error
+
+
+def recover_dashboard_fence(kit, *, dry_run=False):
+    state = read_dashboard_fence(kit)
+    if state is None:
+        return False
+    root = dashboard_fence_path(kit)
+    launcher = kit / 'dashboard'
+    current = effective_entries(manifest_rows(kit / 'installed.tsv')).get(launcher)
+    original = state['original']
+    old = root / 'old'
+    current_old = current == original and unchanged(launcher, original)
+    current_new = (current and current[1] == 'copy' and current[5] == state['target_digest']
+                   and unchanged(launcher, current))
+    restore_old = (current == original and exists(old) and (not exists(launcher) or
+                   (checked_private_file(launcher) and item_digest(launcher) == state['target_digest'])))
+    if not (current_old or current_new or restore_old):
+        raise fence_conflict(root)
+    rows = manifest_rows(kit / 'installed.tsv')
+    previous = read_receipt(kit, effective_entries(rows))
+    if exists(kit / RECEIPT) and not previous:
+        raise fence_conflict(root)
+    checkpoint, _ = history_checkpoint(rows, previous)
+    if dry_run:
+        print('A previous dashboard launcher transition was interrupted. The actual update restores the verified launcher before continuing. No files were written.')
+        return True
+    if current_new and not current_old:
+        if checkpoint <= state['start_line'] or previous.get('entries', {}).get(str(launcher), {}).get('record') != current:
+            publish(kit, Path(state['source']).parent / 'install_inventory.py', state['start_line'],
+                    state['release'], [], [launcher], account_dashboard_fence=True)
+            rows = manifest_rows(kit / 'installed.tsv')
+            receipt = read_receipt(kit, effective_entries(rows))
+            checkpoint, _ = history_checkpoint(rows, receipt)
+            if checkpoint <= state['start_line'] or receipt.get('entries', {}).get(str(launcher), {}).get('record') != current:
+                raise fence_conflict(root)
+    elif not current_old and restore_old:
+        os.replace(old, launcher)
+        sync_directory(root)
+        sync_directory(kit)
+    cleanup = Path(tempfile.mkdtemp(prefix='.dashboard-launcher-cleanup.', dir=kit))
+    cleanup.rmdir()
+    os.rename(root, cleanup)
+    sync_directory(kit)
+    for path in (cleanup / 'old', cleanup / 'next', cleanup / 'record.json'):
+        path.unlink(missing_ok=True)
+    cleanup.rmdir()
+    sync_directory(kit)
+    return True
+
+
+def publish_dashboard_fence(kit, source):
+    verify_dashboard_assets(kit)
+    launcher = kit / 'dashboard'
+    rows = manifest_rows(kit / 'installed.tsv')
+    entry = effective_entries(rows)[launcher]
+    if same_content(source, launcher) and os.access(launcher, os.X_OK):
+        return
+    root = dashboard_fence_path(kit)
+    with tempfile.TemporaryDirectory(prefix='.dashboard-launcher-txn.', dir=kit) as directory:
+        staging = Path(directory)
+        staged = staging / 'next'
+        shutil.copyfile(source, staged)
+        mask = os.umask(0)
+        os.umask(mask)
+        staged.chmod(stat.S_IMODE(source.stat().st_mode) & ~mask)
+        with staged.open('rb') as stream:
+            os.fsync(stream.fileno())
+        digest = item_digest(staged)
+        metadata = {'original': entry, 'target_digest': digest, 'source': str(source),
+                    'start_line': len(rows), 'prefix': manifest_prefix(rows, len(rows)),
+                    'release': os.environ.get('PA2S_INSTALL_RELEASE') or ''}
+        fd = os.open(staging / 'record.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump(metadata, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        sync_directory(staging)
+        if exists(root):
+            raise fence_conflict(root)
+        os.rename(staging, root)
+        sync_directory(kit)
+        try:
+            if not unchanged(launcher, entry):
+                raise fence_conflict(root)
+            os.rename(launcher, root / 'old')
+            sync_directory(root)
+            sync_directory(kit)
+            os.rename(root / 'next', launcher)
+            sync_directory(root)
+            sync_directory(kit)
+            append_record(kit, 'copy', launcher, source, digest, entry[4])
+        finally:
+            recover_dashboard_fence(kit)
+
+
+def read_dashboard_recovery(path, server):
+    if not exists(path):
+        return []
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or stat.S_IMODE(st.st_mode) != 0o600:
+        raise Refusal('Dashboard recovery record is not a private regular file. Preserve it and resolve its ownership before retrying.')
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise Refusal('Dashboard recovery record is unreadable. Preserve it and resolve the reported recovery state before retrying.') from None
+    if not isinstance(data, list) or not data:
+        raise Refusal('Dashboard recovery record is invalid. Preserve it and resolve it before retrying.')
+    for record in data:
+        if (not isinstance(record, dict) or set(record) != {'pid', 'start_ticks', 'options'}
+                or type(record['pid']) is not int or record['pid'] <= 0
+                or type(record['start_ticks']) is not int or record['start_ticks'] <= 0):
+            raise Refusal('Dashboard recovery record is invalid. Preserve it and resolve it before retrying.')
+        item = record['options']
+        if not isinstance(item, dict) or set(item) != {'dash_home', 'host', 'port', 'board_home', 'supervision_state_dirs', 'routing'}:
+            raise Refusal('Dashboard recovery record is invalid. Preserve it and resolve it before retrying.')
+        routing = item['routing']
+        if (item['host'] != '127.0.0.1' or type(item['port']) is not int or not 1 <= item['port'] <= 65535
+                or not isinstance(item['supervision_state_dirs'], list) or not isinstance(routing, dict)
+                or set(routing) != server._ROUTING_KEYS
+                or any(value is not None and (not isinstance(value, str) or '\0' in value) for value in routing.values())
+                or not isinstance(routing['PATH'], str) or any(not Path(part).is_absolute() for part in routing['PATH'].split(os.pathsep))):
+            raise Refusal('Dashboard recovery record is invalid. Preserve it and resolve it before retrying.')
+        for value in [item['dash_home'], item['board_home'], *item['supervision_state_dirs'],
+                      *(value for key, value in routing.items() if key != 'PATH' and value is not None)]:
+            if not isinstance(value, str) or not Path(value).is_absolute():
+                raise Refusal('Dashboard recovery record contains an invalid path. Preserve it and resolve it before retrying.')
+        item['dash_home'] = server.dash_data.assert_no_symlinks(item['dash_home'])
+    if len({item['options']['dash_home'] for item in data}) != len(data):
+        raise Refusal('Dashboard recovery record contains duplicate homes. Preserve it and resolve it before retrying.')
+    return data
+
+
+def write_dashboard_recovery(path, records):
+    if not records:
+        path.unlink(missing_ok=True)
+        sync_directory(path.parent)
+        return
+    fd, name = tempfile.mkstemp(prefix='.dashboard-update.', dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump([{**item, 'options': {**item['options'], 'dash_home': str(item['options']['dash_home'])}}
+                       for item in records], stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+        sync_directory(path.parent)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def dashboard_snapshot(server, kit):
+    try:
+        current = server.upgrade_snapshot(kit / 'dashboard')
+        if current:
+            verify_dashboard_assets(kit)
+        return current
+    except (OSError, ValueError) as error:
+        raise Refusal(f'Cannot establish dashboard upgrade safety: {error}. Inspect dashboard status in your terminal, resolve the reported problem, then retry:\n  {maintenance_command("dashboard", "status")}\n  {retry_command()}') from None
+
+
+def restore_dashboards(server, kit, journal, records, lock_fd):
+    if not records:
+        return
+    try:
+        verify_dashboard_assets(kit)
+        for record in list(records):
+            options = record['options']
+            home = options['dash_home']
+            info = server._read_server_info(home)
+            if server._is_live_server(info, home):
+                if server._recovery_options(info, home) != options:
+                    raise Refusal('Another dashboard is running with different options; it was left running')
+            else:
+                routing = options['routing']
+                launcher_source = Path(server.__file__).parents[1] / 'scripts/dashboard.py'
+                pass_lock = lock_fd if same_content(launcher_source, kit / 'dashboard') else None
+                with redirect_stdout(io.StringIO()) as output:
+                    server.start_daemon(**{key: value for key, value in options.items() if key != 'routing'},
+                                        env=server._recovery_environment(routing), json_mode=True, update_lock_fd=pass_lock)
+                ready = json.loads(output.getvalue())
+                print(f"Dashboard restarted at {ready['url']} (pid {ready['pid']}). Existing browser sessions have expired.", flush=True)
+                try:
+                    with open('/dev/tty', 'w', encoding='utf-8') as terminal:
+                        print(f"Dashboard login token for {ready['url']}: {ready['token']}", file=terminal, flush=True)
+                except OSError:
+                    print('For a new login token, run in your own terminal:\n  ' + maintenance_command('dashboard', '--dashboard-home', str(home), 'restart'))
+                info = server._read_server_info(home)
+                if not server._is_live_server(info, home) or server._recovery_options(info, home) != options:
+                    raise Refusal('Dashboard restart could not be verified')
+            records.remove(record)
+            write_dashboard_recovery(journal, records)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise Refusal(f'Dashboard recovery is pending: {error}. Resolve the reported dashboard or installation state, then retry the update to restore it:\n  {retry_command()}') from None
+
+
+@contextmanager
+def managed_dashboard_update(server, kit, initial, journal, pending, lock_fd, launcher_source):
+    if server is None:
+        yield lambda: None
+        return
+    current = dashboard_snapshot(server, kit)
+    if current != initial or read_dashboard_recovery(journal, server) != pending:
+        raise Refusal(f'Dashboard changed during update preflight. Wait for startup or shutdown to finish, then retry:\n  {retry_command()}')
+    records = list(pending)
+    locked = set()
+
+    def remember(instances):
+        for item in instances:
+            options = item['options']
+            existing = next((value for value in records if value['options']['dash_home'] == item['home']), None)
+            if existing and existing['options'] != options:
+                raise Refusal('A dashboard recovery record conflicts with a running instance. Resolve its configuration before retrying.')
+            if existing is None:
+                records.append({'pid': item['info']['pid'], 'start_ticks': item['info']['start_ticks'], 'options': options})
+        if records:
+            write_dashboard_recovery(journal, records)
+
+    remember(current)
+    try:
+        publish_dashboard_fence(kit, launcher_source)
+        current = dashboard_snapshot(server, kit)
+        remember(current)
+        with ExitStack() as locks:
+            def suspend(instances):
+                for item in instances:
+                    home, info = item['home'], item['info']
+                    if home in locked:
+                        raise Refusal('A dashboard bypassed its startup lock during the update. Wait for it to stop and retry.')
+                    with server._instance_lock(home):
+                        if server._read_server_info(home) != info or not server._is_live_server(info, home):
+                            raise Refusal('Dashboard changed before suspension. Wait for startup or shutdown to finish and retry.')
+                        server._signal_owned_server(info, home)
+                    server._wait_stopped(info, home, 5.0)
+                for record in sorted(records, key=lambda value: value['options']['dash_home']):
+                    home = record['options']['dash_home']
+                    if home in locked:
+                        continue
+                    locks.enter_context(server._instance_lock(home))
+                    locked.add(home)
+                    if server._is_live_server(server._read_server_info(home), home):
+                        raise Refusal('A dashboard started during suspension. Wait for it to stop and retry.')
+
+            def reconcile():
+                unexpected = dashboard_snapshot(server, kit)
+                if unexpected:
+                    print('A dashboard started during the update. It will be restarted with the refreshed code.', flush=True)
+                    remember(unexpected)
+                    suspend(unexpected)
+                    if dashboard_snapshot(server, kit):
+                        raise Refusal('Dashboard startup continued during the update. Wait for it to stop and retry.')
+                    raise Refusal(f'Dashboard startup bypassed the update lock. The verified instance was suspended for recovery; retry after resolving that concurrent startup:\n  {retry_command()}')
+
+            suspend(current)
+            if dashboard_snapshot(server, kit):
+                raise Refusal('A new dashboard started during update preflight. Wait for startup to finish and retry.')
+            try:
+                yield reconcile
+            except BaseException as original:
+                try:
+                    reconcile()
+                except (OSError, ValueError, RuntimeError) as error:
+                    raise Refusal(f'{original}\n{error}') from None
+                raise
+    except BaseException as original:
+        try:
+            restore_dashboards(server, kit, journal, records, lock_fd)
+        except (OSError, ValueError, RuntimeError) as recovery:
+            raise Refusal(f'{original}\n{recovery}') from None
+        raise
+    else:
+        restore_dashboards(server, kit, journal, records, lock_fd)
+
+
 def planned_paths(command: list[str], kit: Path) -> tuple[dict[Path, Path], set[Path]]:
     budget = kit / 'budget'
     level = budget.read_text().strip() if budget.is_file() else 'medium'
     environment = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'PA2S_INVENTORY_BUDGET': level}
     environment.pop('PA2S_PREVIEW', None)
-    process = subprocess.run([*command, '--path-inventory'], capture_output=True, text=True, check=True, env=environment)
+    process = run_installer(command, 'inventory', environment, capture=True, extra=['--path-inventory'])
     results = {}
     retirement = set()
     for row in process.stdout.splitlines():
@@ -1256,6 +1635,16 @@ def same_content(source: Path, dest: Path) -> bool:
 
 
 def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, ...] = ()) -> None:
+    source = source.absolute()
+    if exists(dashboard_fence_path(kit)):
+        if dry_run:
+            recover_dashboard_fence(kit, dry_run=True)
+            print('Recover and continue by running:\n  ' + retry_command())
+            return
+        sys.path.insert(0, str(source / 'shared/scripts'))
+        from budget_cron import budget_lock
+        with budget_lock(kit):
+            recover_dashboard_fence(kit)
     receipt_path = kit / RECEIPT
     if exists(receipt_path) and not receipt_owned(kit):
         raise Refusal(f'Update refused; modified or foreign asset: {receipt_path}. Resolve the occupied path explicitly before retrying.')
@@ -1326,23 +1715,39 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
                       f'{instruction}\nThen repeat without --dry-run to confirm retirement. Unchanged assets are backed up; '
                       'modified or foreign assets must be resolved separately.')
     retired_before = {path: entries.get(path) for path in retirement if exists(path)}
+    journal = kit / '.dashboard-update.json'
+    server = dashboard_module(source, kit) if exists(kit / 'dashboard') or exists(journal) else None
+    snapshot_error = None
+    initial = []
+    if server:
+        try:
+            initial = dashboard_snapshot(server, kit)
+        except Refusal as error:
+            snapshot_error = error
+    pending = read_dashboard_recovery(journal, server) if server else []
+    if initial or pending:
+        print('Update will temporarily suspend and restore the verified dashboard; browser login will need renewal.', flush=True)
     # The caller's actual action, not an inherited environment value, decides
     # whether the children's dry-runs may report service preconditions.
     preflight_env = dict(os.environ)
     preflight_env.pop('PA2S_PREVIEW', None)
+    preflight_env.pop('PA2S_MANAGED_DASHBOARD_PREFLIGHT', None)
+    preflight_env.pop('PA2S_MANAGED_DASHBOARD_LAUNCHER', None)
+    if server:
+        preflight_env['PA2S_MANAGED_DASHBOARD_PREFLIGHT'] = '1'
     if dry_run:
         preflight_env['PA2S_PREVIEW'] = '1'
     for command in commands:
-        subprocess.run([*command, '--dry-run'], check=True, stdin=subprocess.DEVNULL, env=preflight_env)
+        run_installer(command, 'preflight', preflight_env, extra=['--dry-run'])
     if dry_run:
         return
+    if snapshot_error:
+        raise snapshot_error
     # Keep the existing budget writer lock across all selected groups. The
     # child installers verify the same inherited descriptor before writing.
-    lock = nullcontext(None)
-    if (kit / 'budget_cron.py').is_file() or 'doc-harness' in inventory['features']:
-        from budget_cron import budget_lock
-        lock = budget_lock(kit)
-    with lock as fd:
+    sys.path.insert(0, str(source / 'shared/scripts'))
+    from budget_cron import budget_lock
+    with budget_lock(kit) as fd:
         current_rows = manifest_rows(manifest)
         if (manifest.read_bytes() != raw_manifest or current_rows != rows or effective_entries(current_rows) != entries
                 or (item_digest(receipt_path) if exists(receipt_path) else None) != receipt_digest
@@ -1351,31 +1756,38 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
         verify_occupied()
         environment = dict(os.environ)
         environment.pop('PA2S_PREVIEW', None)
+        environment.pop('PA2S_MANAGED_DASHBOARD_PREFLIGHT', None)
+        environment.pop('PA2S_MANAGED_DASHBOARD_LAUNCHER', None)
+        if server:
+            environment['PA2S_MANAGED_DASHBOARD_LAUNCHER'] = '1'
         pass_fds = ()
         if fd is not None:
             environment['PA2S_OWNED_UPDATE_FD'] = str(fd)
             pass_fds = (fd,)
-        for command in commands:
-            subprocess.run(command, check=True, stdin=subprocess.DEVNULL, env=environment, pass_fds=pass_fds)
-        final = observe(Path.home(), kit)
-        if groups(final) != groups(inventory):
-            raise Refusal('Update selection verification failed; inspect pa2s status before retrying')
-        final_entries = effective_entries(manifest_rows(kit / 'installed.tsv'))
-        for path in expected:
-            if path not in final_entries or not unchanged(path, final_entries[path]) or not same_content(target[path], path):
-                raise Refusal(f'Updated asset verification failed: {path}')
-        for path in retirement:
-            entry = final_entries.get(path)
-            if not entry or entry[1] != 'retired' or exists(path):
-                raise Refusal(f'Asset retirement verification failed: {path}')
-            if path in retired_before:
-                backup = Path(entry[4])
-                original = retired_before[path]
-                if (not entry[4] or not original or not unchanged(backup, original)):
-                    raise Refusal(f'Retired asset backup verification failed: {path}')
-        release = os.environ.get('PA2S_INSTALL_RELEASE')
-        if release and final['release'] != release:
-            raise Refusal('Installed release provenance is incomplete; inspect pa2s status before retrying')
+        with managed_dashboard_update(server, kit, initial, journal, pending, fd, source / 'shared/scripts/dashboard.py') as reconcile_dashboard:
+            for command in commands:
+                run_installer(command, 'apply', environment, pass_fds=pass_fds)
+                reconcile_dashboard()
+            final = observe(Path.home(), kit)
+            if groups(final) != groups(inventory):
+                raise Refusal('Update selection verification failed; inspect pa2s status before retrying')
+            final_entries = effective_entries(manifest_rows(kit / 'installed.tsv'))
+            for path in expected:
+                if path not in final_entries or not unchanged(path, final_entries[path]) or not same_content(target[path], path):
+                    raise Refusal(f'Updated asset verification failed: {path}')
+            for path in retirement:
+                entry = final_entries.get(path)
+                if not entry or entry[1] != 'retired' or exists(path):
+                    raise Refusal(f'Asset retirement verification failed: {path}')
+                if path in retired_before:
+                    backup = Path(entry[4])
+                    original = retired_before[path]
+                    if (not entry[4] or not original or not unchanged(backup, original)):
+                        raise Refusal(f'Retired asset backup verification failed: {path}')
+            release = os.environ.get('PA2S_INSTALL_RELEASE')
+            if release and final['release'] != release:
+                raise Refusal('Installed release provenance is incomplete; inspect pa2s status before retrying')
+
 
 
 def main() -> int:
@@ -1405,7 +1817,10 @@ def main() -> int:
             publish(args.kit, args.source, args.start_line, args.release, args.dashboard_clients.split(',') if args.dashboard_clients else [], args.expected, args.resolve_legacy_dashboard)
         elif args.action == 'update':
             update(args.source, args.kit, args.dry_run, tuple(Path(path) for path in args.retire_assets.splitlines()))
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+    except subprocess.CalledProcessError as error:
+        print(f'PA²S: a maintenance command failed (exit {error.returncode}). Review the message above and retry:\n  {retry_command()}', file=sys.stderr)
+        return 1
+    except (OSError, ValueError, RuntimeError) as error:
         print(f'PA²S: {error}', file=sys.stderr)
         return 1
     return 0

@@ -12,6 +12,7 @@ import pwd
 from pathlib import Path
 import secrets
 import shlex
+import shutil
 import select
 import signal
 import sqlite3
@@ -87,6 +88,29 @@ def _instance_lock(dash_home):
         os.fchmod(fd, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield home
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def _startup_update_lock():
+    entry = Path(_ENTRY_PATH or __file__)
+    if entry.name != 'dashboard':
+        yield
+        return
+    lock_path = entry.parent / '.ai-budget.lock'
+    inherited = os.environ.get('PA2S_DASHBOARD_RESTORE_FD')
+    fd = int(inherited) if inherited is not None and inherited.isdecimal() else os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or not os.path.samestat(info, lock_path.lstat())):
+            raise dash_data.DashboardError('cannot verify the dashboard update lock')
+        try:
+            fcntl.flock(fd, (fcntl.LOCK_EX if inherited is not None else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise dash_data.DashboardError('PA²S update is in progress; wait for it to finish, then run pa2s dashboard start') from None
+        yield
     finally:
         os.close(fd)
 
@@ -280,6 +304,122 @@ def _process_launcher(info, home):
     if Path(_absolute_path(dash_home, cwd=cwd, user_home=user_home)) != home:
         raise dash_data.DashboardError('dashboard launcher state directory does not match server.json')
     return args, cwd
+
+
+class DashboardUpgradeBlocked(dash_data.DashboardError):
+    pass
+
+
+def _python_script_index(argv):
+    index = 1
+    unsupported = False
+    while index < len(argv):
+        option = argv[index]
+        if option in ('-B', '-u', '-E', '-I', '-s', '-S'):
+            index += 1
+        elif option in ('-W', '-X', '--check-hash-based-pycs'):
+            unsupported = True
+            index += 2
+        elif option == '--':
+            unsupported = True
+            index += 1
+            break
+        elif option == '-' or option.startswith(('-c', '-m')):
+            return None, False
+        elif option.startswith('-'):
+            unsupported = True
+            index += 1
+        else:
+            break
+    return (index, unsupported) if index < len(argv) else (None, False)
+
+
+def _matches_dashboard_launcher(cwd, argument, entry):
+    candidate = Path(os.path.abspath(cwd / argument))
+    if candidate == entry:
+        return True
+    try:
+        return candidate.resolve() == entry.resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def _unsupported_dashboard_launcher(pid):
+    return DashboardUpgradeBlocked(
+        f'Dashboard process {pid} uses launcher arguments or a launcher alias that cannot be verified. '
+        'Finish or interrupt the original dashboard command in its terminal, then retry the update.'
+    )
+
+
+def upgrade_snapshot(entry, env=None):
+    global _ENTRY_PATH
+    previous_entry = _ENTRY_PATH
+    _ENTRY_PATH = str(Path(entry).absolute())
+    try:
+        homes = {dash_data.default_dashboard_home(env), dash_data._kit_state_base(env) / 'dashboard'}
+        processes = {}
+        errors = 'cannot establish dashboard launcher identity for upgrade'
+        if _proc_identity_available():
+            for proc in Path('/proc').iterdir():
+                if not proc.name.isdecimal():
+                    continue
+                matches = False
+                try:
+                    if proc.stat().st_uid != os.getuid():
+                        continue
+                    argv = [os.fsdecode(value) for value in (proc / 'cmdline').read_bytes().split(b'\0') if value]
+                    if not argv or not (proc / 'exe').readlink().name.startswith('python'):
+                        continue
+                    index, unsupported = _python_script_index(argv)
+                    if index is None:
+                        continue
+                    cwd = (proc / 'cwd').readlink()
+                    installed = Path(_ENTRY_PATH)
+                    if unsupported:
+                        if any(_matches_dashboard_launcher(cwd, value, installed) for value in argv[index:]):
+                            raise _unsupported_dashboard_launcher(proc.name)
+                        continue
+                    candidate = Path(os.path.abspath(cwd / argv[index]))
+                    if candidate != installed:
+                        if _matches_dashboard_launcher(cwd, argv[index], installed):
+                            raise _unsupported_dashboard_launcher(proc.name)
+                        continue
+                    matches = True
+                    with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                        args = _build_parser().parse_args(argv[index + 1:])
+                    if args.command not in ('start', 'restart'):
+                        continue
+                    if args.command != 'start' or not args.foreground:
+                        raise dash_data.DashboardError('dashboard startup or restart is in progress; wait for it to finish')
+                    process_env = _process_environment(int(proc.name))
+                    routing = _routing_environment(process_env, cwd)
+                    raw_home = (getattr(args, 'dashboard_home', None) or process_env.get('PA2S_DASHBOARD_HOME')
+                                or process_env.get('MRCALL_KIT_DASHBOARD_HOME')
+                                or Path(routing['XDG_STATE_HOME']) / 'pa2s/dashboard')
+                    home = dash_data.assert_no_symlinks(_absolute_path(raw_home, cwd=cwd, user_home=routing['HOME']))
+                    ticks = _proc_start_ticks(int(proc.name))
+                    if ticks is not None:
+                        homes.add(home)
+                        processes[int(proc.name)] = home, ticks
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+                except PermissionError:
+                    if matches:
+                        raise dash_data.DashboardError(errors) from None
+                except SystemExit:
+                    raise dash_data.DashboardError(errors) from None
+        result = []
+        for home in sorted(homes):
+            info = _read_server_info(home)
+            if _is_live_server(info, home):
+                options = _recovery_options(info, home)
+                result.append({'home': home, 'info': info, 'options': options})
+                processes.pop(info['pid'], None)
+        if any(_proc_start_ticks(pid) == ticks for pid, (_, ticks) in processes.items()):
+            raise dash_data.DashboardError('dashboard process has no verified state record; wait for its startup or shutdown')
+        return result
+    finally:
+        _ENTRY_PATH = previous_entry
 
 
 def _verify_listener(info):
@@ -768,12 +908,22 @@ def _retry_command(options, routing):
         if routing.get(key) is None:
             command.extend(['-u', key])
     command.extend(f'{key}={value}' for key, value in sorted(routing.items()) if value is not None)
-    command.extend([sys.executable, _ENTRY_PATH or os.path.abspath(__file__),
-                    'start', '--dashboard-home', str(options['dash_home']),
-                    '--board-home', options['board_home'], '--port', str(options['port'])])
+    args = ['dashboard', 'start', '--dashboard-home', str(options['dash_home']),
+            '--board-home', options['board_home'], '--port', str(options['port'])]
     for root in options['supervision_state_dirs']:
-        command.extend(['--supervision-state-dir', root])
-    return shlex.join(command)
+        args.extend(['--supervision-state-dir', root])
+    entry = Path(_ENTRY_PATH or __file__)
+    launcher = entry.parent / 'pa2s'
+    on_path = shutil.which('pa2s', path=routing.get('PATH'))
+    try:
+        public = (entry.name == 'dashboard' and on_path and Path(on_path).resolve() == launcher.resolve()
+                  and 'MAINTENANCE = {' in launcher.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        public = False
+    if public:
+        return shlex.join([*command, 'pa2s', *args])
+    return ('curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | '
+            + shlex.join([*command, 'sh', '-s', '--', '--maintenance', *args]))
 
 
 def restart_dashboard(*, dash_home=None, timeout=5.0):
@@ -831,7 +981,7 @@ def _serve_foreground(*, host, port, dash_home, board_home=None, supervision_sta
     routing = _routing_environment(os.environ, Path.cwd())
     srv = None
     try:
-        with _instance_lock(dash_home):
+        with _startup_update_lock(), _instance_lock(dash_home):
             existing = _read_server_info(dash_home)
             if _is_live_server(existing, dash_home):
                 raise dash_data.DashboardError(
@@ -905,7 +1055,7 @@ def _serve_foreground(*, host, port, dash_home, board_home=None, supervision_sta
     return 0
 
 
-def start_daemon(*, host='127.0.0.1', port=0, dash_home=None, board_home=None, supervision_state_dirs=None, json_mode=False, env=None):
+def start_daemon(*, host='127.0.0.1', port=0, dash_home=None, board_home=None, supervision_state_dirs=None, json_mode=False, env=None, update_lock_fd=None):
     if host != '127.0.0.1':
         raise dash_data.DashboardError(f'dashboard binds 127.0.0.1 only, refused {host!r}')
     home = dash_data.assert_no_symlinks(dash_data.default_dashboard_home() if dash_home is None else dash_home)
@@ -925,6 +1075,12 @@ def start_daemon(*, host='127.0.0.1', port=0, dash_home=None, board_home=None, s
         argv += ['--supervision-state-dir', str(dash_data.assert_no_symlinks(sdir))]
     argv += ['start', '--foreground', '--ready-fd', str(w_fd)]
 
+    child_env = dict(os.environ if env is None else env)
+    child_env.pop('PA2S_DASHBOARD_RESTORE_FD', None)
+    pass_fds = (w_fd,)
+    if update_lock_fd is not None:
+        child_env['PA2S_DASHBOARD_RESTORE_FD'] = str(update_lock_fd)
+        pass_fds = (w_fd, update_lock_fd)
     try:
         proc = subprocess.Popen(
             argv,
@@ -932,8 +1088,8 @@ def start_daemon(*, host='127.0.0.1', port=0, dash_home=None, board_home=None, s
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
-            pass_fds=(w_fd,),
-            env=env,
+            pass_fds=pass_fds,
+            env=child_env,
         )
     except Exception:
         os.close(r_fd)

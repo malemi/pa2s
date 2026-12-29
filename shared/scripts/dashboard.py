@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Entry point for the PA²S local operator dashboard CLI/server."""
 import importlib.util
+import contextlib
+import fcntl
 import os
 from pathlib import Path
 import sys
+import stat
 
 sys.dont_write_bytecode = True
 
@@ -40,5 +43,47 @@ def _load_dashboard_pkg():
     return srv_mod
 
 
+@contextlib.contextmanager
+def _launcher_update_lock():
+    logical = Path(os.path.abspath(__file__))
+    if logical.name != 'dashboard':
+        yield None
+        return
+    lock_path = logical.parent / '.ai-budget.lock'
+    inherited = os.environ.get('PA2S_DASHBOARD_RESTORE_FD')
+    if inherited is not None and not inherited.isdecimal():
+        raise RuntimeError('cannot verify the dashboard update lock')
+    fd = int(inherited) if inherited is not None else os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or not os.path.samestat(info, lock_path.lstat())):
+            raise RuntimeError('cannot verify the dashboard update lock')
+        try:
+            fcntl.flock(fd, (fcntl.LOCK_EX if inherited is not None else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('PA²S update is in progress; wait for it to finish, then retry the original dashboard command (for example, pa2s dashboard start)') from None
+        yield fd if inherited is not None else None
+    finally:
+        if inherited is None:
+            os.close(fd)
+
+
+def main():
+    try:
+        with _launcher_update_lock() as inherited:
+            server = _load_dashboard_pkg()
+        if inherited is not None and not hasattr(server, '_startup_update_lock'):
+            os.close(inherited)
+            os.environ.pop('PA2S_DASHBOARD_RESTORE_FD', None)
+        return server.main()
+    except ImportError as error:
+        print(f'error: Dashboard package unavailable ({error}). Inspect pa2s status and retry pa2s update.', file=sys.stderr)
+        return 1
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 1
+
+
 if __name__ == '__main__':
-    raise SystemExit(_load_dashboard_pkg().main())
+    raise SystemExit(main())

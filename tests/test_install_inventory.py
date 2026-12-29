@@ -7,6 +7,7 @@ import shutil
 import select
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -304,6 +305,195 @@ class InstallInventoryTests(unittest.TestCase):
         self.assertEqual(manifest.read_bytes(), old)
 
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'installed dashboard identity uses Linux /proc')
+    def test_preserving_update_restores_dashboard_at_custom_home(self):
+        self.old_install('codex', 'dashboard', tag='v9.29.1')
+        custom = Path(self.scratch.name) / 'custom-dashboard'
+        board = Path(self.scratch.name) / 'custom-board'
+        supervision = Path(self.scratch.name) / 'custom-supervision'
+        dashboard = [sys.executable, '-B', self.kit / 'dashboard', '--dashboard-home', custom]
+        try:
+            self.run_command(*dashboard, 'start', '--board-home', board, '--supervision-state-dir', supervision)
+            before = json.loads((custom / 'server.json').read_text())
+            snapshot = self.snapshot()
+            output = self.preview()
+            self.assertIn('stop and restart the verified dashboard automatically', output)
+            self.assertEqual(self.snapshot(), snapshot)
+            self.assertEqual(json.loads((custom / 'server.json').read_text()), before)
+            output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+            self.assertIn('Dashboard restarted at', output)
+            self.assertNotIn('Ephemeral token', output)
+            self.assertNotIn('Dashboard login token for', output)
+            after = json.loads((custom / 'server.json').read_text())
+            self.assertNotEqual(after['pid'], before['pid'])
+            self.assertEqual(after['port'], before['port'])
+            self.assertEqual(after['startup_options'], before['startup_options'])
+            self.assertEqual(after['supervision_state_dirs'], before['supervision_state_dirs'])
+            self.assertFalse((self.kit / '.dashboard-update.json').exists())
+            self.assertIn('running', self.run_command(*dashboard, 'status'))
+            preview = self.run_command(self.bin / 'pa2s', 'update', '--dry-run', '--yes')
+            self.assertIn('stop and restart the verified dashboard automatically', preview)
+            self.assertEqual(json.loads((custom / 'server.json').read_text()), after)
+            output = self.run_command(self.bin / 'pa2s', 'update', '--yes')
+            self.assertIn('Dashboard restarted at', output)
+            self.assertNotIn('Dashboard login token for', output)
+            final = json.loads((custom / 'server.json').read_text())
+            self.assertNotEqual(final['pid'], after['pid'])
+            self.assertEqual(final['port'], before['port'])
+            self.assertEqual(final['startup_options'], before['startup_options'])
+            self.assertFalse((self.kit / '.dashboard-update.json').exists())
+            with patch.dict(os.environ, self.env, clear=True):
+                server = MODULE.dashboard_module(ROOT, self.kit)
+                options = server.upgrade_snapshot(self.kit / 'dashboard')[0]['options']
+                retry = server._retry_command(options, options['routing'])
+            self.assertIn('pa2s dashboard start', retry)
+            self.assertNotIn(str(self.kit / 'dashboard') + ' start', retry)
+            self.run_command(*dashboard, 'stop')
+            result = subprocess.run(['sh', '-c', retry], cwd=ROOT, env=self.env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(result.returncode, 0)
+            restarted = json.loads((custom / 'server.json').read_text())
+            self.assertEqual(restarted['port'], before['port'])
+            self.assertEqual(restarted['startup_options'], before['startup_options'])
+        finally:
+            self.run_command(*dashboard, 'stop')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'installed dashboard identity uses Linux /proc')
+    def test_preserving_update_fences_legacy_dashboard_before_actual_guard_and_package_gap(self):
+        self.old_install('codex', 'board,dashboard', tag='v9.29.1')
+        base = Path(self.scratch.name)
+        custom = base / 'late-dashboard'
+        marker = base / 'late-dashboard-result'
+        gap = base / 'board-package-gap-result'
+        wrapper_dir = base / 'late-start-bin'
+        wrapper_dir.mkdir()
+        wrapper = wrapper_dir / 'python3'
+        wrapper.write_text('''#!/bin/sh
+if [ "$#" -eq 5 ] && [ "$1" = "-" ] && [ "$2" = "$PA2S_SOURCE_DIR" ] && \
+   [ "$3" = "$HOME/.config/pa2s" ] && [ "$4" = false ] && [ "$5" = false ] && [ ! -e "$PA2S_TEST_RACE_MARKER" ]; then
+    "$PA2S_TEST_REAL_PYTHON" "$@" || exit $?
+    status=0
+    "$PA2S_TEST_REAL_PYTHON" -B "$HOME/.config/pa2s/dashboard" --dashboard-home "$PA2S_TEST_RACE_HOME" start >/dev/null 2>"$PA2S_TEST_RACE_MARKER" || status=$?
+    printf '\nexit=%s\n' "$status" >>"$PA2S_TEST_RACE_MARKER"
+    exit 0
+fi
+exec "$PA2S_TEST_REAL_PYTHON" "$@"
+''')
+        wrapper.chmod(0o700)
+        rm = wrapper_dir / 'rm'
+        rm.write_text('''#!/bin/sh
+"$PA2S_TEST_REAL_RM" "$@" || exit $?
+for path in "$@"; do
+    if [ "$path" = "$HOME/.config/pa2s/board_app" ] && [ ! -e "$path" ]; then
+        status=0
+        "$PA2S_TEST_REAL_PYTHON" -B "$HOME/.config/pa2s/dashboard" --dashboard-home "$PA2S_TEST_RACE_HOME" start >/dev/null 2>"$PA2S_TEST_GAP_MARKER" || status=$?
+        printf '\nexit=%s\n' "$status" >>"$PA2S_TEST_GAP_MARKER"
+    fi
+done
+''')
+        rm.chmod(0o700)
+        env = {**self.env, 'PATH': str(wrapper_dir) + os.pathsep + self.env['PATH'],
+               'PA2S_TEST_REAL_PYTHON': sys.executable, 'PA2S_TEST_REAL_RM': shutil.which('rm'),
+               'PA2S_TEST_RACE_HOME': str(custom), 'PA2S_TEST_RACE_MARKER': str(marker),
+               'PA2S_TEST_GAP_MARKER': str(gap)}
+        dashboard = [sys.executable, '-B', self.kit / 'dashboard', '--dashboard-home', custom]
+        try:
+            self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes', env=env)
+            for result in (marker, gap):
+                self.assertIn('PA²S update is in progress', result.read_text())
+                self.assertIn('exit=1', result.read_text())
+            self.assertFalse((custom / 'server.json').exists())
+            self.assertFalse((self.kit / '.dashboard-update.json').exists())
+            self.assertFalse((self.kit / '.dashboard-launcher-update').exists())
+            self.assertIn('stopped', self.run_command(*dashboard, 'status'))
+        finally:
+            self.run_command(*dashboard, 'stop')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'installed dashboard identity uses Linux /proc')
+    def test_dashboard_launcher_fence_recovers_interrupted_publication(self):
+        self.old_install('codex', 'dashboard', tag='v9.29.1')
+        launcher = self.kit / 'dashboard'
+        old_digest = MODULE.item_digest(launcher)
+        script = '''
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import install_inventory
+from budget_cron import budget_lock
+kit = Path(sys.argv[2])
+source = Path(sys.argv[1]) / 'dashboard.py'
+install_inventory.append_record = lambda *args: os._exit(79)
+with budget_lock(kit):
+    install_inventory.publish_dashboard_fence(kit, source)
+'''
+        self.run_command(sys.executable, '-B', '-c', script, ROOT / 'shared/scripts', self.kit, expected=79)
+        recovery = self.kit / '.dashboard-launcher-update'
+        self.assertEqual(MODULE.item_digest(recovery / 'old'), old_digest)
+        self.assertNotEqual(MODULE.item_digest(launcher), old_digest)
+        self.assertIn('transition was interrupted', self.preview())
+        self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+        self.assertFalse(recovery.exists())
+        self.assertIn('stopped', self.run_command(self.bin / 'pa2s', 'dashboard', 'status'))
+        self.assertEqual(MODULE.groups(self.inventory()), [('codex', 'dashboard')])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'installed dashboard identity uses Linux /proc')
+    def test_dashboard_launcher_fence_recovers_interrupted_receipt_checkpoint(self):
+        self.old_install('codex', 'dashboard', tag='v9.29.1')
+        launcher = self.kit / 'dashboard'
+        script = '''
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import install_inventory
+from budget_cron import budget_lock
+kit = Path(sys.argv[2])
+source = Path(sys.argv[1]) / 'dashboard.py'
+install_inventory.publish = lambda *args, **kwargs: os._exit(79)
+with budget_lock(kit):
+    install_inventory.publish_dashboard_fence(kit, source)
+'''
+        self.run_command(sys.executable, '-B', '-c', script, ROOT / 'shared/scripts', self.kit, expected=79)
+        recovery = self.kit / '.dashboard-launcher-update'
+        rows = MODULE.manifest_rows(self.kit / 'installed.tsv')
+        self.assertTrue(MODULE.unchanged(launcher, MODULE.effective_entries(rows)[launcher]))
+        self.assertTrue((recovery / 'old').is_file())
+        self.assertIn('transition was interrupted', self.preview())
+        self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+        self.assertFalse(recovery.exists())
+        self.assertIn('stopped', self.run_command(self.bin / 'pa2s', 'dashboard', 'status'))
+        self.assertEqual(MODULE.groups(self.inventory()), [('codex', 'dashboard')])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'installed dashboard identity uses Linux /proc')
+    def test_preserving_update_refuses_unrecognized_dashboard_interpreter_options(self):
+        self.old_install('codex', 'board,dashboard', tag='v9.29.1')
+        for arguments in (('-X', 'dev'), ('-BX', 'dev'), ('-BW', 'ignore')):
+            with self.subTest(arguments=arguments):
+                home = Path(self.scratch.name) / ('unknown-arguments-dashboard-' + arguments[0][1:])
+                launcher = self.kit / 'dashboard'
+                process = subprocess.Popen([sys.executable, *arguments, str(launcher.relative_to(self.home)),
+                                            '--dashboard-home', str(home), 'start', '--foreground'],
+                                           cwd=self.home, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    deadline = time.monotonic() + 10
+                    while not (home / 'server.json').is_file() and process.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    before = (home / 'server.json').read_bytes()
+                    self.assertEqual(json.loads(before)['pid'], process.pid)
+                    snapshot = self.snapshot()
+                    preview = self.preview()
+                    self.assertIn(f'Dashboard process {process.pid} uses launcher arguments', preview)
+                    self.assertIn('Finish or interrupt the original dashboard command in its terminal', preview)
+                    output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes', expected=1)
+                    self.assertIn(f'Dashboard process {process.pid} uses launcher arguments', output)
+                    self.assertIn('Finish or interrupt the original dashboard command in its terminal', output)
+                    self.assertEqual(self.snapshot(), snapshot)
+                    self.assertEqual((home / 'server.json').read_bytes(), before)
+                    self.assertIsNone(process.poll())
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                    process.wait(timeout=10)
+
     @unittest.skipUnless(sys.platform.startswith('linux'), 'installed service identities use Linux /proc')
     def test_preserving_service_preview_is_advisory_but_apply_is_strict(self):
         base = Path(self.scratch.name)
@@ -343,7 +533,7 @@ class InstallInventoryTests(unittest.TestCase):
             before, runtime_before = config_snapshot(), runtime_snapshot()
             output = self.run_command(*bootstrap, '--dry-run')
             self.assertIn('Dry-run completed', output)
-            self.assertTrue(all('PA²S apply precondition: ' + item in output for item in expected), output)
+            self.assertTrue(all(('PA²S upgrade plan: ' if item == 'dashboard is active' else 'PA²S apply precondition: ') + item in output for item in expected), output)
             self.assertEqual(config_snapshot(), before)
             self.assertEqual(runtime_snapshot(), runtime_before)
             refusal = self.run_command(*bootstrap, expected=1)
@@ -390,7 +580,7 @@ class InstallInventoryTests(unittest.TestCase):
             output = preview_and_refuse(('board router or board command is active', 'a supervision writer is active', 'dashboard is active'),
                                         'board router or board command is active', inherited=True)
             self.assertIn(str(board_home) + ' router stop', output)
-            self.assertIn(str(dashboard_home) + ' stop', output)
+            self.assertIn('stop and restart the verified dashboard automatically', output)
             self.assertEqual(service_status(board, 'router', 'status')['pid'], router_pid)
             self.assertEqual(service_status(dashboard, 'status')['pid'], dashboard_pid)
             self.assertIsNone(waiter.poll())
@@ -429,7 +619,7 @@ class InstallInventoryTests(unittest.TestCase):
             writer.communicate(input=b'{}', timeout=10)
             self.assertNotEqual(writer.returncode, 0)
             writer = None
-            preview_and_refuse(('dashboard is active',), 'dashboard is active')
+            self.assertIn('PA²S upgrade plan: dashboard is active', self.preview())
             metadata[1].write_bytes(b'malformed-dashboard-status')
             preview_and_refuse(('cannot establish dashboard quiescence',), 'cannot establish dashboard quiescence')
             metadata[1].write_bytes(original_dashboard)
@@ -450,9 +640,9 @@ class InstallInventoryTests(unittest.TestCase):
             self.assertIn('dashboard is active', self.run_command('bash', ROOT / 'install.sh', '--environment', 'codex', '--features', 'dashboard',
                                                                   '--mode', 'copy', '--on-exist', 'backup', '--yes', expected=1))
             self.assertEqual(config_snapshot(), before)
-            self.run_command(*dashboard, 'stop')
-            dashboard_running = False
             self.run_command(*bootstrap)
+            original_dashboard = metadata[1].read_bytes()
+            self.assertNotEqual(service_status(dashboard, 'status')['pid'], dashboard_pid)
             self.assertEqual(MODULE.groups(self.inventory()), groups)
             self.assertNotIn('apply precondition', self.preview())
         finally:
@@ -475,7 +665,7 @@ class InstallInventoryTests(unittest.TestCase):
                 run(*dashboard, 'stop')
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'installed dashboard identity uses Linux /proc')
-    def test_preserving_service_started_after_preflight_refuses_later_group(self):
+    def test_preserving_service_started_after_preflight_is_revalidated(self):
         self.install('claude', 'shortcuts')
         self.install('codex', 'dashboard')
         groups = MODULE.groups(self.inventory())
@@ -487,13 +677,6 @@ class InstallInventoryTests(unittest.TestCase):
         def intercept(command, *args, **kwargs):
             if '--owned-update' in command:
                 self.assertNotIn('PA2S_PREVIEW', kwargs['env'])
-            if ('--owned-update' in command and '--dry-run' not in command and '--path-inventory' not in command
-                    and 'codex' in command):
-                try:
-                    return real_run(command, *args, capture_output=True, text=True, **kwargs)
-                except subprocess.CalledProcessError as error:
-                    self.assertIn('PA²S upgrade refused: dashboard is active', error.stderr)
-                    raise
             result = real_run(command, *args, **kwargs)
             if '--owned-update' in command and '--dry-run' in command and 'codex' in command and not started:
                 child = real_run([sys.executable, '-B', str(self.kit / 'dashboard'), 'start', '--json'],
@@ -504,14 +687,10 @@ class InstallInventoryTests(unittest.TestCase):
 
         try:
             with patch.dict(os.environ, {**self.env, 'PA2S_PREVIEW': '1'}, clear=True), patch.object(MODULE.subprocess, 'run', side_effect=intercept):
-                with self.assertRaises(subprocess.CalledProcessError):
+                with self.assertRaisesRegex(MODULE.Refusal, 'Dashboard changed during update preflight'):
                     MODULE.update(ROOT, self.kit, dry_run=False)
             self.assertTrue(started)
-            after = MODULE.manifest_rows(manifest)
-            self.assertEqual(after[:len(before)], before)
-            self.assertGreater(len(after), len(before))  # earlier group committed
-            later = {self.kit / 'dashboard', self.kit / 'dashboard_app', self.home / '.agents/skills/dashboard'}
-            self.assertFalse(any(Path(row[2]) in later for row in after[len(before):]))
+            self.assertEqual(MODULE.manifest_rows(manifest), before)
             self.assertEqual(MODULE.groups(self.inventory()), groups)
             self.assertIn('dashboard is active', self.preview())
         finally:
@@ -520,6 +699,48 @@ class InstallInventoryTests(unittest.TestCase):
         self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
         self.assertEqual(MODULE.groups(self.inventory()), groups)
         self.assertNotIn('apply precondition', self.preview())
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'installed dashboard identity uses Linux /proc')
+    def test_preserving_update_restores_dashboard_after_partial_failure_and_pending_recovery(self):
+        self.old_install('claude', 'shortcuts', tag='v9.29.1')
+        self.old_install('codex', 'dashboard', tag='v9.29.1')
+        custom = Path(self.scratch.name) / 'custom-dashboard'
+        dashboard = [sys.executable, '-B', self.kit / 'dashboard', '--dashboard-home', custom]
+        manifest = self.kit / 'installed.tsv'
+        journal = self.kit / '.dashboard-update.json'
+        real_run = MODULE.subprocess.run
+
+        def intercept(command, *args, **kwargs):
+            if ('--owned-update' in command and '--dry-run' not in command and '--path-inventory' not in command
+                    and 'codex' in command):
+                return subprocess.CompletedProcess(command, 7)
+            return real_run(command, *args, **kwargs)
+
+        try:
+            self.run_command(*dashboard, 'start')
+            before = json.loads((custom / 'server.json').read_text())
+            rows = MODULE.manifest_rows(manifest)
+            with patch.dict(os.environ, self.env, clear=True), patch.object(MODULE.subprocess, 'run', side_effect=intercept):
+                with self.assertRaisesRegex(MODULE.Refusal, r'codex update apply failed \(exit 7\)'):
+                    MODULE.update(ROOT, self.kit, dry_run=False)
+                server = MODULE.dashboard_module(ROOT, self.kit)
+                snapshot = server.upgrade_snapshot(self.kit / 'dashboard')
+                self.assertEqual(len(snapshot), 1)
+                MODULE.write_dashboard_recovery(journal, [{'pid': snapshot[0]['info']['pid'], 'start_ticks': snapshot[0]['info']['start_ticks'],
+                                                           'options': snapshot[0]['options']}])
+            self.assertGreater(len(MODULE.manifest_rows(manifest)), len(rows))
+            after = json.loads((custom / 'server.json').read_text())
+            self.assertNotEqual(after['pid'], before['pid'])
+            self.assertEqual(after['port'], before['port'])
+            self.run_command(*dashboard, 'stop')
+            self.assertTrue(journal.is_file())
+            self.preview()
+            output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+            self.assertIn('Dashboard restarted at', output)
+            self.assertFalse(journal.exists())
+            self.assertEqual(json.loads((custom / 'server.json').read_text())['port'], before['port'])
+        finally:
+            self.run_command(*dashboard, 'stop')
 
     def test_final_receipt_shape_and_raw_manifest_boundary(self):
         self.install('claude', 'dashboard', mode='symlink')

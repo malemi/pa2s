@@ -118,6 +118,8 @@ context, never to spare cost.
 
 ## Operating
 
+Operator-facing commands must be public, discoverable in help and documented. Errors identify the obstacle and give the supported recovery and retry commands; see [maintenance](docs/commands.md#7-terminal-install--maintenance).
+
 Do not ask questions to the user unless you really cannot answer (e.g.
 "Can you pls run this query" if the DB is accessible to you, obvious
 security decisions). In general, you must plan -> develop -> test [as

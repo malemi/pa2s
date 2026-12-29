@@ -24,7 +24,7 @@ operator exactly this command to run in their own ordinary terminal (outside
 the coding session):
 
 ```sh
-python3 "${PA2S_HOME:-$HOME/.config/pa2s}/dashboard" start
+pa2s dashboard start
 ```
 
 The terminal prints the local URL and a private ephemeral login token. The
@@ -34,7 +34,7 @@ lost the login token for an existing dashboard, give them this command to run
 in their own ordinary terminal:
 
 ```sh
-python3 "${PA2S_HOME:-$HOME/.config/pa2s}/dashboard" restart
+pa2s dashboard restart
 ```
 
 Restart ends existing browser sessions, invalidates the old token and issues
@@ -44,8 +44,14 @@ and local PA²S data. If a custom dashboard home was selected, include the
 exact `--dashboard-home` option in both terminal commands. For a first start
 with an explicitly requested board home, port or supervision roots, include
 the corresponding options. Restart uses the verified existing configuration.
-Use the actual installed helper path if the operator's terminal resolves it
-differently.
+If the maintenance launcher is unavailable in the operator’s terminal, offer the
+published bootstrap maintenance command instead:
+
+```sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --maintenance dashboard start
+```
+
+Use `restart` in place of `start` for token recovery.
 
 Never run either token-printing command from the coding session, ask the
 operator to paste a token into chat, read or print a token, or append one to a

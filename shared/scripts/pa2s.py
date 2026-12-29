@@ -21,11 +21,21 @@ sys.dont_write_bytecode = True
 HOME = Path.home()
 KIT = HOME / '.config/pa2s'
 RUNTIME_KIT = Path(os.environ.get('PA2S_HOME') or os.environ.get('MRCALL_KIT_HOME') or KIT)
-sys.path.insert(0, str(KIT if (KIT / 'install_inventory.py').is_file() else Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from install_inventory import CLIENTS, Refusal, groups, observe
+from install_inventory import CLIENTS, Refusal, groups, observe, read_manifest, unchanged
 
 BOOTSTRAP = 'https://github.com/malemi/pa2s/releases/latest/download/get.sh'
+MAINTENANCE = {
+    'dashboard': ('dashboard', 'dashboard', 'Manage the dashboard (start, stop, restart, status)', ('dashboard_app',)),
+    'board': ('board', 'board', 'Manage the board and its optional router', ('board_app',)),
+    'recall': ('recall', 'memory', 'Inspect and manage local session memory', ('memory',)),
+    'env-migrate': ('env-migrate.py', None, 'Inspect and migrate legacy environment names', ()),
+    'ai-budget': ('ai-budget.py', 'doc-harness', 'Inspect and refresh agent budgets', ()),
+    'supervision': ('supervision/cli.py', 'supervision', 'Inspect and manage persistent supervision', ()),
+    'supervision-runtime': ('supervision/runtime.py', 'supervision', 'Prepare and run the supervision runtime', ()),
+}
+
 FEATURE_RECOVERY = ('Check the configured runtime root and restore the recorded feature using the mode '
                     'and recovery instructions in Installation.')
 READY, DISABLED, ABSENT, ATTENTION, UNKNOWN = 'ready', 'disabled', 'absent', 'attention required', 'unknown'
@@ -40,6 +50,23 @@ ISSUE_REASONS = {
     'mode-unknown': 'One installation mode could not be established.',
     'inventory-unreadable': 'Installation ownership records could not be read.',
 }
+
+
+def public_launcher():
+    entry = shutil.which('pa2s')
+    if not entry or Path(entry).resolve() != (KIT / 'pa2s').resolve():
+        return False
+    try:
+        return (KIT / 'pa2s').read_bytes() == Path(__file__).read_bytes()
+    except OSError:
+        return False
+
+
+def public_command(*args):
+    if public_launcher():
+        return shlex.join(['pa2s', *args])
+    options = ['--preserve-installed', *args[1:]] if args[0] == 'update' else ['--maintenance', *args]
+    return f'curl -fsSL {BOOTSTRAP} | sh -s -- ' + shlex.join(options)
 
 
 def fact(state, detail, next_action=None, **data):
@@ -70,9 +97,18 @@ def public_version(inventory):
     return value if re.fullmatch(r'unknown|mixed|v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40,64}( \(dirty\))?', value) else 'unknown'
 
 
+def pending_dashboard_fence():
+    path = KIT / '.dashboard-launcher-update'
+    return path.exists() or path.is_symlink()
+
+
 def installation_recovery(inventory):
+    if pending_dashboard_fence():
+        return ('A dashboard launcher transition needs recovery. Preview its ownership and then apply the preserving update.',
+                [public_command('update', '--dry-run'), public_command('update')])
     if inventory['selection_known'] and inventory['mode'] == 'copy':
-        return ('Run pa2s update --dry-run to inspect incomplete ownership; resolve the reported assets before updating.', [])
+        return ('Inspect incomplete ownership with the preview below; resolve the reported assets before updating.',
+                [public_command('update', '--dry-run')])
     selections = groups({**inventory, 'selection_known': True}) if inventory['pairs'] else []
     unknown_dashboard = 'dashboard-selection-unknown' in inventory['issue_codes']
     if unknown_dashboard:
@@ -93,12 +129,15 @@ def installation_recovery(inventory):
                     for clients, features in selections]
         if unknown_dashboard:
             action += (' Confirm the intended dashboard clients in the dashboard-only command, preview, then repeat it without --dry-run. '
-                       'Retry pa2s update --dry-run after the explicit recovery.')
+                       f'Retry the preserving preview after the explicit recovery: {public_command("update", "--dry-run")}.')
     return action, commands
 
 
 def installation_status(inventory):
-    if not (KIT / 'installed.tsv').exists() and not inventory['features']:
+    pending = pending_dashboard_fence()
+    if pending:
+        state = ATTENTION
+    elif not (KIT / 'installed.tsv').exists() and not inventory['features']:
         state = ABSENT
     elif inventory['issues']:
         state = ATTENTION if inventory['features'] else UNKNOWN
@@ -106,16 +145,19 @@ def installation_status(inventory):
         state = READY
     else:
         state = UNKNOWN
-    detail = ('Installed selections recorded' if state == READY else
+    detail = ('Dashboard launcher transition needs recovery' if pending else
+              'Installed selections recorded' if state == READY else
               'Installation ownership or selections need inspection' if state == ATTENTION else
               'No recorded installation' if state == ABSENT else 'Installation could not be established')
     recovery, commands = (None, []) if state == READY else installation_recovery(inventory)
     reasons = [{'kind': code, 'detail': ISSUE_REASONS[code], 'count': count}
                for code, count in Counter(inventory['issue_codes']).items()]
+    if pending:
+        reasons.append({'kind': 'dashboard-launcher-recovery-pending', 'detail': 'Dashboard launcher transition needs recovery.', 'count': 1})
     result = fact(state, detail, recovery,
                   version=public_version(inventory), mode=inventory['mode'], clients=inventory['clients'],
-                  features=inventory['features'], selection_known=inventory['selection_known'],
-                  issue_count=len(inventory['issues']), issues=reasons, recovery_commands=commands, pairs={
+                  features=inventory['features'], selection_known=inventory['selection_known'] and not pending,
+                  issue_count=len(inventory['issues']) + int(pending), issues=reasons, recovery_commands=commands, pairs={
                       client: sorted(set(inventory['pairs'].get(client, [])) |
                                      ({'dashboard'} if client in inventory['dashboard_clients'] else set()))
                       for client in inventory['clients']})
@@ -190,7 +232,7 @@ def memory_status(inventory, project_root, project_state):
     project_store = (file_observation(paths.project_db_path(project_root, ensure=False))
                      if project_root is not None else 'not applicable' if project_state == 'not applicable' else UNKNOWN)
     catalog = file_observation(paths.catalog_db_path(ensure=False))
-    next_action = ('Use recall status for detailed hook failures and recording history; it may import sessions.'
+    next_action = (f'For detailed hook failures and recording history, run {public_command("recall", "status")}; it may import sessions.'
                    if failures is None or failures or catalog != ABSENT else None)
     return fact(state, 'Local registration and store presence', next_action, clients=clients,
                 recent_hook_failures=failures, project_store=project_store, catalog=catalog,
@@ -198,18 +240,24 @@ def memory_status(inventory, project_root, project_state):
 
 
 def service_status(inventory, feature):
+    if feature == 'dashboard' and pending_dashboard_fence():
+        return fact(UNKNOWN, 'Dashboard launcher transition needs recovery',
+                    f'Run the preserving preview: {public_command("update", "--dry-run")}')
     if feature not in inventory['features']:
         return fact(ABSENT if inventory['selection_known'] or not (KIT / 'installed.tsv').exists() else UNKNOWN,
                     f'{feature.capitalize()} feature not recorded')
-    if not (RUNTIME_KIT / feature).is_file():
-        return fact(ATTENTION, 'Recorded feature entry point unavailable', FEATURE_RECOVERY)
+    try:
+        path = verified_maintenance_path(feature)
+    except (OSError, ValueError, Refusal):
+        return fact(ATTENTION, 'Recorded feature entry point or required asset unavailable or changed', FEATURE_RECOVERY)
+    status_command = public_command(feature, *(['router'] if feature == 'board' else []), 'status')
     try:
         if feature == 'board':
             result = provider('board_app.router').status_router()
         else:
             # The dashboard's verified process identity is tied to its actual
             # installed launcher. Use its credential-free, read-only CLI.
-            probe = subprocess.run([sys.executable, '-B', str(RUNTIME_KIT / 'dashboard'), '--json', 'status'],
+            probe = subprocess.run([sys.executable, '-B', str(path), '--json', 'status'],
                                    capture_output=True, text=True, timeout=30)
             if probe.returncode:
                 raise ValueError('dashboard status failed')
@@ -217,11 +265,11 @@ def service_status(inventory, feature):
         if not isinstance(result, dict):
             raise ValueError('invalid service status record')
     except (ImportError, OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
-        return fact(UNKNOWN, 'Service record invalid or unreadable', f'Ask your agent to inspect {feature} status.')
+        return fact(UNKNOWN, 'Service record invalid or unreadable', f'Inspect the service with: {status_command}')
     if result.get('running'):
         runtime = fact(READY, 'Running')
     elif result.get('stale'):
-        runtime = fact(ATTENTION, 'Stale service record', f'Ask your agent to inspect {feature} status.')
+        runtime = fact(ATTENTION, 'Stale service record', f'Inspect the service with: {status_command}')
     elif result.get('startup_supported') is False:
         runtime = fact(DISABLED, 'Stopped (startup requires Linux /proc)')
     else:
@@ -332,10 +380,14 @@ def symlink_update(inventory, selections, args):
     source = inventory['source'] or {}
     checkout = source.get('checkout')
     if not checkout or not source.get('revision'):
-        raise Refusal('Source checkout cannot be established. Restore its location first, then inspect pa2s status.')
+        raise Refusal(f'Source checkout cannot be established. Restore its location first, then inspect: {public_command("status")}')
     if args.retire_asset:
         raise Refusal('--retire-asset is supported only for preserving copy updates.')
     print('Source-backed installation. Close affected coding sessions and stop running kit services before updating.')
+    if 'dashboard' in inventory['features']:
+        print('  ' + public_command('dashboard', 'stop'))
+    if 'board' in inventory['features']:
+        print('  ' + public_command('board', 'router', 'stop'))
     for issue in installation_status(inventory)['issues']:
         print(issue['detail'])
     print('Run these commands in your terminal after resolving any local checkout changes:')
@@ -354,22 +406,26 @@ def symlink_update(inventory, selections, args):
 
 
 def update(inventory, args):
-    try:
-        selections = groups(inventory)
-    except Refusal:
-        report = installation_status(inventory)
-        raise Refusal('\n'.join(['Installed selection is inconclusive.',
-                                *(item['detail'] for item in report['issues']), report['next_action'],
-                                *report['recovery_commands']])) from None
-    if not selections or inventory['mode'] not in ('copy', 'symlink'):
-        action, recovery = installation_recovery(inventory)
-        raise Refusal('\n'.join([action, *recovery]))
+    pending = pending_dashboard_fence()
+    if not pending:
+        if inventory is None:
+            inventory = observe(HOME, KIT)
+        try:
+            selections = groups(inventory)
+        except Refusal:
+            report = installation_status(inventory)
+            raise Refusal('\n'.join(['Installed selection is inconclusive.',
+                                    *(item['detail'] for item in report['issues']), report['next_action'],
+                                    *report['recovery_commands']])) from None
+        if not selections or inventory['mode'] not in ('copy', 'symlink'):
+            action, recovery = installation_recovery(inventory)
+            raise Refusal('\n'.join([action, *recovery]))
     ref = args.ref if args.ref is not None else os.environ.get('PA2S_REF') or None
     if ref is not None and (not ref or ref.startswith('-')):
         raise Refusal('Provide a nonempty Git ref, for example --ref main.')
     if any('\n' in path or '\r' in path or not path for path in args.retire_asset):
         raise Refusal('--retire-asset requires a nonempty path without line breaks.')
-    if inventory['mode'] == 'symlink':
+    if not pending and inventory['mode'] == 'symlink':
         return symlink_update(inventory, selections, args)
     command = ['sh']
     with tempfile.TemporaryDirectory(prefix='pa2s-update-') as directory:
@@ -402,21 +458,69 @@ def update(inventory, args):
             command.append('--dry-run')
         for path in args.retire_asset:
             command.extend(['--retire-asset', path])
-        on_path = shutil.which('pa2s')
-        launcher = ('pa2s' if on_path and Path(on_path).resolve() == (KIT / 'pa2s').resolve()
-                    else str(Path(sys.argv[0]).absolute()))
+        launcher = 'pa2s' if public_launcher() else ''
         environment = {**os.environ, 'PA2S_UPDATE_ENTRY': launcher, 'PA2S_UPDATE_REF': ref or '',
-                       'PA2S_UPDATE_YES': '1' if args.yes else '0'}
+                       'PA2S_UPDATE_YES': '1' if args.yes else '0',
+                       'PA2S_PUBLIC_MAINTENANCE': '1' if launcher else '0'}
         result = subprocess.run(command, env=environment)
         return result.returncode if result.returncode >= 0 else 128 - result.returncode
 
 
+def verified_maintenance_path(name):
+    relative, _, _, dependencies = MAINTENANCE[name]
+    path = RUNTIME_KIT / relative
+    entries = read_manifest(RUNTIME_KIT / 'installed.tsv')
+    for required in (path, *(RUNTIME_KIT / value for value in dependencies)):
+        entry = entries.get(required)
+        if not entry or not unchanged(required, entry):
+            raise Refusal('The installed command or a required asset is missing or changed.')
+    if not path.is_file():
+        raise Refusal('The installed command is unavailable.')
+    return path
+
+
+def maintenance_command(argv):
+    name, *arguments = argv
+    _, feature, _, _ = MAINTENANCE[name]
+    try:
+        path = verified_maintenance_path(name)
+    except (OSError, ValueError, Refusal) as error:
+        print(f'pa2s {name}: {error}', file=sys.stderr)
+        print(f'Inspect installation ownership and follow the reported recovery:\n  {public_command("status")}', file=sys.stderr)
+        if feature:
+            inventory = observe(HOME, KIT)
+            if feature not in inventory['features']:
+                print(f'To add the optional {feature} feature, preview the selected clients first:', file=sys.stderr)
+                if inventory['source_backed']:
+                    checkout = (inventory['source'] or {}).get('checkout')
+                    if not checkout or not inventory['clients']:
+                        print('Restore the original source checkout and confirm the installed clients before adding this feature.', file=sys.stderr)
+                        return 1
+                    print('  cd ' + shlex.quote(checkout), file=sys.stderr)
+                    print('  ' + shlex.join(['./install.sh', '--environment', ','.join(inventory['clients']),
+                                             '--features', feature, '--mode', 'symlink', '--on-exist', 'backup',
+                                             '--yes', '--dry-run']), file=sys.stderr)
+                else:
+                    print(f'  curl -fsSL {BOOTSTRAP} | sh -s -- --features {shlex.quote(feature)} --dry-run', file=sys.stderr)
+                print('If the selected clients are correct, repeat without --dry-run.', file=sys.stderr)
+            elif inventory['mode'] == 'copy':
+                print('An installed feature requires attention. Preview the preserving update:', file=sys.stderr)
+                print('  ' + public_command('update', '--dry-run'), file=sys.stderr)
+        return 1
+    os.execv(sys.executable, [sys.executable, '-B', str(path), *(arguments or ([] if name == 'ai-budget' else ['--help']))])
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in MAINTENANCE:
+        return maintenance_command(argv)
     parser = argparse.ArgumentParser(prog='pa2s', description=__doc__,
                                      epilog='In your coding client, say: I want to do a pa2s tutorial.')
     parser.add_argument('--version', action='store_true', help='Show the locally established installed version')
     commands = parser.add_subparsers(dest='command')
     commands.add_parser('help', help='Discover available maintenance commands')
+    for name, (_, _, description, _) in MAINTENANCE.items():
+        commands.add_parser(name, help=description + f'; see pa2s {name} --help')
     status_parser = commands.add_parser('status', help='Inspect installation and project health without changes')
     status_parser.add_argument('--json', action='store_true', help='Emit structured status')
     update_parser = commands.add_parser('update', help='Update verified installed selections')
@@ -431,7 +535,7 @@ def main(argv=None):
         return 0
     os.environ['GIT_OPTIONAL_LOCKS'] = '0'
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
-    inventory = observe(HOME, KIT)
+    inventory = None if args.command == 'update' and not args.version and pending_dashboard_fence() else observe(HOME, KIT)
     if args.version:
         print(public_version(inventory))
         return 0
@@ -444,8 +548,11 @@ def main(argv=None):
         return 0
     try:
         return update(inventory, args)
-    except (Refusal, OSError, subprocess.SubprocessError) as error:
+    except Refusal as error:
         print(f'pa2s: update could not proceed. {error}', file=sys.stderr)
+        return 1
+    except (OSError, subprocess.SubprocessError):
+        print(f'pa2s: update could not proceed. Check network and installation permissions, then run:\n  {public_command("update", "--dry-run")}', file=sys.stderr)
         return 1
 
 

@@ -164,7 +164,7 @@ class MaintenanceCliTests(unittest.TestCase):
                 token = started['token']
                 try:
                     before = self.snapshot()
-                    direct = self.run_command(sys.executable, '-B', dashboard, '--json', 'status')
+                    direct = self.run_command('pa2s', 'dashboard', '--json', 'status')
                     verified = json.loads(direct.stdout)
                     self.assertTrue(verified['running'])
                     self.assertEqual(verified['pid'], started['pid'])
@@ -175,9 +175,118 @@ class MaintenanceCliTests(unittest.TestCase):
                     for result in (direct, status, human):
                         self.assertTrue(token not in result.stdout + result.stderr)
                     self.assertEqual(self.snapshot(), before)
+                    refused = self.run_command(ROOT / 'install.sh', '--environment', 'codex',
+                                              '--features', 'dashboard', '--mode', mode,
+                                              '--on-exist', 'backup', '--yes', expected=1)
+                    home = self.home / '.local/state/pa2s/dashboard'
+                    stop_command = shlex.join(['pa2s', 'dashboard', '--dashboard-home', str(home), 'stop'])
+                    self.assertIn(stop_command, refused.stderr)
+                    self.assertIn('Then retry the original update or install command.', refused.stderr)
+                    self.assertIn('--port ' + str(started['port']), refused.stderr)
+                    self.assertEqual(self.snapshot(), before)
                 finally:
-                    self.run_command(sys.executable, '-B', dashboard, 'stop')
+                    self.run_command('pa2s', 'dashboard', 'stop')
                 self.run_command(ROOT / 'uninstall.sh', '--yes')
+
+    def test_public_maintenance_and_launcherless_bootstrap(self):
+        self.install('codex', 'doc-harness,memory,board,dashboard,supervision')
+        help_text = ' '.join(self.run_command('pa2s', 'help').stdout.split())
+        commands = ('dashboard', 'board', 'recall', 'env-migrate', 'ai-budget',
+                    'supervision', 'supervision-runtime')
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIn(f'pa2s {command} --help', help_text)
+                self.assertIn('usage:', self.run_command('pa2s', command, '--help').stdout)
+        before = self.snapshot()
+        home = self.base / 'custom dashboard home'
+        self.run_command('pa2s', 'dashboard', '--dashboard-home', home, 'status')
+        self.run_command('pa2s', 'board', 'router', 'status')
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(home.exists())
+
+        launcher = self.kit / 'pa2s'
+        launcher.unlink()
+        env = {**self.env, 'PA2S_SOURCE_DIR': str(ROOT)}
+        before = self.snapshot()
+        fallback = ('sh', ROOT / 'get.sh', '--maintenance')
+        self.run_command(*fallback, 'dashboard', '--dashboard-home', home, 'status', env=env)
+        self.run_command(*fallback, 'board', 'router', 'status', env=env)
+        self.run_command(*fallback, 'recall', '--help', env=env)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(home.exists())
+        self.run_command(*fallback, 'unrecognized', expected=1, env=env)
+        self.run_command('sh', ROOT / 'get.sh', '--dry-run', '--maintenance', 'dashboard', 'stop', expected=1, env=env)
+        dashboard = self.kit / 'dashboard'
+        marker = self.base / 'foreign-executed'
+        dashboard.write_text(f'from pathlib import Path; Path({str(marker)!r}).touch()')
+        refused = self.run_command(*fallback, 'dashboard', 'status', expected=1, env=env)
+        self.assertIn('missing or changed', refused.stderr)
+        self.assertIn('--maintenance status', refused.stderr)
+        self.assertFalse(marker.exists())
+        status = json.loads(self.run_command(*fallback, 'status', '--json', env=env).stdout)
+        preview = 'curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --preserve-installed --dry-run'
+        self.assertIn(preview, status['installation']['recovery_commands'])
+        self.assertEqual(status['dashboard']['state'], 'attention required')
+        self.assertIn(preview, refused.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_missing_maintenance_feature_launcherless_recovery(self):
+        self.install('codex', 'memory')
+        (self.kit / 'pa2s').unlink()
+        env = {**self.env, 'PA2S_SOURCE_DIR': str(ROOT)}
+        fallback = ('sh', ROOT / 'get.sh', '--maintenance')
+        refused = self.run_command(*fallback, 'dashboard', 'status', env=env, expected=1)
+        self.assertIn('sh -s -- --maintenance status', refused.stderr)
+        self.assertIn('sh -s -- --features dashboard --dry-run', refused.stderr)
+        status = json.loads(self.run_command(*fallback, 'status', '--json', env=env).stdout)
+        self.assertEqual(status['dashboard']['state'], 'absent')
+        preview = 'curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --preserve-installed --dry-run'
+        self.assertIn(preview, status['installation']['recovery_commands'])
+        before = self.snapshot()
+        self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--dry-run', env=env)
+        self.assertEqual(self.snapshot(), before)
+
+    @unittest.skipUnless(sys.platform.startswith('linux') and hasattr(os, 'pidfd_open')
+                         and hasattr(signal, 'pidfd_send_signal'), 'verified dashboard identity uses Linux /proc and pidfd')
+    def test_piped_maintenance_dashboard_restart_uses_controlling_terminal(self):
+        self.install('codex', 'dashboard')
+        env = {**self.env, 'PA2S_SOURCE_DIR': str(ROOT)}
+        started = subprocess.run(['pa2s', 'dashboard', 'start', '--json'], cwd=self.base, env=env,
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual(started.returncode, 0, 'dashboard fixture failed to start')
+        original = json.loads(started.stdout)
+        fallback = ('sh', ROOT / 'get.sh', '--maintenance', 'dashboard')
+        try:
+            (self.kit / 'pa2s').unlink()
+            result = subprocess.run([sys.executable, ROOT / 'tests/pty_run.py', 'sh', '-c',
+                                     'cat "$PA2S_SOURCE_DIR/get.sh" | sh -s -- --maintenance dashboard restart'],
+                                    cwd=self.base, env=env, input=b'', capture_output=True, timeout=45)
+            self.assertEqual(result.returncode, 0, 'piped dashboard restart failed in a controlling terminal')
+            self.assertTrue(b'Restarting the local dashboard' in result.stdout, 'restart announcement missing')
+            status = self.run_command(*fallback, '--json', 'status', env=env)
+            current = json.loads(status.stdout)
+            self.assertTrue(current['running'])
+            self.assertNotEqual(current['pid'], original['pid'])
+            self.assertEqual(current['port'], original['port'])
+        finally:
+            self.run_command(*fallback, 'stop', env=env)
+
+    def test_pending_dashboard_fence_routes_update_to_bootstrap_recovery(self):
+        self.install('codex', 'dashboard')
+        fence = self.kit / '.dashboard-launcher-update'
+        fence.mkdir(mode=0o700)
+        (self.kit / 'dashboard').write_bytes(b'interrupted launcher fixture')
+        before = self.snapshot()
+        report = self.status()
+        self.assertEqual(report['installation']['state'], 'attention required')
+        self.assertFalse(report['installation']['selection_known'])
+        self.assertEqual(report['installation']['recovery_commands'], ['pa2s update --dry-run', 'pa2s update'])
+        self.assertEqual(report['dashboard']['state'], 'unknown')
+        env = {**self.env, 'PA2S_SOURCE_DIR': str(ROOT)}
+        refused = self.run_command('pa2s', 'update', '--dry-run', env=env, expected=1)
+        self.assertIn('Dashboard launcher recovery is pending', refused.stderr)
+        self.assertNotIn('Installed selection is inconclusive.', refused.stderr)
+        self.assertEqual(self.snapshot(), before)
 
     def test_copy_update_and_symlink_instructions(self):
         self.install('codex', 'memory,board')

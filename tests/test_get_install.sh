@@ -141,7 +141,7 @@ echo "piped get.sh dormant default + non-git summary + on-demand resume: PASS"
 must_not_match -E '^  (copy|ok|\[dry\]) |^\{|── (Plan|Installing|Done|Next Steps)' <<<"$out_dormant"
 [[ "$(grep -c '^Uninstall: ' <<<"$out_dormant")" -eq 1 ]]
 grep -qF 'I want to do a pa2s tutorial' <<<"$out_dormant"
-grep -qF '.config/pa2s/pa2s" help' <<<"$out_dormant"
+grep -qF 'sh -s -- --maintenance help' <<<"$out_dormant"
 grep -qF 'trust them in Codex with /hooks' <<<"$out_dormant"
 h_detail="$TEST_ROOT/detail"
 mkdir -p "$h_detail"
@@ -319,8 +319,8 @@ echo "piped get.sh interactive /dev/tty pty: PASS"
 
 # 7a. Only Enter at the hook question registers no hook, and the command printed instead turns them on.
 h_enter="$TEST_ROOT/pty-enter"
-mkdir -p "$h_enter"
-out_enter="$(printf '\n' | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_enter" PA2S_SOURCE_DIR="$KIT_DIR" \
+mkdir -p "$h_enter/.local/bin"
+out_enter="$(printf '\n' | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_enter" PATH="$h_enter/.local/bin:$PATH" PA2S_SOURCE_DIR="$KIT_DIR" \
   python3 "$KIT_DIR/tests/pty_run.py" sh -c "cat '$KIT_DIR/get.sh' | sh -s -- --clients claude,codex" | tr -d '\r')"
 grep -qF 'Enable automatic session memory now for [claude codex]? [y/N]' <<<"$out_enter"
 test -f "$h_enter/.claude/commands/ai-new.md"
@@ -328,7 +328,7 @@ test ! -e "$h_enter/.claude/settings.json"
 test ! -e "$h_enter/.codex/hooks.json"
 test ! -e "$h_enter/.config/pa2s/memory.on"
 turn_on="$(sed -n 's/^ *To turn the hooks on: //p' <<<"$out_enter")"
-env -u MRCALL_KIT_HOME -u CODEX_HOME HOME="$h_enter" sh -c "$turn_on" >/dev/null
+env -u MRCALL_KIT_HOME -u CODEX_HOME HOME="$h_enter" PATH="$h_enter/.local/bin:$PATH" sh -c "$turn_on" >/dev/null
 grep -q 'recall\\" hook Stop' "$h_enter/.claude/settings.json"
 grep -q 'recall\\" hook Stop' "$h_enter/.codex/hooks.json"
 echo "piped get.sh, only Enter at the hook question: PASS"

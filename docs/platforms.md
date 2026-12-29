@@ -48,7 +48,10 @@ the [user guide](user-guide.md#refresh-model-selections).
   passes the actual preserving dry-run with a running Linux dashboard and an
   isolated genuine v9.28.0 copy upgrade, including status and second preview.
   Its exact [macOS job](https://github.com/malemi/pa2s/actions/runs/52541104971/job/162558844071)
-  passes all 14 steps on the same Apple Bash and Python versions. See the
+  passes all 14 steps on the same Apple Bash and Python versions. Linux native
+  maintenance fixtures also exercise preserving bootstrap and installed launcher
+  updates from v9.29.1 with a running custom-home dashboard, including
+  same-port restoration and launcherless terminal recovery. See the
   [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
 - **Conversational continuity:** controlled native TUI trials on Claude Code 2.1.357,
   Codex 0.180.0 and Antigravity CLI 1.6.4 cover save and earlier-task resume in both directions

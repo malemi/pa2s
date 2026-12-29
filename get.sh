@@ -22,6 +22,7 @@ DRY_RUN=0
 VERBOSE=0
 PRESERVE_INSTALLED=0
 RETIRE_ASSETS=""
+MAINTENANCE=""
 
 print_help() {
   cat <<EOF
@@ -47,6 +48,9 @@ Options:
   --ref REF               Git ref (branch, tag, or commit) to download (default: $DEFAULT_REF)
   --yes, -y               Non-interactive mode (keeps hooks dormant on fresh install; preserves active hooks)
   --preserve-installed    Update all verified installed selections without activating new hooks
+  --maintenance COMMAND [ARGS...]
+                          Run an installed maintenance command without reinstalling (for older launchers):
+                          help, status, dashboard, board, recall, env-migrate, ai-budget, supervision, supervision-runtime
   --retire-asset PATH     Explicitly back up and retire an omitted owned asset during preserving update
                          (repeat for more than one asset; preview with --dry-run)
   --verbose               List every installed and verified file
@@ -119,6 +123,16 @@ while [ "$#" -gt 0 ]; do
       PRESERVE_INSTALLED=1
       shift
       ;;
+    --maintenance)
+      [ "$#" -ge 2 ] || die "--maintenance requires a command (try --help)"
+      MAINTENANCE="$2"
+      case "$MAINTENANCE" in
+        help|status|dashboard|board|recall|env-migrate|ai-budget|supervision|supervision-runtime) ;;
+        *) die "unknown maintenance command: $MAINTENANCE (try --help)" ;;
+      esac
+      shift 2
+      break
+      ;;
     --retire-asset)
       [ "$#" -ge 2 ] && [ -n "$2" ] || die "--retire-asset requires a path"
       RETIRE_ASSETS="${RETIRE_ASSETS}${RETIRE_ASSETS:+
@@ -151,6 +165,10 @@ features_has() {
     *) return 1 ;;
   esac
 }
+
+if [ -n "$MAINTENANCE" ] && { [ "$PRESERVE_INSTALLED" -eq 1 ] || [ "$FEATURES_EXPLICIT" -eq 1 ] || [ -n "$CLIENTS" ] || [ -n "$ACTIVATE_MEMORY" ] || [ "$DRY_RUN" -eq 1 ] || [ -n "$RETIRE_ASSETS" ]; }; then
+  die "--maintenance cannot be combined with installation options"
+fi
 
 if [ -n "$RETIRE_ASSETS" ] && [ "$PRESERVE_INSTALLED" -ne 1 ]; then
   die "--retire-asset requires --preserve-installed"
@@ -193,7 +211,7 @@ if [ "$ASSUME_YES" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && [ -t 1 ] && [ -r /dev/tty 
   fi
 fi
 
-if [ "$ASSUME_YES" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && [ "$INTERACTIVE" -eq 0 ]; then
+if [ -z "$MAINTENANCE" ] && [ "$ASSUME_YES" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && [ "$INTERACTIVE" -eq 0 ]; then
   die "non-interactive environment without a controlling terminal; re-run with --yes"
 fi
 
@@ -349,6 +367,17 @@ if [ "$KIT_GLOBAL" = "$NEW_KIT_GLOBAL" ] && [ -f "$LEGACY_KIT_GLOBAL/installed.t
   INSTALLED_KIT_GLOBAL="$LEGACY_KIT_GLOBAL"
 fi
 
+if [ -n "$MAINTENANCE" ]; then
+  [ -f "$SRC_DIR/shared/scripts/pa2s.py" ] || die "selected release has no maintenance dispatcher; use the latest bootstrap"
+  export PA2S_HOME="${PA2S_HOME:-$INSTALLED_KIT_GLOBAL}" PYTHONDONTWRITEBYTECODE=1
+  if [ "$MAINTENANCE" = dashboard ] && [ -t 1 ] && [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; then
+    python3 "$SRC_DIR/shared/scripts/pa2s.py" "$MAINTENANCE" "$@" </dev/tty
+  else
+    python3 "$SRC_DIR/shared/scripts/pa2s.py" "$MAINTENANCE" "$@"
+  fi
+  exit 0
+fi
+
 # A canonical downloaded tag carries release identity; local checkouts,
 # custom archives, forks and development refs never certify a release.
 PA2S_INSTALL_RELEASE=""
@@ -387,6 +416,22 @@ if [ "$PRESERVE_INSTALLED" -eq 1 ]; then
     die "Installation has a legacy root requiring migration; preview using the explicit bootstrap options --clients RETAINED_CLIENTS --features RETAINED_FEATURES --yes --dry-run (replace the retained selections). Apply explicitly before using --preserve-installed."
   fi
   # The update runs the installer itself; --verbose reaches it through this wrapper's environment.
+  export PA2S_REF PA2S_UPDATE_YES="$ASSUME_YES" PA2S_UPDATE_RETIRE_ASSETS="$RETIRE_ASSETS"
+  case "${PA2S_UPDATE_ENTRY:-}" in
+    pa2s) ;;
+    *) unset PA2S_UPDATE_ENTRY ;;
+  esac
+  if [ "${PA2S_PUBLIC_MAINTENANCE:-0}" != 1 ] &&
+     cmp -s "$KIT_GLOBAL/pa2s" "$SRC_DIR/shared/scripts/pa2s.py" &&
+     PYTHONDONTWRITEBYTECODE=1 python3 - "$KIT_GLOBAL/pa2s" <<'PY'
+from pathlib import Path
+import shutil, sys
+entry = shutil.which('pa2s')
+raise SystemExit(0 if entry and Path(entry).resolve() == Path(sys.argv[1]).resolve() else 1)
+PY
+  then
+    export PA2S_PUBLIC_MAINTENANCE=1
+  fi
   if [ "$DRY_RUN" -eq 1 ]; then
     PA2S_PREVIEW=1 PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" update --source "$SRC_DIR" --kit "$KIT_GLOBAL" --retire-assets "$RETIRE_ASSETS" --dry-run
     printf 'Dry-run completed; no files were written to your user configuration.\n'

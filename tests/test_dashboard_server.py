@@ -810,6 +810,8 @@ console.log(true);
                     dash_server.restart_dashboard(dash_home=dashboard_home)
                 error = str(failure.exception)
                 self.assertIn('dashboard stopped but restart failed', error)
+                self.assertIn('--maintenance dashboard start', error)
+                self.assertNotIn(str(entry), error)
                 for value in (str(dashboard_home), str(board_home), str(root), str(port)):
                     self.assertIn(value, error)
                 self.assertFalse(dash_server.status_dashboard(dash_home=dashboard_home)['running'])

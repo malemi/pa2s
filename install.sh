@@ -297,7 +297,7 @@ selected_clients() {
 # get.sh asks for it with --summary after it has registered the memory hooks.
 print_summary() { # $1=comma-separated clients this run addressed; empty = all installed
   PYTHONDONTWRITEBYTECODE=1 PA2S_HOME="$KIT_GLOBAL" python3 - "$SCRIPT_DIR/shared/scripts" "$KIT_GLOBAL" "$1" <<'SUMMARY'
-import importlib.util, os, shutil, sys
+import importlib.util, os, shlex, shutil, sys
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
@@ -313,6 +313,17 @@ installed = [c for c in CLIENTS if pairs[c] or c in facts['dashboard_clients']]
 run = sys.argv[3].split(',') if sys.argv[3] else installed
 run = [c for c in installed if c in run]
 NAMES = {'claude': 'Claude Code', 'codex': 'Codex', 'opencode': 'OpenCode', 'agy': 'Antigravity CLI'}
+launcher = kit / 'pa2s'
+entries = read_manifest(kit / 'installed.tsv')
+entry = entries.get(launcher)
+on_path = shutil.which('pa2s')
+launcher_ready = bool(entry and unchanged(launcher, entry) and on_path and Path(on_path).resolve() == launcher.resolve())
+
+
+def maintenance(*args):
+    if launcher_ready:
+        return shlex.join(['pa2s', *args])
+    return 'curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- ' + shlex.join(['--maintenance', *args])
 
 
 def having(feature):
@@ -365,7 +376,7 @@ if memory:
         states = register.state()
     except (OSError, ImportError, RuntimeError, ValueError, AttributeError) as error:
         states = None
-        print(f'  unknown: registration could not be read ({error}); run python3 "{kit / "recall"}" status')
+        print(f'  unknown: registration could not be read ({error}); run {maintenance("recall", "status")}')
     for client in memory if states is not None else []:
         info = states.get(client, {})
         todo = info.get('todo', [])
@@ -390,7 +401,7 @@ if memory:
             status = 'hooks active'
         print(f'  {client}: {status}')
     if dormant:
-        print(f'  To turn the hooks on: python3 "{register.recall_entry()}" on {" ".join(dormant)}')
+        print(f'  To turn the hooks on: {maintenance("recall", "on", *dormant)}')
         if 'codex' in dormant:
             print('  After turning on Codex hooks, trust them in Codex with /hooks.')
 
@@ -421,7 +432,7 @@ for feature, label, enabled, forms in hook_features:
 print('Next:')
 steps = []
 if facts['issues']:
-    steps.append(f'Required: run "{kit / "pa2s"}" status and resolve the items above.')
+    steps.append(f'Required: run {maintenance("status")} and resolve the items above.')
 if run:
     steps.append(f'Restart open {names(run)} sessions to load the changes.')
 if trust_features:
@@ -460,30 +471,24 @@ if having('shortcuts'):
     forms = {'claude': '/nr and /av', 'codex': 'ask for the nr or av skill', 'opencode': '/nr and /av'}
     optional.append('Shortcuts: ' + '; '.join(f'{NAMES[c]}: {forms[c]}' for c in having('shortcuts')) + '.')
 if having('board'):
-    optional.append(f'Shared board: ask your agent to use the board skill, or run {kit / "board"}.')
+    optional.append(f'Shared board: ask your agent to use the board skill, or run {maintenance("board", "--help")}.')
 if 'dashboard' in facts['global_features']:
     guide = 'Ask your coding agent to open it. ' if any('dashboard' in pairs[c] for c in installed) else ''
-    optional.append(f'Dashboard (not started): {guide}For first sign-in, run python3 "{kit / "dashboard"}" start '
-                    'in your own ordinary terminal (127.0.0.1 only).')
+    optional.append(f'Dashboard: {guide}Check {maintenance("dashboard", "status")}. '
+                    f'For first sign-in, run {maintenance("dashboard", "start")} in your own ordinary terminal (127.0.0.1 only).')
 if optional:
     print('Optional:')
     for line in optional:
         print(f'  - {line}')
 
-launcher = kit / 'pa2s'
-entries = read_manifest(kit / 'installed.tsv')
-entry = entries.get(launcher)
-on_path = shutil.which('pa2s')
 if not entry or not unchanged(launcher, entry):
     print(f'Maintenance launcher unavailable: resolve the occupied or missing path {launcher}, then reinstall.')
-elif on_path and Path(on_path).resolve() == launcher.resolve():
-    print('Help: pa2s help')
-else:
+elif not launcher_ready:
     _, reason = alias_destination(home, kit, entries)
     if not reason:
-        reason = ('an earlier PATH command shadows the launcher' if on_path else
-                  'no suitable durable PATH entry')
-    print(f'Help: "{launcher}" help  ({reason}; put a user-owned ~/.local/bin on PATH, resolve conflicts and reinstall for the short command)')
+        reason = ('an earlier PATH command shadows the launcher' if on_path else 'no suitable durable PATH entry')
+    print(f'Maintenance launcher: {reason}. Put a user-owned ~/.local/bin on PATH, resolve conflicts and reinstall for the short command.')
+print('Help: ' + maintenance('help'))
 uninstall = os.environ.get('PA2S_SUMMARY_UNINSTALL') or f'./uninstall.sh from the kit checkout (install log: {kit / "installed.tsv"})'
 print(f'Uninstall: {uninstall}')
 SUMMARY
@@ -1520,77 +1525,7 @@ if $MIGRATION_NEEDED; then
   continue_after_migration
 fi
 
-if [[ -f "$MANIFEST" && "${PA2S_MIGRATION_PUBLISHED:-0}" != 1 ]] && { $DO_BOARD || $DO_SUPERVISION || $DO_MEMORY || $DO_DASHBOARD || $BRAND_MIGRATION; }; then
-  # An update's silent preflight preview must not repeat the warning.
-  if $VERBOSE || ! { $DRY_RUN && $OWNED_UPDATE; }; then
-    echo "Upgrade: end old board waits, stop its router and dashboard, and pause active supervision writers before replacing their code. Restart coding clients and services before using the refreshed features."
-  fi
-  if ! $DRY_RUN || $OWNED_UPDATE; then
-    advisory=false
-    if $DRY_RUN && $OWNED_UPDATE && [[ "${PA2S_PREVIEW:-0}" == 1 ]]; then advisory=true; fi
-    PYTHONDONTWRITEBYTECODE=1 python3 - "$SCRIPT_DIR" "$KIT_GLOBAL" "$advisory" <<'WRITER_QUIESCENCE'
-import os
-import shlex
-import subprocess
-import sys
-from pathlib import Path
-source = Path(sys.argv[1])
-kit = Path(sys.argv[2])
-advisory = sys.argv[3] == 'true'
-sys.path.insert(0, str(source / 'shared/supervision'))
-from path_migration_state import active_processes, board_router_plan, dashboard_plan
-root = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'pa2s'
-
-
-def report(message, commands=()):
-    if not advisory:
-        raise SystemExit('PA²S upgrade refused: ' + message)
-    print('PA²S apply precondition: ' + message)
-    for command in commands:
-        print('  ' + shlex.join(command))
-
-
-def probe(check, unavailable):
-    # Keep errors confined to these read-only service probes. Their details
-    # can include local process/status data; report the action without it.
-    try:
-        return check()
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        report(unavailable)
-        return None
-
-
-entry = kit / 'board'
-if entry.is_file():
-    board_action = 'Finish the waits/sends and stop the router before retrying.'
-    routers = probe(lambda: board_router_plan([root], entry, []),
-                    'cannot establish board router quiescence. ' + board_action)
-    board_message = 'board router or board command is active. ' + board_action
-    if routers and not advisory:
-        report(board_message)
-    commands = probe(lambda: active_processes({'moves': [], 'sources': [str(entry)]}),
-                     'cannot establish board command quiescence. ' + board_action)
-    if routers or commands:
-        stop_commands = [[str(entry), '--board-home', row['old']['home'], 'router', 'stop'] for row in routers or []]
-        report(board_message, stop_commands)
-supervision = kit / 'supervision/cli.py'
-if supervision.is_file():
-    writers = probe(lambda: active_processes({'moves': [], 'sources': [str(supervision.parent)]}),
-                    'cannot establish supervision writer quiescence. Pause active writers before retrying.')
-    if writers:
-        report('a supervision writer is active. Pause it before retrying.')
-dashboard = kit / 'dashboard'
-if dashboard.is_file():
-    running = probe(lambda: dashboard_plan([root], dashboard, []),
-                    'cannot establish dashboard quiescence. Stop the dashboard before retrying.')
-    if running:
-        stop_commands = [[str(dashboard), '--dashboard-home', row['old']['home'], 'stop'] for row in running]
-        report('dashboard is active. Stop it and restart it after the update.', stop_commands)
-WRITER_QUIESCENCE
-  fi
-fi
-
-if ! $DRY_RUN && { $DO_DOC || [[ -e "$KIT_GLOBAL/budget_cron.py" || -L "$KIT_GLOBAL/budget_cron.py" ]]; }; then
+if ! $DRY_RUN && { $DO_DOC || $DO_DASHBOARD || [[ -e "$KIT_GLOBAL/budget_cron.py" || -L "$KIT_GLOBAL/budget_cron.py" ]]; }; then
   if $OWNED_UPDATE && [[ "${PA2S_OWNED_UPDATE_FD:-}" =~ ^[0-9]+$ ]]; then
     budget_lock_fd="$PA2S_OWNED_UPDATE_FD"
   else
@@ -1604,6 +1539,165 @@ if ! $DRY_RUN && { $DO_DOC || [[ -e "$KIT_GLOBAL/budget_cron.py" || -L "$KIT_GLO
   if [[ "$current_budget" != "$BUDGET" ]]; then
     echo "Budget changed during install planning; retry the installer." >&2
     exit 1
+  fi
+fi
+
+if [[ -f "$MANIFEST" && "${PA2S_MIGRATION_PUBLISHED:-0}" != 1 ]] && { $DO_BOARD || $DO_SUPERVISION || $DO_MEMORY || $DO_DASHBOARD || $BRAND_MIGRATION; }; then
+  # An update's silent preflight preview must not repeat the warning.
+  if $VERBOSE || ! { $DRY_RUN && $OWNED_UPDATE; }; then
+    echo "Upgrade: finish board commands and supervision writers before replacing their code. Preserving updates restart a verified running dashboard. Restart coding clients before using the refreshed features."
+  fi
+  if ! $DRY_RUN || $OWNED_UPDATE; then
+    advisory=false
+    if $DRY_RUN && $OWNED_UPDATE && [[ "${PA2S_PREVIEW:-0}" == 1 ]]; then advisory=true; fi
+    managed_dashboard=false
+    if $DRY_RUN && $OWNED_UPDATE && [[ "${PA2S_MANAGED_DASHBOARD_PREFLIGHT:-0}" == 1 ]]; then managed_dashboard=true; fi
+    PYTHONDONTWRITEBYTECODE=1 python3 - "$SCRIPT_DIR" "$KIT_GLOBAL" "$advisory" "$managed_dashboard" <<'WRITER_QUIESCENCE'
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+source = Path(sys.argv[1])
+kit = Path(sys.argv[2])
+advisory = sys.argv[3] == 'true'
+managed_dashboard = sys.argv[4] == 'true'
+sys.path.insert(0, str(source / 'shared/supervision'))
+from path_migration_state import active_processes, board_router_plan
+root = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'pa2s'
+
+
+def public_launcher():
+    if os.environ.get('PA2S_PUBLIC_MAINTENANCE') == '1':
+        return True
+    entry = shutil.which('pa2s')
+    if not entry or Path(entry).resolve() != (kit / 'pa2s').resolve():
+        return False
+    try:
+        return (kit / 'pa2s').read_bytes() == (source / 'shared/scripts/pa2s.py').read_bytes()
+    except OSError:
+        return False
+
+
+def command_line(command):
+    if command[0] != 'pa2s':
+        return shlex.join(command)
+    if public_launcher():
+        return shlex.join(command)
+    return ('curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- '
+            + shlex.join(['--maintenance', *command[1:]]))
+
+
+def report(message, commands=(), *, managed=False, after=()):
+    output = sys.stdout if advisory or managed else sys.stderr
+    prefix = 'PA²S upgrade plan: ' if managed else 'PA²S apply precondition: ' if advisory else 'PA²S upgrade refused: '
+    print(prefix + message, file=output)
+    for command in commands:
+        print('  ' + command_line(command), file=output)
+    if not managed:
+        print('Then retry the original update or install command.', file=output)
+    if after:
+        print('After successful installation, restore the service if still needed:', file=output)
+        for command in after:
+            print('  ' + command_line(command), file=output)
+    if not (advisory or managed):
+        raise SystemExit(1)
+
+
+def probe(check, unavailable, commands=()):
+    try:
+        return check()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        report(unavailable, commands)
+        return None
+
+
+def process_check(pids):
+    return ['ps', '-p', ','.join(str(pid) for pid in pids), '-o', 'pid=,ppid=,comm=']
+
+
+def scheduled_timers(pids):
+    if not sys.platform.startswith('linux'):
+        return []
+    import re
+    timers = set()
+    for pid in pids:
+        try:
+            lines = (Path('/proc') / str(pid) / 'cgroup').read_text().splitlines()
+            units = {line.split(':', 2)[-1].rsplit('/', 1)[-1] for line in lines}
+            for unit in units:
+                if not re.fullmatch(r'[A-Za-z0-9_.@:-]+\.service', unit):
+                    continue
+                result = subprocess.run(['systemctl', '--user', 'show', '-p', 'TriggeredBy', '--value', unit],
+                                        capture_output=True, text=True, timeout=2)
+                if result.returncode == 0:
+                    timers.update(word for word in result.stdout.split() if re.fullmatch(r'[A-Za-z0-9_.@:-]+\.timer', word))
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return sorted(timers)
+
+
+entry = kit / 'board'
+if entry.is_file():
+    board_action = 'Finish active waits/sends. Stop the router if it is running.'
+    routers = probe(lambda: board_router_plan([root], entry, []),
+                    'cannot establish board router quiescence. Check its status and resolve the reported problem.',
+                    [['pa2s', 'board', 'router', 'status']])
+    commands = probe(lambda: active_processes({'moves': [], 'sources': [str(entry)]}),
+                     'cannot establish board command quiescence. Finish active board commands before retrying.',
+                     [['pa2s', 'board', 'router', 'status']])
+    if routers or commands:
+        stop_commands = [['pa2s', 'board', '--board-home', row['old']['home'], 'router', 'stop'] for row in routers or []]
+        timers = scheduled_timers(commands or [])
+        if commands:
+            stop_commands.append(process_check(commands))
+        stop_commands.extend(['systemctl', '--user', 'stop', timer] for timer in timers)
+        report('board router or board command is active. ' + board_action +
+               ' Finish or cancel the listed commands from their terminals. If a command keeps returning, pause its service or timer.',
+               stop_commands, after=[['systemctl', '--user', 'start', timer] for timer in timers])
+supervision = kit / 'supervision/cli.py'
+if supervision.is_file():
+    writers = probe(lambda: active_processes({'moves': [], 'sources': [str(supervision.parent)]}),
+                    'cannot establish supervision writer quiescence. Finish active supervision commands.',
+                    [['pa2s', 'supervision', 'deactivate-owned', '--dry-run']])
+    if writers:
+        report('a supervision writer is active. Wait for it to finish. If it is scheduled, pause its scheduler; '
+               'inspect the planned scheduler changes with the following command first.',
+               [process_check(writers), ['pa2s', 'supervision', 'deactivate-owned', '--dry-run']])
+dashboard = kit / 'dashboard'
+if dashboard.is_file():
+    sys.path.insert(0, str(source / 'shared'))
+    from dashboard.server import DashboardUpgradeBlocked, upgrade_snapshot
+
+    def dashboard_status():
+        try:
+            return upgrade_snapshot(dashboard)
+        except DashboardUpgradeBlocked as error:
+            report(str(error))
+            return None
+
+    running = probe(dashboard_status,
+                    'cannot establish dashboard quiescence. Inspect its status and resolve the reported problem.',
+                    [['pa2s', 'dashboard', 'status']])
+    if running:
+        if managed_dashboard:
+            report('dashboard is active. The preserving update will stop and restart the verified dashboard automatically.', managed=True)
+        else:
+            stop_commands = []
+            start_commands = []
+            for row in running:
+                options = row['options']
+                command = ['pa2s', 'dashboard', '--dashboard-home', str(row['home'])]
+                stop_commands.append([*command, 'stop'])
+                start = [*command, '--host', options['host'], '--port', str(options['port']),
+                         '--board-home', options['board_home']]
+                for state_dir in options['supervision_state_dirs']:
+                    start.extend(['--supervision-state-dir', state_dir])
+                start_commands.append([*start, 'start'])
+            report('dashboard is active. Stop it, retry the update, then start it again using its original environment.',
+                   stop_commands, after=start_commands)
+WRITER_QUIESCENCE
   fi
 fi
 
@@ -1660,6 +1754,20 @@ prior_backup() { # $1=destination -> latest backup recorded for it
 install_item() { # $1=src $2=dst
   local src="$1" dst="$2" bak="" item_mode
   item_mode="$(installation_mode "$dst")"
+  if $OWNED_UPDATE && ! $DRY_RUN && [[ "$dst" == "$KIT_GLOBAL/dashboard" && "${PA2S_MANAGED_DASHBOARD_LAUNCHER:-0}" == 1 ]]; then
+    if [[ "$item_mode" != copy || "$src" != "$SCRIPT_DIR/shared/scripts/dashboard.py" ||
+          ! "${PA2S_OWNED_UPDATE_FD:-}" =~ ^[0-9]+$ || "${budget_lock_fd:-}" != "$PA2S_OWNED_UPDATE_FD" ||
+          ! -f "$dst" || -L "$dst" || ! -x "$dst" ]] ||
+       ! PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/budget_cron.py" verify-lock "$KIT_GLOBAL" "$budget_lock_fd" ||
+       ! unchanged_installed_item "$dst" || ! cmp -s "$src" "$dst"; then
+      echo "Update refused: the managed dashboard launcher could not be verified. Retry the preserving update." >&2
+      exit 1
+    fi
+    bak="$(prior_backup "$dst")"
+    record_install copy "$dst" "$src" "$bak"
+    note "  preserve already published dashboard launcher $dst"
+    return
+  fi
   if [[ "$dst" == "$KIT_GLOBAL/pa2s" && ( -e "$dst" || -L "$dst" ) ]] && ! unchanged_installed_item "$dst"; then
     echo "  preserve foreign maintenance launcher $dst; resolve it explicitly before using pa2s." >&2
     if $OWNED_UPDATE; then exit 1; fi
