@@ -28,6 +28,13 @@ actual published bootstrap with explicit `--clients all --features all --yes
 client selections and four new dashboard skills, and preserves active memory
 hooks without writing. Its explicit selection is evidence for this case only.
 
+After repairing the legacy inventory, the real candidate preserving preview
+establishes those selections but exits 1 because the installed dashboard is
+running. The updater treats its read-only preview as a mutation preflight and
+enforces service quiescence even though it replaces no installed code. A
+person must be able to inspect the proposed update while their installed
+services are running, and see what they need to stop or pause before applying it.
+
 ## Scope
 
 - Reuse the read-only installation inventory and preserving bootstrap/update
@@ -71,6 +78,16 @@ hooks without writing. Its explicit selection is evidence for this case only.
   before the explicit recovery path. An installation still in the predecessor
   configuration root or with a pending path-migration journal receives a
   specific diagnostic and the existing explicit migration/bootstrap procedure.
+- Separate read-only preserving preview from the mutation's existing service
+  quiescence checks. The preview can succeed with verified selections and
+  assets while the dashboard, board router, board commands or supervision writers
+  are active. Report the specific active or unverified services and the existing
+  stop, finish or pause actions required before an actual update. Keep the
+  strict quiescence and ownership guard before any actual update writes, including
+  when the retained selections require multiple installer groups. Reuse the
+  existing process identity and service checks, retaining their refusal when
+  quiescence cannot be established for mutation. A preview never stops services,
+  and success establishes preview validity only.
 
 ## Constraints
 
@@ -79,7 +96,7 @@ hooks without writing. Its explicit selection is evidence for this case only.
   of established feature choices. A modified, foreign, malformed or conflicting
   receipt or record must retain its established refusal behavior. Preserve
   supported source-backed and explicit installer routes, existing directory
-  migration and recovery semantics, quiescence and ownership rechecks, and
+  migration and recovery semantics, mutation quiescence and ownership rechecks, and
   the precise per-client feature mapping. The preserving route remains scoped
   to current-root copy installations.
 - No new feature or client, no activation of dormant memory or other services,
@@ -98,7 +115,9 @@ hooks without writing. Its explicit selection is evidence for this case only.
    the existing legacy copy installation. Run the fixed candidate's same
    preserving preview against that installation and verify it succeeds with
    the exact retained client/feature groups, including the proven dashboard
-   selection. Check that the manifest, receipt, owned files, activation,
+   selection while the existing dashboard remains active. Verify the preview
+   identifies the applicable stop or pause actions required before applying.
+   Check that the manifest, receipt, owned files, activation,
    foreign configuration and runtime state are unchanged by both previews.
    Keep the live upgrade itself outside this read-only verification.
 2. Install genuine predecessor bytes in isolated full and uneven copy fixtures.
@@ -131,6 +150,16 @@ hooks without writing. Its explicit selection is evidence for this case only.
    full exact-candidate CI and local release test gates before tagging or
    publication. After release, separately verify the actual attached bootstrap
    and official archive, and repeat the public read-only preserving preview.
+4. In isolated installations, exercise actual preserving previews and attempted
+   updates with the relevant installed dashboard, board router or board command,
+   and supervision writer active. A valid preview succeeds and reports specific
+   apply preconditions. An attempted apply refuses before any installed or
+   state writes while a required service remains active or its quiescence cannot
+   be verified. Include an uneven multi-group installation where a later group
+   would require quiescence. Verify no service was stopped or otherwise changed
+   by either command and preserve strict ownership refusals. Quiesce only the
+   isolated fixture services through their ordinary commands, then verify the
+   normal actual update succeeds. Do not stop or change live services.
 
 ## Assumptions
 
