@@ -2,9 +2,9 @@
 
 ## Intent
 
-A person upgrading an existing PA²S copy installation can start with one
-preserving bootstrap command, without reconstructing the installer flags they
-used over many previous releases. When the installation manifest establishes
+A person upgrading an existing PA²S copy installation in the current layout
+can start with one preserving bootstrap command, without reconstructing the
+installer flags they used over many previous releases. When the installation manifest establishes
 the retained choices, the preview and update must work with those choices.
 If the evidence genuinely leaves a choice unresolved, the command explains
 which choice or asset requires attention.
@@ -17,10 +17,12 @@ release predates it. The ordered ownership manifest establishes four client
 installations and their supported feature pairs. Historical complete installer
 batches associate the global dashboard with the selected clients, but inventory
 currently requires a receipt or a client-specific dashboard skill. Separately,
-six older Codex skill-file records remain in the manifest after verified owned
-whole skill directories supersede them. They are reported as changed even though
-the current containers match their recorded digests. Both are recoverable
-legacy evidence cases, distinct from a genuinely ambiguous installation. The
+six older Codex skill-file symlink records remain in the manifest after later
+verified owned copy directories supersede them. They are reported as changed
+and falsely imply a source-backed component even though the current containers
+match their recorded digests. The read-only target comparison identifies 219
+planned assets, with no genuine modified or foreign conflicts and only those
+six nested records omitted. Both are recoverable legacy evidence cases. The
 actual published bootstrap with explicit `--clients all --features all --yes
 --dry-run` succeeds for this full installation, previews the four supported
 client selections and four new dashboard skills, and preserves active memory
@@ -31,23 +33,44 @@ hooks without writing. Its explicit selection is evidence for this case only.
 - Reuse the read-only installation inventory and preserving bootstrap/update
   contract. Infer retained client/feature pairs and global-feature selections
   from verifiable historical manifest evidence when the receipt is absent.
-  Establish the dashboard client selection only from a reliably identifiable
-  historical installer batch and its actual recorded selected-client assets.
-  Preserve uneven, additive selections, including dashboard installed for a
-  subset of clients. Mere presence of other clients, an old global dashboard
-  file, a detected executable or timestamp proximity cannot establish the choice.
+  Establish dashboard clients only from identifiable complete historical
+  installer selection batches. Prove the complete selected client set using a
+  selected feature that writes a marker for every supported selected client in
+  that release (such as `doc-harness`, `memory` or `board` in a four-client
+  layout), or positive markers for every supported client. Optional features
+  with client-specific omissions cannot bound a selected subset. For example,
+  a legacy `shortcuts,dashboard` install can omit an Antigravity marker even
+  when Antigravity is selected. Respect the earlier three-client layouts.
+  Exclude following retained-brand refresh rows, path-migration rows and
+  `--on-exist skip` partial writes from positive client-selection proof.
+  Recognize a proven boundary (such as the selected-assets closing row before retained
+  refresh in the relevant v9.26.0 and later installer layouts). Earlier
+  dashboard releases without that boundary require other verifiable batch
+  evidence or remain unproven. Consecutive runs from the same checkout path,
+  mere client presence, and timestamps alone do not prove a batch.
+  Preserve uneven additive selections by combining clients from all proven
+  dashboard selection batches. An unprovable dashboard write leaves selection
+  ambiguous unless every currently supported client is already positively
+  proven. An old global dashboard file or detected executable cannot establish
+  the choice.
 - Recognize earlier nested asset records superseded by a later verified owned
   directory replacement. Preserve relevant later descendant records, genuine
   ownership conflicts, historic backups and explicit retirements. Superseded
   history must not cause false missing/modified or omitted-asset refusals, nor
-  a request to retire files inside a still-selected owned directory. Do not
-  erase historical records or retire/overwrite current user content to pass
-  the update. A missing or unverified parent cannot excuse a genuine conflict.
+  a request to retire files inside a still-selected owned directory. Use the
+  same effective ownership for mode, `source_backed`, release provenance,
+  receipt publication, omitted-asset checks and status, covering both old
+  symlink-to-copy and copy-child records. Do not erase historical records or
+  retire/overwrite current user content to pass the update. A missing or
+  unverified parent cannot excuse a genuine conflict.
 - Keep the existing safe preserving update, dry-run, receipt publication,
   fallback command and machine-readable inventory paths. Report specific
   evidence gaps, affected ownership conflicts and needed explicit selections
   when inference remains inconclusive. The normal first-upgrade documentation
-  presents the preserving preview and update before the explicit recovery path.
+  presents the preserving preview and update for the current-root copy layout
+  before the explicit recovery path. An installation still in the predecessor
+  configuration root or with a pending path-migration journal receives a
+  specific diagnostic and the existing explicit migration/bootstrap procedure.
 
 ## Constraints
 
@@ -55,8 +78,10 @@ hooks without writing. Its explicit selection is evidence for this case only.
   contracts prove. Legacy version provenance can remain unknown independently
   of established feature choices. A modified, foreign, malformed or conflicting
   receipt or record must retain its established refusal behavior. Preserve
-  supported source-backed and explicit installer routes, existing quiescence
-  and ownership rechecks, and the precise per-client feature mapping.
+  supported source-backed and explicit installer routes, existing directory
+  migration and recovery semantics, quiescence and ownership rechecks, and
+  the precise per-client feature mapping. The preserving route remains scoped
+  to current-root copy installations.
 - No new feature or client, no activation of dormant memory or other services,
   no live state migration outside established installer behavior. Keep foreign
   configuration, installed hooks and their per-client active or dormant state,
@@ -79,26 +104,40 @@ hooks without writing. Its explicit selection is evidence for this case only.
 2. Install genuine predecessor bytes in isolated full and uneven copy fixtures.
    Reproduce the ordered historical global-dashboard batch with its accompanying
    selected-client markers, and prior nested Codex skill rows superseded by
-   subsequent verified owned directory rows. Prove the corrected preview
-   derives the expected groups and does not request retirement of superseded
-   children. Include unprovable/conflicting dashboard selection, unverified
-   parent, genuine modified asset, and later descendant record cases. A true
-   ambiguity or ownership conflict refuses with a specific actionable reason
-   and leaves the fixture unchanged.
+   subsequent verified owned directory rows in symlink-to-copy and copy-to-copy
+   cases. Prove consistent effective ownership, mode, `source_backed`, release
+   provenance and status, with no retirement request for superseded children.
+   Cover complete subset and all-client proof, additive dashboard batches,
+   a later non-dashboard run from the same source, an earlier unknown write
+   with all clients subsequently proven, and an unknown write with only a
+   subset proven. Test hidden Antigravity selection in `shortcuts,dashboard`,
+   dashboard-only writes, retained-brand and path-migration partial rows,
+   skipped writes and earlier dashboard releases with no proven batch boundary.
+   Include unverified parent, genuine modified asset and later descendant
+   records. Unsupported legacy root and pending journal cases give the
+   applicable existing migration instructions. A true ambiguity or ownership
+   conflict refuses with a specific actionable reason and leaves the fixture
+   unchanged.
 3. Execute the complete preserving update from each recoverable predecessor
    fixture using the real release-shaped bootstrap and installer. Verify target
    installed content, exact retained selections including nonrectangular cases,
    activation and registrations for both active and dormant client cases, user
-   and foreign state, backups and truthful receipt/release identity with no unnecessary retirement. Verify the new
-   installed `pa2s status` and subsequent preserving preview through their
-   normal entry points. Run affected existing installation, migration and
-   inventory checks, then the actual release and attached-bootstrap gates for
-   the final candidate.
+   and foreign state, backups and truthful receipt/release identity with no
+   unnecessary retirement. Verify the new installed `pa2s status`, effective
+   ownership facts and subsequent preserving preview through their normal entry
+   points. Run affected existing installation, migration and inventory checks
+   and candidate installed-path verification for development final review.
+   Obtain documentation closure and final approval, then require the configured
+   full exact-candidate CI and local release test gates before tagging or
+   publication. After release, separately verify the actual attached bootstrap
+   and official archive, and repeat the public read-only preserving preview.
 
 ## Assumptions
 
 The historical manifest retains row order and enough owned installer evidence
-for some earlier releases. Other installations may lack that evidence and
-must still request explicit selection. The existing public bootstrap can test
-the legacy installation without modifying it. The worker's actual diagnosis
+for some earlier releases. A complete selected-client set and batch boundary
+are required for each inferred dashboard selection. Other installations may
+lack that evidence and must still request explicit selection unless all
+supported dashboard clients are already proven. The existing public bootstrap
+can test the legacy installation without modifying it. The worker's actual diagnosis
 and isolated fixtures establish which historical shapes can be inferred.
