@@ -1,5 +1,5 @@
 ---
-status: completed
+status: active
 ---
 
 # First preserving upgrade from a legacy copy installation
@@ -90,6 +90,15 @@ amendment approval before the additional implementation.
   and only the inventory fingerprint sets changed. Its interruption itself
   was exercised under `002`; additive and partial receipt cases pass both
   masks. Fresh closure and the exact release/publication gates remain owed.
+- Development closure and independent final approval complete at `7241e3b`
+  and finalize at `02218b8`. Release preparation is rebound at `2a4bd998`.
+  These finalized records and their exact approved artifacts remain historical
+  evidence. The exact [release CI](https://github.com/malemi/pa2s/actions/runs/52524479304)
+  passes all 14 macOS steps and 23 Linux shell tests, but Linux Python has
+  1 failure, 1245 passes, 28 skips and 759 passing subtests. The genuine
+  launcher-bearing archive upgrade test fails at preserving preview. The
+  unchanged test reproduces locally with the same diagnostic. This reopens
+  receipt compatibility and the release obligation; publication remains pending.
 
 ## Milestones and ownership
 
@@ -460,6 +469,93 @@ the previous refusal and new result separately. Use the existing M3 closure,
 fresh final review and exact release/publication gates only after both amended
 milestones pass. Repeat the public live read-only preview after release and keep
 the installed dashboard and other live services unchanged throughout.
+
+## Release regression amendment — Earlier receipt-bearing layout
+
+The exact release failure is
+`tests/test_board_dashboard_install.py::BoardDashboardInstallTests::test_dashboard_and_memory_skill_update_from_launcher_bearing_archive`.
+It installs genuine `64b636b` archives: dashboard for Codex and Antigravity,
+then `doc-harness,memory,board` for Claude Code and OpenCode. The earlier
+installer has an owned, valid receipt with the exact two dashboard clients,
+but no client-specific dashboard skills. Its dashboard entry and app are
+byte-identical to v9.28.0. The v9.29.0 app fingerprint only recognizes the
+later receipt-era layout, so `dashboard_history` enters the legacy parser
+and falsely treats this already-recorded dashboard selection as unresolved.
+The unchanged actual test reproduces the CI's exit 1 locally. The approved
+brief already requires preserving legitimate receipts and genuine unknown
+historical ambiguity. Obtain fresh amendment review before changing code.
+
+### Renewed M1 — Recognize the earlier receipt layout narrowly
+
+The implementation worker owns the minimum change to
+`shared/scripts/install_inventory.py` and focused regressions. Reuse the
+existing `dashboard_history`, `dashboard_selection`, exact receipt ownership,
+manifest row ordering and reviewed content/mode fingerprint mechanism. From
+the actual `64b636b` installer and copied archive assets, derive the exact
+earlier receipt-era `env-migrate.py` → `pa2s` → `install_inventory.py` selected
+closing layout, dashboard/app source/destination/mode fingerprints, and
+receipt publication boundary. Validate that the relevant dashboard write is
+covered by that reviewed receipt-era invocation and verified receipt binding,
+including later non-dashboard publication that carries earlier entry records.
+Keep the exact content and reviewed permission-variant checks. A released
+archive must establish the layout from recorded evidence without old Git
+checkout access. A matching v9.28 dashboard app alone, shared source spelling,
+presence of a launcher or arbitrary valid partial receipt cannot account for
+an earlier unknown write. Never clear earlier unproven history merely because
+a later invocation created a receipt. Preserve raw manifest/receipt safety,
+effective ownership, selection unions, partial-publication recovery and
+service gates. No broad compatibility or schema changes.
+
+The failing test also deliberately removes the installed receipt and all
+receipt rows after successful preserving apply, then verifies exact current
+dashboard skills and other feature choices. Exercise that stage explicitly.
+Seek a safe distinction using the complete reviewed P0 layout, exact modern
+selected-write closure and verified successor skill evidence. The original
+expectation remains a gate. If the surviving records cannot distinguish it
+from an actual unknown earlier selection, demonstrate that ambiguity with
+real histories and return the evidence to the reviewer before changing only
+that synthetic expectation. Do not silently relax the unknown-history fence
+or discard any actual installed update assertions.
+
+Run the original actual archive regression under explicit `umask 002` and
+`022`, covering both genuine older installs, preview with no installed writes,
+actual preserving update, exact per-client dashboard and OpenCode recall
+skills, no new activation and original installed command/state checks,
+receipt-deletion observation and subsequent receipt restoration. Add focused
+negative cases for genuine v9.28.0 dashboard-only or another unresolved older
+write followed by a receipt-bearing P0 partial install. The partial receipt
+must not erase the unknown earlier selection. Include incomplete or borrowed
+closing rows, altered content/mode and receipt binding, missing/modified or
+interrupted publication evidence. Preserve the known all-client exception and
+explicit dashboard recovery. Exercise both common permission masks, and run
+the affected dashboard-install and inventory regressions. Record exact before,
+after and source correspondence; reuse unchanged earlier service, receipt-race,
+migration and ownership evidence where applicable. Obtain renewed integration
+approval from the same M1 reviewer.
+
+### Renewed M2, closure and exact release
+
+An independent verification worker repeats the affected genuine earlier
+receipt-bearing installed preview/apply/status/second preview journey and
+the actual release-shaped read-only live current-root preview with its
+dashboard left running. Confirm the exact original retained groups, planned
+assets, service apply guidance and no live writes or stops. Reuse prior full
+and uneven installed journeys only for unaffected source/call paths and
+record correspondence. Reconcile the durable maintenance guide's reviewed
+receipt/layout boundary and prepared v9.29.1 release note as necessary, then
+obtain renewed M2 integration approval.
+
+Close the renewed scope in a separate private completion record, preserving
+all previous finalized review artifacts and the failed exact CI evidence. The
+lead reconciles docs/living context, runs `doc-critic`, mechanical and completion
+checks, obtains separate fresh final approval through the actual installed path
+and finalizes the completed plan. Rebind the pending v9.29.1 release preparation
+to the new exact `main` candidate. Run the full configured Linux/macOS CI and
+normal full local release gates on that SHA, with unchanged Apple system-toolchain
+preflight and existing reviewed runner-recovery route. The previous macOS pass
+belongs to the old SHA. No tag until both CI jobs and local gates pass. Complete
+the public attached archive and read-only live preview verification after
+publication, with the original v9.29.0 tag and live installation preserved.
 
 ## Failure and rollback
 
