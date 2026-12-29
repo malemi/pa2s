@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 import shutil
+import select
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -290,6 +292,223 @@ class InstallInventoryTests(unittest.TestCase):
         self.assertIn('selection is inconclusive', output)
         self.assertEqual(manifest.read_bytes(), old)
 
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'installed service identities use Linux /proc')
+    def test_preserving_service_preview_is_advisory_but_apply_is_strict(self):
+        base = Path(self.scratch.name)
+        board_home, dashboard_home, supervision_home = (base / name for name in ('custom-board', 'custom-dashboard', 'supervision-state'))
+        project = base / 'project'
+        project.mkdir()
+        self.env.update(PA2S_BOARD_HOME=str(board_home), PA2S_DASHBOARD_HOME=str(dashboard_home),
+                        PA2S_SUPERVISION_LEDGER=str(base / 'ledger.sqlite3'))
+        self.install('claude', 'shortcuts')
+        self.install('codex', 'board,dashboard,supervision')
+        groups = [('claude', 'shortcuts'), ('codex', 'board,dashboard,supervision')]
+        self.assertEqual(MODULE.groups(self.inventory()), groups)
+        board = [sys.executable, '-B', self.kit / 'board']
+        dashboard = [sys.executable, '-B', self.kit / 'dashboard']
+        supervisor = [sys.executable, '-B', self.kit / 'supervision/cli.py', '--state-dir', supervision_home]
+        bootstrap = ('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+
+        def run(*argv, env=None):
+            return subprocess.run(list(map(str, argv)), cwd=ROOT, env=env or self.env, capture_output=True, text=True, timeout=120)
+
+        def service_status(command, *args):
+            result = run(*command, '--json', *args)
+            self.assertEqual(result.returncode, 0, 'fixture service status failed')
+            value = json.loads(result.stdout)
+            return value.get('result', value)
+
+        def config_snapshot():
+            roots = (self.home / '.config', self.home / '.claude', self.home / '.agents', self.home / '.codex',
+                     self.home / '.gemini', self.bin, self.home / '.fixture-cron')
+            return {str(path): MODULE.item_digest(path) if MODULE.exists(path) else None for path in roots}
+
+        metadata = (board_home / 'router.json', dashboard_home / 'server.json', supervision_home / 'state.sqlite3')
+        def runtime_snapshot():
+            return {str(path): (MODULE.item_digest(path), path.stat().st_mtime_ns) if path.exists() else None for path in metadata}
+
+        def preview_and_refuse(expected, strict, *, inherited=False):
+            before, runtime_before = config_snapshot(), runtime_snapshot()
+            output = self.run_command(*bootstrap, '--dry-run')
+            self.assertIn('Dry-run completed', output)
+            self.assertTrue(all('PA²S apply precondition: ' + item in output for item in expected), output)
+            self.assertEqual(config_snapshot(), before)
+            self.assertEqual(runtime_snapshot(), runtime_before)
+            refusal = self.run_command(*bootstrap, expected=1)
+            self.assertIn('PA²S upgrade refused: ' + strict, refusal)
+            self.assertEqual(config_snapshot(), before)
+            self.assertEqual(runtime_snapshot(), runtime_before)
+            if inherited:
+                refusal = self.run_command(*bootstrap, expected=1, env={**self.env, 'PA2S_PREVIEW': '1'})
+                self.assertIn('PA²S upgrade refused: ' + strict, refusal)
+                self.assertEqual(config_snapshot(), before)
+                self.assertEqual(runtime_snapshot(), runtime_before)
+            return output
+
+        router_running = dashboard_running = False
+        waiter = writer = None
+        original_router = original_dashboard = None
+        try:
+            started = run(*dashboard, 'start', '--json')
+            self.assertEqual(started.returncode, 0, 'fixture dashboard start failed')
+            dashboard_running = True
+            started = run(*board, '--json', 'router', 'start')
+            self.assertEqual(started.returncode, 0, 'fixture router start failed')
+            router_running = True
+            original_router = metadata[0].read_bytes()
+            original_dashboard = metadata[1].read_bytes()
+            router_pid = service_status(board, 'router', 'status')['pid']
+            dashboard_pid = service_status(dashboard, 'status')['pid']
+            self.run_command(*supervisor, 'init')
+            writer = subprocess.Popen(list(map(str, [*supervisor, 'task-create'])), env=self.env,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            # This real writer command waits for its ordinary JSON input. The
+            # installed board command likewise waits using a finite deadline.
+            waiter = subprocess.Popen(list(map(str, [*board, '--project', project, '--runtime', 'codex',
+                                       '--session-id', 'fixture-waiter', 'wait', '--timeout', '300', '--progress'])),
+                                      env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            readable, _, _ = select.select([waiter.stderr], [], [], 10)
+            self.assertTrue(readable, 'fixture board wait did not start')
+            self.assertIn(b'Waiting for board entries', waiter.stderr.readline())
+            self.assertIsNone(waiter.poll())
+            self.assertIsNone(writer.poll())
+            first = run(*MODULE.installer_command(ROOT, 'claude', 'shortcuts'), '--dry-run')
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            self.assertNotIn('apply precondition', first.stdout)
+            output = preview_and_refuse(('board router or board command is active', 'a supervision writer is active', 'dashboard is active'),
+                                        'board router or board command is active', inherited=True)
+            self.assertIn(str(board_home) + ' router stop', output)
+            self.assertIn(str(dashboard_home) + ' stop', output)
+            self.assertEqual(service_status(board, 'router', 'status')['pid'], router_pid)
+            self.assertEqual(service_status(dashboard, 'status')['pid'], dashboard_pid)
+            self.assertIsNone(waiter.poll())
+            self.assertIsNone(writer.poll())
+            before = config_snapshot()
+            explicit_board = ('bash', ROOT / 'install.sh', '--environment', 'codex', '--features', 'board',
+                              '--mode', 'copy', '--on-exist', 'backup', '--yes')
+            self.assertNotIn('apply precondition', self.run_command(*explicit_board, '--dry-run'))
+            self.assertIn('board router or board command is active', self.run_command(*explicit_board, expected=1))
+            self.assertEqual(config_snapshot(), before)
+
+            # Unknown status is an apply precondition, not permission to stop
+            # or repair an unverified service. The real processes stay alive.
+            metadata[0].write_bytes(b'malformed-router-status')
+            metadata[1].write_bytes(b'malformed-dashboard-status')
+            output = preview_and_refuse(('cannot establish board router quiescence', 'board router or board command is active',
+                                         'a supervision writer is active', 'cannot establish dashboard quiescence'),
+                                        'cannot establish board router quiescence')
+            self.assertNotIn('malformed-router-status', output)
+            self.assertNotIn('malformed-dashboard-status', output)
+            os.kill(router_pid, 0)
+            os.kill(dashboard_pid, 0)
+            metadata[0].write_bytes(original_router)
+            metadata[1].write_bytes(original_dashboard)
+            self.run_command(*board, 'router', 'stop')
+            router_running = False
+            preview_and_refuse(('board router or board command is active', 'a supervision writer is active', 'dashboard is active'),
+                               'board router or board command is active')
+            self.assertIsNone(waiter.poll())
+            self.run_command(*board, '--project', project, '--runtime', 'codex', '--session-id', 'fixture-sender', 'post', 'Finish fixture wait')
+            waiter.communicate(timeout=10)
+            self.assertEqual(waiter.returncode, 0)
+            waiter = None
+            preview_and_refuse(('a supervision writer is active', 'dashboard is active'), 'a supervision writer is active')
+            self.assertIsNone(writer.poll())
+            writer.communicate(input=b'{}', timeout=10)
+            self.assertNotEqual(writer.returncode, 0)
+            writer = None
+            preview_and_refuse(('dashboard is active',), 'dashboard is active')
+            metadata[1].write_bytes(b'malformed-dashboard-status')
+            preview_and_refuse(('cannot establish dashboard quiescence',), 'cannot establish dashboard quiescence')
+            metadata[1].write_bytes(original_dashboard)
+            self.assertEqual(service_status(dashboard, 'status')['pid'], dashboard_pid)
+            # An unrelated modified owned asset remains a hard preview failure
+            # even while the service is running.
+            protected = self.home / '.agents/skills/dashboard/SKILL.md'
+            content = protected.read_bytes()
+            protected.write_bytes(content + b'\nfixture local edit\n')
+            before = config_snapshot()
+            self.assertIn('modified or foreign asset', self.run_command(*bootstrap, '--dry-run', expected=1))
+            self.assertEqual(config_snapshot(), before)
+            protected.write_bytes(content)
+            before = config_snapshot()
+            explicit = self.run_command('bash', ROOT / 'install.sh', '--environment', 'codex', '--features', 'dashboard',
+                                        '--mode', 'copy', '--on-exist', 'backup', '--yes', '--dry-run')
+            self.assertNotIn('apply precondition', explicit)
+            self.assertIn('dashboard is active', self.run_command('bash', ROOT / 'install.sh', '--environment', 'codex', '--features', 'dashboard',
+                                                                  '--mode', 'copy', '--on-exist', 'backup', '--yes', expected=1))
+            self.assertEqual(config_snapshot(), before)
+            self.run_command(*dashboard, 'stop')
+            dashboard_running = False
+            self.run_command(*bootstrap)
+            self.assertEqual(MODULE.groups(self.inventory()), groups)
+            self.assertNotIn('apply precondition', self.preview())
+        finally:
+            if waiter is not None and waiter.poll() is None:
+                run(*board, '--project', project, '--runtime', 'codex', '--session-id', 'fixture-sender', 'post', 'Finish fixture wait')
+                try:
+                    waiter.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    waiter.terminate()
+                    waiter.communicate(timeout=10)
+            if writer is not None and writer.poll() is None:
+                writer.communicate(input=b'{}', timeout=10)
+            if router_running:
+                if original_router is not None:
+                    metadata[0].write_bytes(original_router)
+                run(*board, 'router', 'stop')
+            if dashboard_running:
+                if original_dashboard is not None:
+                    metadata[1].write_bytes(original_dashboard)
+                run(*dashboard, 'stop')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'installed dashboard identity uses Linux /proc')
+    def test_preserving_service_started_after_preflight_refuses_later_group(self):
+        self.install('claude', 'shortcuts')
+        self.install('codex', 'dashboard')
+        groups = MODULE.groups(self.inventory())
+        manifest = self.kit / 'installed.tsv'
+        before = MODULE.manifest_rows(manifest)
+        real_run = MODULE.subprocess.run
+        started = []
+
+        def intercept(command, *args, **kwargs):
+            if '--owned-update' in command:
+                self.assertNotIn('PA2S_PREVIEW', kwargs['env'])
+            if ('--owned-update' in command and '--dry-run' not in command and '--path-inventory' not in command
+                    and 'codex' in command):
+                try:
+                    return real_run(command, *args, capture_output=True, text=True, **kwargs)
+                except subprocess.CalledProcessError as error:
+                    self.assertIn('PA²S upgrade refused: dashboard is active', error.stderr)
+                    raise
+            result = real_run(command, *args, **kwargs)
+            if '--owned-update' in command and '--dry-run' in command and 'codex' in command and not started:
+                child = real_run([sys.executable, '-B', str(self.kit / 'dashboard'), 'start', '--json'],
+                                 env=self.env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(child.returncode, 0, 'fixture dashboard start failed')
+                started.append(True)
+            return result
+
+        try:
+            with patch.dict(os.environ, {**self.env, 'PA2S_PREVIEW': '1'}, clear=True), patch.object(MODULE.subprocess, 'run', side_effect=intercept):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    MODULE.update(ROOT, self.kit, dry_run=False)
+            self.assertTrue(started)
+            after = MODULE.manifest_rows(manifest)
+            self.assertEqual(after[:len(before)], before)
+            self.assertGreater(len(after), len(before))  # earlier group committed
+            later = {self.kit / 'dashboard', self.kit / 'dashboard_app', self.home / '.agents/skills/dashboard'}
+            self.assertFalse(any(Path(row[2]) in later for row in after[len(before):]))
+            self.assertEqual(MODULE.groups(self.inventory()), groups)
+            self.assertIn('dashboard is active', self.preview())
+        finally:
+            if started:
+                self.run_command(sys.executable, '-B', self.kit / 'dashboard', 'stop')
+        self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+        self.assertEqual(MODULE.groups(self.inventory()), groups)
+        self.assertNotIn('apply precondition', self.preview())
 
     def test_final_receipt_shape_and_raw_manifest_boundary(self):
         self.install('claude', 'dashboard', mode='symlink')

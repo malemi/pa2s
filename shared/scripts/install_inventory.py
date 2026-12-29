@@ -947,6 +947,7 @@ def planned_paths(command: list[str], kit: Path) -> tuple[dict[Path, Path], set[
     budget = kit / 'budget'
     level = budget.read_text().strip() if budget.is_file() else 'medium'
     environment = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'PA2S_INVENTORY_BUDGET': level}
+    environment.pop('PA2S_PREVIEW', None)
     process = subprocess.run([*command, '--path-inventory'], capture_output=True, text=True, check=True, env=environment)
     results = {}
     retirement = set()
@@ -1044,8 +1045,14 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
                       f'{instruction}\nThen repeat without --dry-run to confirm retirement. Unchanged assets are backed up; '
                       'modified or foreign assets must be resolved separately.')
     retired_before = {path: entries.get(path) for path in retirement if exists(path)}
+    # The caller's actual action, not an inherited environment value, decides
+    # whether the children's dry-runs may report service preconditions.
+    preflight_env = dict(os.environ)
+    preflight_env.pop('PA2S_PREVIEW', None)
+    if dry_run:
+        preflight_env['PA2S_PREVIEW'] = '1'
     for command in commands:
-        subprocess.run([*command, '--dry-run'], check=True, stdin=subprocess.DEVNULL)
+        subprocess.run([*command, '--dry-run'], check=True, stdin=subprocess.DEVNULL, env=preflight_env)
     if dry_run:
         return
     # Keep the existing budget writer lock across all selected groups. The
@@ -1062,6 +1069,7 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
             raise Refusal('Installation changed during update preflight; retry')
         verify_occupied()
         environment = dict(os.environ)
+        environment.pop('PA2S_PREVIEW', None)
         pass_fds = ()
         if fd is not None:
             environment['PA2S_OWNED_UPDATE_FD'] = str(fd)

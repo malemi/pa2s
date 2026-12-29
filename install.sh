@@ -1526,29 +1526,66 @@ if [[ -f "$MANIFEST" && "${PA2S_MIGRATION_PUBLISHED:-0}" != 1 ]] && { $DO_BOARD 
     echo "Upgrade: end old board waits, stop its router and dashboard, and pause active supervision writers before replacing their code. Restart coding clients and services before using the refreshed features."
   fi
   if ! $DRY_RUN || $OWNED_UPDATE; then
-    python3 - "$SCRIPT_DIR" "$KIT_GLOBAL" <<'WRITER_QUIESCENCE'
+    advisory=false
+    if $DRY_RUN && $OWNED_UPDATE && [[ "${PA2S_PREVIEW:-0}" == 1 ]]; then advisory=true; fi
+    PYTHONDONTWRITEBYTECODE=1 python3 - "$SCRIPT_DIR" "$KIT_GLOBAL" "$advisory" <<'WRITER_QUIESCENCE'
+import os
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 source = Path(sys.argv[1])
 kit = Path(sys.argv[2])
+advisory = sys.argv[3] == 'true'
 sys.path.insert(0, str(source / 'shared/supervision'))
 from path_migration_state import active_processes, board_router_plan, dashboard_plan
-import os
 root = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'pa2s'
+
+
+def report(message, commands=()):
+    if not advisory:
+        raise SystemExit('PA²S upgrade refused: ' + message)
+    print('PA²S apply precondition: ' + message)
+    for command in commands:
+        print('  ' + shlex.join(command))
+
+
+def probe(check, unavailable):
+    # Keep errors confined to these read-only service probes. Their details
+    # can include local process/status data; report the action without it.
+    try:
+        return check()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        report(unavailable)
+        return None
+
+
 entry = kit / 'board'
-if entry.is_file() and (board_router_plan([root], entry, []) or active_processes({'moves': [], 'sources': [str(entry)]})):
-    raise SystemExit('PA²S upgrade refused: board router or board command is active. Finish the waits/sends and stop the router before retrying.')
+if entry.is_file():
+    board_action = 'Finish the waits/sends and stop the router before retrying.'
+    routers = probe(lambda: board_router_plan([root], entry, []),
+                    'cannot establish board router quiescence. ' + board_action)
+    board_message = 'board router or board command is active. ' + board_action
+    if routers and not advisory:
+        report(board_message)
+    commands = probe(lambda: active_processes({'moves': [], 'sources': [str(entry)]}),
+                     'cannot establish board command quiescence. ' + board_action)
+    if routers or commands:
+        stop_commands = [[str(entry), '--board-home', row['old']['home'], 'router', 'stop'] for row in routers or []]
+        report(board_message, stop_commands)
 supervision = kit / 'supervision/cli.py'
-if supervision.is_file() and active_processes({'moves': [], 'sources': [str(supervision.parent)]}):
-    raise SystemExit('PA²S upgrade refused: a supervision writer is active. Pause it before retrying.')
+if supervision.is_file():
+    writers = probe(lambda: active_processes({'moves': [], 'sources': [str(supervision.parent)]}),
+                    'cannot establish supervision writer quiescence. Pause active writers before retrying.')
+    if writers:
+        report('a supervision writer is active. Pause it before retrying.')
 dashboard = kit / 'dashboard'
 if dashboard.is_file():
-    try:
-        running = dashboard_plan([root], dashboard, [])
-    except (OSError, ValueError, RuntimeError) as error:
-        raise SystemExit(f'PA²S upgrade refused: cannot establish dashboard quiescence. Stop the dashboard before retrying ({error}).')
+    running = probe(lambda: dashboard_plan([root], dashboard, []),
+                    'cannot establish dashboard quiescence. Stop the dashboard before retrying.')
     if running:
-        raise SystemExit('PA²S upgrade refused: dashboard is active. Stop it and restart it after the update.')
+        stop_commands = [[str(dashboard), '--dashboard-home', row['old']['home'], 'stop'] for row in running]
+        report('dashboard is active. Stop it and restart it after the update.', stop_commands)
 WRITER_QUIESCENCE
   fi
 fi
