@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import nullcontext
+from itertools import combinations
 import datetime
 import hashlib
 import json
@@ -354,6 +355,36 @@ V929_APP = frozenset((
     'ae65f370e07a0adffb812ed31b59f5c10ab1fdf89e0c394b0847d64477cacd77',
     'ff64fcb079aeb4b584e9d6219101ee4da8eb571e5792fd1ab1f8217c87983910',
 ))
+# The earlier receipt-bearing P0 installer (64b636b) used the v9.28 app
+# and closing script, but introduced these exact launcher and inventory files.
+# Correlate the three closing fingerprints from actual archive/copy modes.
+P0_RECEIPT_CLOSINGS = frozenset((
+    (
+        '5a42478fd7df31306087eadc3fcb1ba488cc4712a39d5f56e1a6a74372f6f41a',
+        'baf44382489594d0b64596f75d8220b174dff0a54272ac2e9e0813e2c240dd2d',
+        '698b8572e0c186dd80e00e757ec2370ffa4bbe42274a73cf1ae409aab829e805',
+    ),
+    (
+        '652e92d1cbea55211acb15c8de3d4e19dd24ce1bd1af88c2cad8f036c567f1fb',
+        'e83b3a34dfeeec716ebc88f879074f77c2706b5bc7985a284a9c437d167738c9',
+        'f84636289d7a33b6d58f1eaa9330001da3eb26030b9a7854d6c6a944d372fc99',
+    ),
+    (
+        '6a4439962f4374933475c2a09e8b0a4103c62aa5e69848ecb37813b68320bce1',
+        'fb96f64344bb8ed51ea808775748fb05871dbcda7c07dc685de409f303673c2a',
+        '60df3e11e30176085ef3fe3c5e0a475aeb383bc5ec1bd5ff5a2ca7de0a901c46',
+    ),
+    (
+        'c8d865803aec91d7e263b813d2f77e9bfe60f3d610477297d14a82c723f7e4e9',
+        'd418bd61cde6ba2a327d2651169bde0b6d867115b8bae6ea19fe611017874c7c',
+        '18a090dbc2b9de9f15a6d3ac34702a96ed85deaf5a3ce82db9d8f00dabdfbae1',
+    ),
+    (
+        'cbcbeaaf2d852e6da4f58ed9b0364285cd0560b9d82eb62d5c6fd97061f6f3e6',
+        'e27ffa3d2a13344b265e60b4db2105628e194783062999245c611971fc35c56f',
+        '7f8ed7dbd42348e2e995c4f25ca73208b9646b8fc8f333c73cb72015378e47d5',
+    ),
+))
 LEGACY_ORDER = ('claude', 'codex', 'agy', 'opencode')
 LEVELS = ('low', 'medium', 'high')
 DOC_SHARED = (
@@ -564,6 +595,42 @@ def history_checkpoint(rows: list[list[str]], receipt: dict) -> tuple[int, bool]
     return count, unresolved
 
 
+def p0_receipt_selection(home: Path, kit: Path, rows: list[list[str]], index: int,
+                         publication: int, receipt: dict) -> set[str]:
+    """Verify a P0 receipt's selection against the historical publication digest."""
+    clients = set(receipt.get('dashboard_clients', []))
+    if not clients:
+        return set()
+    provenance = receipt['entries']
+    bound = [provenance.get(str(kit / name), {}).get('record') for name in ('dashboard', 'dashboard_app')]
+    if not any(rows[offset:offset + 2] == bound for offset in range(len(rows) - 1)):
+        return set()
+    if rows[index:index + 2] == bound and rows[publication][5] == item_digest(kit / RECEIPT):
+        return clients
+
+    # P0 serialized its entire receipt before appending that receipt's owning
+    # row. A later receipt can replace the file or an earlier publication can
+    # have failed after the append. Only the exact historical receipt digest
+    # can establish the first selection in either case. Reconstruct the active
+    # records, carrying release labels only for exact retained entries.
+    entries = {row[2]: row for row in rows[:publication]}
+    active = {dest: {'record': row, 'release': provenance.get(dest, {}).get('release')
+                     if provenance.get(dest, {}).get('record') == row else None}
+              for dest, row in entries.items() if row[1] != 'retired'
+              and dest not in (str(kit / RECEIPT), str(home / '.local/bin/pa2s'))}
+    # The old installer used mkstemp (regular file mode 0600) and sorted JSON.
+    # There are only fifteen nonempty subsets of the supported clients.
+    for count in range(1, len(clients) + 1):
+        for subset in combinations(sorted(clients), count):
+            document = {'schema': 1, 'entries': active, 'unverified': [], 'dashboard_clients': list(subset)}
+            payload = (json.dumps(document, indent=2, sort_keys=True) + '\n').encode()
+            record = [['.', stat.S_IFREG, 0o600, hashlib.sha256(payload).hexdigest()]]
+            digest = hashlib.sha256(json.dumps(record, separators=(',', ':')).encode()).hexdigest()
+            if digest == rows[publication][5]:
+                return set(subset)
+    return set()
+
+
 def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dict,
                       modern_start: int | None = None) -> tuple[set[str], bool]:
     """Prove historical selections only from the reviewed selected-write layouts."""
@@ -646,6 +713,25 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
                             for entry in rows[index + 2:end])):
                 continue
         layout = LEGACY_LAYOUTS.get(app_row[5])
+        # The P0 dashboard-only tail has no client skill yet. A matching
+        # old app or a later launcher by itself is insufficient: require its
+        # exact ordered closing and same-source receipt publication boundary.
+        if (layout and row[5] in LEGACY_ENTRY and end == index + 2 and end + 3 < len(rows)
+                and rows[end][5] in layout.closing
+                and tuple(entry[5] for entry in rows[end:end + 3]) in P0_RECEIPT_CLOSINGS
+                and recorded(rows[end], root / 'shared/scripts/env-migrate.py', closing)
+                and recorded(rows[end + 1], root / 'shared/scripts/pa2s.py', kit / 'pa2s')
+                and recorded(rows[end + 2], root / 'shared/scripts/install_inventory.py', kit / 'install_inventory.py')):
+            publication = end + 3
+            alias = home / '.local/bin/pa2s'
+            if rows[publication][1:5] == ['symlink', str(alias), str(kit / 'pa2s'), '']:
+                publication += 1
+            if (publication < len(rows) and
+                    recorded(rows[publication], root / 'shared/scripts/install_inventory.py', kit / RECEIPT)):
+                p0_clients = p0_receipt_selection(home, kit, rows, index, publication, receipt)
+                if p0_clients:
+                    known.update(p0_clients)
+                    continue
         if (not layout or row[5] not in LEGACY_ENTRY or end == len(rows)
                 or not recorded(rows[end], root / 'shared/scripts/env-migrate.py', closing) or rows[end][5] not in layout.closing):
             unknown = True

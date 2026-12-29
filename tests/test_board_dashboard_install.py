@@ -221,20 +221,30 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertFalse((self.home / '.claude/settings.json').exists())
         self.assertFalse((self.home / '.local/state/pa2s').exists())
 
-        # Updated skill markers can establish exact client selections even if
-        # the installation predates receipt provenance or that receipt is absent.
+        # Current skills prove positive client selections, but removing every
+        # P0 receipt and publication row loses evidence of other possible
+        # historical dashboard clients that had no skill of their own.
         receipt = kit / 'installation.json'
         receipt_bytes, manifest_bytes = receipt.read_bytes(), manifest.read_bytes()
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
         receipt.unlink()
         manifest.write_bytes(b''.join(line for line in manifest_bytes.splitlines(keepends=True)
                                      if line.split(b'\t')[2] != os.fsencode(receipt)))
         inferred = json.loads(run(sys.executable, kit / 'install_inventory.py', 'observe'))
-        self.assertTrue(inferred['selection_known'])
+        self.assertFalse(inferred['selection_known'])
+        self.assertEqual(inferred['issue_codes'], ['dashboard-selection-unknown'])
         self.assertEqual(inferred['pairs'], current['pairs'])
         self.assertEqual(inferred['dashboard_clients'], current['dashboard_clients'])
         receipt.write_bytes(receipt_bytes)
         receipt.chmod(0o600)
         manifest.write_bytes(manifest_bytes)
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(receipt.read_bytes(), receipt_bytes)
+        self.assertEqual(manifest.read_bytes(), manifest_bytes)
+        restored = json.loads(run(sys.executable, kit / 'install_inventory.py', 'observe'))
+        self.assertTrue(restored['selection_known'])
+        self.assertEqual(restored['pairs'], current['pairs'])
+        self.assertEqual(restored['dashboard_clients'], current['dashboard_clients'])
 
         # Actual installed read paths: no dashboard start, token or state
         # initialization. Board status accepts both JSON flag spellings.

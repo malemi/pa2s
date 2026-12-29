@@ -754,6 +754,133 @@ class InstallInventoryTests(unittest.TestCase):
         self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard')])
         self.assertIn('Dry-run completed', self.preview())
 
+    def test_genuine_p0_receipt_keeps_an_unknown_older_dashboard_selection(self):
+        previous = '64b636b7338e83ba77ef1e4d1c6168a4f5e75c7b'
+        self.old_install('claude', 'dashboard')
+        self.assertFalse(self.inventory()['selection_known'])
+        self.old_install('codex', 'dashboard', tag=previous)
+        self.old_install('agy', 'memory', tag=previous)
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(self.inventory()['dashboard_clients'], ['codex'])
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        self.run_command('sh', ROOT / 'get.sh', '--clients', 'claude,codex', '--features', 'dashboard', '--yes')
+        self.assertEqual(self.inventory()['dashboard_clients'], ['claude', 'codex'])
+        self.assertIn('Dry-run completed', self.preview())
+
+    def test_genuine_p0_receipt_closing_and_binding(self):
+        previous = '64b636b7338e83ba77ef1e4d1c6168a4f5e75c7b'
+        self.old_install('codex,agy', 'dashboard', tag=previous)
+        self.old_install('claude', 'memory', tag=previous)
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(self.inventory()['dashboard_clients'], ['agy', 'codex'])
+        self.assertTrue(self.inventory()['selection_known'])
+        self.assertIn('Dry-run completed', self.preview())
+        receipt = self.kit / MODULE.RECEIPT
+        original_receipt = receipt.read_bytes()
+        manifest = self.kit / 'installed.tsv'
+        original_manifest = manifest.read_bytes()
+        rows = MODULE.manifest_rows(manifest)
+
+        def write_rows(entries):
+            manifest.write_text(''.join('\t'.join(row) + '\n' for row in entries))
+
+        # All are actual owned asset digests. Break only one earlier closure
+        # or publication row while leaving the later owned receipt intact.
+        for name in ('env-migrate.py', 'pa2s', 'install_inventory.py', MODULE.RECEIPT):
+            with self.subTest(omitted=name):
+                index = next(i for i, row in enumerate(rows) if Path(row[2]) == self.kit / name)
+                write_rows(rows[:index] + rows[index + 1:])
+                self.assertTrue(MODULE.receipt_owned(self.kit))
+                self.assertFalse(self.inventory()['selection_known'])
+                self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        manifest.write_bytes(original_manifest)
+
+        # Change a historical closure fingerprint, retaining a genuine later
+        # active file and its current receipt. The earlier layout is unproven.
+        for name in ('env-migrate.py', 'pa2s', 'install_inventory.py'):
+            with self.subTest(altered=name):
+                altered = [row.copy() for row in rows]
+                first = next(row for row in altered if Path(row[2]) == self.kit / name)
+                first[5] = 'a' * 64
+                write_rows(altered)
+                self.assertFalse(self.inventory()['selection_known'])
+        manifest.write_bytes(original_manifest)
+        app = self.kit / 'dashboard_app'
+        changed = app / 'server.py'
+        original_mode = changed.stat().st_mode & 0o777
+        changed.chmod(original_mode ^ 0o100)
+        altered = [row.copy() for row in rows]
+        app_row = next(row for row in altered if Path(row[2]) == app)
+        app_row[5] = MODULE.item_digest(app)
+        write_rows(altered)
+        self.assertTrue(MODULE.unchanged(app, app_row))
+        self.assertFalse(self.inventory()['selection_known'])
+        changed.chmod(original_mode)
+        manifest.write_bytes(original_manifest)
+
+        # An owned, structurally valid but conflicting receipt cannot bind
+        # this selection. The correct historical receipt remains untouched.
+        document = json.loads(original_receipt)
+        document['entries'][str(self.kit / 'dashboard')]['record'][5] = 'a' * 64
+        receipt.write_text(json.dumps(document))
+        MODULE.append_record(self.kit, 'copy', receipt, INVENTORY, MODULE.item_digest(receipt))
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertFalse(self.inventory()['selection_known'])
+        receipt.write_bytes(original_receipt)
+        manifest.write_bytes(original_manifest)
+        receipt.unlink()
+        self.assertFalse(self.inventory()['selection_known'])
+        receipt.write_bytes(original_receipt)
+        receipt.chmod(0o600)
+        self.assertIn('Dry-run completed', self.preview())
+
+    def test_genuine_p0_interrupted_receipt_does_not_borrow_later_publication(self):
+        previous = '64b636b7338e83ba77ef1e4d1c6168a4f5e75c7b'
+        self.old_install('claude', 'dashboard', tag=previous)
+        receipt = self.kit / MODULE.RECEIPT
+        committed = receipt.read_bytes()
+        self.old_install('codex', 'dashboard', tag=previous)
+        self.assertEqual(self.inventory()['dashboard_clients'], ['claude', 'codex'])
+        self.assertTrue(self.inventory()['selection_known'])
+        # Reproduce the actual append-before-replace interruption: the new
+        # receipt row and installed writes exist, but the old file survives.
+        receipt.write_bytes(committed)
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        self.old_install('agy', 'memory', tag=previous)
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(json.loads(receipt.read_text())['dashboard_clients'], ['claude'])
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        self.old_install('all', 'dashboard', tag=previous)
+        self.assertTrue(self.inventory()['selection_known'])
+        self.assertEqual(set(self.inventory()['dashboard_clients']), set(MODULE.CLIENTS))
+
+    def test_genuine_p0_aborted_closing_cannot_borrow_later_receipt(self):
+        previous = '64b636b7338e83ba77ef1e4d1c6168a4f5e75c7b'
+        foreign = self.kit / 'env-migrate.py'
+        foreign.parent.mkdir(parents=True)
+        foreign.write_text('foreign closing helper')
+        backup = Path(str(foreign) + '.bak')
+        backup.write_text('existing backup')
+        output = self.run_command('bash', self.predecessor(previous) / 'install.sh', '--environment', 'claude',
+                                  '--features', 'dashboard', '--mode', 'copy', '--on-exist', 'backup',
+                                  '--yes', expected=1)
+        self.assertIn('Cannot back up ' + str(foreign), output)
+        self.assertEqual(foreign.read_text(), 'foreign closing helper')
+        self.assertEqual(backup.read_text(), 'existing backup')
+        self.assertFalse((self.kit / MODULE.RECEIPT).exists())
+        foreign.unlink()
+        backup.unlink()
+        self.old_install('agy', 'memory', tag=previous)
+        self.old_install('codex', 'dashboard', tag=previous)
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(self.inventory()['dashboard_clients'], ['codex'])
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+
     def test_genuine_opencode_agy_doc_and_all_memory_proof(self):
         self.old_install('opencode,agy', 'doc-harness,dashboard')
         self.assertEqual(self.inventory()['dashboard_clients'], ['agy', 'opencode'])
