@@ -231,6 +231,8 @@ if records "$DASHBOARD_ENTRY" || records "$DASHBOARD_APP"; then
   if $DRY_RUN; then
     dash_status="$(PYTHONDONTWRITEBYTECODE=1 python3 "$DASHBOARD_ENTRY" status)"
     printf '  dashboard: %s\n' "$dash_status"
+  elif $BUDGET_LOCKED; then
+    PA2S_DASHBOARD_RESTORE_FD=9 PYTHONDONTWRITEBYTECODE=1 python3 "$DASHBOARD_ENTRY" stop
   else
     PYTHONDONTWRITEBYTECODE=1 python3 "$DASHBOARD_ENTRY" stop
   fi
