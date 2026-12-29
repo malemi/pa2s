@@ -572,9 +572,10 @@ Pick the workflow for your client and task:
   installed client/feature groups, including different feature selections for
   different clients. It keeps active memory hooks active and dormant hooks
   dormant and retains the chosen optional features. Activating a dormant
-  service requires a separate explicit action. The preview reports
-  planned dashboard suspension and restoration, and provides public recovery
-  commands for remaining apply preconditions. A verified running dashboard is
+  service requires a separate explicit action. Preview and apply report the
+  current client and phase, with elapsed-time messages during slow installer
+  steps. The preview reports planned dashboard suspension and restoration and
+  public recovery commands for remaining apply preconditions. A verified running dashboard is
   stopped and restarted automatically, with its routing and original port.
   Finish active board waits and sends, stop the router if active, pause
   supervision writers, and resolve any unverified service status as reported.

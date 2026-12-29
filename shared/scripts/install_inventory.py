@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from typing import NamedTuple
 
 CLIENTS = ('claude', 'codex', 'opencode', 'agy')
@@ -1282,8 +1284,29 @@ def explicit_bootstrap_command(*args):
 
 
 def run_installer(command, phase, env, *, capture=False, extra=(), pass_fds=()):
-    result = subprocess.run([*command, *extra], stdin=subprocess.DEVNULL, env=env,
-                            pass_fds=pass_fds, capture_output=capture, text=capture, check=False)
+    client = command[command.index('--environment') + 1]
+    label = {
+        'inventory': f'Planning retained assets for {client}',
+        'preflight': f'Checking update prerequisites for {client}',
+        'apply': f'Installing and verifying {client}',
+    }[phase]
+    print(f'PA²S: {label}...', file=sys.stderr, flush=True)
+    finished = threading.Event()
+    started = time.monotonic()
+
+    def report_progress():
+        while not finished.wait(10):
+            elapsed = int(time.monotonic() - started)
+            print(f'PA²S: Still working: {label} ({elapsed}s elapsed).', file=sys.stderr, flush=True)
+
+    reporter = threading.Thread(target=report_progress, daemon=True)
+    reporter.start()
+    try:
+        result = subprocess.run([*command, *extra], stdin=subprocess.DEVNULL, env=env,
+                                pass_fds=pass_fds, capture_output=capture, text=capture, check=False)
+    finally:
+        finished.set()
+        reporter.join()
     if result.returncode:
         if capture:
             diagnostics = [row for row in result.stdout.splitlines() if not row.startswith(('PA2S-INVENTORY\t', 'PA2S-RETIRABLE\t'))]
@@ -1291,7 +1314,6 @@ def run_installer(command, phase, env, *, capture=False, extra=(), pass_fds=()):
                 print('\n'.join(diagnostics), file=sys.stderr)
             if result.stderr:
                 print(result.stderr.rstrip(), file=sys.stderr)
-        client = command[command.index('--environment') + 1]
         raise UpdateRefusal(f'{client} update {phase} failed (exit {result.returncode}). Follow the recovery action above, then retry:\n  {retry_command()}')
     return result
 

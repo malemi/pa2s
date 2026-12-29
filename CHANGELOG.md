@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- Preserving updates show the current client and phase, with elapsed-time messages during slow installer steps.
+
 ## v9.30.0 — 2026-12-29
 
 - Preserving updates automatically suspend and restore verified running dashboards, including custom homes, with recovery after interrupted or partial updates.

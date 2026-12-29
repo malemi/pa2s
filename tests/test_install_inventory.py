@@ -81,6 +81,41 @@ class InstallInventoryTests(unittest.TestCase):
     def inventory(self):
         return MODULE.observe(self.home, self.kit)
 
+    def test_preserving_update_reports_progress_before_slow_preflight_finishes(self):
+        self.install('codex', 'memory')
+        before = MODULE.groups(self.inventory())
+        fixture_bin = Path(self.scratch.name) / 'fixture-bin'
+        bash = fixture_bin / 'bash'
+        real_bash = shutil.which('bash')
+        bash.write_text('#!/bin/sh\ncase " $* " in\n'
+                        '*install.sh*--dry-run*) sleep 12 ;;\n'
+                        'esac\nexec "$PA2S_TEST_REAL_BASH" "$@"\n')
+        bash.chmod(0o700)
+        env = {**self.env, 'PA2S_TEST_REAL_BASH': real_bash}
+        progress_log = Path(self.scratch.name) / 'progress.log'
+        with progress_log.open('wb') as stream:
+            process = subprocess.Popen(['sh', str(ROOT / 'get.sh'), '--preserve-installed', '--yes'],
+                                       cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
+            try:
+                deadline = time.monotonic() + 40
+                heartbeat = 'Still working: Checking update prerequisites for codex'
+                while process.poll() is None and heartbeat not in progress_log.read_text():
+                    if time.monotonic() >= deadline:
+                        self.fail(progress_log.read_text())
+                    time.sleep(0.1)
+                output = progress_log.read_text()
+                self.assertIn('Planning retained assets for codex', output)
+                self.assertIn('Checking update prerequisites for codex', output)
+                self.assertIn(heartbeat, output)
+                self.assertIsNone(process.poll(), 'Heartbeat appeared only after the update completed')
+                self.assertEqual(process.wait(timeout=45), 0, progress_log.read_text())
+                self.assertIn('Installing and verifying codex', progress_log.read_text())
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        self.assertEqual(MODULE.groups(self.inventory()), before)
+
     def test_dashboard_conflict_recovery_diagnostics_and_absent_lock_read_only_status(self):
         self.install('codex', 'dashboard')
         lock = self.kit / '.ai-budget.lock'
