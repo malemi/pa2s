@@ -23,6 +23,13 @@ with equivalent nested history reproduces the preserving refusal against the
 attached v9.29.0 bootstrap. Keep the published release and original diagnosis
 intact. Live verification remains read-only throughout this task.
 
+The [active-service amendment](../briefs/2026-12-29-first-preserving-upgrade.md)
+at `35898b8` is approved by both original brief reviewers and the lead after
+the actual M2 preview fails on dashboard quiescence. The legacy inventory
+milestone is approved at `cfcb4a8` and integrated at `dd7982a`. Its exact
+review and evidence remain valid historical records. Obtain fresh plan
+amendment approval before the additional implementation.
+
 ## Milestones and ownership
 
 | Milestone | Deliverable | Owner and dependency |
@@ -283,6 +290,115 @@ the actual public bootstrap read-only preserving preview against the existing
 legacy installation with the same no-write checks. Record actual publication and
 verification separately from candidate evidence. The live upgrade remains outside
 this task.
+
+## Active-service preview amendment
+
+The actual M2 release-shaped live read-only preview at `cfcb4a8` establishes
+copy mode, all four dashboard clients and exact retained groups, with no
+inventory issues or retirement. It exits 1 in the first group's installer
+because the installed dashboard is active. The before/after manifest, owned
+files, configuration, activation, cron and runtime metadata are unchanged.
+A separate actual read-only service probe confirms one active dashboard and
+no active board router, board command, supervision writer or pending legacy
+migration. An isolated actual preserving preview with both router and dashboard
+active likewise refuses at the first service guard, leaving configuration
+unchanged. Complete all-group preview and later instruction-block checks are
+still unverified on the live installation. Retain the actual failure records.
+
+### Renewed M1 — Explicit preview and mutation preflight
+
+The implementation worker owns the minimal change in
+`shared/scripts/install_inventory.py`, `install.sh`, and focused tests, with
+`get.sh` changes only if required by the established entry point. Reuse the
+installer's current `WRITER_QUIESCENCE` checks and the read-only
+`path_migration_state.active_processes`, `board_router_plan` and
+`dashboard_plan` helpers. Keep the existing feature and installed-root
+conditions and explicit state-root overrides. The predecessor directory
+migration branch, its recovery and its quiescence transactions remain unchanged.
+
+- `update(..., dry_run=...)` already builds the complete installer group list,
+  compares all selected and omitted assets and runs each child's `--dry-run`
+  before any write. Differentiate a caller-requested preview from these strict
+  internal apply preflights. The existing `PA2S_PREVIEW=1` convention can
+  carry this distinction. The updater derives the child environment from its
+  explicit `dry_run` argument, authoritatively setting the preview mode for
+  the user preview and clearing any inherited preview flag for all strict
+  apply preflights and actual group installs. Pass explicit environments
+  to child subprocesses, including neutral path-inventory calls. Keep the
+  existing forwarding of other required variables and owned-update lock
+  descriptors. An inherited preview flag must never relax a real apply.
+- In the actual read-only preserving preview only, evaluate the applicable
+  quiescence checks and report active services and inability to establish
+  quiescence as specific preconditions for apply. Identify the board router or
+  board command (finish waits/sends and stop the router), supervision writer
+  (pause it), and dashboard (stop it and restart after update), including
+  read-only status or identity verification failures. Where several services
+  block the update, report the applicable actions even if an earlier check
+  already reports one. Do not start, stop, signal, repair or initialize a
+  service or its data. Preserve credential-free status output. A valid preview
+  can finish successfully despite these service preconditions. Keep unrelated
+  ownership/receipt, selected/omitted asset, instruction-block, migration and
+  process-data safety failures visible and fatal where already required.
+  Catch the narrow service-quiescence refusal or unavailable-status cases,
+  without converting unrelated exceptions or unsuccessful probes into verified
+  ownership or quiescence. Preserve ordinary explicit installer behavior.
+- For an actual preserving apply, keep strict quiescence checks in every
+  internal group preflight before the first installed write or budget lock
+  preparation. The later-group guard cannot be bypassed because an earlier
+  group's preflight succeeds. Keep the strict recheck immediately before the
+  relevant group's actual mutation, including process identity and uncertain
+  status refusal, even if a service starts after the all-group check. Preserve
+  all existing raw manifest, receipt, effective ownership, occupied-target and
+  lock-boundary rechecks. Do not stop services as part of the update and do not
+  weaken safety checks shared with path migration.
+
+Use the existing installation and service fixtures for actual isolated
+bootstrap/installer invocations. Verify read-only preserving preview success
+and specific apply guidance with a genuine running installed dashboard, a
+real board router, an active board command (such as a finite wait), and an
+active supervision writer. Exercise simultaneous blockers and service status
+or process identity that cannot be established, including applicable custom
+roots. For each, the actual apply must refuse before any installed or state
+writes and keep the service unchanged. The isolated uneven group case must
+include an earlier group that does not trigger the service fence and a later
+group that does; the earlier group must not commit before the strict later
+preflight refusal. Repeat the strict apply with inherited `PA2S_PREVIEW=1`
+and verify it still refuses. Retain changed-asset/ownership and failed-status
+negative checks, review unchanged migration/explicit installer behavior, and
+use a controlled service-start boundary to exercise the per-group mutation
+recheck. Stop or finish only task-owned fixture services through ordinary
+commands and verify full preserving apply then passes. Compare manifest,
+receipt, installed files, configuration, registration/activation, service
+identity and runtime metadata around preview/refused apply, with no in-progress
+temporary state retained as proof. Run affected focused inventory/install,
+board/dashboard/supervision service and migration tests as needed; reuse
+previous results for unchanged paths. Obtain renewed integration review from
+the same M1 reviewer before M2 resumes.
+
+### Renewed M2, M3 and durable contract
+
+The verification worker reruns the actual release-shaped candidate preserving
+preview against the live current-root copy installation under the read-only
+fixture boundary, with the installed dashboard still running. Require exit 0,
+specific apply stop guidance, exact all-four dashboard and uneven feature
+groups, complete all-group planning, no unwanted retirement, unchanged
+manifest/receipt/owned content, activation/registrations, foreign configuration
+and runtime state. Record actual service identity before and after without
+printing credentials. No live stop, update or state migration is authorized.
+
+Retain previous approved legacy inventory/source verification and any actual
+isolated full or uneven preserving journeys only where exact source and call
+path remain applicable. Rerun the affected preview/apply and multi-group retry
+paths on the new candidate, including the ordinary quiesced isolated completion
+of every changed service path. Completeness of the earlier M2 requirements
+remains open until the independent M2 reviewer approves actual evidence and
+durable documentation. The maintenance guide presents preview before quiescing
+services and explains the specific apply actions, continued strict refusal and
+retry, bounded historical inference and protection of known selections. Report
+the previous refusal and new result separately. Use the existing M3 closure,
+fresh final review and exact release/publication gates only after both amended
+milestones pass. Repeat the public live read-only preview after release and keep
+the installed dashboard and other live services unchanged throughout.
 
 ## Failure and rollback
 
