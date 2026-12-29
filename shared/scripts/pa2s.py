@@ -106,8 +106,14 @@ def installation_recovery(inventory):
     if pending_dashboard_fence():
         return ('A dashboard launcher transition needs recovery. Preview its ownership and then apply the preserving update.',
                 [public_command('update', '--dry-run'), public_command('update')])
+    conflict = ''
+    if set(inventory['issue_codes']) & {'receipt-unverified', 'asset-changed', 'previous-partial-install', 'inventory-unreadable'}:
+        receipt = f'Installation receipt: {KIT / "installation.json"}. ' if 'receipt-unverified' in inventory['issue_codes'] else ''
+        conflict = (receipt + 'Move the conflicting asset to a safe new location outside the PA²S installation directories, '
+                    'or save a separate copy and restore the exact recorded asset at its original path. Keep existing backups. '
+                    f'Inspect the installation with {public_command("status")}. ')
     if inventory['selection_known'] and inventory['mode'] == 'copy':
-        return ('Inspect incomplete ownership with the preview below; resolve the reported assets before updating.',
+        return (conflict + 'Inspect incomplete ownership with the preview below; resolve the reported assets before updating.',
                 [public_command('update', '--dry-run')])
     selections = groups({**inventory, 'selection_known': True}) if inventory['pairs'] else []
     unknown_dashboard = 'dashboard-selection-unknown' in inventory['issue_codes']
@@ -123,13 +129,15 @@ def installation_recovery(inventory):
         commands = [shlex.join(['./install.sh', '--environment', clients, '--features', features,
                                '--mode', 'symlink', '--on-exist', 'backup', '--yes']) for clients, features in selections]
     else:
-        action = ('Resolve installation ownership and confirm all retained selections before running the relevant '
+        action = (conflict + 'Resolve installation ownership and confirm all retained selections before running the relevant '
                   'commands below. Replace every CHOOSE placeholder; run no command with guessed selections.')
         commands = [f'curl -fsSL {BOOTSTRAP} | sh -s -- ' + shlex.join(['--clients', clients, '--features', features, '--yes', '--dry-run'])
                     for clients, features in selections]
         if unknown_dashboard:
             action += (' Confirm the intended dashboard clients in the dashboard-only command, preview, then repeat it without --dry-run. '
                        f'Retry the preserving preview after the explicit recovery: {public_command("update", "--dry-run")}.')
+        elif conflict:
+            action += f' Retry the preserving preview after resolving the conflict: {public_command("update", "--dry-run")}. '
     return action, commands
 
 

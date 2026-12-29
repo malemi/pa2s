@@ -43,6 +43,22 @@ def _load_dashboard_pkg():
     return srv_mod
 
 
+def _read_only_invocation(argv):
+    if not argv or '--help' in argv or '-h' in argv:
+        return True
+    values = ('--dashboard-home', '--board-home', '--host', '--port', '--supervision-state-dir')
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument in values:
+            index += 2
+        elif argument == '--json' or any(argument.startswith(option + '=') for option in values):
+            index += 1
+        else:
+            return argument == 'status'
+    return True
+
+
 @contextlib.contextmanager
 def _launcher_update_lock():
     logical = Path(os.path.abspath(__file__))
@@ -53,7 +69,20 @@ def _launcher_update_lock():
     inherited = os.environ.get('PA2S_DASHBOARD_RESTORE_FD')
     if inherited is not None and not inherited.isdecimal():
         raise RuntimeError('cannot verify the dashboard update lock')
-    fd = int(inherited) if inherited is not None else os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    read_only = inherited is None and _read_only_invocation(sys.argv[1:])
+    if inherited is not None:
+        fd = int(inherited)
+    else:
+        flags = os.O_RDONLY if read_only else os.O_CREAT | os.O_RDWR
+        try:
+            fd = os.open(lock_path, flags | os.O_NOFOLLOW, 0o600)
+        except FileNotFoundError:
+            if not read_only:
+                raise
+            yield None
+            if os.path.lexists(lock_path):
+                raise RuntimeError('PA²S update state changed during dashboard inspection; wait, then retry pa2s dashboard status')
+            return
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1

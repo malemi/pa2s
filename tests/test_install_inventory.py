@@ -81,6 +81,46 @@ class InstallInventoryTests(unittest.TestCase):
     def inventory(self):
         return MODULE.observe(self.home, self.kit)
 
+    def test_dashboard_conflict_recovery_diagnostics_and_absent_lock_read_only_status(self):
+        self.install('codex', 'dashboard')
+        lock = self.kit / '.ai-budget.lock'
+        self.assertTrue(lock.is_file())
+        lock.unlink()
+        before = self.snapshot()
+        launcher = self.bin / 'pa2s'
+        self.assertIn('stopped', self.run_command(launcher, 'dashboard', 'status'))
+        custom = Path(self.scratch.name) / 'uninitialized-dashboard'
+        value = json.loads(self.run_command(launcher, 'dashboard', '--dashboard-home', custom, '--json', 'status'))
+        self.assertFalse(value['running'])
+        self.assertFalse(custom.exists())
+        self.assertIn('usage:', self.run_command(launcher, 'dashboard', 'start', '--help'))
+        self.assertIn('usage:', self.run_command(launcher, 'dashboard', '--help'))
+        self.run_command(launcher, 'status', '--json')
+        self.assertFalse(lock.exists())
+        self.assertEqual(self.snapshot(), before)
+
+        for asset in (self.kit / 'dashboard_app/server.py', self.kit / MODULE.RECEIPT):
+            with self.subTest(asset=asset):
+                original = asset.read_bytes()
+                asset.write_bytes(original + b'\nlocal conflict\n')
+                snapshot = self.snapshot()
+                output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes', expected=1)
+                self.assertIn('modified or foreign asset:', output)
+                self.assertIn('Move the conflicting asset to a safe new location', output)
+                self.assertIn('restore the exact recorded asset at its original path', output)
+                self.assertTrue('pa2s status' in output or '--maintenance status' in output)
+                self.assertIn('--preserve-installed', output)
+                self.assertIn('--dry-run', output)
+                self.assertEqual(self.snapshot(), snapshot)
+                output = self.run_command(launcher, 'update', '--dry-run', '--yes', expected=1)
+                self.assertIn('Move the conflicting asset to a safe new location', output)
+                self.assertIn('pa2s status', output)
+                self.assertIn('pa2s update', output)
+                self.assertIn('--dry-run', output)
+                self.assertEqual(self.snapshot(), snapshot)
+                asset.write_bytes(original)
+                self.assertFalse(lock.exists())
+
     def test_exact_selection_update_and_uninstall(self):
         self.install('codex', 'memory,board')
         output = self.install('claude', 'memory,dashboard')

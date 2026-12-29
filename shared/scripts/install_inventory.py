@@ -47,6 +47,10 @@ class Refusal(RuntimeError):
     pass
 
 
+class UpdateRefusal(Refusal):
+    pass
+
+
 def exists(path: Path) -> bool:
     return path.exists() or path.is_symlink()
 
@@ -1205,12 +1209,13 @@ def groups(inventory: dict) -> list[tuple[str, str]]:
             instructions.append('Recorded selections (retain these exact groups):')
             instructions.extend('  ' + shlex.join(['--clients', clients, '--features', features]) for clients, features in known)
         if 'dashboard-selection-unknown' in inventory['issue_codes']:
-            instructions.extend(['Confirm the dashboard clients and run the explicit bootstrap with:',
-                                 '  --clients CHOOSE_CLIENTS --features dashboard --yes --dry-run',
-                                 'Replace CHOOSE_CLIENTS with the intended dashboard clients, then repeat without --dry-run and retry the preserving preview.'])
+            instructions.extend(['Confirm the dashboard clients and replace CHOOSE_CLIENTS in this preview:',
+                                 '  ' + explicit_bootstrap_command('--clients', 'CHOOSE_CLIENTS', '--features', 'dashboard', '--yes', '--dry-run'),
+                                 'Repeat without --dry-run to confirm that selection, then retry the preserving preview:'])
         else:
-            instructions.append('Resolve the reported ownership or receipt issues, then use the explicit bootstrap with retained --clients and --features selections.')
-        raise Refusal('\n'.join(instructions))
+            instructions.append('Keep changed or foreign assets in a separate safe location. Restore exact recorded assets and the receipt if possible, or confirm the retained client and feature selections for an explicit bootstrap.')
+        instructions.extend(['  ' + maintenance_command('status'), '  ' + retry_command(dry_run=True)])
+        raise UpdateRefusal('\n'.join(instructions))
     mapping = {}
     for client in CLIENTS:
         features = set(inventory['pairs'][client]) - {'dashboard'}
@@ -1226,7 +1231,7 @@ def installer_command(source: Path, clients: str, features: str) -> list[str]:
             '--mode', 'copy', '--on-exist', 'backup', '--yes', '--owned-update']
 
 
-def retry_command(dry_run=False):
+def retry_command(dry_run=False, retire_assets=None):
     entry = os.environ.get('PA2S_UPDATE_ENTRY')
     ref = os.environ.get('PA2S_UPDATE_REF') or os.environ.get('PA2S_REF')
     args = ['update'] if entry else ['--preserve-installed']
@@ -1234,8 +1239,10 @@ def retry_command(dry_run=False):
         args.extend(('--ref', ref))
     if os.environ.get('PA2S_UPDATE_YES') == '1':
         args.append('--yes')
-    for path in os.environ.get('PA2S_UPDATE_RETIRE_ASSETS', '').splitlines():
-        args.extend(('--retire-asset', path))
+    if retire_assets is None:
+        retire_assets = os.environ.get('PA2S_UPDATE_RETIRE_ASSETS', '').splitlines()
+    for path in retire_assets:
+        args.extend(('--retire-asset', str(path)))
     if dry_run:
         args.append('--dry-run')
     if entry:
@@ -1249,6 +1256,31 @@ def maintenance_command(*args):
     return 'curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- ' + shlex.join(['--maintenance', *args])
 
 
+def recovery_steps(action, *, retire_assets=None):
+    return (f'{action}\nThen inspect the installation and preview the preserving update:\n'
+            f'  {maintenance_command("status")}\n  {retry_command(dry_run=True, retire_assets=retire_assets)}\n'
+            'Apply only after the preview reports the intended selections and no unresolved conflicts.')
+
+
+def recovery_refusal(message, action, *, retire_assets=None):
+    return UpdateRefusal(f'{message}\n{recovery_steps(action, retire_assets=retire_assets)}')
+
+
+def asset_conflict(path):
+    return recovery_refusal(
+        f'Update refused; modified or foreign asset: {path}.',
+        'Move the conflicting asset to a safe new location outside the PA²S installation directories, '
+        'or save a separate copy and restore the exact recorded asset at its original path. Keep existing backups.'
+    )
+
+
+def explicit_bootstrap_command(*args):
+    ref = os.environ.get('PA2S_UPDATE_REF') or os.environ.get('PA2S_REF')
+    options = ['--ref', ref] if ref else []
+    return ('curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- '
+            + shlex.join([*options, *args]))
+
+
 def run_installer(command, phase, env, *, capture=False, extra=(), pass_fds=()):
     result = subprocess.run([*command, *extra], stdin=subprocess.DEVNULL, env=env,
                             pass_fds=pass_fds, capture_output=capture, text=capture, check=False)
@@ -1260,7 +1292,7 @@ def run_installer(command, phase, env, *, capture=False, extra=(), pass_fds=()):
             if result.stderr:
                 print(result.stderr.rstrip(), file=sys.stderr)
         client = command[command.index('--environment') + 1]
-        raise Refusal(f'{client} update {phase} failed (exit {result.returncode}). Resolve the message above, then retry:\n  {retry_command()}')
+        raise UpdateRefusal(f'{client} update {phase} failed (exit {result.returncode}). Follow the recovery action above, then retry:\n  {retry_command()}')
     return result
 
 
@@ -1276,7 +1308,7 @@ def verify_dashboard_assets(kit):
     for path in (kit / 'dashboard', kit / 'dashboard_app'):
         entry = entries.get(path)
         if not entry or entry[1] != 'copy' or not unchanged(path, entry):
-            raise Refusal(f'Cannot verify ownership of installed dashboard asset: {path}. Inspect installation status and resolve the asset conflict before retrying:\n  {maintenance_command("status")}\n  {retry_command()}')
+            raise asset_conflict(path)
 
 
 def dashboard_fence_path(kit):
@@ -1289,8 +1321,8 @@ def checked_private_file(path):
 
 
 def fence_conflict(path):
-    return Refusal(f'Dashboard launcher recovery is pending; preserve the conflicting recovery files at {path}. '
-                   f'Inspect installation status, resolve the reported ownership conflict, then run:\n  {maintenance_command("status")}\n  {retry_command()}')
+    return recovery_refusal(f'Dashboard launcher recovery is pending; conflicting recovery files at {path}.',
+                            'Preserve the recovery files and conflicting assets separately. Restore the verified original launcher or receipt from a known good copy before retrying.')
 
 
 def read_dashboard_fence(kit):
@@ -1647,16 +1679,16 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
             recover_dashboard_fence(kit)
     receipt_path = kit / RECEIPT
     if exists(receipt_path) and not receipt_owned(kit):
-        raise Refusal(f'Update refused; modified or foreign asset: {receipt_path}. Resolve the occupied path explicitly before retrying.')
+        raise asset_conflict(receipt_path)
     inventory = observe(Path.home(), kit)
     if inventory['mode'] != 'copy':
         if inventory['source_backed']:
-            raise Refusal('Cannot update via copy bootstrap: restore the original checkout and run pa2s update --dry-run or explicitly reinstall the retained selections in symlink mode.')
+            raise UpdateRefusal('Cannot update via copy bootstrap. Restore the original checkout and run the symlink update preview:\n  pa2s update --dry-run\nInspect the recorded source and selections with:\n  ' + maintenance_command('status'))
         groups(inventory)  # Detailed reason when ownership or selection is unknown.
-        raise Refusal('Cannot update via copy bootstrap: installation is not an established copy installation')
+        raise recovery_refusal('Cannot update via copy bootstrap: installation is not an established copy installation.', 'Restore the recorded installation or confirm the desired client and feature selections for an explicit bootstrap.')
     commands = [installer_command(source, clients, features) for clients, features in groups(inventory)]
     if not commands:
-        raise Refusal('No installed selections to update')
+        raise UpdateRefusal('No installed selections to update. Preview an installation with the intended choices:\n  ' + explicit_bootstrap_command('--dry-run'))
     manifest = kit / 'installed.tsv'
     raw_manifest = manifest.read_bytes()
     rows = manifest_rows(manifest)
@@ -1670,18 +1702,24 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
         retirement.update(retired)
     expected = set(target)
     if not expected:
-        raise Refusal('target installer yielded no supported selections')
+        raise recovery_refusal('Target installer yielded no supported selections.', 'Select a release which supports the recorded installed clients and features with --ref, or explicitly confirm your intended selections.')
     known_extra = {kit / RECEIPT, Path.home() / '.local/bin/pa2s', kit / 'agy-AGENTS.block.sha256'}
     if retirement & expected:
-        raise Refusal('Target installer selected the same asset for install and retirement')
+        raise recovery_refusal('Target installer selected the same asset for install and retirement.', 'Use a target release with a consistent installation plan. Do not remove the conflicting asset while the target selects it.')
     for path in explicit_retire:
         if (not path.is_absolute() or path != Path(os.path.normpath(path)) or not path.is_relative_to(Path.home()) or path in expected | known_extra
                 or path in retirement or path not in entries or entries[path][1] == 'retired'):
-            raise Refusal(f'Explicit retirement requires an omitted, currently recorded asset: {path}')
+            raise recovery_refusal(f'Explicit retirement requires an omitted, currently recorded asset: {path}',
+                                   'Remove the invalid retirement option; the preview below excludes it.',
+                                   retire_assets=[value for value in explicit_retire if value != path])
         if any(other != path and other.is_relative_to(path) for other in expected | known_extra | set(entries)):
-            raise Refusal(f'Explicit retirement cannot contain another installed asset: {path}')
+            raise recovery_refusal(f'Explicit retirement cannot contain another installed asset: {path}',
+                                   'Remove this retirement option. The preview below excludes it.',
+                                   retire_assets=[value for value in explicit_retire if value != path])
         if any(path.is_relative_to(other) for other in expected | known_extra):
-            raise Refusal(f'Explicit retirement cannot remove part of a selected install asset: {path}')
+            raise recovery_refusal(f'Explicit retirement cannot remove part of a selected install asset: {path}',
+                                   'Remove this retirement option. The preview below excludes it.',
+                                   retire_assets=[value for value in explicit_retire if value != path])
         retirement.add(path)
         commands[0].extend(('--retire-asset', str(path)))
     # All groups are checked against the current installation before any writes.
@@ -1692,28 +1730,17 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
                     continue  # alias never displaces a foreign command
                 if path == kit / RECEIPT and receipt_owned(kit):
                     continue
-                raise Refusal(f'Update refused; modified or foreign asset: {path}. Resolve the occupied path explicitly before retrying.')
+                raise asset_conflict(path)
     verify_occupied()
     omitted = sorted(path for path, entry in entries.items()
                      if entry[1] != 'retired' and path not in expected | known_extra | retirement)
     if omitted:
         paths = '\n'.join(f'  {path}' for path in omitted)
-        retire_options = [option for path in (*explicit_retire, *omitted) for option in ('--retire-asset', str(path))]
-        launcher = os.environ.get('PA2S_UPDATE_ENTRY')
-        if launcher:
-            preview = [launcher, 'update']
-            if os.environ.get('PA2S_UPDATE_REF'):
-                preview.extend(('--ref', os.environ['PA2S_UPDATE_REF']))
-            if os.environ.get('PA2S_UPDATE_YES') == '1':
-                preview.append('--yes')
-            instruction = 'Run this preview:\n  ' + shlex.join([*preview, *retire_options, '--dry-run'])
-        else:
-            instruction = ('Rerun the original get.sh invocation, keeping its ref and source options. '
-                           'Pass these options (after `sh -s --` when piping the bootstrap):\n  ' +
-                           shlex.join(['--preserve-installed', *retire_options, '--dry-run']))
-        raise Refusal(f'Installed assets omitted from the target:\n{paths}\n'
-                      f'{instruction}\nThen repeat without --dry-run to confirm retirement. Unchanged assets are backed up; '
-                      'modified or foreign assets must be resolved separately.')
+        instruction = retry_command(dry_run=True, retire_assets=(*explicit_retire, *omitted))
+        raise UpdateRefusal(f'Installed assets omitted from the target:\n{paths}\n'
+                            f'If these assets should be retired, run this preview:\n  {instruction}\n'
+                            'Then repeat without --dry-run to confirm retirement. Unchanged assets are backed up; '
+                            'modified or foreign assets must be preserved separately before retrying.')
     retired_before = {path: entries.get(path) for path in retirement if exists(path)}
     journal = kit / '.dashboard-update.json'
     server = dashboard_module(source, kit) if exists(kit / 'dashboard') or exists(journal) else None
@@ -1752,7 +1779,7 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
         if (manifest.read_bytes() != raw_manifest or current_rows != rows or effective_entries(current_rows) != entries
                 or (item_digest(receipt_path) if exists(receipt_path) else None) != receipt_digest
                 or observe(Path.home(), kit) != inventory):
-            raise Refusal('Installation changed during update preflight; retry')
+            raise recovery_refusal('Installation changed during update preflight; retry.', 'Finish the concurrent installation or settings change, then retry using the new installation state.')
         verify_occupied()
         environment = dict(os.environ)
         environment.pop('PA2S_PREVIEW', None)
@@ -1770,23 +1797,23 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
                 reconcile_dashboard()
             final = observe(Path.home(), kit)
             if groups(final) != groups(inventory):
-                raise Refusal('Update selection verification failed; inspect pa2s status before retrying')
+                raise recovery_refusal('Update selection verification failed.', 'Compare current client and feature selections with the intended retained selections. Restore any missing recorded assets or confirm an explicit reinstall.')
             final_entries = effective_entries(manifest_rows(kit / 'installed.tsv'))
             for path in expected:
                 if path not in final_entries or not unchanged(path, final_entries[path]) or not same_content(target[path], path):
-                    raise Refusal(f'Updated asset verification failed: {path}')
+                    raise recovery_refusal(f'Updated asset verification failed: {path}', 'Preserve any unexpected content separately. Restore the exact recorded asset or resolve the occupied path before retrying.')
             for path in retirement:
                 entry = final_entries.get(path)
                 if not entry or entry[1] != 'retired' or exists(path):
-                    raise Refusal(f'Asset retirement verification failed: {path}')
+                    raise recovery_refusal(f'Asset retirement verification failed: {path}', 'Preserve the occupied path and any recorded backup. Resolve the retirement conflict before retrying.')
                 if path in retired_before:
                     backup = Path(entry[4])
                     original = retired_before[path]
                     if (not entry[4] or not original or not unchanged(backup, original)):
-                        raise Refusal(f'Retired asset backup verification failed: {path}')
+                        raise recovery_refusal(f'Retired asset backup verification failed: {path}', 'Keep the recorded backup and original path unchanged until their recorded content can be restored.')
             release = os.environ.get('PA2S_INSTALL_RELEASE')
             if release and final['release'] != release:
-                raise Refusal('Installed release provenance is incomplete; inspect pa2s status before retrying')
+                raise recovery_refusal('Installed release provenance is incomplete.', 'Keep the recorded selections and resolve any missing or changed installed assets before retrying.')
 
 
 
@@ -1820,8 +1847,13 @@ def main() -> int:
     except subprocess.CalledProcessError as error:
         print(f'PA²S: a maintenance command failed (exit {error.returncode}). Review the message above and retry:\n  {retry_command()}', file=sys.stderr)
         return 1
+    except UpdateRefusal as error:
+        print(f'PA²S: {error}', file=sys.stderr)
+        return 1
     except (OSError, ValueError, RuntimeError) as error:
         print(f'PA²S: {error}', file=sys.stderr)
+        if args.action == 'update':
+            print(recovery_steps('Preserve the reported files and finish any conflicting operation. Restore valid recorded content or resolve the reported service and ownership issue before retrying.'), file=sys.stderr)
         return 1
     return 0
 
