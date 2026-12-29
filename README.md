@@ -63,10 +63,20 @@ pa2s update --dry-run
 ```
 
 Status works offline and creates no session store. `pa2s update` updates the
-verified installed selections on a copy installation. If your shell cannot
-find `pa2s`, use `~/.config/pa2s/pa2s` directly. An earlier installation without
-the launcher needs one explicit bootstrap upgrade with your retained clients
-and features. See the [maintenance guide](docs/user-guide.md#8-commands-update-troubleshoot--uninstall).
+verified installed selections on a copy installation. Review the preview's
+service preconditions and resolve them before applying. If your shell cannot
+find `pa2s`, use `~/.config/pa2s/pa2s` directly. For an older copy installation
+in the current layout with a missing launcher or an earlier launcher that
+cannot establish the installed selections, start with the latest bootstrap:
+
+```sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+  sh -s -- --preserve-installed --dry-run
+```
+
+The [maintenance guide](docs/user-guide.md#8-commands-update-troubleshoot--uninstall)
+explains applying the preview, resolving ambiguous selections and handling
+earlier layouts or source-backed checkouts.
 
 <details>
 <summary><strong>Dry run, options, versions and uninstall</strong></summary>

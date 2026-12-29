@@ -138,16 +138,20 @@ handy for setup and troubleshooting in a terminal:
   reports installation, memory, optional services and project health offline.
   `pa2s --version` reports the same local version observation. No session store
   is created or imported.
-- **Update:** `pa2s update --dry-run`, then `pa2s update`, retain verified
-  selections for a copy installation. `--ref REF`, `--yes` and repeatable
+- **Update:** `pa2s update --dry-run` previews verified selections for a copy
+  installation, including service preconditions. Quiesce affected services
+  before running `pa2s update`. `--ref REF`, `--yes` and repeatable
   `--retire-asset PATH` are supported; preview any explicit retirement first.
   A symlink installation prints its manual checkout/reinstall procedure.
   Resolve refused or unknown selections using the
   [maintenance guide](user-guide.md#8-commands-update-troubleshoot--uninstall).
+- **First preserving upgrade of an older current-root copy installation:**
+  `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --preserve-installed --dry-run`
+  Review the groups, resolve apply preconditions and repeat without `--dry-run`.
+  If the inventory cannot establish the selections or predecessor paths need
+  migration, follow its explicit recovery instructions and the maintenance guide.
 - **Install defaults (`doc-harness,memory`):**
   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
-  For an older installation without the launcher, explicitly select the
-  retained clients and features instead of taking defaults.
 - **Add shared board & local `127.0.0.1` dashboard:**
   `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes`
 - **Dry run:**

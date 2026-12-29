@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **First preserving upgrade and active-service previews.** The latest bootstrap recovers verifiable legacy copy selections, including historical dashboard clients and superseded nested asset records, and retains proven choices across multi-group retries. Ambiguous selections and genuine ownership conflicts provide actionable recovery instructions. A preserving preview reports active or unverified service apply preconditions without stopping services. Actual updates still require the strict all-group quiescence check before writing installed assets and recheck each group before replacement. Existing activation settings are preserved.
+
 ## v9.29.0 — 2026-12-28
 
 - **One terminal command for maintenance.** `pa2s help`, `pa2s status` and `pa2s --version` discover and inspect an installation offline; `status --json` reports safe observations without importing sessions or opening stores. `pa2s update` preserves verified client and feature selections on copy installations, with explicit retirement previews and safe source-backed recovery instructions. The maintained launcher remains available when no suitable PATH entry exists.

@@ -49,6 +49,7 @@ Pass flags after `sh -s --`:
 - `--features LIST` — comma-separated features or `all` (default: `doc-harness,memory`; add `board`, `dashboard`, `workers`, and `supervision` for multi-client coordination, the `127.0.0.1` dashboard, OpenCode `execute` role, and cross-runtime supervision).
 - `--activate-memory` / `--no-activate-memory` — enable or keep automatic hooks dormant without prompting (`--no-activate-memory` leaves already-active hooks enabled on re-install).
 - `--yes` — non-interactive install (keeps hooks dormant on a fresh install unless `--activate-memory` is also set; preserves existing active hooks on re-install).
+- `--preserve-installed` — update the verified client and feature selections of an existing copy installation in the current layout, including older installations without the maintenance launcher. Combine with `--dry-run` to preview.
 - `--dry-run` — downloads the kit to a temporary directory and runs its installer in report-only
   mode: it executes the downloaded code and writes nothing to your configuration.
 - `--verbose` — list per-file installation details and verification output.
@@ -555,19 +556,35 @@ Pick the workflow for your client and task:
   establish that it matches the current hook definition; review `/hooks` in Codex.
   `pa2s status --json` provides the same safe observations in structured form.
   `pa2s --version` reports the same locally established version.
-- **Update a copy installation:** close older coding sessions and quiesce
-  incompatible running board router, wait commands, dashboard or supervision
-  writers. Preview, then apply:
+- **Update a copy installation:** preview the update first, while your
+  installation is still in use:
 
   ```sh
   pa2s update --dry-run
-  pa2s update
   ```
 
   The updater downloads the release bootstrap and preserves the verified
   installed client/feature groups, including different feature selections for
-  different clients. It keeps existing activation settings and does not add
-  new client or feature selections merely because they are defaults. Use
+  different clients. It keeps active memory hooks active and dormant hooks
+  dormant and retains the chosen optional features. Activating a dormant
+  service requires a separate explicit action. The preview reports
+  applicable service preconditions for apply and
+  prints stop commands for verified running board routers and dashboards,
+  including their configured roots. Finish active board waits and sends,
+  stop the router and dashboard, pause supervision writers, and resolve any
+  unverified service status as reported. Close older coding sessions before
+  applying:
+
+  ```sh
+  pa2s update
+  ```
+
+  The apply checks every selected group for required quiescence before
+  writing installed assets and rechecks before each group's actual install.
+  If a service starts during a multi-group update, a later group may refuse
+  after earlier groups have committed. Resolve the condition, preview again
+  and retry the preserving update. Already established dashboard clients
+  remain recorded even when only some groups have published a receipt. Use
   `--ref REF` for a selected Git ref and `--yes` for non-interactive use.
   A failed download leaves the installation untouched. An inconclusive
   inventory, conflicting asset or unsupported target refuses the preserving
@@ -575,31 +592,78 @@ Pick the workflow for your client and task:
   owned asset prints a preview command with `--retire-asset PATH` (one option
   per asset). Review the preview before repeating it without `--dry-run`.
   Unchanged retired assets are backed up; resolve modified or foreign assets
-  separately. Restart clients after updating and review Codex `/hooks` when
-  definitions change.
+  separately. Restart clients and any needed services after updating and
+  review Codex `/hooks` when definitions change.
 - **Update a symlink installation:** `pa2s update` prints the checkout and
   reinstall steps for the verified selections. It does not modify the source
   checkout. Resolve local changes, close affected clients and stop incompatible
   kit services before following the procedure. If the source or selections
   cannot be established, restore or confirm them before reinstalling in symlink
   mode.
-- **First upgrade from an installation without `pa2s`:** use the bootstrap
-  with your actual retained clients and features. For example, an existing
-  Codex installation with only the default features uses:
+- **First upgrade of an older copy installation:** if a launcher is missing
+  or its earlier inventory cannot resolve the installed selections, use the
+  latest bootstrap's preserving preview for the current `~/.config/pa2s/`
+  layout:
 
   ```sh
   curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
-    sh -s -- --clients codex --features doc-harness,memory --yes
+    sh -s -- --preserve-installed --dry-run
   ```
 
-  Adapt both choices to what is installed. If different clients have different
-  features, run the explicit selection for each group. Preserve source-backed
-  installations with their local checkout procedure above. Restart clients
-  afterward. The current bootstrap also accepts `--preserve-installed` for
-  verified copy selections; if it refuses, resolve the reported ambiguity
-  before using explicit selections. For a first installation or update preview
-  through the bootstrap, `--dry-run` lists changes and `--verbose` gives the
-  per-file output.
+  Review the retained groups and apply preconditions. Once you resolve the
+  preconditions and close older coding sessions, run the same preserving
+  bootstrap without `--dry-run`:
+
+  ```sh
+  curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+    sh -s -- --preserve-installed
+  ```
+
+  The latest bootstrap reads the existing ownership history, even if an
+  earlier release did not write an installation receipt. A verified later
+  owned copy directory supersedes older nested asset records. Later child
+  records, actual ownership conflicts, historical backups and the raw
+  manifest are preserved. For a legacy global dashboard installation, the
+  inventory recognizes complete ordered installer feature blocks in the
+  supported v9.26.0–v9.28.0 layouts. These include all-client board or memory
+  blocks and `doc-harness` blocks with sufficient evidence of selected and
+  omitted client assets. It combines positively established
+  dashboard clients across batches, verified receipt records and installed
+  client-specific dashboard skills. The old manifest has no invocation ID.
+  An abort exactly between complete feature blocks can leave history
+  indistinguishable from a genuine complete run. Other partial, skipped,
+  unrecognized or older unbounded dashboard writes can leave the selection
+  unresolved unless every supported dashboard client is already positively
+  established. A partial receipt does not erase the earlier proven choices.
+
+  If the preview reports an unresolved dashboard selection, confirm all
+  intended dashboard clients (including those already established). Replace
+  `CHOOSE_CLIENTS` with the actual comma-separated client list in the
+  dashboard-only recovery preview:
+
+  ```sh
+  curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+    sh -s -- --clients CHOOSE_CLIENTS --features dashboard --yes --dry-run
+  ```
+
+  After checking the preview and quiescing affected services, repeat this
+  explicit dashboard install without `--dry-run`, then retry the preserving
+  preview. It records the confirmed selection when the installed assets are
+  verified. For other ownership or receipt conflicts, resolve the reported
+  problem and confirm the exact retained client/feature groups before using
+  the explicit bootstrap. For example, an existing Codex installation with
+  only the default features uses this preview:
+
+  ```sh
+  curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+    sh -s -- --clients codex --features doc-harness,memory --yes --dry-run
+  ```
+
+  Adapt both choices to what is installed. If clients have different features,
+  use the actual selection for each group. Repeat without `--dry-run` after
+  reviewing and resolving the preview, then restart clients. Preserve
+  source-backed installations with their local checkout procedure above.
+  Use `--verbose` for per-file installation details.
 - **Upgrade predecessor layouts:** a bootstrap update moves the default predecessor configuration, state and kit-owned
   data roots to their corresponding `pa2s` directories. The migration retains
   installed features, client hooks and activation settings, budget, ownership
@@ -608,6 +672,14 @@ Pick the workflow for your client and task:
   identifiers, including retained optional features. Locally modified or
   foreign assets are preserved. Owned cron marker and assignment migration
   preserves the schedule.
+  A preserving bootstrap refuses if predecessor roots remain or a migration
+  journal is pending. For predecessor roots, preview the explicit bootstrap
+  with `--clients RETAINED_CLIENTS --features RETAINED_FEATURES --yes --dry-run`,
+  replacing both placeholders with the actual retained selections. Review and
+  apply explicitly before retrying the preserving command. With a pending
+  journal, rerun the original explicit bootstrap with its retained client and
+  feature selections to recover that operation, then repeat the preserving
+  preview.
   When moving predecessor directories, the migration also installs required
   dependencies of retained model-budget and supervision commands. On a partial
   update of the current PA²S layout, supervision's five related resolver and
