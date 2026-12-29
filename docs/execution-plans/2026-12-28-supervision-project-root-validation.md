@@ -98,6 +98,23 @@ non-repository child correctly. Keep the foreign `/tmp/.git` untouched.
   and leave the same launcher; this is outside the approved retained
   supervision repair. Explicit board recovery on that combination is untested.
 
+- The release obligation completes with
+  [v9.29.0](https://github.com/malemi/pa2s/releases/tag/v9.29.0) at `1b3ad4e` on
+  2026-12-29. The exact [Linux/macOS
+  CI](https://github.com/malemi/pa2s/actions/runs/52413278528) passes both jobs,
+  and the normal full local release retry passes 23 shell tests and 1229 Python
+  tests (28 skipped). The initial local cache-only failure, its cleanup and
+  successful retry are recorded in the [release verification
+  results](2026-12-28-human-first-cli.md#progress). No tracked product bytes
+  change between the approved compatibility repair and tag. The actual attached
+  release probe verifies all seven selected supervision asset identities,
+  including the five resolver/cron dependency files and command reference, and
+  the offline installed board/supervision resolvers agree on both
+  malformed-marker cases (Git exits 128). Actual attached uninstall passes,
+  preserving foreign state. No live maintainer update or native model trial is
+  performed. Explicit board recovery remains unverified for the older v9.24.0
+  combination described above.
+
 ## Milestones and ownership
 
 | Milestone | Deliverable | Owner and dependency |

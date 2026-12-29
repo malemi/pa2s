@@ -73,6 +73,29 @@ status: completed
   macOS pool choice for same-commit allocation recovery. Actual release CI and
   archive checks remain required.
 
+- Release verification completes at the published [v9.29.0
+  tag](https://github.com/malemi/pa2s/releases/tag/v9.29.0), commit `1b3ad4e`, on
+  2026-12-29. Both exact [CI
+  jobs](https://github.com/malemi/pa2s/actions/runs/52413278528) pass. Linux passes
+  23 shell tests and 1229 Python tests, with 28 skips and 748 passing subtests. All 14
+  macOS steps pass on Intel macOS 15.8.3, Apple Bash 3.2.57 and Python 3.9.6. The
+  first local release run reports one board test failure due to task-generated
+  ignored Python bytecode. Removing only that cache and rerunning the unchanged
+  focused test succeeds. The normal full local retry passes 23 shell tests and
+  1229 Python tests with 28 skips, with no tracked product changes. Publication
+  and asset verification exit 0.
+- The independent release probe downloads the actual attached `get.sh` and
+  `uninstall.sh`, verifies their published SHA-256 digests and installs the
+  official v9.29.0 archive in an isolated Codex copy home (doc-harness, memory,
+  board and supervision). All 34 selected installed byte identities and the
+  recorded release identity match the tag. Eight offline commands preserve all
+  154 inspected home paths and create no service stores. The first offline
+  sandbox lacks a usable `/dev/null`. A private device setup restores Git
+  discovery and the offline checks run against the same install. Actual attached
+  uninstall removes all 82 manifest-owned assets and preserves local foreign
+  files, configuration and cron. No native model call, service activation or
+  maintainer installation update is part of this verification.
+
 Approved [brief](../briefs/2026-12-28-human-first-cli.md), commit `690326e`.
 Claude Code, Antigravity CLI and the Codex lead approved the revised brief.
 This is substantial work: it changes installed command contracts and persistent
