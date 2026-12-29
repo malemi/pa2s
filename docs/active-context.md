@@ -109,7 +109,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Next
 
-- Publish v9.29.1 for the [first preserving upgrade repair](execution-plans/2026-12-29-first-preserving-upgrade.md). Complete the reopened earlier receipt-bearing compatibility amendment and renewed independent closure, then freeze the exact new release candidate, require Linux/macOS CI and full normal local release gates, verify the published official bootstrap/archive and repeat the actual public live read-only preview (op-1e4f4320cd, op-76f5553324, op-c933dcc25b, op-ef2445ee28).
+- Publish v9.29.1 for the [first preserving upgrade repair](execution-plans/2026-12-29-first-preserving-upgrade.md). Complete renewed independent closure, freeze the exact new release candidate, require Linux/macOS CI and full normal local release gates, verify the published official bootstrap/archive through an actual isolated upgrade and repeat the actual public live read-only preview without operator action (op-1e4f4320cd, op-76f5553324, op-c933dcc25b, op-ef2445ee28, op-34475b5ee0, op-f503b88f54, op-b841933d79).
 
 - The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) has M3 and M4 pending for the session-model roles on Codex and Antigravity CLI.
 
