@@ -627,7 +627,16 @@ Pick the workflow for your client and task:
   inventory recognizes complete ordered installer feature blocks in the
   supported v9.26.0–v9.28.0 layouts. These include all-client board or memory
   blocks and `doc-harness` blocks with sufficient evidence of selected and
-  omitted client assets. It combines positively established
+  omitted client assets. The layout fingerprints bind the reviewed release
+  content and permission bits. Genuine bootstrap installations with
+  `umask 002` and `022` exercise this proof. Additional reviewed variants
+  derive from archive extraction and copying with `000`, `007`, `027`,
+  `077` and selected filtered archive extractions. Other permission patterns,
+  such as inherited set-group-ID bits on directories, can leave historical
+  dashboard selection unresolved, including for a v9.29.0 partial-client
+  receipt. Use the explicit dashboard recovery below in that case. Ordinary
+  installed asset ownership and content checks still require the exact
+  recorded identity. The inventory combines positively established
   dashboard clients across batches, verified receipt records and installed
   client-specific dashboard skills. The old manifest has no invocation ID.
   An abort exactly between complete feature blocks can leave history
