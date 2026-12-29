@@ -74,10 +74,12 @@ in ownership or selection during planning must still refuse safely.
 
 ### Legacy dashboard selection
 
-Retain current per-client marker definitions, authoritative receipt and actual
+Retain current per-client marker definitions, verified receipt and actual
 installed client-specific skill evidence, with existing malformed or modified
-receipt refusal. When the receipt is absent, use the historical ordered selection
-writes to prove the clients selected for a global dashboard install.
+receipt refusal. Use the historical ordered selection writes to prove the clients
+selected for legacy global dashboard installs, including when a later valid
+receipt covers only some of the installed features or clients. The presence of
+a receipt alone cannot erase earlier dashboard proof.
 
 The worker derives a bounded proof from the actual tagged installer layouts,
 including genuine v9.28.0 and the v9.26.0 introduction of the selected-assets
@@ -90,33 +92,59 @@ and keep the proof data narrowly scoped. A released archive must be able to
 verify the recorded structure without Git history, fetching an old executable
 or trusting a path to a prior checkout.
 
-- A complete subset requires positive selected-client markers for a feature
-  that writes them for every supported selected client in that layout (for
-  example `doc-harness`, `memory` or `board` in the four-client layout), together
-  with the expected shared and client asset writes and closing boundary. A
-  dashboard-only or `shortcuts,dashboard` batch cannot establish a subset merely
-  from the markers present; Antigravity can be selected without a shortcuts
-  marker. An all-client selection can be established by positive markers for
-  every supported client in a complete batch.
-- Check the exact expected shared rows and closing marker against actual installer
-  ordering. A selected marker can be recorded when other selected existing assets
-  are skipped. A partial write that is consistent with `--on-exist skip`, retained
-  brand refresh or path migration does not prove a complete selection. Establish
-  completeness against the actual recorded layout, including the possibility of
-  skipped writes for an otherwise hidden selected client. If the records cannot
-  distinguish those cases, leave the subset unproven. Do not partition consecutive
-  invocations on the same recorded source solely by path or timestamp.
+- For a v9.26.0–v9.28.0 subset, use the `doc-harness` selected-client markers
+  together with the corresponding expected kit-root client-specific assets,
+  shared rows and closing boundary. These layouts write Claude agent files
+  under `agents/claude/<budget>/`, Codex `codex-agent-roster.py` and
+  `codex-AGENTS.block.md`, OpenCode agent files under
+  `agents/opencode/<budget>/`, and Antigravity `agy-agent-roster.py` and
+  `agy-AGENTS.block.md`. Establish the expected rows from the actual layout
+  and budget. For every omitted client, establish absence both from that
+  batch and from assets already present that the skip path could have hidden.
+  Use the ordered ownership history and actual kit-root assets, including
+  earlier ownership, backups, retirements and later recorded additions, to
+  establish that distinction. Later writes cannot themselves prove earlier
+  presence. If the available evidence cannot rule out a skipped hidden
+  client, leave the subset unproven.
+- For `board` or `memory` alone, a universal selected-client marker and
+  shared/closing rows are insufficient to exclude skipped existing assets.
+  Require comparably strong and demonstrated absence evidence for those
+  subsets or classify them as unproven. In particular a Claude
+  `board,dashboard` install and a Claude/Antigravity `board,dashboard`
+  install with an existing Antigravity board skill and `--on-exist skip`
+  can have identical ordered writes. Neither manifest shape alone proves
+  the subset. A dashboard-only or `shortcuts,dashboard` batch likewise
+  cannot bound a subset from the markers present. An all-client selection
+  can be established by positive markers for every supported client in a
+  complete batch, because there is no further supported client to hide.
+- Check the exact expected shared rows and closing marker against actual
+  installer ordering. Partial writes consistent with `--on-exist skip`,
+  retained brand refresh or path migration cannot establish a complete
+  selection. Do not partition consecutive invocations on the same recorded
+  source solely by path or timestamp.
 - The v9.16.0–v9.25.1 dashboard layouts lack the reviewed closing marker. Require
   other demonstrated complete boundary evidence before inferring their selection;
   otherwise classify their dashboard write as unknown. Do not borrow the closing
   marker of a later invocation. A later board or memory install without dashboard
   does not add dashboard clients.
-- Union the selections from all positively proven historical dashboard batches.
-  An unknown dashboard write still leaves a choice unresolved unless the union
-  positively establishes every currently supported dashboard client. Existing
-  global file ownership and client presence alone do not add a client. Publish
-  the exact resulting pairs only through the ordinary successful update receipt;
-  a preview never creates a receipt or activates a service.
+- Union all positively proven historical dashboard batches with the verified
+  receipt's clients and the positively verified installed client-specific
+  dashboard skills. An unknown older dashboard write still leaves a choice
+  unresolved with a partial receipt, unless the union positively establishes
+  every currently supported dashboard client. Existing global file ownership
+  and client presence alone do not add a client.
+- Preserving `update` invokes the installer separately for each exact client
+  group. Each successful invocation can publish a receipt before a later
+  group's failure. An explicit partial installer invocation can also publish
+  a receipt over a legacy installation. At each observation and receipt
+  publication preserve the full proven dashboard set through the union or
+  equivalent durable evidence. The first successful group must not shrink
+  the desired set, including on interruption and the next invocation. Keep
+  ordinary receipt ownership and atomic publication checks, and verify
+  convergence to the exact original selection after a failed group is retried.
+  Record unknown earlier evidence as unresolved until the applicable explicit
+  recovery establishes the selection. A preview never creates a receipt or
+  activates a service.
 
 ### Refusal and recovery
 
@@ -142,13 +170,24 @@ exercise each asserted historical layout against actual tagged sources, includin
 the v9.26.0 boundary and a pre-boundary dashboard release. Record which cases are
 real installer outputs and which add controlled legacy or malformed rows.
 
-- Full and uneven selections, complete subset and all-client proof, separate
+- Full and uneven selections, proven `doc-harness` subset and all-client proof, separate
   additive dashboard batches, later non-dashboard install from the same source,
   unknown earlier write followed by proof of all current clients and by proof of
   only a subset. Hidden Antigravity shortcuts, dashboard-only, retained refresh,
   path migration, skipped selected writes and no-boundary tags must never yield a
-  guessed selection. Exercise the positive universal marker and all-client
-  alternatives. Include expected shared row and closing marker omissions.
+  guessed selection. Exercise the kit-root client-specific proof and all-client
+  alternatives. Run both actual predecessor Claude `board,dashboard` and
+  Claude/Antigravity `board,dashboard --on-exist skip` with an existing
+  Antigravity board skill. Compare ordered writes and verify refusal when
+  the evidence cannot distinguish the selections. Include expected shared,
+  client-specific kit-root row and closing marker omissions and prior hidden
+  assets. The full actual four-client case remains a positive control.
+- Perform an actual explicit partial v9.29.0 installation without dashboard
+  over a provable legacy dashboard subset. Verify the resulting owned receipt
+  does not hide the earlier proven choices. Cover an unknown earlier dashboard
+  write followed by a partial receipt, with refusal and specific diagnostic
+  unless every supported client is positively proven. Include receipt and
+  manifest consistency checks through the normal observation and update paths.
 - Superseded symlink-to-copy and copy-child rows, effective later descendant,
   missing/unverified parent, genuine modified/foreign asset, explicit retirement
   and a nested row inside a still-selected directory. Verify existing receipt
@@ -186,10 +225,13 @@ copy installations, reusing M1 fixtures when exact evidence and bytes allow:
 
 - Full supported client/feature pairs with provable dashboard history and
   superseded nested skill records.
-- Uneven nonrectangular selections created by multiple selected installer runs,
-  including additive dashboard clients and both active and dormant registrations.
-  Include the relevant older nested copy and symlink-to-copy history across
-  these fixtures.
+- Uneven nonrectangular selections created by actual predecessor selected
+  installer runs. Use `doc-harness,dashboard` for the first provable dashboard
+  subset and another `doc-harness` plus dashboard group with different selected
+  features for the additive client(s). Establish the actual kit-root rows and
+  the absence of earlier hidden assets at each batch boundary. Include both
+  active and dormant registrations, and the relevant older nested copy and
+  symlink-to-copy history across these fixtures.
 
 Use the actual release-shaped bootstrap and installer, and verify installed
 source identities, per-client selections, selected dashboard skill scope, hook
@@ -198,10 +240,15 @@ absence of unexpected new feature, client, retirement or service. Read the actua
 installed receipt and release provenance, run installed `pa2s status` (including
 machine-readable facts), then run the ordinary preserving preview again. Verify
 current effective ownership and no residual first-upgrade ambiguity or false
-source-backed classification. Check exact eligible archive bytes and the real
-commands used. Actual fixture state may be changed by the requested isolated
-update only; no live update. The pre-publication candidate probe does not establish
-publication.
+source-backed classification. On the uneven fixture, inject a failure at the
+actual second-group installer boundary after the first group commits and
+publishes its receipt. Capture the ordinary update failure, inspect that receipt,
+run the preserving preview and verify its original full proven selection. Remove
+the injected fault and retry the real update. Confirm the same nonrectangular
+selection and final state, including all earlier dashboard clients. Check exact
+eligible archive bytes and the real commands used. Actual fixture state may be
+changed by the requested isolated update only; no live update. The pre-publication
+candidate probe does not establish publication.
 
 Documentation worker updates the affected maintenance passages of
 `docs/user-guide.md` and the corresponding public overview/command/help/tutorial
