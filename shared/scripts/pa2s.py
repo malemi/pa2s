@@ -30,7 +30,7 @@ FEATURE_RECOVERY = ('Check the configured runtime root and restore the recorded 
                     'and recovery instructions in Installation.')
 READY, DISABLED, ABSENT, ATTENTION, UNKNOWN = 'ready', 'disabled', 'absent', 'attention required', 'unknown'
 ISSUE_REASONS = {
-    'receipt-unverified': 'Installation receipt is modified or foreign.',
+    'receipt-unverified': 'Installation receipt is malformed, modified, foreign, or conflicts with the manifest.',
     'no-assets': 'No installed assets are recorded.',
     'dashboard-selection-unknown': 'Dashboard client selection predates installation provenance.',
     'previous-partial-install': 'An earlier installation retained unverified assets.',
@@ -74,7 +74,7 @@ def installation_recovery(inventory):
     if inventory['selection_known'] and inventory['mode'] == 'copy':
         return ('Run pa2s update --dry-run to inspect incomplete ownership; resolve the reported assets before updating.', [])
     selections = groups({**inventory, 'selection_known': True}) if inventory['pairs'] else []
-    unknown_dashboard = 'dashboard' in inventory['global_features'] and not inventory['dashboard_clients']
+    unknown_dashboard = 'dashboard-selection-unknown' in inventory['issue_codes']
     if unknown_dashboard:
         selections.append(('CHOOSE_CLIENTS', 'dashboard'))
     if not selections or (not inventory['selection_known'] and not unknown_dashboard):
@@ -89,8 +89,11 @@ def installation_recovery(inventory):
     else:
         action = ('Resolve installation ownership and confirm all retained selections before running the relevant '
                   'commands below. Replace every CHOOSE placeholder; run no command with guessed selections.')
-        commands = [f'curl -fsSL {BOOTSTRAP} | sh -s -- ' + shlex.join(['--clients', clients, '--features', features])
+        commands = [f'curl -fsSL {BOOTSTRAP} | sh -s -- ' + shlex.join(['--clients', clients, '--features', features, '--yes', '--dry-run'])
                     for clients, features in selections]
+        if unknown_dashboard:
+            action += (' Confirm the intended dashboard clients in the dashboard-only command, preview, then repeat it without --dry-run. '
+                       'Retry pa2s update --dry-run after the explicit recovery.')
     return action, commands
 
 

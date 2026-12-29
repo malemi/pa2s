@@ -1977,10 +1977,14 @@ if ! $DRY_RUN; then
         "$(basename "$SCRIPT_DIR")" == "pa2s-${PA2S_INSTALL_RELEASE#v}" ]]; then
     INSTALL_RELEASE="$PA2S_INSTALL_RELEASE"
   fi
+  resolution=()
+  if ! $OWNED_UPDATE && [[ "$MODE" == copy && "$FEATURES" == dashboard ]]; then
+    resolution+=(--resolve-legacy-dashboard)
+  fi
   PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/install_inventory.py" publish \
     --kit "$KIT_GLOBAL" --source "$SCRIPT_DIR/shared/scripts/install_inventory.py" \
     --start-line "$INSTALL_START_LINE" --release "$INSTALL_RELEASE" --dashboard-clients "$DASHBOARD_CLIENTS" \
-    --expected "${PLAN_DST[@]}"
+    ${resolution[@]+"${resolution[@]}"} --expected "${PLAN_DST[@]}"
 fi
 
 # ── Summary ────────────────────────────────────────────────────────────────

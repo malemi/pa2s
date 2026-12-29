@@ -378,6 +378,14 @@ if [ "$PRESERVE_INSTALLED" -eq 1 ]; then
   [ "$KIT_GLOBAL" = "$NEW_KIT_GLOBAL" ] && [ -f "$SRC_DIR/shared/scripts/install_inventory.py" ] &&
     grep -q -F -- '--owned-update)' "$SRC_DIR/install.sh" ||
     die "Selected target does not support verified preserving updates; use an explicit bootstrap selection."
+  if [ -e "$HOME/.config/.pa2s-migration" ] || [ -L "$HOME/.config/.pa2s-migration" ]; then
+    die "Pending PA²S directory migration journal; rerun the original explicit bootstrap with its retained --clients and --features selections to recover it. Then retry --preserve-installed."
+  fi
+  if [ "$INSTALLED_KIT_GLOBAL" = "$LEGACY_KIT_GLOBAL" ] || [ -e "$LEGACY_KIT_GLOBAL" ] || [ -L "$LEGACY_KIT_GLOBAL" ] ||
+     [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit" ] || [ -L "${XDG_STATE_HOME:-$HOME/.local/state}/mrcall-ai-kit" ] ||
+     [ -e "${XDG_DATA_HOME:-$HOME/.local/share}/mrcall-ai-kit" ] || [ -L "${XDG_DATA_HOME:-$HOME/.local/share}/mrcall-ai-kit" ]; then
+    die "Installation has a legacy root requiring migration; preview using the explicit bootstrap options --clients RETAINED_CLIENTS --features RETAINED_FEATURES --yes --dry-run (replace the retained selections). Apply explicitly before using --preserve-installed."
+  fi
   # The update runs the installer itself; --verbose reaches it through this wrapper's environment.
   if [ "$DRY_RUN" -eq 1 ]; then
     PA2S_PREVIEW=1 PYTHONDONTWRITEBYTECODE=1 python3 "$SRC_DIR/shared/scripts/install_inventory.py" update --source "$SRC_DIR" --kit "$KIT_GLOBAL" --retire-assets "$RETIRE_ASSETS" --dry-run
