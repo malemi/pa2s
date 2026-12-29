@@ -63,6 +63,14 @@ amendment approval before the additional implementation.
   feature-boundary abort limitation. Raw reviewed evidence is retained under
   Git metadata `doc-completion/first-preserving-upgrade/`. Scoped final closure
   and exact release/publication gates remain pending.
+- The fresh final review at `3b1faca` revises the implementation. The fixed
+  historical layout digests include permissions, so the common `022` umask
+  can leave a genuine legacy selection unresolved and regress a partial
+  v9.29.0 dashboard receipt. The first independent full-fixture failure is
+  evidence of this normal permission variant, even though its extraction path
+  also differed. Renew the affected inventory proof, genuine `002`/`022`
+  predecessor and receipt tests, live preview, M1/M2 reviews and final closure
+  before publication. Keep the prior approved evidence as dated results.
 
 ## Milestones and ownership
 
