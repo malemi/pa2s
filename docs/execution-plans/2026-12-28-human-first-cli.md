@@ -79,8 +79,9 @@ status: completed
   jobs](https://github.com/malemi/pa2s/actions/runs/52413278528) pass. Linux passes
   23 shell tests and 1229 Python tests, with 28 skips and 748 passing subtests. All 14
   macOS steps pass on Intel macOS 15.8.3, Apple Bash 3.2.57 and Python 3.9.6. The
-  first local release run reports one board test failure due to task-generated
-  ignored Python bytecode. Removing only that cache and rerunning the unchanged
+  first local release run reports one board test failure due to pre-existing
+  ignored Python bytecode, which the worker attributes to its earlier probe.
+  Removing only that cache and rerunning the unchanged
   focused test succeeds. The normal full local retry passes 23 shell tests and
   1229 Python tests with 28 skips, with no tracked product changes. Publication
   and asset verification exit 0.
