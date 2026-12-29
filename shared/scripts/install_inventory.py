@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
 CLIENTS = ('claude', 'codex', 'opencode', 'agy')
 ROOTS = {'claude': '.claude', 'codex': '.agents', 'opencode': '.config/opencode', 'agy': '.gemini/config'}
@@ -94,6 +95,406 @@ def unchanged(path: Path, entry: list[str]) -> bool:
     return False
 
 
+
+def effective_entries(rows: list[list[str]]) -> dict[Path, list[str]]:
+    """Last records, with descendants superseded by verified directory copies."""
+    positions = {Path(row[2]): index for index, row in enumerate(rows)}
+    directories = {}
+    result = {}
+    for path, index in positions.items():
+        row = rows[index]
+        if row[1] == 'retired':
+            result[path] = row
+            continue
+        for parent in path.parents:
+            later = positions.get(parent, -1)
+            if later <= index or rows[later][1] != 'copy':
+                continue
+            if parent not in directories:
+                directories[parent] = parent.is_dir() and unchanged(parent, rows[later])
+            if directories[parent]:
+                break
+        else:
+            result[path] = row
+    return result
+
+
+# v9.26 introduced the closing selected-assets row, before retained refresh.
+# The copied dashboard package, selected shared asset and closing script bind
+# the proof to one reviewed layout, including when a checkout path is reused.
+# These item digests establish row evidence; release provenance is separate.
+class LegacyLayout(NamedTuple):
+    closing: str
+    board_helpers: bool
+    doc_check: str
+    board_app: str
+    memory: str
+
+
+LEGACY_LAYOUTS = {
+    # v9.26.0
+    '45c0a5b20974b13242c2d9e7efff6c52acfae55e503614ad2041cb625834bbdf': LegacyLayout(
+        '45745b47e398d706679d9472605737db4f15481f60d44287c1f705d9291d41b6', False,
+        'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
+        'c49aa13f6efaee1e0f8403252eb5f34a6cec878e23b3b48e570027ba47763395',
+        '643c7edfa09699f9310dae206e41f77cb0edb031d6914f6293f527dc619d332f'),
+    # v9.27.0
+    '7e5f79a1b71c85d87433580b6353f185f22162eef4646f1ad8e0ad3f0322146f': LegacyLayout(
+        '45745b47e398d706679d9472605737db4f15481f60d44287c1f705d9291d41b6', True,
+        'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
+        'c1d70bb67b5f109a4dfb11be47086e8ee38cd05543685e64360ba748012921db',
+        '7da7cb88869c8a89f9889274a6acb5f4a100ec8b0b9119f80ae58b928c7be045'),
+    # v9.27.1
+    '84e456fc072bcc5dbe0cf0da0d4c9921d6abae15c440d8eb236c46345e9f83bd': LegacyLayout(
+        '5747d26a12a9d829cafe4d413945cc1189c188bf3050dd9b153524574f615392', True,
+        'ba50ec3d37cc7988ad0c49eb64429b7e7050ce6b8590c4c6a4a5aafea027c686',
+        '9e31deec51c30b1fa6f9cc0ce085bc8a3046fae136d77cb3ee62fba2d6a5ef84',
+        '7da7cb88869c8a89f9889274a6acb5f4a100ec8b0b9119f80ae58b928c7be045'),
+    # v9.28.0
+    'c3e011b5551b499d6fdb5c078a962f8a08253a8869a9af14b216fce3476e2ee5': LegacyLayout(
+        'c8d865803aec91d7e263b813d2f77e9bfe60f3d610477297d14a82c723f7e4e9', True,
+        '7c867483322937e1ba4a3cb0ff63b3fd3cdc5a8982690196949b1c5c41ac72f3',
+        'ac2f7a0a53deef1868559ab6f779c10ade79e8981f82ee655aa14b6029ecde00',
+        '1e17d405f65c74cb0ec910f4df98f58b71669a5ec2286553e9b2b28d806c12a1'),
+}
+LEGACY_ENTRY = '44f93ed450687748ce46ab8fa71f51fb13179de14af2ad5a63333bd7625f1e0f'
+V929_APP = '1678cefa1205b08efcb8a86e522c5033b8df9c22d81df9cd79339f51ae1ceb5a'
+LEGACY_ORDER = ('claude', 'codex', 'agy', 'opencode')
+LEVELS = ('low', 'medium', 'high')
+DOC_SHARED = (
+    *(('shared/scripts/' + name, name) for name in ('doc-check.py', 'doc-evidence.py', 'doc-keywords.py',
+       'doc-compat.py', 'doc-migrate.py', 'skill-path.py')),
+    ('shared/templates/AGENTS.block.md', 'AGENTS.block.md'), ('shared/templates/legacy', 'legacy'),
+    ('shared/doc-end/release.md', 'doc-end/release.md'), ('shared/doc-end/oversized.md', 'doc-end/oversized.md'),
+    ('shared/scripts/ai-help.sh', 'ai-help.sh'), ('shared/scripts/ai-tutorial.sh', 'ai-tutorial.sh'),
+    ('shared/tutorial.md', 'tutorial.md'), ('shared/scripts/ai-budget.py', 'ai-budget.py'),
+    ('shared/scripts/resolve-models.py', 'resolve-models.py'), ('shared/roles/requirements.json', 'requirements.json'),
+    ('shared/roles/agents.json', 'agents.json'), ('shared/roles/models.json', 'shipped-models.json'),
+    ('shared/scripts/budget_cron.py', 'budget_cron.py'), ('shared/supervision/cron_lock.py', 'cron_lock.py'),
+)
+DOC_TAIL = (('shared/scripts/auto_av.py', 'auto-av/auto_av.py'),
+            ('shared/scripts/completion_check.py', 'auto-av/retired_completion.py'),
+            ('shared/shortcuts/av.md', 'auto-av/av.md'), ('shared/shortcuts/selector.md', 'auto-av/selector.md'))
+
+
+def marker(home: Path, client: str, feature: str) -> Path:
+    return home / ROOTS[client] / MARKERS[client][feature]
+
+
+def marker_source(client: str, feature: str) -> str:
+    if feature in ('board', 'dashboard'):
+        return 'shared/skills/' + feature
+    if feature == 'doc-harness' and client in ('claude', 'opencode'):
+        return 'shared/commands/doc-start.md'
+    return client + '/' + MARKERS[client][feature]
+
+
+def doc_assets(kit: Path, client: str) -> list[tuple[str, Path]]:
+    if client in ('codex', 'agy'):
+        return [('codex/scripts/agent-roster.py', kit / (client + '-agent-roster.py')),
+                (client + '/AGENTS.block.md', kit / (client + '-AGENTS.block.md'))]
+    roles = ('debugger', 'execute', 'reviewer', 'verify') if client == 'claude' else ('verify', 'debugger')
+    return [(f'{client}/agents/{level}/{role}.md', kit / f'agents/{client}/{level}/{role}.md')
+            for role in roles for level in LEVELS]
+
+
+def client_roles(home, kit, client, roles, budget):
+    sequence = []
+    for role in roles:
+        sequence.append((f'{client}/agents/{budget}/{role}.md', home / ROOTS[client] / f'agents/{role}.md'))
+        sequence.extend((f'{client}/agents/{level}/{role}.md', kit / f'agents/{client}/{level}/{role}.md')
+                        for level in LEVELS)
+    return sequence
+
+
+def legacy_doc_block(home, kit, clients, budget, workers):
+    sequence = [(src, kit / dest) for src, dest in DOC_SHARED]
+    for client in LEGACY_ORDER:
+        if client not in clients:
+            continue
+        client_root = home / ROOTS[client]
+        if client in ('claude', 'opencode'):
+            sequence.extend((f'shared/commands/{name}.md', client_root / f'commands/{name}.md')
+                            for name in ('ai-budget', 'ai-help', 'ai-tutorial', 'doc-create', 'doc-end', 'doc-start'))
+            sequence.extend((f'shared/skills/{name}', client_root / f'skills/{name}')
+                            for name in ('ai-update-features', 'doc-critic', 'kit-role-rules', 'pa2s-tutorial', 'test-prune'))
+            if client == 'claude':
+                sequence.extend(client_roles(home, kit, client, ('debugger', 'execute', 'reviewer', 'verify'), budget))
+        else:
+            sequence.extend((f'{client}/skills/{name}', client_root / f'skills/{name}')
+                            for name in ('doc-create', 'doc-start', 'doc-end'))
+            sequence.extend((f'shared/skills/{name}', client_root / f'skills/{name}')
+                            for name in ('doc-critic', 'test-prune', 'ai-update-features', 'pa2s-tutorial'))
+            roles = ('debugger', 'execute', 'plan', 'reviewer', 'verify')
+            extension = 'toml' if client == 'codex' else 'md'
+            agent_dir = home / '.codex/agents' if client == 'codex' else client_root / 'agents'
+            sequence.extend((f'{client}/agents/{name}.{extension}', agent_dir / f'{name}.{extension}') for name in roles)
+            sequence.extend(doc_assets(kit, client))
+    sequence.extend((src, kit / dest) for src, dest in DOC_TAIL)
+    if 'opencode' in clients and not workers:
+        sequence.extend(client_roles(home, kit, 'opencode', ('verify', 'debugger'), budget))
+    return sequence
+
+
+def legacy_suffix(home, kit, clients, budget):
+    """The ordered optional feature blocks after the legacy dashboard pair."""
+    scope = [('shared/scripts/scope_guard.py', kit / 'scope-guard/scope_guard.py'),
+             ('shared/scripts/scope_guard_register.py', kit / 'scope-guard/scope_guard_register.py')]
+    for client in ('claude', 'codex', 'opencode'):
+        if client in clients:
+            source = (f'{client}/scripts/scope-guard-hook.py' if client != 'opencode' else 'opencode/plugins/scope-guard.ts')
+            scope.append((source, kit / f'scope-guard/{client}/scope-guard.{"ts" if client == "opencode" else "py"}'))
+            scope.append((marker_source(client, 'scope-guard') if client != 'claude' else 'claude/commands/scope-guard.md',
+                          marker(home, client, 'scope-guard')))
+    orchestration = [('opencode/commands/orchestrator.md', marker(home, 'opencode', 'orchestration')),
+                     ('opencode/skills/orchestrator', home / ROOTS['opencode'] / 'skills/orchestrator')]
+    orchestration.extend(client_roles(home, kit, 'opencode', ('build', 'plan', 'reviewer', 'orchestrator'), budget))
+    workers = client_roles(home, kit, 'opencode', ('execute', 'verify', 'debugger'), budget)
+    migrate = [('opencode/commands/migrate-check.md', marker(home, 'opencode', 'migrate')),
+               ('opencode/skills/migrate-from-cc', home / ROOTS['opencode'] / 'skills/migrate-from-cc')]
+    shortcuts = []
+    for client in ('claude', 'opencode', 'codex'):
+        if client not in clients:
+            continue
+        for name in ('nr', 'av'):
+            rel = 'skills/' + name if client == 'codex' else 'commands/' + name + '.md'
+            src = client + '/' + rel if client == 'codex' else 'shared/shortcuts/' + name + '.md'
+            shortcuts.append((src, home / ROOTS[client] / rel))
+    return [scope, *([orchestration, workers, migrate] if 'opencode' in clients else []), shortcuts]
+
+
+def manifest_prefix(rows: list[list[str]], count: int) -> str:
+    return hashlib.sha256(json.dumps(rows[:count], ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def history_checkpoint(rows: list[list[str]], receipt: dict) -> tuple[int, bool]:
+    checkpoint = receipt.get('dashboard_history')
+    if checkpoint is None:
+        return 0, False
+    if not isinstance(checkpoint, dict):
+        raise Refusal('Invalid dashboard selection recovery evidence in installation receipt')
+    count = checkpoint.get('rows')
+    unresolved = checkpoint.get('unresolved')
+    if (type(count) is not int or not 0 <= count <= len(rows) or type(unresolved) is not bool
+            or checkpoint.get('digest') != manifest_prefix(rows, count)):
+        raise Refusal('Dashboard selection recovery evidence conflicts with install manifest')
+    return count, unresolved
+
+
+def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dict,
+                      modern_start: int | None = None) -> tuple[set[str], bool]:
+    """Prove historical selections only from the reviewed selected-write layouts."""
+    checkpoint, unknown = history_checkpoint(rows, receipt)
+    known = set(receipt.get('dashboard_clients', [])) if checkpoint else set()
+    dashboard = kit / 'dashboard'
+    app = kit / 'dashboard_app'
+    closing = kit / 'env-migrate.py'
+    history = {}
+    for index, row in enumerate(rows):
+        history.setdefault(Path(row[2]), []).append((index, row))
+
+    def recorded(row, source, dest):
+        return (Path(row[2]) == dest and Path(row[3]) == source and row[1] == 'copy'
+                and len(row[5]) == 64 and all(char in '0123456789abcdef' for char in row[5]))
+
+    def absent_before(dest, start, end):
+        records = history.get(dest, [])
+        earlier = [row for index, row in records if index < start]
+        if earlier and (earlier[-1][1] != 'retired' or any(row[4] for row in earlier)):
+            return False
+        later = [(index, row) for index, row in records if index > end]
+        if any(start <= index <= end for index, _ in records):
+            return False
+        backup = kit / 'backups' / dest.relative_to(home)
+        for base in (Path(str(dest) + '.bak'), backup):
+            if exists(base) or any(base.parent.glob(base.name + '.*')):
+                return False
+        # A later recorded introduction is not evidence that the asset was
+        # already present. A backup or unrecorded existing asset is ambiguous.
+        if later:
+            return not later[0][1][4] and later[0][1][1] == 'copy'
+        return not exists(dest)
+
+    previous_close = -1
+    for index, row in enumerate(rows):
+        if Path(row[2]) == closing:
+            previous_close = index
+        if Path(row[2]) != dashboard or row[1] == 'retired':
+            continue
+        # A verified previous receipt already accounts for this exact prefix.
+        # The successful current installer likewise knows its own writes.
+        if index < checkpoint or (modern_start is not None and index >= modern_start):
+            continue
+        source = Path(row[3])
+        root = source.parents[2] if tuple(source.parts[-3:]) == ('shared', 'scripts', 'dashboard.py') else None
+        if root is None or index + 1 >= len(rows):
+            unknown = True
+            continue
+        app_row = rows[index + 1]
+        if not recorded(row, root / 'shared/scripts/dashboard.py', dashboard) or not recorded(app_row, root / 'shared/dashboard', app):
+            # Modern source-backed installs have direct skill evidence. Their
+            # global asset writes are not copy-mode historical selection evidence.
+            if row[1] == 'symlink' and any(r[1] == 'symlink' and Path(r[3]) == root / 'shared/skills/dashboard'
+                                          and Path(r[2]) == marker(home, c, 'dashboard')
+                                          for r in rows[index + 2:index + 6] for c in CLIENTS):
+                continue
+            unknown = True
+            continue
+        end = next((i for i in range(index + 2, len(rows)) if Path(rows[i][2]) in (closing, dashboard)), len(rows))
+        # v9.29 first wrote the dashboard skills and the launcher/inventory
+        # before receipt publication. Its app identity is distinct from every
+        # reviewed old app, so a later modern invocation cannot retroactively
+        # turn an older unbounded dashboard write into a modern one.
+        if app_row[5] == V929_APP and row[5] == LEGACY_ENTRY:
+            if any(recorded(entry, root / 'shared/skills/dashboard', marker(home, c, 'dashboard'))
+                   for c in CLIENTS for entry in rows[index + 2:index + 6]):
+                continue
+            if (end + 2 < len(rows) and recorded(rows[end], root / 'shared/scripts/env-migrate.py', closing)
+                    and recorded(rows[end + 1], root / 'shared/scripts/pa2s.py', kit / 'pa2s')
+                    and recorded(rows[end + 2], root / 'shared/scripts/install_inventory.py', kit / 'install_inventory.py')):
+                continue
+            # A retained v9.29 brand refresh can write the app after the
+            # selected closing/launcher rows, before the owned receipt row.
+            if (previous_close >= 0 and previous_close + 2 < index
+                    and recorded(rows[previous_close], root / 'shared/scripts/env-migrate.py', closing)
+                    and recorded(rows[previous_close + 1], root / 'shared/scripts/pa2s.py', kit / 'pa2s')
+                    and recorded(rows[previous_close + 2], root / 'shared/scripts/install_inventory.py', kit / 'install_inventory.py')
+                    and any(recorded(entry, root / 'shared/scripts/install_inventory.py', kit / RECEIPT)
+                            for entry in rows[index + 2:end])):
+                continue
+        layout = LEGACY_LAYOUTS.get(app_row[5])
+        if (not layout or row[5] != LEGACY_ENTRY or end == len(rows)
+                or not recorded(rows[end], root / 'shared/scripts/env-migrate.py', closing) or rows[end][5] != layout.closing):
+            unknown = True
+            continue
+        # Exact optional feature blocks after the dashboard, with their
+        # runtime-specific client assets and the historical budget rendering.
+        suffix = rows[index + 2:end]
+        def complete_suffix(clients, budget):
+            offset = 0
+            selected_workers = False
+            for block in legacy_suffix(home, kit, clients, budget):
+                if block and offset + len(block) <= len(suffix) and all(
+                        recorded(entry, root / src, dest) for entry, (src, dest) in zip(suffix[offset:], block)):
+                    offset += len(block)
+                    if block == client_roles(home, kit, 'opencode', ('execute', 'verify', 'debugger'), budget):
+                        selected_workers = True
+            return offset == len(suffix), selected_workers
+        all_suffix = any(complete_suffix(set(CLIENTS), budget)[0] for budget in LEVELS)
+        start = previous_close + 1
+        batch = rows[start:index]
+        def matches(sequence, offset=0):
+            return 0 <= offset <= len(batch) - len(sequence) and all(
+                recorded(entry, root / src, dest) for entry, (src, dest) in zip(batch[offset:], sequence))
+        def locate(sequence):
+            return next((pos for pos in range(len(batch)) if matches(sequence, pos)), None)
+        def selected(feature):
+            return {c for c in CLIENTS if any(recorded(entry, root / marker_source(c, feature), marker(home, c, feature)) for entry in batch)}
+        def established_boundary(offset, shared_count):
+            # With an earlier installed closing asset, a separate invocation
+            # under --on-exist skip can write a fresh selected block but omit
+            # its closing row. A later dashboard-only invocation then writes
+            # an indistinguishable global pair and closing. Require evidence
+            # of backup policy or a complete rewrite of earlier owned shared
+            # assets, which a skip invocation would have left in place.
+            shared_rows = batch[offset:offset + shared_count]
+            if any(entry[4] for entry in shared_rows):
+                return True
+            if (previous_close < 0 or rows[previous_close][1] == 'retired') and not rows[end][4]:
+                return True
+            for entry in shared_rows:
+                earlier = [old for position, old in history[Path(entry[2])] if position < start + offset]
+                if not earlier or earlier[-1][1] == 'retired':
+                    return False
+            return True
+        # Board marker writes are consecutive and immediately precede the
+        # dashboard block. Every available client is positive proof.
+        board = [('shared/scripts/board.py', kit / 'board'), ('shared/board', kit / 'board_app')]
+        helpers = [('shared/supervision/ledger.py', kit / 'supervision/ledger.py'),
+                   ('claude/supervision/transport.py', kit / 'supervision/claude_transport.py'),
+                   ('codex/supervision/transport.py', kit / 'supervision/codex_transport.py')]
+        board_markers = [('shared/skills/board', marker(home, c, 'board')) for c in LEGACY_ORDER]
+        board_variants = []
+        if not layout.board_helpers or locate([('shared/supervision/store.py', kit / 'supervision/store.py')]) is not None:
+            board_variants.append(board + board_markers)
+        if layout.board_helpers:
+            if locate([('shared/scripts/session_recall.py', kit / 'recall'), ('shared/session_scan.py', kit / 'session_scan.py'),
+                       ('shared/memory', kit / 'memory')]) is not None:
+                board_variants.append(board + helpers + board_markers)
+            board_variants.append(board + helpers + [('shared/session_scan.py', kit / 'session_scan.py')] + board_markers)
+        if all_suffix:
+            complete_board = False
+            for sequence in board_variants:
+                offset = len(batch) - len(sequence)
+                if (matches(sequence, offset) and batch[offset + 1][5] == layout.board_app
+                        and established_boundary(offset, len(board))):
+                    complete_board = True
+                    break
+            if complete_board:
+                known.update(CLIENTS)
+                continue
+        memory = [('shared/scripts/session_recall.py', kit / 'recall'), ('shared/session_scan.py', kit / 'session_scan.py'),
+                  ('shared/memory', kit / 'memory')]
+        memory_markers = []
+        for c in LEGACY_ORDER:
+            if c == 'opencode':
+                memory_markers.extend((f'opencode/commands/{name}.md', home / ROOTS[c] / f'commands/{name}.md')
+                                      for name in ('recall', 'ai-new', 'ai-resume'))
+                memory_markers += [('opencode/plugins/memory.ts', kit / 'memory-opencode/memory.ts'),
+                                   ('opencode/plugins/memory-delivery.js', kit / 'memory-opencode/memory-delivery.js')]
+            else:
+                memory_markers += [(c + '/skills/recall', home / ROOTS[c] / 'skills/recall')]
+                memory_markers.extend((c + '/' + ('commands/' + name + '.md' if c == 'claude' else 'skills/' + name),
+                                       home / ROOTS[c] / ('commands/' + name + '.md' if c == 'claude' else 'skills/' + name))
+                                      for name in ('ai-new', 'ai-resume'))
+        memory_block = memory + memory_markers
+        memory_offset = len(batch) - len(memory_block)
+        if (all_suffix and matches(memory_block, memory_offset) and batch[memory_offset + 2][5] == layout.memory
+                and established_boundary(memory_offset, len(memory))):
+            known.update(CLIENTS)
+            continue
+        doc_clients = selected('doc-harness')
+        doc_start = None
+        if doc_clients:
+            for budget in LEVELS:
+                suffix_complete, workers = complete_suffix(doc_clients, budget)
+                if suffix_complete:
+                    sequence = legacy_doc_block(home, kit, doc_clients, budget, workers)
+                    doc_start = next((offset for offset in range(len(batch))
+                                      if matches(sequence, offset) and batch[offset][5] == layout.doc_check
+                                      and established_boundary(offset, len(DOC_SHARED))), None)
+                    if doc_start is not None:
+                        break
+        if doc_start is None:
+            unknown = True
+            continue
+        absolute_start = start + doc_start
+        # An already-proven dashboard client's possible hidden selection
+        # cannot enlarge the cumulative retained set. Every other omitted
+        # client must have no evidence of an asset the skip policy hid.
+        omitted = set(CLIENTS) - doc_clients - known
+        if (selected('board') - doc_clients or selected('memory') - doc_clients or
+                any(not absent_before(dest, absolute_start, end) for c in omitted
+                    for dest in [marker(home, c, 'doc-harness'), *(dest for _, dest in doc_assets(kit, c))])):
+            unknown = True
+            continue
+        known.update(doc_clients)
+    return known, unknown
+
+
+def dashboard_selection(home: Path, kit: Path, rows: list[list[str]], active: dict, receipt: dict,
+                        modern_start: int | None = None) -> tuple[set[str], bool]:
+    if kit / 'dashboard' not in active:
+        history_checkpoint(rows, receipt)
+        return set(), False
+    recorded = set(receipt.get('dashboard_clients', []))
+    positive = {c for c in CLIENTS if marker(home, c, 'dashboard') in active
+                and unchanged(marker(home, c, 'dashboard'), active[marker(home, c, 'dashboard')])}
+    historical, unknown = dashboard_history(home, kit, rows, receipt, modern_start)
+    clients = (recorded & set(CLIENTS)) | positive | historical
+    return clients, not clients or (unknown and clients != set(CLIENTS))
+
+
 def receipt_owned(kit: Path) -> bool:
     path = kit / RECEIPT
     if not path.is_file() or path.is_symlink() or path.stat().st_uid != os.getuid():
@@ -114,7 +515,12 @@ def read_receipt(kit: Path, entries: dict[Path, list[str]]) -> dict:
         result = json.loads(path.read_text(encoding='utf-8'))
         if (isinstance(result, dict) and result.get('schema') == 1 and isinstance(result.get('entries'), dict)
                 and isinstance(result.get('dashboard_clients', []), list)
+                and all(client in CLIENTS for client in result.get('dashboard_clients', []))
+                and isinstance(result.get('unverified', []), list)
+                and all(isinstance(item, str) for item in result.get('unverified', []))
                 and all(isinstance(item, dict) and isinstance(item.get('record'), list)
+                        and len(item['record']) == 6 and all(isinstance(field, str) for field in item['record'])
+                        and (item.get('release') is None or isinstance(item['release'], str))
                         for item in result['entries'].values())):
             return result
     except (ValueError, TypeError, OSError):
@@ -193,10 +599,18 @@ def observe(home: Path, kit: Path | None = None) -> dict:
         result['issues'].append(message)
 
     try:
-        entries = read_manifest(manifest)
+        rows = manifest_rows(manifest)
+        entries = effective_entries(rows)
         receipt = read_receipt(kit, entries)
-        if exists(kit / RECEIPT) and not receipt_owned(kit):
-            issue('receipt-unverified', 'Installation receipt is modified or foreign; version cannot be established')
+        invalid_receipt = exists(kit / RECEIPT) and not receipt
+        if invalid_receipt:
+            issue('receipt-unverified', 'Installation receipt is malformed, modified or foreign; version cannot be established')
+        try:
+            history_checkpoint(rows, receipt)
+        except Refusal as error:
+            invalid_receipt = True
+            receipt = {}
+            issue('receipt-unverified', str(error))
         alias = home / '.local/bin/pa2s'
         ignored = {kit / RECEIPT, alias}
         active = {path: entry for path, entry in entries.items() if entry[1] != 'retired' and path not in ignored}
@@ -205,30 +619,27 @@ def observe(home: Path, kit: Path | None = None) -> dict:
             raise Refusal('Manifest contains an unrecognized destination outside the installation home')
         pairs = declared_pairs(home, active)
         globals_ = sorted(feature for feature, rel in GLOBAL_MARKERS.items() if kit / rel in active)
-        # Older dashboard releases installed only global assets. Their verified
-        # receipt can establish the intended clients even before a skill exists.
-        recorded_clients = receipt.get('dashboard_clients', []) if 'dashboard' in globals_ else []
-        if any(client not in CLIENTS for client in recorded_clients):
-            recorded_clients = []
-        dashboard_clients = sorted(client for client in CLIENTS
-                                   if client in recorded_clients or 'dashboard' in pairs[client])
+        dashboard_clients, dashboard_unknown = dashboard_selection(home, kit, rows, active, receipt)
+        dashboard_clients = sorted(dashboard_clients)
         result.update(pairs=pairs, global_features=globals_, dashboard_clients=dashboard_clients,
                       clients=[c for c in CLIENTS if pairs[c] or c in dashboard_clients],
                       features=sorted(set(globals_).union(*(set(f) for f in pairs.values()))))
         if not active:
             issue('no-assets', 'No installed assets are recorded')
             return result
-        result['selection_known'] = bool(result['features'])
-        if 'dashboard' in globals_ and not dashboard_clients:
+        result['selection_known'] = bool(result['features']) and not invalid_receipt
+        if dashboard_unknown:
             # Older dashboard installs had no client-specific assets. A future
             # target may introduce them, so selection cannot be safely guessed.
             result['selection_known'] = False
             issue('dashboard-selection-unknown', 'Dashboard client selection predates installation provenance; specify it explicitly')
         states, roots, releases = set(), set(), set()
-        partial = bool(receipt.get('unverified', []))
+        superseded = {Path(row[2]) for row in rows} - set(entries)
+        partial = bool(set(receipt.get('unverified', [])) - {str(path) for path in superseded})
         if partial:
             result['selection_known'] = False
             issue('previous-partial-install', 'An earlier install preserved missing or unverified assets; explicit recovery is required')
+        partial = partial or invalid_receipt
         for path, entry in active.items():
             if not unchanged(path, entry):
                 partial = True
@@ -308,15 +719,19 @@ def append_record(kit: Path, mode: str, dest: Path, source: Path, digest: str = 
         tmp.unlink(missing_ok=True)
 
 
-def publish(kit: Path, source: Path, start_line: int, release: str, dashboard_clients: list[str], expected: list[Path]) -> None:
+def publish(kit: Path, source: Path, start_line: int, release: str, dashboard_clients: list[str], expected: list[Path],
+            resolve_legacy_dashboard: bool = False) -> None:
     path = kit / RECEIPT
     manifest = kit / 'installed.tsv'
-    entries = read_manifest(manifest)
+    rows = manifest_rows(manifest)
+    entries = effective_entries(rows)
     if exists(path) and not receipt_owned(kit):
         print('PA²S inventory: preserving unowned installation.json; version unknown.', file=sys.stderr)
         return
     original_digest = item_digest(path) if exists(path) else None
     previous = read_receipt(kit, entries)
+    if exists(path) and not previous:
+        raise Refusal('Installation receipt is malformed; preserve it and resolve the receipt before retrying')
     # Only entries actually written during this successful installer run receive
     # its identity. Interrupted or skipped writes cannot certify a release.
     installed_now = {Path(row.split('\t')[2]) for row in manifest.read_text().splitlines()[start_line:]}
@@ -327,11 +742,25 @@ def publish(kit: Path, source: Path, start_line: int, release: str, dashboard_cl
             continue
         label = (release or None) if dest in installed_now else asset_release(dest, entry, previous, active, kit)
         provenance[str(dest)] = {'record': entry, 'release': label}
-    unverified = set(previous.get('unverified', [])) - {str(dest) for dest in expected}
+    raw = {Path(row[2]): row for row in rows}
+    superseded = set(raw) - set(entries)
+    unverified = set(previous.get('unverified', [])) - {str(dest) for dest in (*expected, *superseded)}
     unverified -= {str(dest) for dest, entry in entries.items() if entry[1] == 'retired'}
     unverified.update(str(dest) for dest in expected if dest not in active or not unchanged(dest, active[dest]))
+    known, unresolved = dashboard_selection(Path.home(), kit, rows, active, previous, start_line)
+    verified = {c for c in dashboard_clients if marker(Path.home(), c, 'dashboard') in active
+                and unchanged(marker(Path.home(), c, 'dashboard'), active[marker(Path.home(), c, 'dashboard')])}
     document = {'schema': 1, 'entries': provenance, 'unverified': sorted(unverified),
-                'dashboard_clients': sorted(set(previous.get('dashboard_clients', [])).union(dashboard_clients))}
+                'dashboard_clients': sorted(known | verified)}
+    if (resolve_legacy_dashboard and verified == set(dashboard_clients) and verified
+            and all(dest in active and unchanged(dest, active[dest]) for dest in expected)):
+        unresolved = False
+    launcher = active.get(kit / 'pa2s')
+    if launcher and launcher[1] == 'copy':
+        document['dashboard_history'] = {'rows': len(rows), 'digest': manifest_prefix(rows, len(rows)),
+                                         'unresolved': unresolved}
+    elif 'dashboard_history' in previous:
+        document['dashboard_history'] = previous['dashboard_history']
     fd, name = tempfile.mkstemp(prefix='.installation.', dir=kit)
     tmp = Path(name)
     try:
@@ -399,10 +828,21 @@ def install_alias(home: Path, kit: Path) -> None:
 
 def groups(inventory: dict) -> list[tuple[str, str]]:
     if not inventory['selection_known']:
-        raise Refusal('Installed selection is inconclusive; use the explicit bootstrap with retained --clients and --features selections')
+        known = groups({**inventory, 'selection_known': True}) if inventory['pairs'] else []
+        instructions = ['Installed selection is inconclusive.', *inventory['issues']]
+        if known:
+            instructions.append('Recorded selections (retain these exact groups):')
+            instructions.extend('  ' + shlex.join(['--clients', clients, '--features', features]) for clients, features in known)
+        if 'dashboard-selection-unknown' in inventory['issue_codes']:
+            instructions.extend(['Confirm the dashboard clients and run the explicit bootstrap with:',
+                                 '  --clients CHOOSE_CLIENTS --features dashboard --yes --dry-run',
+                                 'Replace CHOOSE_CLIENTS with the intended dashboard clients, then repeat without --dry-run and retry the preserving preview.'])
+        else:
+            instructions.append('Resolve the reported ownership or receipt issues, then use the explicit bootstrap with retained --clients and --features selections.')
+        raise Refusal('\n'.join(instructions))
     mapping = {}
     for client in CLIENTS:
-        features = set(inventory['pairs'][client])
+        features = set(inventory['pairs'][client]) - {'dashboard'}
         if client in inventory['dashboard_clients']:
             features.add('dashboard')
         if features:
@@ -451,11 +891,18 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
         raise Refusal(f'Update refused; modified or foreign asset: {receipt_path}. Resolve the occupied path explicitly before retrying.')
     inventory = observe(Path.home(), kit)
     if inventory['mode'] != 'copy':
+        if inventory['source_backed']:
+            raise Refusal('Cannot update via copy bootstrap: restore the original checkout and run pa2s update --dry-run or explicitly reinstall the retained selections in symlink mode.')
+        groups(inventory)  # Detailed reason when ownership or selection is unknown.
         raise Refusal('Cannot update via copy bootstrap: installation is not an established copy installation')
     commands = [installer_command(source, clients, features) for clients, features in groups(inventory)]
     if not commands:
         raise Refusal('No installed selections to update')
-    entries = read_manifest(kit / 'installed.tsv')
+    manifest = kit / 'installed.tsv'
+    raw_manifest = manifest.read_bytes()
+    rows = manifest_rows(manifest)
+    entries = effective_entries(rows)
+    receipt_digest = item_digest(receipt_path) if exists(receipt_path) else None
     target = {}
     retirement = set()
     for command in commands:
@@ -479,13 +926,15 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
         retirement.add(path)
         commands[0].extend(('--retire-asset', str(path)))
     # All groups are checked against the current installation before any writes.
-    for path in expected | known_extra | retirement:
-        if exists(path) and (path not in entries or not unchanged(path, entries[path])):
-            if path == Path.home() / '.local/bin/pa2s':
-                continue  # alias never displaces a foreign command
-            if path == kit / RECEIPT and receipt_owned(kit):
-                continue
-            raise Refusal(f'Update refused; modified or foreign asset: {path}. Resolve the occupied path explicitly before retrying.')
+    def verify_occupied():
+        for path in expected | known_extra | retirement:
+            if exists(path) and (path not in entries or not unchanged(path, entries[path])):
+                if path == Path.home() / '.local/bin/pa2s':
+                    continue  # alias never displaces a foreign command
+                if path == kit / RECEIPT and receipt_owned(kit):
+                    continue
+                raise Refusal(f'Update refused; modified or foreign asset: {path}. Resolve the occupied path explicitly before retrying.')
+    verify_occupied()
     omitted = sorted(path for path, entry in entries.items()
                      if entry[1] != 'retired' and path not in expected | known_extra | retirement)
     if omitted:
@@ -518,8 +967,12 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
         from budget_cron import budget_lock
         lock = budget_lock(kit)
     with lock as fd:
-        if read_manifest(kit / 'installed.tsv') != entries:
+        current_rows = manifest_rows(manifest)
+        if (manifest.read_bytes() != raw_manifest or current_rows != rows or effective_entries(current_rows) != entries
+                or (item_digest(receipt_path) if exists(receipt_path) else None) != receipt_digest
+                or observe(Path.home(), kit) != inventory):
             raise Refusal('Installation changed during update preflight; retry')
+        verify_occupied()
         environment = dict(os.environ)
         pass_fds = ()
         if fd is not None:
@@ -530,7 +983,7 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
         final = observe(Path.home(), kit)
         if groups(final) != groups(inventory):
             raise Refusal('Update selection verification failed; inspect pa2s status before retrying')
-        final_entries = read_manifest(kit / 'installed.tsv')
+        final_entries = effective_entries(manifest_rows(kit / 'installed.tsv'))
         for path in expected:
             if path not in final_entries or not unchanged(path, final_entries[path]) or not same_content(target[path], path):
                 raise Refusal(f'Updated asset verification failed: {path}')
@@ -556,6 +1009,7 @@ def main() -> int:
     parser.add_argument('--start-line', type=int, default=0)
     parser.add_argument('--release', default='')
     parser.add_argument('--dashboard-clients', default='')
+    parser.add_argument('--resolve-legacy-dashboard', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--expected', nargs='*', type=Path, default=[])
     parser.add_argument('--retire-assets', default='')
@@ -571,7 +1025,7 @@ def main() -> int:
         elif args.action == 'alias':
             install_alias(Path.home(), args.kit)
         elif args.action == 'publish':
-            publish(args.kit, args.source, args.start_line, args.release, args.dashboard_clients.split(',') if args.dashboard_clients else [], args.expected)
+            publish(args.kit, args.source, args.start_line, args.release, args.dashboard_clients.split(',') if args.dashboard_clients else [], args.expected, args.resolve_legacy_dashboard)
         elif args.action == 'update':
             update(args.source, args.kit, args.dry_run, tuple(Path(path) for path in args.retire_assets.splitlines()))
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,8 +22,14 @@ class InstallInventoryTests(unittest.TestCase):
         self.home = Path(self.scratch.name) / 'home'
         self.bin = self.home / '.local/bin'
         self.bin.mkdir(parents=True)
+        # Exercise installer transitions without touching a real user crontab.
+        fixture_bin = Path(self.scratch.name) / 'fixture-bin'
+        fixture_bin.mkdir()
+        cron = fixture_bin / 'crontab'
+        cron.write_text('#!/bin/sh\ncase "$1" in\n-l) if [ -f "$HOME/.fixture-cron" ]; then cat "$HOME/.fixture-cron"; else echo "no crontab for fixture" >&2; exit 1; fi ;;\n-) cat > "$HOME/.fixture-cron" ;;\n*) exit 7 ;;\nesac\n')
+        cron.chmod(0o700)
         self.kit = self.home / '.config/pa2s'
-        self.env = {**os.environ, 'HOME': str(self.home), 'PATH': f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
+        self.env = {**os.environ, 'HOME': str(self.home), 'PATH': f'{self.bin}{os.pathsep}{fixture_bin}{os.pathsep}{os.environ["PATH"]}',
                     'XDG_STATE_HOME': str(self.home / '.local/state'), 'XDG_DATA_HOME': str(self.home / '.local/share'),
                     'PYTHONDONTWRITEBYTECODE': '1', 'PA2S_SOURCE_DIR': str(ROOT)}
         for name in ('PA2S_HOME', 'PA2S_INSTALL_RELEASE', 'PA2S_BOOTSTRAP_TEMP_SOURCE', 'PA2S_MIGRATION_PUBLISHED',
@@ -38,6 +45,24 @@ class InstallInventoryTests(unittest.TestCase):
     def install(self, clients, features, mode='copy', env=None):
         return self.run_command('bash', ROOT / 'install.sh', '--environment', clients, '--features', features,
                                 '--mode', mode, '--on-exist', 'backup', '--yes', env=env)
+
+    def predecessor(self, tag='v9.28.0'):
+        source = Path(self.scratch.name) / tag
+        if not source.exists():
+            source.mkdir()
+            archive = subprocess.run(['git', 'archive', tag], cwd=ROOT, capture_output=True, check=True).stdout
+            subprocess.run(['tar', '-xf', '-', '-C', str(source)], input=archive, check=True)
+        return source
+
+    def old_install(self, clients, features, tag='v9.28.0', policy='backup'):
+        return self.run_command('bash', self.predecessor(tag) / 'install.sh', '--environment', clients,
+                                '--features', features, '--mode', 'copy', '--on-exist', policy, '--yes')
+
+    def preview(self, expected=0):
+        before = self.snapshot()
+        output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes', '--dry-run', expected=expected)
+        self.assertEqual(self.snapshot(), before)
+        return output
 
     def inventory(self):
         return MODULE.observe(self.home, self.kit)
@@ -264,6 +289,300 @@ class InstallInventoryTests(unittest.TestCase):
         output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes', expected=1)
         self.assertIn('selection is inconclusive', output)
         self.assertEqual(manifest.read_bytes(), old)
+
+
+    def test_final_receipt_shape_and_raw_manifest_boundary(self):
+        self.install('claude', 'dashboard', mode='symlink')
+        receipt = self.kit / MODULE.RECEIPT
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertNotIn('dashboard_history', json.loads(receipt.read_text()))
+        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard')])
+        self.assertEqual(self.inventory()['mode'], 'symlink')
+        self.run_command('bash', ROOT / 'uninstall.sh', '--yes')
+
+        self.install('claude', 'dashboard')
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        original_receipt = receipt.read_bytes()
+        document = json.loads(original_receipt)
+        self.assertEqual(document['dashboard_clients'], ['claude'])
+        self.assertFalse(document['dashboard_history']['unresolved'])
+        document['entries'][str(self.kit / 'dashboard')]['release'] = {'malformed': True}
+        receipt.write_text(json.dumps(document))
+        MODULE.append_record(self.kit, 'copy', receipt, INVENTORY, MODULE.item_digest(receipt))
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        observed = self.inventory()
+        self.assertFalse(observed['selection_known'])
+        self.assertIn('receipt-unverified', observed['issue_codes'])
+        self.assertNotIn('previous-partial-install', observed['issue_codes'])
+        self.assertIn('Installation receipt is malformed, modified or foreign', self.preview(expected=1))
+        before = self.snapshot()
+        output = self.run_command(self.kit / 'pa2s', 'update', '--dry-run', expected=1)
+        self.assertIn('Installation receipt is malformed, modified, foreign, or conflicts with the manifest.', output)
+        self.assertEqual(self.snapshot(), before)
+
+        receipt.write_bytes(original_receipt)
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard')])
+        self.assertIn('Dry-run completed', self.preview())
+
+        manifest = self.kit / 'installed.tsv'
+        baseline = manifest.read_bytes()
+        rows = MODULE.manifest_rows(manifest)
+        alias_line = next(line for line in baseline.splitlines(keepends=True)
+                          if line.split(b'\t')[2] == os.fsencode(self.bin / 'pa2s'))
+        self.assertTrue(alias_line.endswith(b'\t\n'))
+        altered = baseline.replace(alias_line, alias_line[:-2] + b'\n', 1)
+        before = self.snapshot()
+        real_run = MODULE.subprocess.run
+        injected = []
+
+        def intercept(command, *args, **kwargs):
+            result = real_run(command, *args, **kwargs)
+            if '--owned-update' in command and '--dry-run' in command and not injected:
+                manifest.write_bytes(altered)
+                self.assertEqual(MODULE.manifest_rows(manifest), rows)
+                injected.append(True)
+            return result
+
+        with patch.dict(os.environ, self.env, clear=True), patch.object(MODULE.subprocess, 'run', side_effect=intercept):
+            with self.assertRaisesRegex(MODULE.Refusal, 'Installation changed during update preflight'):
+                MODULE.update(ROOT, self.kit, dry_run=False)
+        self.assertTrue(injected)
+        self.assertEqual(manifest.read_bytes(), altered)
+        manifest.write_bytes(baseline)
+        self.assertEqual(self.snapshot(), before)
+        self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard')])
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertIn('Dry-run completed', self.preview())
+
+    def test_genuine_full_legacy_with_superseded_nested_records(self):
+        self.old_install('all', 'all')
+        manifest = self.kit / 'installed.tsv'
+        source = self.predecessor()
+        original = manifest.read_text()
+        children = []
+        for name, mode in (('doc-start', 'symlink'), ('doc-end', 'copy')):
+            child = self.home / '.agents/skills' / name / 'SKILL.md'
+            children.append(child)
+            row = ['2025-01-01T00:00:00Z', mode, str(child), str(source / 'codex/skills' / name / 'SKILL.md'), '',
+                   'obsolete-digest' if mode == 'copy' else '']
+            original = '\t'.join(row) + '\n' + original
+        manifest.write_text(original)
+        inventory = self.inventory()
+        self.assertEqual(inventory['mode'], 'copy')
+        self.assertFalse(inventory['source_backed'])
+        self.assertEqual(inventory['version'], 'unknown')
+        self.assertEqual(set(inventory['dashboard_clients']), set(MODULE.CLIENTS))
+        self.assertEqual(inventory['issues'], [])
+        rows = MODULE.manifest_rows(manifest)
+        active = MODULE.effective_entries(rows)
+        for child in children:
+            self.assertIn(child, MODULE.read_manifest(manifest))
+            self.assertNotIn(child, active)
+        self.assertIn('Dry-run completed', self.preview())
+        output = self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--retire-asset', children[0], '--dry-run', expected=1)
+        self.assertIn('Explicit retirement requires an omitted', output)
+        self.assertEqual(manifest.read_text(), original)
+        child = children[0]
+        content = child.read_bytes()
+        child.write_bytes(content + b'\nlocal change\n')
+        self.assertIn(child, MODULE.effective_entries(rows))
+        self.assertIn('asset-changed', self.inventory()['issue_codes'])
+        self.assertIn('modified or foreign asset', self.preview(expected=1))
+        child.write_bytes(content)
+        parent = child.parent
+        alternate = parent.with_name('temporary-owned-parent')
+        parent.rename(alternate)
+        self.assertIn(child, MODULE.effective_entries(rows))
+        alternate.rename(parent)
+        # A later independently recorded descendant remains effective.
+        self.record_copy(child, source / 'codex/skills/doc-start/SKILL.md', content)
+        self.assertIn(child, MODULE.effective_entries(MODULE.manifest_rows(manifest)))
+        # Only a verified copy directory replacement can cover a descendant.
+        parent.rename(alternate)
+        parent.symlink_to(source / 'codex/skills/doc-start')
+        linked = rows + [['2025-01-02T00:00:00Z', 'symlink', str(parent), str(source / 'codex/skills/doc-start'), '', '']]
+        self.assertIn(child, MODULE.effective_entries(linked))
+        parent.unlink()
+        alternate.rename(parent)
+        # An older partial receipt can carry an obsolete nested issue. The
+        # next verified publication drops that issue, not the raw history.
+        receipt = self.kit / MODULE.RECEIPT
+        document = {'schema': 1, 'entries': {}, 'dashboard_clients': [], 'unverified': [str(children[1])]}
+        self.record_copy(receipt, INVENTORY, json.dumps(document).encode())
+        before = MODULE.manifest_rows(manifest)
+        with patch.dict(os.environ, self.env):
+            MODULE.publish(self.kit, INVENTORY, len(before), '', [], [])
+        self.assertEqual(MODULE.manifest_rows(manifest)[:len(before)], before)
+        published = json.loads(receipt.read_text())
+        self.assertEqual(published['unverified'], [])
+        self.assertNotIn(str(children[1]), published['entries'])
+        self.assertEqual(set(published['dashboard_clients']), set(MODULE.CLIENTS))
+
+    def test_genuine_additive_doc_subsets_and_partial_published_receipt(self):
+        self.old_install('claude', 'doc-harness,dashboard')
+        self.assertEqual(MODULE.groups(self.inventory()), [('claude', 'dashboard,doc-harness')])
+        self.old_install('codex', 'doc-harness,memory,dashboard')
+        expected = [('claude', 'dashboard,doc-harness'), ('codex', 'dashboard,doc-harness,memory')]
+        self.assertEqual(MODULE.groups(self.inventory()), expected)
+        # Same source, no dashboard: no new dashboard client selection.
+        self.old_install('agy', 'memory')
+        expected.append(('agy', 'memory'))
+        self.assertEqual(MODULE.groups(self.inventory()), expected)
+        self.old_install('agy', 'memory', tag='v9.29.0')
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(MODULE.groups(self.inventory()), expected)
+        self.assertIn('Dry-run completed', self.preview())
+        # The corrected explicit partial publish also preserves the full union.
+        self.install('agy', 'memory')
+        receipt = json.loads((self.kit / MODULE.RECEIPT).read_text())
+        self.assertEqual(receipt['dashboard_clients'], ['claude', 'codex'])
+        self.assertEqual(MODULE.groups(self.inventory()), expected)
+
+    def test_genuine_boundary_and_unknown_earlier_explicit_recovery(self):
+        self.old_install('claude', 'dashboard', tag='v9.25.1')
+        self.assertFalse(self.inventory()['selection_known'])
+        # Reuse the same source pathname across genuine tagged versions. The
+        # later non-dashboard invocation cannot close the earlier old write.
+        legacy_source = self.predecessor('v9.25.1')
+        next_source = self.predecessor('v9.26.0')
+        shutil.rmtree(legacy_source)
+        next_source.rename(legacy_source)
+        self.old_install('codex', 'doc-harness,dashboard', tag='v9.25.1')
+        # The later complete Codex proof still cannot resolve the older write.
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertEqual(self.inventory()['dashboard_clients'], ['codex'])
+        self.old_install('agy', 'memory', tag='v9.25.1')
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertEqual(self.inventory()['dashboard_clients'], ['codex'])
+        self.old_install('agy', 'memory', tag='v9.29.0')
+        self.old_install('claude', 'dashboard', tag='v9.29.0')
+        self.assertTrue(MODULE.receipt_owned(self.kit))
+        self.assertEqual(self.inventory()['dashboard_clients'], ['claude', 'codex'])
+        output = self.preview(expected=1)
+        self.assertIn('Dashboard client selection predates installation provenance', output)
+        self.assertIn('--clients CHOOSE_CLIENTS --features dashboard --yes --dry-run', output)
+        self.run_command('sh', ROOT / 'get.sh', '--clients', 'claude', '--features', 'dashboard', '--yes')
+        receipt = json.loads((self.kit / MODULE.RECEIPT).read_text())
+        self.assertEqual(receipt['dashboard_clients'], ['claude', 'codex'])
+        self.assertFalse(receipt['dashboard_history']['unresolved'])
+        self.assertIn('Dry-run completed', self.preview())
+        self.install('agy', 'memory')
+        self.assertTrue(self.inventory()['selection_known'])
+        self.assertEqual(self.inventory()['dashboard_clients'], ['claude', 'codex'])
+        manifest = self.kit / 'installed.tsv'
+        original = manifest.read_text()
+        manifest.write_text(original.replace('T', 'X', 1))
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('conflicts with install manifest', self.inventory()['issues'][0])
+        manifest.write_text(original)
+
+    def test_genuine_v926_complete_and_incomplete_selection_evidence(self):
+        self.old_install('codex', 'doc-harness,dashboard', tag='v9.26.0')
+        self.assertEqual(MODULE.groups(self.inventory()), [('codex', 'dashboard,doc-harness')])
+        manifest = self.kit / 'installed.tsv'
+        original = manifest.read_text()
+        lines = original.splitlines(keepends=True)
+        for omitted in ('doc-keywords.py', 'codex-agent-roster.py', 'env-migrate.py'):
+            with self.subTest(omitted=omitted):
+                manifest.write_text(''.join(line for line in lines if line.split('\t')[2] != str(self.kit / omitted)))
+                self.assertFalse(self.inventory()['selection_known'])
+        manifest.write_text(original)
+        hidden = self.kit / 'agy-agent-roster.py'
+        hidden.write_text('unrecorded possible prior asset')
+        self.assertFalse(self.inventory()['selection_known'])
+        hidden.unlink()
+        self.assertTrue(self.inventory()['selection_known'])
+        self.assertIn('Dry-run completed', self.preview())
+
+    def test_genuine_opencode_agy_doc_and_all_memory_proof(self):
+        self.old_install('opencode,agy', 'doc-harness,dashboard')
+        self.assertEqual(self.inventory()['dashboard_clients'], ['agy', 'opencode'])
+        self.assertTrue(self.inventory()['selection_known'])
+        self.old_install('all', 'memory')
+        self.assertEqual(self.inventory()['dashboard_clients'], ['agy', 'opencode'])
+        self.old_install('all', 'memory,dashboard')
+        self.assertEqual(set(self.inventory()['dashboard_clients']), set(MODULE.CLIENTS))
+        self.assertTrue(self.inventory()['selection_known'])
+
+    def test_genuine_board_skip_ambiguity_and_all_client_positive_proof(self):
+        # These two actual old installer invocations record identical writes.
+        # The second selected agy, but its already-present board skill is skipped.
+        foreign = self.home / '.gemini/config/skills/board'
+        shutil.copytree(self.predecessor() / 'shared/skills/board', foreign)
+        self.old_install('claude', 'board,dashboard')
+        manifest = self.kit / 'installed.tsv'
+        def shape():
+            return [row[1:] for row in MODULE.manifest_rows(manifest)]
+        first = shape()
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        # Fresh profile, same source and same foreign existing skill.
+        shutil.rmtree(self.home)
+        self.bin.mkdir(parents=True)
+        shutil.copytree(self.predecessor() / 'shared/skills/board', foreign)
+        self.old_install('claude,agy', 'board,dashboard', policy='skip')
+        self.assertEqual(shape(), first)
+        self.assertFalse(self.inventory()['selection_known'])
+        self.old_install('all', 'board,dashboard')
+        self.assertEqual(set(self.inventory()['dashboard_clients']), set(MODULE.CLIENTS))
+        self.assertTrue(self.inventory()['selection_known'])
+        # A genuine local edit to an actual selected asset must still refuse.
+        self.assertIn('Dry-run completed', self.preview())
+        (foreign / 'SKILL.md').write_text('local edit')
+        self.assertIn('modified or foreign asset', self.preview(expected=1))
+
+    def test_genuine_skipped_closing_cannot_be_borrowed_by_dashboard_only(self):
+        for feature, clients in (('doc-harness', 'claude'), ('board', 'all'), ('memory', 'all')):
+            with self.subTest(feature=feature):
+                # A non-dashboard install owns the closing asset. A fresh
+                # universal feature under skip writes its selected block but
+                # cannot write its already-existing closing row.
+                shutil.rmtree(self.home)
+                self.bin.mkdir(parents=True)
+                initial = 'memory' if feature == 'doc-harness' else 'shortcuts'
+                self.old_install('agy' if initial == 'memory' else 'claude', initial)
+                manifest = self.kit / 'installed.tsv'
+                start = len(MODULE.manifest_rows(manifest))
+                output = self.old_install(clients, feature, policy='skip')
+                selected = MODULE.manifest_rows(manifest)[start:]
+                self.assertIn('env-migrate.py (exists)', output)
+                self.assertFalse(any(Path(row[2]).name == 'env-migrate.py' for row in selected))
+                middle = len(MODULE.manifest_rows(manifest))
+                self.old_install('codex', 'dashboard')
+                self.assertEqual([Path(row[2]).name for row in MODULE.manifest_rows(manifest)[middle:]],
+                                 ['dashboard', 'dashboard_app', 'env-migrate.py'])
+                report = self.inventory()
+                self.assertFalse(report['selection_known'])
+                self.assertEqual(report['dashboard_clients'], [])
+                self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+
+    def test_genuine_preboundary_doc_only_cannot_supply_newer_dashboard_selection(self):
+        self.old_install('claude', 'doc-harness', tag='v9.25.1')
+        manifest = self.kit / 'installed.tsv'
+        self.assertFalse(any(Path(row[2]).name == 'env-migrate.py' for row in MODULE.manifest_rows(manifest)))
+        previous = self.predecessor('v9.25.1')
+        following = self.predecessor('v9.26.0')
+        shutil.rmtree(previous)
+        following.rename(previous)
+        self.old_install('codex', 'dashboard', tag='v9.25.1')
+        self.assertEqual(self.inventory()['dashboard_clients'], [])
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+
+    def test_genuine_dashboard_shortcuts_and_legacy_migration_refusal(self):
+        self.old_install('claude,agy', 'shortcuts,dashboard')
+        self.assertFalse(self.inventory()['selection_known'])
+        self.assertIn('CHOOSE_CLIENTS', self.preview(expected=1))
+        journal = self.home / '.config/.pa2s-migration'
+        journal.mkdir()
+        self.assertIn('Pending PA²S directory migration journal', self.preview(expected=1))
+        journal.rmdir()
+        legacy = self.home / '.config/mrcall-ai-kit'
+        self.kit.rename(legacy)
+        self.assertIn('legacy root', self.preview(expected=1))
+
 
 
 if __name__ == '__main__':
