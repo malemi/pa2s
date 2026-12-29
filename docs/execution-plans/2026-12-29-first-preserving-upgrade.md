@@ -99,6 +99,30 @@ amendment approval before the additional implementation.
   launcher-bearing archive upgrade test fails at preserving preview. The
   unchanged test reproduces locally with the same diagnostic. This reopens
   receipt compatibility and the release obligation; publication remains pending.
+- Renewed receipt M1 approved `d2ffac3`: exact earlier receipt-era closing,
+  launcher and inventory fingerprints and verified receipt binding recover
+  the legitimate `64b636b` selection. The original archive regression
+  passes actual preview/apply and installed checks under both `002` and `022`;
+  29 inventory tests pass under `022`. Genuine older unknown, incomplete,
+  interrupted and altered receipt/content cases remain refused. Two actual
+  histories with different verified dashboard choices leave identical 196
+  normalized manifest rows and 96 active identities after deliberate receipt
+  and receipt-row deletion. The same reviewer approves only the synthetic
+  ambiguity assertion and exact receipt restoration; all other user-path
+  assertions remain. Unpublished optional-suffix layouts may require explicit
+  recovery. The prior final evidence remains unchanged.
+- Renewed receipt M2 approved at `132b217`. Exact `d2ffac3` real live preview
+  exits 0 with all four groups, 219 assets, explicit dashboard guidance and
+  no retirement or installed changes. Dashboard identity is unchanged. Five
+  memory state metadata paths change concurrently under the verified read-only
+  host mount, so no direct preview writes are possible; their writer is unknown.
+  The genuine `64b636b` `022` isolated journey passes all 21 commands, owned
+  carried receipt, actual preview/apply, 96 exact installed identities,
+  deletion ambiguity and exact restoration, status and second preview. User
+  state, backups and dormant activation survive. Prior full/uneven evidence
+  carries over for unchanged paths as recorded. Renewed evidence is retained
+  under Git metadata `doc-completion/first-preserving-upgrade-receipt-renewal/`.
+  Renewed final closure and exact release/publication gates remain owed.
 
 ## Milestones and ownership
 
