@@ -8,6 +8,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v9.29.1 — 2026-12-29
+
 - **First preserving upgrade and active-service previews.** The latest bootstrap recovers verifiable legacy copy selections, including historical dashboard clients and superseded nested asset records, and retains proven choices across multi-group retries. Ambiguous selections and genuine ownership conflicts provide actionable recovery instructions. A preserving preview reports active or unverified service apply preconditions without stopping services. Actual updates still require the strict all-group quiescence check before writing installed assets and recheck each group before replacement. Existing activation settings are preserved.
 
 ## v9.29.0 — 2026-12-28
