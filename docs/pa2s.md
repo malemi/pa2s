@@ -170,8 +170,10 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
   notes, record scope claims, link handoffs, and raise or lift
   `HOLD` / `VETO` gates. Claude Code, Codex, OpenCode and `agy` support
   addressed reactive delivery and an optional relay with receipt tracking.
-  Muse Code remains pull-only. Native transport writes have simulated
-  coverage only, with live writes to external client daemons still unverified.
+  Muse Code remains pull-only. In one Linux exchange, a Codex session
+  delivered an inline native push to another Codex session and received a
+  matching reply. Native pushes to other clients and board waits on macOS
+  remain unverified.
 - **Cross-runtime `supervisor` (experimental, Linux-only):** one PM lead watching
   already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
 - **Local `127.0.0.1` operator dashboard (Linux, dormant by default):** an ephemeral-token

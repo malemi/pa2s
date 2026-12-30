@@ -502,9 +502,11 @@ if running. Muse Code pulls messages from the board.
   pending entries using the appropriate `--since` cursor.
 
 Native delivery can wake model work and incur its usual cost. Linux CLI wait
-wakeup, router lifecycle and read-only native discovery are verified;
-live writes to external client daemons and macOS watcher execution have
-simulated coverage only. See the [board contract](board-and-dashboard.md)
+wakeup, router lifecycle and read-only native discovery are verified. In one
+Linux exchange, a Codex session delivered an inline native push to another
+Codex session and received a matching reply. Native pushes to other clients
+and board waits on macOS remain unverified. See the [board
+contract](board-and-dashboard.md)
 for transport prerequisites, delivery guards and receipt states.
 
 ### Supervise an already-running session

@@ -243,10 +243,11 @@ predecessor environment overrides recognized for compatibility.
     The latter has a Claude Code lead, two waiting Claude Code/Codex peers,
     one operator request after setup, two questions, two matching answers and
     four delivered receipts. A separate Claude Code Agent-tool trial exercises
-    in-session worker delegation. Live write pushes into external client
-    daemons and macOS `kqueue` execution have
-    simulated transport and unit coverage only. The interactive TUI and novice
-    usability remain unverified.
+    in-session worker delegation. In one Linux exchange, a Codex session
+    delivered an inline native push to another Codex session and received a
+    matching reply. Native pushes to other clients and board waits on macOS
+    remain unverified. The interactive TUI and novice usability remain
+    unverified.
 - **Trust boundary**: Attribution helps cooperative sessions running under the
   same OS account avoid collisions; it is not cryptographic authentication across
   sessions sharing the same UID. Global CLI flags (`--board-home`, `--project`,

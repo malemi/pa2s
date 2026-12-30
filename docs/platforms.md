@@ -94,9 +94,11 @@ the [user guide](user-guide.md#refresh-model-selections).
   1.6.x (keeping `muse` pull-only), zero-token OS-level `board wait`
   (`inotify` on Linux, `kqueue` on macOS), and an optional dormant `board
   router` daemon. Real CLI `board wait` wakeup, `board router` lifecycle, and
-  read-only local client discovery are verified on Linux; live write pushes
-  against external client daemons and macOS `kqueue` runtime execution are
-  simulated-only. A headless Linux one-lead board-only trial uses Claude Code and two
+  read-only local client discovery are verified on Linux. In one Linux
+  exchange, a Codex session delivered an inline native push to another Codex
+  session and received a matching reply. Native pushes to other clients and
+  board waits on macOS remain unverified. A separate headless Linux board-only
+  trial uses a Claude Code lead and two
   Claude Code/Codex peers with matching waiters and four delivered receipts. Optional
   `--features dashboard` installs `$KIT_GLOBAL/dashboard` and its skill for selected
   clients. The Linux server binds to `127.0.0.1` (`SameSite=Strict`, ephemeral token,

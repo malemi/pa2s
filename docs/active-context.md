@@ -45,7 +45,7 @@ submission, and retains an unresolved receipt for ambiguous outcomes.
 installs dormant with loop, rate, `veto`, and fail-closed token-spend guards.
 Stop previous-version board router/wait processes and finish in-flight
 pushes before a writer transactionally upgrades v1 router state.
-The [board walkthrough](user-guide.md#make-two-agents-talk) has Linux headless evidence with Codex and Claude Code, including a lead and two waiting peers. Interactive TUI coverage remains unverified.
+The [board walkthrough](user-guide.md#make-two-agents-talk) has Linux headless evidence with Codex and Claude Code, including a lead and two waiting peers. Interactive TUI coverage of the walkthrough remains unverified. A separate Linux Codex-to-Codex exchange has one confirmed inline delivery and a matching board reply.
 Standalone `--features board` installs ledger and native transport helpers
 without `supervision/store.py`, and dashboard `/api/board` projects redacted
 router/presence/delivery state strictly read-only. Dashboard supervision
@@ -95,7 +95,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 - Muse Code loads the kit's shared skills, `board` included; none has been tried there, and it has no session reader or runtime hooks ([platform register](platforms.md)).
 - A retained v9.24.0 board symlink with the old launcher can fail uninstall because its old CLI lacks `router`; the same board refresh selection is present in published v9.28.0. Explicit board recovery for this older combination is unverified ([probe results](execution-plans/2026-12-28-supervision-project-root-validation.md#progress)).
 - The server-default compaction point and long-session behavior on agy remain unverified.
-- Live mixed-runtime supervision peer turns, native board write pushes against running external Claude/Codex/OpenCode/`agy` client daemons, macOS `kqueue` `board wait` execution, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
+- Live mixed-runtime supervision peer turns, native board pushes to Claude Code, OpenCode or `agy`, macOS `kqueue` `board wait` execution, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
 - On Codex, memory hooks are terminal-observed only; split resumed sessions remain unobserved, and `/hooks` re-trusts changed definitions without content verification in `recall status`.
 - On Claude Code an in-process teammate's compaction is unobserved, and the summary's "Working state" section is a request the model followed in every observed compaction, not a guarantee.
 - Memory record open items: turns that no import saw before their path went to another repository ([limits](memory.md#limits)), non-atomic prompt-history import, 10s busy lock wait, symlinked `settings.json` / `CLAUDE_CONFIG_DIR` / `PA2S_HOME` gaps, partial `recall on` failures, unobserved OpenCode native round trip (isolated homes only).
