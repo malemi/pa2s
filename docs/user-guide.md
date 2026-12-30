@@ -1,7 +1,7 @@
 # PA²S User Guide
 
 <!-- doc-scope:start -->
-Scope: End-to-end user guide for installing PA²S, running the interactive tutorial, switching clients across sessions, managing and refreshing role budgets, using the shared board, local dashboard, cross-runtime supervision, and OpenCode orchestration, and troubleshooting or uninstalling.
+Scope: End-to-end user guide for installing PA²S, setting up project documentation, running the interactive tutorial, switching clients across sessions, managing and refreshing role budgets, using the shared board, local dashboard, cross-runtime supervision, and OpenCode orchestration, and troubleshooting or uninstalling.
 <!-- doc-scope:end -->
 
 pa2s (Persistent Agents Across Sessions). This guide
@@ -208,6 +208,21 @@ Ask your agent to enable the automatic PA²S memory hooks for the clients you us
 ---
 
 ## 5. Harness-style team workflow (`doc-*`)
+
+### Start in an empty directory
+
+Open an empty directory outside any Git repository. Run `$doc-create` in
+Codex or `/doc-create` in Claude Code, Antigravity or OpenCode. The agent
+offers the directory name as the project name. Accept it or choose a
+different README title, then confirm that you want a local Git repository
+and a first commit. Declining leaves the directory empty.
+
+The script creates `main` and commits only `README.md`. The directory keeps
+its name. No remote is created. The agent then sets up and checks the
+documentation in the same request. The documentation files remain uncommitted.
+For terminal prompts instead, see the [command reference](commands.md#start-in-an-empty-directory).
+
+### Work in an existing repository
 
 Once your Git repository has the v9 documentation harness and the client loads its managed root `AGENTS.md` instructions, give your agent an ordinary task. For example, in a project with an existing report command:
 

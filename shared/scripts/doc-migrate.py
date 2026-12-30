@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect, stage, apply, or roll back an explicit AGENTS-only v9 migration."""
+"""Initialize a local Git project or manage an explicit AGENTS-only v9 migration."""
 from __future__ import annotations
 
 import argparse
@@ -85,6 +85,93 @@ def gitdir(root):
     if top.returncode or Path(top.stdout.strip()).resolve() != root:
         raise Refusal("--repo must name the Git worktree root")
     return str(Path(result.stdout.strip()).resolve())
+
+
+def empty_project(root):
+    redirects = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                 "GIT_CEILING_DIRECTORIES", "GIT_IMPLICIT_WORK_TREE", "GIT_SHALLOW_FILE"}
+    active = sorted(redirects.intersection(os.environ))
+    if active:
+        raise Refusal(f"unset {' '.join(active)} and retry init from a normal shell")
+    if not str(root).isprintable() or not root.is_dir() or any(root.iterdir()):
+        raise Refusal("init needs an empty directory with a printable path and no hidden files. "
+                      "Use doc-create at a committed repository root or retry init in an empty directory.")
+    for parent in root.parents:
+        try:
+            (parent / ".git").lstat()
+        except FileNotFoundError:
+            continue
+        raise Refusal(f"inside an existing Git project at {parent}. Retry init outside it.")
+    probe = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=root, capture_output=True)
+    if probe.returncode == 0:
+        raise Refusal("inside a Git repository. Retry init outside it.")
+    if probe.returncode != 128:
+        raise Refusal(f"Git discovery failed. Check git --version and retry init: {probe.stderr.decode(errors='replace')}")
+    return root.stat()
+
+
+def initialize(root, args, result):
+    if any(v is not None for v in (args.mode, args.transaction, args.adopt_claude_sha256, args.compatibility)) or args.allow_unverified:
+        raise Refusal("init is separate from migration. Retry with --repo and optional --name TITLE --yes.")
+    before = empty_project(root)
+    name = args.name
+    if args.yes != (name is not None):
+        raise Refusal("supply both --name TITLE and --yes after approval, or omit both to request approval")
+    if not args.yes:
+        if args.json or not (sys.stdin.isatty() and sys.stdout.isatty()):
+            result.update(state="awaiting-authorization", default_name=root.name,
+                          next_action={"operation": "request-git-init", "approval_required": True,
+                                       "instruction": "Ask for the project name and approval to initialize local main and commit README.md. Only after approval retry init with --name TITLE --yes."})
+            return
+        print(f"No Git repository found in {root}.")
+        name = input(f"Repository name [{root.name}]: ") or root.name
+    if not name.isprintable() or name.strip() in {"", ".", ".."} or "/" in name or "\\" in name:
+        raise Refusal("retry init with a nonempty printable project name, not a path")
+    name = name.strip()
+    if not args.yes:
+        answer = input(f"Initialize local Git on main and commit README.md for {name}? [Y/n] ")
+        if answer.strip().lower() not in {"", "y", "yes"}:
+            result.update(state="cancelled")
+            return
+    if root.resolve(strict=True) != root or not os.path.samestat(before, empty_project(root)):
+        raise Refusal("directory changed during confirmation. Check the target and retry init.")
+
+    def git(*command):
+        proc = subprocess.run(["git", *command], cwd=root, capture_output=True, encoding="utf-8")
+        if proc.returncode:
+            raise Refusal(f"git {command[0]} failed ({proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
+        return proc.stdout
+
+    readme = root / "README.md"
+    title = f"# {name}\n"
+    metadata = root / ".git"
+    metadata.mkdir()
+    result.update(state="incomplete", next_action={
+        "operation": "inspect-git-state",
+        "instruction": "Preserve the partial setup. Inspect .git and git status. Correct the reported problem. "
+                       "On unborn main, verify README.md, run git add -- README.md and "
+                       "git commit -m 'Initial commit' --only -- README.md, then retry doc-create. "
+                       "If HEAD exists, verify it before continuing without another commit."
+    })
+    git("init", "--initial-branch=main")
+    if (Path(git("rev-parse", "--show-toplevel").rstrip("\n")) != root
+            or git("symbolic-ref", "HEAD") != "refs/heads/main\n" or git("for-each-ref")
+            or set(root.iterdir()) != {metadata}):
+        raise Refusal("Git did not initialize an empty main worktree at the requested path")
+    with readme.open("x", encoding="utf-8") as file:
+        file.write(title)
+    git("add", "--", "README.md")
+    git("commit", "-m", "Initial commit", "--only", "--", "README.md")
+    head = git("rev-parse", "--verify", "HEAD").strip()
+    if (gitdir(root) != str(metadata) or git("symbolic-ref", "HEAD") != "refs/heads/main\n"
+            or git("rev-list", "--parents", "HEAD").splitlines() != [head]
+            or git("ls-tree", "-r", "--name-only", "HEAD") != "README.md\n"
+            or readme.is_symlink() or git("show", "HEAD:README.md") != title
+            or readme.read_text(encoding="utf-8") != title):
+        raise Refusal("the initial commit or README.md differs from the approved setup")
+    result.update(state="initialized", ready=True, name=name, head=head,
+                  next_action={"operation": "doc-create", "instruction": "Continue doc-create at this repository root using HEAD as the baseline."})
 
 
 def instruction_files(root):
@@ -522,6 +609,11 @@ def apply(root, transaction, git_directory, changes, compat, adoption=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "init --repo PATH prompts in an operator terminal for a name and permission "
+        "to create local main and commit README.md in an empty independent directory. "
+        "init --repo PATH --json only checks eligibility and requests authorization (exit 1). "
+        "After confirmation use init --repo PATH --name TITLE --yes, then continue doc-create. "
+        "Migration rollback leaves Git and README.md intact. "
         "inspect and dry-run never write repository content or save transactions. "
         "Client compatibility reports are optional; without a report compatibility is not evaluated. "
         "Fresh bootstrap requires prepared scoped AGENTS.md, docs/README.md, and "
@@ -540,8 +632,10 @@ def main():
         "OpenCode 1.18.32 run-explicit-dir {ambient:'tested',explicit_dir:true}, "
         "development/fastpath untested. Claude 2.1.280 print startup/closure unsupported; "
         "combined-setting loading alone is insufficient. Current Codex 0.160.1 and OpenCode 1.18.34 identities are accepted with extended environment evidence; native verification is pending. " + LIMIT))
-    parser.add_argument("action", choices=("inspect", "dry-run", "apply", "rollback"))
+    parser.add_argument("action", choices=("init", "inspect", "dry-run", "apply", "rollback"))
     parser.add_argument("--repo", required=True)
+    parser.add_argument("--name", help="approved README title for init with --yes")
+    parser.add_argument("--yes", action="store_true", help="confirm local Git initialization and the first README.md commit with --name")
     parser.add_argument("--mode", choices=("leaf", "meta"))
     evidence_options = parser.add_mutually_exclusive_group()
     evidence_options.add_argument("--compatibility", help="optional schema 1 scoped compatibility evidence; supplied reports must validate")
@@ -552,6 +646,8 @@ def main():
     args = parser.parse_args()
     root = Path(args.repo).absolute()
     result = {"action": args.action, "repo": str(root), "ready": False, "reasons": [], "limit": LIMIT}
+    if args.action == "init":
+        del result["limit"]
     phase = "layout"
     try:
         if CHECK is None:
@@ -560,13 +656,20 @@ def main():
         # preimages; it only needs the checker's Git repository lookup.
         if args.action != "rollback" and getattr(CHECK, "HARNESS_VERSION", None) != 9:
             raise Refusal(f"installed documentation checker is incompatible with the v9 migration helper; {UPDATE_HINT}")
+        if args.action == "init" and not args.repo:
+            raise Refusal("retry init with --repo pointing to an empty directory")
         for item in (root, *root.parents):
             if item.is_symlink():
                 raise Refusal(f"symlink repository path refused: {item}")
         root = root.resolve()
         result["repo"] = str(root)
-        directory = gitdir(root)
-        if args.action == "rollback":
+        if args.action != "init":
+            if args.name is not None or args.yes:
+                raise Refusal("--name and --yes apply only to init")
+            directory = gitdir(root)
+        if args.action == "init":
+            initialize(root, args, result)
+        elif args.action == "rollback":
             result.update(rollback(root, transaction_path(root, directory, args.transaction), directory))
             result["ready"] = True
         else:
@@ -592,6 +695,11 @@ def main():
             result["ready"] = True
             if args.action == "apply":
                 result.update(apply(root, transaction_path(root, directory, args.transaction), directory, changes, compat, adoption))
+    except (EOFError, KeyboardInterrupt):
+        if args.action != "init":
+            raise
+        result.setdefault("state", "cancelled")
+        result["reasons"].append("initialization interrupted")
     except (Refusal, ValueError, OSError, KeyError, TypeError) as exc:
         result["ready"] = False
         result["reasons"].append(str(exc))
@@ -615,10 +723,20 @@ def main():
                 "operation": "review-supplied-compatibility",
                 "instruction": "The explicitly supplied compatibility report failed validation. Correct or recollect its actual evidence; never fabricate results or silently fall back to migration without the requested report. Do not inspect or edit PA²S source or client configuration."
             }
+        elif args.action == "init":
+            result.setdefault("state", "refused")
         elif args.action != "rollback":
             result["next_action"] = NEXT_ACTION
     if args.json:
         print(json.dumps(result, sort_keys=True))
+    elif args.action == "init":
+        print(f"doc-migrate: {result['state'].replace('-', ' ')}")
+        if result["ready"]:
+            print(f"Created main at {result['head']} with README.md.")
+        for reason in result["reasons"]:
+            print(reason)
+        if "next_action" in result:
+            print(result["next_action"]["instruction"])
     else:
         status = 'READY' if result['ready'] else 'AWAITING AUTHORIZATION' if result.get('state') == 'awaiting-authorization' else 'REFUSED'
         print(f"doc-migrate: {args.action.upper()} {status}")

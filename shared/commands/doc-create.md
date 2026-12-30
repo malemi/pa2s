@@ -14,9 +14,9 @@ a version mismatch does not authorize migration.
 This workflow implements `harness_version = 9`. Read an existing docs/.doc-profile
 completely. v6/v7/v8 require a requested upgrade; v9 may be reapplied idempotently.
 Newer profiles require newer installed tooling; stop and give the operator the
-update command below. Earlier or ambiguous layouts are unsupported; preserve them rather than guess ownership. Require Git with
-an existing commit; do not create a commit without authorization. Preserve an
-existing profile's mode/settings; choose leaf or meta for fresh bootstrap.
+update command below. Preserve unsupported earlier or ambiguous layouts.
+Keep an existing profile's mode and settings. Choose leaf or meta for fresh
+bootstrap.
 
 Resolve doc-migrate.py, doc-check.py, AGENTS.block.md and legacy/ under
 ${PA2S_HOME:-$HOME/.config/pa2s}. The helper owns managed layout
@@ -52,10 +52,48 @@ must not silently fall back. Optional installed doc-compat.py --help describes
 acquisition for that separate task. Legacy explicit --allow-unverified remains
 supported; do not combine it with a report.
 
-Run inspection with the absolute repository root:
+## Establish the Git root before writing files
+
+Use the requested directory's absolute path as `repo_root`. An existing
+worktree root needs a commit. Never initialize an existing repository, make
+the first commit in a pre-existing repository, or switch to an enclosing
+repository. Leave nonempty directories without Git untouched. For a fresh
+bootstrap in an empty directory, check eligibility before creating any files:
 
 ```sh
-python3 "${PA2S_HOME:-$HOME/.config/pa2s}/doc-migrate.py" inspect --repo "$repo_root" --json
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/doc-migrate.py" init --repo "$repo_root" --json
+```
+
+Only `state: awaiting-authorization` from this read-only check (exit 1)
+offers initialization. Ask in chat which repository name to use, offering
+`default_name`, and whether to initialize local Git on `main` here and make
+the first commit with just `README.md`. The name sets its heading. The
+directory stays in place and no remote is created. Reuse answers already
+given for this target. The doc-create request alone grants no Git consent.
+Wait for any missing answer. A decline ends setup without changes.
+
+After confirmation, pass the chosen name as one literal argument. Use an
+argument array or a safely bound variable. Never interpolate answers into
+shell source or simulate a user terminal.
+
+```sh
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/doc-migrate.py" init --repo "$repo_root" --name="$approved_name" --yes --json
+```
+
+In an operator-controlled terminal the same `init --repo "$repo_root"`
+without flags prompts directly instead. On failure follow the diagnostic.
+Preserve partial Git state and inspect it before recovery. Never bypass
+Git policy or repeat a completed commit.
+
+Once initialized (`state: initialized`), continue in the same request.
+For every fresh bootstrap, verify the worktree root and HEAD, prepare the
+missing project content described below **before inspection**, and set
+`doc_baseline_commit` to the full HEAD hash and `doc_baseline_date` to today's
+ISO date in new active-context frontmatter. Use `leaf` for a new standalone
+project. Run inspection with the chosen or existing mode:
+
+```sh
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/doc-migrate.py" inspect --repo "$repo_root" --mode "$repo_mode" --json
 ```
 
 Inspect writes neither target content nor a transaction. A valid staged layout
@@ -172,7 +210,9 @@ python3 "${PA2S_HOME:-$HOME/.config/pa2s}/doc-migrate.py" rollback --repo "$repo
 ```
 
 Rollback restores managed bytes/modes and refuses unrelated later edits.
-Hooks, global config, commits and release remain outside bootstrap authority.
+Rollback leaves the repository, README and initial commit intact. The approved
+README commit is the only commit in scope. Leave hooks, global config and
+releases alone.
 
 ## Output
 

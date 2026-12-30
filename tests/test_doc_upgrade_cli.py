@@ -5,6 +5,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import stat
 import subprocess
 import sys
@@ -16,6 +18,130 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "shared/scripts"
 SCOPE = "<!-- doc-scope:start -->\nScope: Disposable upgrade acceptance fixture.\n<!-- doc-scope:end -->\n"
+
+
+class InitializeCLI(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="doc-init-")
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "new project"
+        self.root.mkdir()
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(HOME=str(self.base), GIT_CONFIG_NOSYSTEM="1",
+                        XDG_CONFIG_HOME=str(self.base / "config"))
+        (self.base / ".gitconfig").write_text("[user]\nname = Fixture\nemail = fixture@example.invalid\n")
+        self.command = [sys.executable, str(SCRIPTS / "doc-migrate.py"), "init", "--repo"]
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, env=self.env, text=True)
+
+    def invoke(self, *args, root=None, expected=1, **overrides):
+        result = subprocess.run([*self.command, root or self.root, "--json", *args],
+                                cwd=self.base, env={**self.env, **overrides}, input="", text=True,
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def assert_initial_commit(self, title):
+        self.assertEqual(self.git("branch", "--show-current"), "main\n")
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "1\n")
+        self.assertEqual(self.git("ls-tree", "--name-only", "HEAD"), "README.md\n")
+        self.assertEqual(self.git("show", "HEAD:README.md"), f"# {title}\n")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("remote"), "")
+
+    def test_chat_consent_and_literal_title(self):
+        prompt = self.invoke()
+        self.assertEqual(prompt["state"], "awaiting-authorization")
+        self.assertEqual(prompt["default_name"], self.root.name)
+        title = "Example $(touch unexpected) & 'Co'"
+        name = f"--name={title}"
+        self.invoke(name)
+        self.invoke("--yes")
+        self.assertEqual(list(self.root.iterdir()), [])
+        result = self.invoke(name, "--yes", expected=0)
+        self.assertEqual(result["state"], "initialized")
+        self.assert_initial_commit(title)
+        self.assertFalse((self.base / "unexpected").exists())
+        self.invoke("--name=Replacement", "--yes")
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), result["head"])
+
+    def terminal(self, answer, expected, before_answer=None):
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen([*self.command, self.root], cwd=self.base, env=self.env, stdin=slave,
+                                  stdout=slave, stderr=slave) as proc:
+                try:
+                    os.write(master, b"\n")
+                    output = b""
+                    while b"[Y/n]" not in output:
+                        self.assertTrue(select.select([master], [], [], 10)[0], output)
+                        output += os.read(master, 4096)
+                    self.assertIn(self.root.name.encode(), output)
+                    if before_answer:
+                        before_answer()
+                    os.write(master, answer)
+                    self.assertEqual(proc.wait(timeout=10), expected, output)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_terminal_requires_consent_before_using_default(self):
+        for answer in (b"n\n", b"\x04"):
+            self.terminal(answer, 1)
+            self.assertEqual(list(self.root.iterdir()), [])
+        self.terminal(b"y\n", 0)
+        self.assert_initial_commit(self.root.name)
+
+    def test_recheck_after_prompt_preserves_new_hidden_file(self):
+        marker = self.root / ".keep"
+        self.terminal(b"y\n", 1, lambda: marker.write_text("keep"))
+        self.invoke("--name=Example", "--yes")
+        self.assertEqual(list(self.root.iterdir()), [marker])
+        self.assertEqual(marker.read_text(), "keep")
+
+    def test_invalid_names_and_git_redirects_leave_target_empty(self):
+        for title in (" ", "two\nlines", "../outside"):
+            with self.subTest(title=title):
+                self.invoke(f"--name={title}", "--yes")
+        redirected = self.base / "elsewhere"
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            with self.subTest(key=key):
+                self.invoke("--name=Example", "--yes", **{key: str(redirected)})
+                self.assertFalse(redirected.exists())
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_symlink_unborn_and_nested_targets(self):
+        alias = self.base / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.invoke("--name=Example", "--yes", root=alias)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.git("init", "-b", "existing")
+        self.invoke("--name=Example", "--yes")
+        self.assertEqual(self.git("symbolic-ref", "HEAD"), "refs/heads/existing\n")
+        self.assertEqual(self.git("rev-list", "--all"), "")
+        self.assertEqual(list(self.root.iterdir()), [self.root / ".git"])
+        child = self.root / "child"
+        child.mkdir()
+        self.invoke("--name=Example", "--yes", root=child)
+        self.assertEqual(list(child.iterdir()), [])
+
+    def test_failed_hook_preserves_partial_work(self):
+        hook = self.base / "hooks/pre-commit"
+        hook.parent.mkdir()
+        hook.write_text("#!/bin/sh\necho 'fixture refuses commit' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        self.git("config", "--global", "core.hooksPath", str(hook.parent))
+        failure = self.invoke("--name=Example", "--yes")
+        self.assertEqual(failure["state"], "incomplete")
+        self.assertIn("fixture refuses commit", str(failure))
+        self.assertIn("git commit", str(failure))
+        self.assertEqual(self.git("rev-list", "--all"), "")
+        self.assertEqual((self.root / "README.md").read_text(), "# Example\n")
 
 
 class UpgradeCLI(unittest.TestCase):

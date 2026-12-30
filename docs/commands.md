@@ -61,12 +61,26 @@ This substantial example passed on Claude Code 2.1.357, Fable 5.2 medium, intera
 
 | Command / Skill | Claude Code | Codex | Antigravity (`agy`) | OpenCode | What it does | Feature |
 |---|---|---|---|---|---|---|
-| **`doc-create`** | `/doc-create` | `$doc-create` | `/doc-create` | `/doc-create` | Bootstraps `AGENTS.md`, `docs/README.md`, `docs/active-context.md`, `docs/briefs/`, and `docs/execution-plans/` in a Git repo. | `doc-harness` *(default)* |
+| **`doc-create`** | `/doc-create` | `$doc-create` | `/doc-create` | `/doc-create` | Sets up project instructions and documentation. In an empty directory outside Git, offers to initialize a local repository first. | `doc-harness` *(default)* |
 | **`doc-start`** | `/doc-start` | `$doc-start` | `/doc-start` | `/doc-start` | Loads the project's documents before work, runs `doc-check.py` for links, metadata and structure, and surfaces open plans and available open session requests. | `doc-harness` *(default)* |
 | **`doc-end`** | `/doc-end` | `$doc-end` | `/doc-end` | `/doc-end` | Reconciles applicable docs, runs `doc-check.py`, `doc-critic` and applicable reviews, retains gate evidence, and advances the baseline after passing checks. Settles messages when the store and session are available and writable. Cuts a release when configured and eligible. | `doc-harness` *(default)* |
 | **`doc-critic`** | `doc-critic` skill | `$doc-critic` | `doc-critic` skill | `doc-critic` skill | A model compares the documents affected by the work with the code and reports what does not match. It also checks the shape of `docs/active-context.md`. | `doc-harness` *(default)* |
 
 ---
+
+### Start in an empty directory
+
+Run `doc-create` in your agent for the whole setup. To perform only the
+Git step in your own terminal, run the following in the empty directory.
+
+```sh
+python3 "${PA2S_HOME:-$HOME/.config/pa2s}/doc-migrate.py" init --repo "$PWD"
+```
+
+Accept the suggested directory name or enter another README title. Confirm
+to create the first commit on `main`. Then run `doc-create` in your agent.
+See [initialization and recovery](documentation-harness.md#starting-in-an-empty-directory)
+for the chat interface and failure handling.
 
 ## 4. Dedicated role agents & `/ai-budget`
 

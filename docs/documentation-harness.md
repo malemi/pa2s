@@ -286,6 +286,29 @@ document needs a concrete dependency on changed behavior. Unrelated project
 and session histories are not ambient audit input. Repair STALE claims and repeat affected checks; retain UNVERIFIABLE
 claims honestly. Repository artifacts remain English.
 
+## Starting in an empty directory
+
+When you ask for `doc-create` in an empty directory outside Git, the agent
+offers the directory name as the README title and asks for permission to
+initialize a local repository and make the first commit. A different title
+leaves the directory name unchanged. No remote is created.
+
+The [terminal command](commands.md#start-in-an-empty-directory) prompts
+directly. For chat, `doc-migrate.py init --repo PATH --json` checks eligibility
+without writing. Exit 1 with `state: awaiting-authorization` supplies
+`default_name`. After consent, pass `--name=TITLE` as one argument and add
+`--yes` to that command. An agent must never infer consent from the request
+for documentation alone. Declining leaves the directory empty.
+
+The helper rechecks eligibility before writing. Hidden entries, an existing
+repository without commits and directories inside other repositories are
+ineligible. A successful result (`state: initialized`) supplies the initial
+commit as `head`. The workflow uses it as the documentation baseline and
+continues with the regular bootstrap. The README and Git history are outside
+the migration transaction. If a Git operation fails, inspect the reported
+state and `git status` before completing any missing step. Once the first
+commit exists, retry `doc-create` in that repository.
+
 ## Profile and version handshake
 
 `docs/.doc-profile` contains `key = value` records:

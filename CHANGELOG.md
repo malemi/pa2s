@@ -7,6 +7,10 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- Start `doc-create` in an empty directory. Choose a project name and confirm
+  once to initialize local Git, commit a README on `main` and continue with
+  documentation setup. The directory keeps its name and no remote is created.
+
 ## v10.0.0 — 2026-12-30
 
 - Resume a recorded session by full ID from another Git repository on the same machine. PA²S identifies the project and asks for a choice when several match. Names, prefixes and automatic selection stay local.
