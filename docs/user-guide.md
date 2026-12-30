@@ -451,7 +451,9 @@ goodbye of earlier work that it had missed. Type the first prompt again.
 
 **While a helper waits**, the wait itself uses no model tokens, but Codex calls its
 model about every five minutes to look at it. A helper waits until the lead ends the
-work. If the lead is gone, stop the helper in its own window.
+work. If the lead is gone, end the wait in the helper's window: in Codex press Esc
+and type `/stop`, in Antigravity CLI open `/tasks` and press `k`. After Esc alone the
+wait goes on, and a lead still sees that helper as waiting.
 
 **What to expect.** In one run on Linux, with these prompts, a new installation and
 the default settings of every client, both helpers waited within half a minute and

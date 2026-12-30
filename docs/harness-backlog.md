@@ -87,6 +87,28 @@ without new rows, so there workers are missed without an error. On OpenCode
 tried on OpenCode 2. Closing it: read `session_v2` and try those endpoints
 against a version 2 server, or retire the watchdog.
 
+## OPEN — a helper can take the end of earlier work for the end of the new work
+
+**Logged**: 2026-12-30. A board helper whose wait ended before the lead's goodbye
+receives that goodbye when its user asks the same session to join again, and stops.
+Typing the prompt once more helped in both sessions where this was tried. The board's
+text output does not say when a message was posted, so neither the helper nor Codex's
+automatic review can see that the goodbye is older than the user's prompt. A sentence in
+the board skill, which made the helper wait on when the goodbye is its first message,
+was tried on Linux and not kept. Antigravity CLI 1.6.6 waited on. Codex 0.180.0 did so in
+one of two sessions. In the other its review refused the new wait, because the lead had
+said that the work is over. A helper that the lead never asked would also ignore a real
+goodbye. Closing it: print when a message was posted, let the skill's rule depend on
+that time, and try it with Codex's automatic review.
+
+## OPEN — a service that stops can look like a refused file
+
+**Logged**: 2026-12-30. `shared/board/router.py` and `shared/dashboard/data.py` check
+`router.json` and then read it, and `shared/dashboard/server.py` does the same with
+`server.json`. If the router or the dashboard stops at that instant, the file is gone or
+has zero links, and the reader can report a refused file. Closing it: treat a file that
+vanishes during the check as a stopped service.
+
 ## Oversized docs — reviewed
 
 One line per document the gate's oversized advisory has named, with the verdict
