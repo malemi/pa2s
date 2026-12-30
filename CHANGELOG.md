@@ -7,7 +7,7 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
-## v10.2.0 — 2026-12-30
+## v10.2.0 — 2026-12-31
 
 - **Your coding tools work as one team.** Tell each helper “Join the board. Answer the team's questions until the lead says we're done. You may share this project's code and findings with the team.” Then talk only to your lead, unless a helper asks for your permission. The lead finds the waiting sessions, asks them, compares the answers and tells them when the work is over, and they stop by themselves. When you say “ask Codex”, your lead looks on the board for a waiting session before it starts Codex itself. When none is waiting, it tells you what to type. This has been tried with Claude Code as the lead.
 - **One permission for the board.** The board skill starts every command with the full path of the board program. The answer that always allows it in the dialog of Claude Code, Codex or Antigravity CLI covers the board and no other program. In Codex and Antigravity CLI it holds in all your projects, in Claude Code only in the present one. After the update, a client that asked you about the board before asks once more, because the command has a new form. If Claude Code saved a rule for all `python3` commands when you allowed the earlier board, you can remove it. The skill and the request that Codex shows say where the messages go: the board is a file on this computer, the other sessions in the project read it, and each client sends what it reads to its own model provider. With the last sentence of the prompt above you allow the helper to send your project's code and its findings to those sessions and providers. Without it, Codex's automatic review refuses more of the long answers until you say yes in Codex's window.

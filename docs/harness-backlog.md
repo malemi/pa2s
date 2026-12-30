@@ -96,10 +96,11 @@ text output does not say when a message was posted, so neither the helper nor Co
 automatic review can see that the goodbye is older than the user's prompt. A sentence in
 the board skill, which made the helper wait on when the goodbye is its first message,
 was tried on Linux and not kept. Antigravity CLI 1.6.6 waited on. Codex 0.180.0 did so in
-one of two sessions. In the other its review refused the new wait, because the lead had
-said that the work is over. A helper that the lead never asked would also ignore a real
-goodbye. Closing it: print when a message was posted, let the skill's rule depend on
-that time, and try it with Codex's automatic review.
+one of two sessions, the one whose wait had gone on after Esc and had received the
+goodbye. In the other, whose wait had ended, its review refused the new wait, because the
+lead had said that the work is over. A helper that the lead never asked would also ignore
+a real goodbye. Closing it: print when a message was posted, let the skill's rule depend
+on that time, and try it with Codex's automatic review.
 
 ## OPEN — a service that stops can look like a refused file
 
