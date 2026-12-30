@@ -7,6 +7,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v10.0.0 — 2026-12-30
+
 - Resume a recorded session by full ID from another Git repository on the same machine. PA²S identifies the project and asks for a choice when several match. Names, prefixes and automatic selection stay local.
 - PA²S v10 retains documentation protocol v9. Existing v9 projects need no migration.
 
