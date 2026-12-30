@@ -20,6 +20,8 @@ and `curl` or `wget`. It does not use `sudo`.
 curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
 ```
 
+For a team, use the command in [Make two agents talk](#make-two-agents-talk): it adds the board.
+
 This installs the latest release. The installer:
 1. Detects **Claude Code**, **Codex**, **OpenCode**, and **Antigravity (`agy`)**
    on your machine and asks which to set up. Enter accepts the ones it found.

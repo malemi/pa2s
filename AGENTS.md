@@ -138,9 +138,9 @@ and carries no duplicated inventory — other docs point here
 Thin index for AI tools. Pointers only; no duplicated durable prose.
 
 Reusable AI-tool config for **Claude Code**, **Codex**, **OpenCode**, and **Antigravity CLI** (`agy`): a
-documentation harness plus (OpenCode-only) multi-model orchestration and
-migration tooling, and (Claude Code-only) an opt-in model router. User-facing
-overview lives in [`README.md`](README.md).
+board on which their sessions work as one team, session memory and a documentation
+harness, plus (OpenCode-only) multi-model orchestration and migration tooling, and (Claude
+Code-only) an opt-in model router. User-facing overview lives in [`README.md`](README.md).
 Codex and Claude persistent session supervision is documented in [`docs/supervision.md`](docs/supervision.md),
 and the opt-in shared board and local dashboard in [`docs/board-and-dashboard.md`](docs/board-and-dashboard.md).
 

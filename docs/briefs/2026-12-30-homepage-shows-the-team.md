@@ -67,7 +67,7 @@ commit.
 
 ## Constraints
 
-- Keep the visual identity. Use at most 360 visible words, ten of them for the
+- Keep the visual identity. Use at most 360 visible words, which is ten more for the
   sentence that asks the user's consent, one idea per section, and leave commands,
   options and limits to the guides.
 - Claim only what the recorded run or the [platform register](../platforms.md)

@@ -4,7 +4,9 @@
 
 **PA²S** gets the coding agents you already use to work on the same job and check each other. You talk to one.
 
-Each stays a whole coding tool, with its own terminal, its own view and its own subscription. In [a real run](https://pa2s.marioalemi.com/reactor.html), Codex and Antigravity worked out separately for how many days the pool of a new reactor keeps its core cool. They disagreed. Claude Code found that Codex's formula leaves out some of the heat, and that Antigravity's method gives 9.9 to 10.5 days. It gave one answer: about 10.
+Each stays a whole coding tool, with its own terminal, its own view and its own subscription.
+
+In [a real run](https://pa2s.marioalemi.com/reactor.html), Codex and Antigravity worked out separately for how many days the pool of a new reactor keeps its core cool. They disagreed: Codex's formula leaves out some of the heat. With that heat, Antigravity's method gives 9.9 to 10.5 days. Claude Code checked both and gave one answer: about 10.
 
 ```bash
 curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
@@ -28,13 +30,15 @@ If they disagree, find out why.
 
 A tool may ask for permission in its own window. [For the board, choose the answer that always allows it.](docs/user-guide.md#make-two-agents-talk)
 
-Two agents are enough: with one helper, name only that one. The installer needs Linux or macOS, bash 3.2+, Python 3.9+, `tar`, and `curl` or `wget`. It installs in your user configuration without `sudo`. The team has been [tried on Linux](docs/platforms.md) with Claude Code, Codex and Antigravity, but not yet with OpenCode or on macOS.
+Two agents are enough: with one helper, name only that one. The team has been [tried on Linux](docs/platforms.md) with Claude Code, Codex and the Antigravity CLI (`agy`), but not yet with OpenCode or on macOS.
+
+The installer needs Linux or macOS, bash 3.2+, Python 3.9+, `tar`, and `curl` or `wget`. It adds skills and a message board to your tools, in your user configuration and without `sudo`.
 
 What keeps them together:
 
 - **They talk.** A board on your machine carries messages and shows who does what. Each provider sees what its own tool reads there. The wait for a message itself uses no model tokens.
 - **They remember.** Stop today, continue tomorrow in another tool: `/ai-new` saves a handoff, `/ai-resume` restores it, and the `recall` skill searches past decisions. The record stays on your machine, outside Git.
-- **They check.** A second agent reviews big changes: the brief, the plan and the result. `/doc-create` adds the project documents that ask for these reviews in every client that loads the managed `AGENTS.md` instructions.
+- **They check.** A fresh reviewer agent checks big changes: the brief, the plan and the result. `/doc-create` adds the project documents that ask for these reviews in every client that loads the managed `AGENTS.md` instructions.
 
 In Codex, type `$` in place of `/`.
 
@@ -297,7 +301,7 @@ The [**complete reference**](https://github.com/malemi/pa2s/blob/main/docs/comma
 
 ## Deep dives
 
-- [**User Guide**](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md) and [**Visual Tour**](https://github.com/malemi/pa2s/blob/main/docs/pa2s.md), which follows one bug fix across sessions and clients.
+- [**User Guide**](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md) and [**Visual Tour**](https://github.com/malemi/pa2s/blob/main/docs/pa2s.md), which shows the team and follows one bug fix across sessions and clients.
 - [**Session Memory**](https://github.com/malemi/pa2s/blob/main/docs/memory.md): what is stored, where, and its limits.
 - [**Documentation Index**](https://github.com/malemi/pa2s/blob/main/docs/README.md), [**Repository Layout**](https://github.com/malemi/pa2s/blob/main/AGENTS.md) and [**Changelog**](https://github.com/malemi/pa2s/blob/main/CHANGELOG.md).
 

@@ -158,9 +158,9 @@ until M2 is released.
 - M4 and the page's new sentences describe the corrected board, so they go out in
   one release with M2: `team-homepage` on top of the board's branch, one closure
   with `doc-end` and `doc-critic`, then a separate final review.
-- Run the Linux and macOS jobs on the reviewed commit before it reaches `main`. Then
-  integrate by fast-forward, push and start the release at once: its script repeats the
-  whole suite on the exact release commit before it tags.
+- Run the Linux and macOS jobs on the branch after its last change of code, before it
+  reaches `main`. Then integrate by fast-forward, push and start the release at once:
+  its script repeats the whole suite on the exact release commit before it tags.
 - Wait for GitHub Pages, compare the served files with the reviewed ones and repeat
   the browser check on the public site. The repository description is already set.
 - Carry out acceptance 3 in full on the page's own steps and prompts: its public
@@ -168,6 +168,6 @@ until M2 is released.
   clients and once with two. Write what it showed into the record page and the
   platform register, then complete this plan.
 - If the public page is broken, correct it, or revert the site commits and check
-  the restored page. If the released board command or skill misbehaves, release the previous
-  behaviour of both.
+  the restored page. If the released board command or skill misbehaves, release the
+  previous behaviour of both, together with the texts that describe it.
 - Remove the scratch workspace and the superseded `reactor-story` branch.

@@ -1,6 +1,6 @@
 # PA²S · Persistent Agents Across Sessions
 
-**[Install in one line](https://github.com/malemi/pa2s/blob/main/README.md#install) · [Quick Start](https://github.com/malemi/pa2s/blob/main/README.md#quick-start) · [Command Reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md) · [User Guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md) · [Platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)**
+**[Install in one line](https://github.com/malemi/pa2s/blob/main/README.md) · [Quick Start](https://github.com/malemi/pa2s/blob/main/README.md#quick-start) · [Command Reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md) · [User Guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md) · [Platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)**
 
 <p align="center">
   <img src="assets/pa2s-hero.svg" alt="Claude Code, Codex and Antigravity. One team." width="100%" />
@@ -22,7 +22,7 @@ out why they disagreed and gave one answer: about 10 days.
 
 - **They talk.** A board on your machine carries messages and shows who does
   what: [part 06](#06--live-coordination--control-room).
-- **They check.** A second agent reviews big changes:
+- **They check.** A fresh reviewer agent checks big changes:
   [part 05](#05--discipline--all-tests-passed-which-ones).
 - **They remember.** Stop today, continue tomorrow in another tool. This is
   where the tour starts.
