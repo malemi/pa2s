@@ -30,8 +30,10 @@ cp "$KIT_DIR/get.sh" "$KIT_DIR/uninstall.sh" .
 cat > shared/scripts/doc-check.py <<'EOF'
 import os, sys
 HARNESS_VERSION = 8
-sys.exit(int(os.environ.get("FAKE_GATE_EXIT", "0")))
+if __name__ == "__main__":
+    sys.exit(int(os.environ.get("FAKE_GATE_EXIT", "0")))
 EOF
+sed -n '/^RELEASE_PROTOCOLS = /p' "$KIT_DIR/shared/scripts/doc-check.py" >> shared/scripts/doc-check.py
 printf '#!/usr/bin/env bash\nexit 0\n' > tests/test_ok.sh
 printf 'def test_ok():\n    assert True\n' > tests/test_trivial.py
 printf 'def test_ok():\n    assert True\n' > shared/scripts/tests/test_scripts_trivial.py
@@ -198,7 +200,7 @@ expect_fail() {
 }
 
 # --- refusals ----------------------------------------------------------------
-expect_fail "differs from HARNESS_VERSION 8" v7.0.0
+expect_fail "incompatible with HARNESS_VERSION 8" v7.0.0
 expect_fail "not vMAJOR.MINOR.PATCH" 8.1.0
 expect_fail "no '## v8.2.0' section" v8.2.0
 
@@ -384,5 +386,18 @@ release v8.5.0 --skip-tests | grep -q '^released PA²S v8.5.0$' || exit 1
 [[ "$(git rev-parse refs/tags/v8.5.0)" == "$local_tag" &&
    "$(git --git-dir "$GH_REMOTE" rev-parse refs/tags/v8.5.0)" == "$local_tag" ]] || exit 1
 echo "local-only exact tag picked up and published without changing its identity: PASS"
+
+python3 -c 'from pathlib import Path; p = Path("shared/scripts/doc-check.py"); p.write_text(p.read_text().replace("HARNESS_VERSION = 8", "HARNESS_VERSION = 9"))'
+git add shared/scripts/doc-check.py
+new_version v9.30.1
+out="$(release v9.30.1 --dry-run 2>&1)" || { echo "$out"; exit 1; }
+[[ "$out" == *"dry run: every check passed"* ]] || exit 1
+new_version v10.0.0
+out="$(release v10.0.0 --dry-run 2>&1)" || { echo "$out"; exit 1; }
+[[ "$out" == *"major 10 supports HARNESS_VERSION 9"* && "$out" == *"get.sh installing v10.0.0"* ]] || exit 1
+expect_fail "incompatible with HARNESS_VERSION 9" v11.0.0 --dry-run
+python3 -c 'from pathlib import Path; p = Path("shared/scripts/doc-check.py"); p.write_text(p.read_text().replace("HARNESS_VERSION = 9", "HARNESS_VERSION = 10"))'
+expect_fail "incompatible with HARNESS_VERSION 10" v10.0.0 --dry-run
+echo "product v9 and v10 dry runs use protocol v9 and reject unlisted pairs: PASS"
 
 echo "release.sh refusals, dry run, publication and recovery: PASS"

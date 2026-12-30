@@ -35,7 +35,7 @@ existing bare recency behavior.
    If the selected full ID occurs under more than one client, the existing explicit ID lookup
    cannot distinguish them. Report that ambiguity instead of resuming an arbitrary record.
 3. Read the installed `$HOME/.config/opencode/commands/ai-resume.md`, then run
-   `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume ID` with the full selected ID quoted. OpenCode may show the asking
+   `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume --project . ID` with the full selected ID quoted. OpenCode may show the asking
    session among candidates. If the chosen record cannot be established as earlier work, ask
    which earlier session. Execute the helper once with the selected argument rather than its
    literal `$ARGUMENTS` placeholder, then follow the output and continuation instructions.

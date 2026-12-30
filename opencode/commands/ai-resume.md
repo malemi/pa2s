@@ -8,12 +8,18 @@ Run:
 python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume $ARGUMENTS
 ```
 
-With no argument this finds the project's most recent OTHER session (preferring, on Claude Code,
-one it can tell has stopped over one still running; by time alone elsewhere); given a session
-id, the whole of it or an unambiguous start of at least 8 characters, it resumes that session
-directly; otherwise it treats the argument as a name and finds the session the operator gave
-that name to with his own rename command — a name can be more than one word. An id matching more
-than one session is refused with the matches listed; say so and wait.
+A complete session ID can resolve to another recorded Git project on this machine.
+Names, unambiguous ID prefixes (at least 8 characters) and the most recent other
+session (no argument) stay in the current project. If several matches are listed,
+ask which project and client to use, then retry with the reported scope.
+Use the helper's recovery guidance for missing records. Avoid manual transcript scans.
+
+When the result identifies another project, name it alongside the session.
+The helper cannot change your workspace. Before acting on the hand-off, verify
+access, load that project's instructions and orient there. Use that directory
+for all subsequent work on the task. If the host cannot work there, tell the
+operator where to reopen the client and repeat the same resume command.
+Never apply the other project's work in the starting repository.
 
 If the installed `recall` helper is missing or incompatible, report its failure
 and give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`

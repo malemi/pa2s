@@ -39,7 +39,7 @@ uses the existing recency rules. Otherwise:
    If the selected full ID occurs under more than one client, the existing explicit ID lookup
    cannot distinguish them. Report that ambiguity instead of resuming an arbitrary record.
 3. Read the installed `$HOME/.claude/commands/ai-resume.md`, then run
-   `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume --adopt claude ID` with the full
+   `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume --project . --adopt claude ID` with the full
    selected ID quoted (omit ID only for the explicit latest request). Execute the helper once
    with the selected argument rather than its literal `$ARGUMENTS` placeholder. Follow the
    command's output and continuation instructions. `--adopt claude` records the selected
@@ -70,7 +70,7 @@ means nothing has been imported yet, not that nothing was said.
 |---|---|
 | `recall [--operator] [--session ID] [--context N] TERM...` | Full-text search, newest first. `--operator` keeps operator messages only. `--context N` adds N surrounding turns with their final answers, files and commands. |
 | `recall session [ID]` | One session's operator messages in order, with no query; the most recent session when ID is omitted. |
-| `recall resume [NAME]` | The project's most recent other session, checkpoint or not, or the one named — its latest valid checkpoint when it has one, its operator messages (after the checkpoint when it has one, all of them when it does not), and its closing exchange. No session id needed; `/ai-new` writes a checkpoint on request, and `/ai-resume` runs this and continues. |
+| `recall resume [ID-OR-NAME]` | A full ID can select another recorded project. Otherwise use the project's most recent other session, checkpoint or not, or the one named — its latest valid checkpoint when it has one, its operator messages (after the checkpoint when it has one, all of them when it does not), and its closing exchange. No session id needed; `/ai-new` writes a checkpoint on request, and `/ai-resume` runs this and continues. |
 | `recall show REF` | One operator message with its turn, by its `op-` reference. For a hit that is not an operator message, use `--context N` on the search. |
 | `recall open` | This project's open operator messages — not yet reflected in a document. |
 | `recall status` | Store size, counts by client/origin/state, last import time, and findings. |

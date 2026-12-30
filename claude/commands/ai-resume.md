@@ -9,15 +9,23 @@ Run:
 python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume --adopt claude $ARGUMENTS
 ```
 
-With no argument this finds the project's most recent OTHER session (preferring one it can tell
-has stopped over one still running); given a session id, the whole of it or an unambiguous start
-of at least 8 characters, it resumes that session directly; otherwise it treats the argument as a
-name and finds the session the operator gave that name to with his own rename command — a name
-can be more than one word. It excludes the session you are running in automatically — you never
-need to name or look up any session id yourself, though `/ai-new` prints one for you to pass
-back. An id matching more than one session is refused with the matches listed; say so and wait.
+A complete session ID can resolve to another recorded Git project on this machine.
+Names, unambiguous ID prefixes (at least 8 characters) and the most recent other
+session (no argument) stay in the current project. If several matches are listed,
+ask which project and client to use, then retry with the reported scope.
+Use the helper's recovery guidance for missing records. Avoid manual transcript scans.
+
+When the result identifies another project, name it alongside the session.
+The helper cannot change your workspace. Before acting on the hand-off, verify
+access, load that project's instructions and orient there. Use that directory
+for all subsequent work on the task. If the host cannot work there, tell the
+operator where to reopen the client and repeat the same resume command.
+Never apply the other project's work in the starting repository.
+
 `--adopt claude` records that this session works from the session found, so that after a
-compaction this session is given that session's hand-off back; unless the command is refused,
+compaction in the resolved project this session gets the hand-off back. If the hook
+still runs in the starting project, explain that recovery requires reopening and
+resuming in the resolved project. Unless the command is refused,
 the output's last line says whether the record was made.
 
 If the installed `recall` helper is missing or incompatible, report its failure

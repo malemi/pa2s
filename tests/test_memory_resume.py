@@ -174,6 +174,151 @@ class CmdResumeCLITests(unittest.TestCase):
                             'content': [{'type': 'text', 'text': text}]},
             }) + '\n')
 
+    def _other_project(self):
+        other = self.repo.parent / 'other repo'
+        subprocess.run(['git', 'init', '-q', str(other)], check=True)
+        return other
+
+    def test_installed_resume_routes_exact_codex_id_before_importing_the_wrong_project(self):
+        other = self._other_project()
+        Path(self.env['HOME']).mkdir()
+        self.env['PA2S_HOME'] = str(Path(self.env['HOME']) / '.config/pa2s')
+        subprocess.run([ROOT / 'install.sh', '--environment', 'codex,claude', '--features', 'memory',
+                        '--mode', 'copy', '--on-exist', 'backup', '--yes'], env=self.env, check=True)
+        cli = [Path(self.env['PA2S_HOME']) / 'pa2s', 'recall']
+        sid = '00000000-0000-4000-8000-000000000001'
+        rollout = self._codex_rollout(sid)
+        self._append_codex_message(rollout, 3, 'assistant', 'Use ai-resume', 'final_answer')
+        subprocess.run([*cli, 'import'], cwd=self.repo, env=self.env, check=True)
+        asking = 'fixture-asking'
+        env = dict(self.env, CLAUDE_CODE_SESSION_ID=asking)
+        text = subprocess.check_output([*cli, 'resume', '--adopt', 'claude', sid], cwd=other, env=env, text=True)
+        self.assertIn(str(self.repo), text)
+        self.assertIn('commentary next', text)
+        self.assertEqual(self.adoption(asking)['project_root'], str(self.repo))
+        self.assertIn('commentary next', self.after_compaction_text(asking))
+        self._append_codex_message(rollout, 4, 'user', 'Further work')
+        self._append_codex_message(rollout, 5, 'assistant', _block(next_='updated next'), 'final_answer')
+        data = json.loads(subprocess.check_output([*cli, 'resume', sid, '--json'], cwd=other, env=env))
+        self.assertEqual((data['project_root'], data['client'], data['session_id']), (str(self.repo), 'codex', sid))
+        self.assertIn('updated next', data['checkpoint']['text'])
+        self.assertFalse(paths.project_db_path(other, self.env, ensure=False).exists())
+
+    def test_only_complete_ids_cross_projects(self):
+        sid = '00000000-0000-4000-8000-000000000002'
+        self._session_with_checkpoint(sid, '2026-01-01', _block())
+        self._rename(sid, 'fixture-name')
+        self.run_cli('import')
+        self.repo = self._other_project()
+        for args in ((), (sid[:8],), ('fixture-name',), ('--project', '.', sid)):
+            with self.subTest(args=args):
+                self.assertFalse(self.resumed(*args)['found'])
+        self.assertEqual(self.resumed('--candidates')['candidates'], [])
+        self.assertFalse(self.resumed(sid, CLAUDE_CODE_SESSION_ID=sid)['found'])
+
+    def test_catalog_hint_resolves_an_unindexed_project_from_outside_git(self):
+        sid = '00000000-0000-4000-8000-000000000007'
+        self._session_with_checkpoint(sid, '2026-01-01', _block())
+        root = str(self.repo)
+        self.repo = self._other_project()
+        self.run_cli('import')
+        self.assertFalse(paths.project_db_path(root, self.env, ensure=False).exists())
+        self.repo = self.repo.parent / 'outside'
+        self.repo.mkdir()
+        data = self.resumed(sid, GIT_CEILING_DIRECTORIES=str(self.repo.parent))
+        self.assertEqual((data['session_id'], data['project_root']), (sid, root))
+        self.assertIn('fixture goal', data['checkpoint']['text'])
+
+    def test_unrelated_unreadable_store_preserves_local_name_and_prefix_lookup(self):
+        other = self._other_project()
+        self.run_cli('import', '--project', str(other))
+        paths.project_db_path(other, self.env).write_bytes(b'unreadable database')
+        sid = '00000000-0000-4000-8000-000000000008'
+        self._session_with_checkpoint(sid, '2026-01-01', _block())
+        self._rename(sid, 'fixture-name')
+        for token in ('fixture-name', sid[:8]):
+            with self.subTest(token=token):
+                self.assertEqual(self.resumed(token)['session_id'], sid)
+
+    def test_duplicate_owners_require_a_project_before_adoption(self):
+        sid = '00000000-0000-4000-8000-000000000003'
+        other = self._other_project()
+        rollout = self._codex_rollout(sid)
+        with rollout.open('a') as handle:
+            handle.write(json.dumps({
+                'type': 'event_msg', 'timestamp': '2026-01-01T00:00:03Z',
+                'payload': {'type': 'item_completed', 'item': {
+                    'type': 'FileChange', 'changes': {str(other / 'new.py'): {'type': 'add'}}}},
+            }) + '\n')
+        self._append_codex_message(rollout, 4, 'assistant', _block(), 'final_answer')
+        self.run_cli('import', '--project', str(other))
+        self.assertEqual(self.resumed('--project', str(other), sid)['session_id'], sid)
+        self.assertFalse(paths.project_db_path(self.repo, self.env, ensure=False).exists())
+        asking = {'CLAUDE_CODE_SESSION_ID': 'fixture-asking'}
+        for indexed in (False, True):
+            with self.subTest(indexed=indexed):
+                if indexed:
+                    self.assertIn('fixture goal', self.resumed('--project', '.', sid)['checkpoint']['text'])
+                result = self.run_cli('resume', '--adopt', 'claude', sid, exits=1, **asking)
+                for item in (str(other), str(self.repo), '--project'):
+                    self.assertIn(item, result.stderr)
+                self.assertNotIn('fixture goal', result.stdout + result.stderr)
+                self.assertIsNone(self.adoption('fixture-asking'))
+
+    def test_first_resume_rechecks_other_projects_after_discovering_a_new_client(self):
+        sid = '00000000-0000-4000-8000-000000000009'
+        self._session_with_checkpoint(sid, '2026-01-01', _block(next_='claude next'))
+        self.run_cli('import')
+        original = self.repo
+        self.repo = self._other_project()
+        self._append_codex_message(self._codex_rollout(sid), 3, 'assistant', 'Use ai-resume', 'final_answer')
+        result = self.run_cli('resume', '--adopt', 'claude', sid, exits=1, CLAUDE_CODE_SESSION_ID='fixture-asking')
+        for item in (str(original), str(self.repo), 'claude', 'codex', '--project'):
+            self.assertIn(item, result.stderr)
+        self.assertEqual(result.stdout, '')
+        self.assertNotIn('fixture goal', result.stderr)
+        self.assertIsNone(self.adoption('fixture-asking'))
+
+    def test_two_clients_with_the_same_id_require_a_client_even_in_one_project(self):
+        sid = '00000000-0000-4000-8000-000000000004'
+        self._session_with_checkpoint(sid, '2026-01-01', _block(next_='claude next'))
+        self._append_codex_message(self._codex_rollout(sid), 3, 'assistant', 'Use ai-resume', 'final_answer')
+        result = self.run_cli('resume', '--json', sid, exits=1)
+        for item in ('--client', 'claude', 'codex'):
+            self.assertIn(item, result.stderr)
+        self.assertNotIn('fixture goal', result.stderr + result.stdout)
+        selected = self.resumed('--project', '.', '--client', 'codex', sid)
+        self.assertIn('commentary next', selected['checkpoint']['text'])
+
+    def test_linked_worktree_has_one_owner_and_reports_incomplete_session(self):
+        linked = self.repo.parent / 'linked'
+        subprocess.run(['git', '-C', self.repo, '-c', 'user.name=fixture', '-c', 'user.email=test@example.com',
+                        'commit', '-qm', 'fixture', '--allow-empty'], check=True)
+        subprocess.run(['git', '-C', self.repo, 'worktree', 'add', '-q', '--detach', linked], check=True)
+        sid = '00000000-0000-4000-8000-000000000005'
+        with mock.patch.object(self, 'repo', linked):
+            self._session_with_checkpoint(sid, '2026-01-01', _block())
+            self.run_cli('import')
+        self.session_path(sid).unlink()
+        with store.open_project_db(self.repo, self.env) as db:
+            store.mark_import_incomplete(db, 'claude', sid, 1)
+        root = str(self.repo)
+        self.repo = self._other_project()
+        data = self.resumed(sid)
+        self.assertEqual(data['project_root'], root)
+        self.assertTrue(data['import_incomplete'])
+
+    def test_stale_catalog_project_does_not_disclose_a_handoff(self):
+        sid = '00000000-0000-4000-8000-000000000006'
+        self._session_with_checkpoint(sid, '2026-01-01', _block())
+        self.run_cli('import')
+        other = self._other_project()
+        self.repo.rename(self.repo.with_name('moved'))
+        self.repo = other
+        result = self.run_cli('resume', sid, exits=1)
+        self.assertIn('--project', result.stderr)
+        self.assertNotIn('fixture goal', result.stdout + result.stderr)
+
     def test_codex_commentary_survives_incremental_import_and_final_has_precedence(self):
         for suffix, final, expected in (
             ('001', 'Start a new session and use ai-resume', 'commentary next'),

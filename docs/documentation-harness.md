@@ -507,28 +507,30 @@ current state and unresolved work. Existing lifecycle gates govern the change.
 
 ## Releasing
 
-Versions are `MAJOR.MINOR.PATCH`; major equals `HARNESS_VERSION`. Protocol
-changes require a major version and explicit repository migration; other
-capabilities use minor and fixes use patch. Reinstall after updating the kit:
-copy installs require refresh, while symlinks can expose changed source files
-immediately but do not install new assets.
+Versions are `MAJOR.MINOR.PATCH`. The cross-project resume release is
+PA²S v10.0.0. Both product lines v9 and v10 use documentation protocol v9.
+Keep `harness_version = 9` in existing profiles. Other features increment
+the minor version and fixes increment the patch. A protocol change requires
+a new product major and explicit repository migration. Develop protocol
+changes in a separate clone or linked worktree because installed symlinks
+can expose checkout edits immediately.
 
-The kit checkout ties the enforced protocol to the release tags:
-`HARNESS_VERSION` equals the major of the newest release tag. A protocol bump
-is a release act — developed in a linked worktree or separate
-clone, never by checking a protocol branch out in the installed checkout,
-whose working tree the symlinks expose to every session on the machine. The
-gate enforces the tie mechanically in the kit repository: on `main` — and in
-the checkout the installed `doc-check.py` resolves into, on every branch and
-detached HEAD — a constant different from the newest tag's major is a
-blocking violation, except that an ahead constant with a `## vN.x.y` heading
-in `CHANGELOG.md` (a release in flight, or retained pending a
-retry) downgrades to a named advisory; when no release tag is visible at all
-(a fresh or shallow clone), the finding is likewise an advisory, not a
-violation. Recorded limits: a raw push from
-another clone is caught only when this checkout pulls it; a retained version
-section whose release run died stays an advisory until a retry
-completes it; the gate reads local tags only and never fetches.
+The checker and release script use `RELEASE_PROTOCOLS` in
+`shared/scripts/doc-check.py` to validate product and protocol pairs.
+The table also recognizes historical v8 tags with protocol v8.
+The kit checkout checks its highest local semver tag on `main` and on every
+branch or detached HEAD exposed through an installed checker symlink.
+An unknown tag major or an incompatible protocol blocks the gate.
+A matching next-major changelog heading permits a pending release and
+reports an advisory. A checkout without visible release tags gets an
+advisory. The checker never fetches tags.
+
+An older installed checker on the kit's own `main` checkout may report that
+protocol v9 is behind the v10 tag. For a copy installation run
+`pa2s update --dry-run`, then `pa2s update`, restart the client and retry
+`doc-start`. For symlinks follow the checkout instructions from `pa2s update`.
+[Upgrade instructions](user-guide.md#8-commands-update-troubleshoot--uninstall)
+cover older launchers. Downstream v9 projects need no migration.
 
 `CHANGELOG.md` contains `Unreleased` and dated version sections. With a configured
 command, `doc-end` Phase 5 first retries the newest `## vX.Y.Z` heading when no
@@ -546,7 +548,7 @@ ordering, baseline update, push, and invocation; unrelated tracked work is not
 included.
 
 `shared/scripts/release.sh` runs from the checkout, never the installed command
-directory. It checks semver, matching protocol major, intended tag identity,
+directory. It checks semver, protocol compatibility, intended tag identity,
 nonempty changelog section, clean tracked tree, `main` at `origin/main`, the
 mechanical gate, shell tests and Python suites before tagging, pushing and
 publishing. A retry verifies the same intended HEAD and existing tag and

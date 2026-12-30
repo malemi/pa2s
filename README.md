@@ -153,6 +153,10 @@ The handoff has seven fields: `Goal`, `Constraints`, `Decided`, `Rejected`, `Sta
 
 *(¹ Controlled real-client trials cover both directions through Codex between Claude Code and Antigravity, including task-specific selection and ordinary-work boundaries. OpenCode handoffs have fixture coverage only. See the [measured limits](docs/platforms.md).)*
 
+Opened the wrong Git project? Paste the **full session ID** after `/ai-resume`
+(`$ai-resume` in Codex). PA²S looks across recorded projects on this machine
+and identifies the repository to continue in. [How project selection works](docs/user-guide.md#resume-from-another-project).
+
 To recover a past decision without starting a new session, ask:
 
 ```text

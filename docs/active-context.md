@@ -11,9 +11,12 @@ Scope: Volatile snapshot of current verified state, unresolved work, and immedia
 
 ## State now
 
-[PA²S v9.30.1](https://github.com/malemi/pa2s/releases/tag/v9.30.1) is published at tag commit `e8f324c`. The exact [Linux/macOS CI](https://github.com/malemi/pa2s/actions/runs/52626318307) passes both jobs: 23 shell tests, 1262 Python passes, 28 skips and 778 passing subtests on Linux; all steps pass on macOS. Publication completes with the reviewed release checks and `--skip-tests` to avoid duplicating the exact CI suites.
+PA²S v10.0.0 uses [documentation protocol v9](documentation-harness.md#releasing).
+[Full session IDs](memory.md#cross-project-resume) resolve across recorded local
+projects. Native read-only continuation has [Claude Code evidence](execution-plans/2026-12-30-cross-project-resume.md#verification)
+with both directories accessible. Names, prefixes and task selection remain local.
 
-PA²S emits canonical `PA2S_*` notices, checkpoint and memory envelopes, managed markers, plugin identifiers and environment overrides. Readers preserve predecessor-format hand-offs and message provenance; exact old managed blocks remain migratable. The [upgrade contract](user-guide.md#8-commands-update-troubleshoot--uninstall) includes shell/cron migration, retained assets and registrations, copy/symlink installation and mixed-version writer exclusion. The maintainer’s copy installation is v9.30.1 with all four clients and a running dashboard. Automatic memory registration is present for Claude Code and OpenCode. Codex trust is recorded but the current definitions need review in `/hooks`. Antigravity hooks are dormant.
+PA²S emits canonical `PA2S_*` notices, checkpoint and memory envelopes, managed markers, plugin identifiers and environment overrides. Readers preserve predecessor-format hand-offs and message provenance; exact old managed blocks remain migratable. The [upgrade contract](user-guide.md#8-commands-update-troubleshoot--uninstall) includes shell/cron migration, retained assets and registrations, copy/symlink installation and mixed-version writer exclusion.
 
 The [first preserving upgrade](execution-plans/2026-12-29-first-preserving-upgrade.md#progress) supports older current-layout copies. Native Codex evidence covers setup, documentation-only closure with independent critic approval and explicit fresh-session handoff. The local memory advisory includes unfamiliar Claude Code record types. Content-loss impact is unverified.
 

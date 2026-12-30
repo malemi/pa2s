@@ -513,7 +513,48 @@ def _print_resume_candidates(args, conn, importer, mstore, checkpoint, root, exc
     if unreadable:
         print(f"{unreadable} client file(s) could not be read during discovery (may include other projects).")
     print("Use `recall search --operator TERMS` or `recall session ID` for more evidence, "
-          "then run `recall resume ID` for the chosen session.")
+          "then run `recall resume --project . ID` for the chosen session.")
+
+
+def _resume_candidate(token, root, exclude, mstore, *, refreshed=False):
+    matches, unavailable = mstore.recorded_session_projects(token, root, exclude)
+    if len(matches) > 1:
+        choices = ', '.join(f"{client} in {project!r}" for project, client in sorted(matches))
+        raise ValueError(f"ambiguous session id {token!r}, possible matches: {choices}. "
+                         "Choose one with `pa2s recall resume --project PATH --client CLIENT ID`.")
+    if unavailable:
+        issue = (f"cannot check session IDs in {', '.join(unavailable)}. "
+                 "Use `pa2s recall resume --project PATH ID` to limit lookup.")
+        if matches or not root:
+            raise ValueError(issue)
+        if refreshed:
+            print(f"recall: {issue}", file=sys.stderr)
+    return matches.pop() if matches else None
+
+
+def _resume_scope(args, importer, mpaths, mstore, exclude):
+    tokens = args.name or []
+    if args.project is not None or len(tokens) != 1 or len(tokens[0].split()) != 1:
+        root = _resolve_project(args, mpaths)
+        return root, None, _refresh(root, importer)
+    root = mpaths.project_root()
+    token = tokens[0]
+    candidate = _resume_candidate(token, root, exclude, mstore)
+    if not candidate and not root:
+        raise ValueError(f"not inside a Git repository and no recorded project matched {token!r}. "
+                         "Use `pa2s recall resume --project PATH ID` with the original Git repository.")
+    project = candidate[0] if candidate else root
+    refreshed = _refresh(project, importer)
+    confirmed = _resume_candidate(token, root, exclude, mstore, refreshed=True)
+    if not candidate and confirmed and confirmed[0] != project:
+        candidate = confirmed
+        project = candidate[0]
+        refreshed = _refresh(project, importer)
+        confirmed = _resume_candidate(token, root, exclude, mstore, refreshed=True)
+    if candidate and candidate != confirmed:
+        raise ValueError(f"project evidence changed for {token!r} during refresh. "
+                         "Retry `pa2s recall resume --project PATH ID` in the intended repository.")
+    return project, confirmed[1] if confirmed else None, refreshed
 
 
 def cmd_resume(args, importer, mpaths, mstore):
@@ -542,13 +583,12 @@ def cmd_resume(args, importer, mpaths, mstore):
     says whether it was recorded. Without the flag nothing is recorded and the output is
     unchanged."""
     import memory.checkpoint as checkpoint
-    root = _resolve_project(args, mpaths)
+    exclude = _exclude_self()
+    root, expected_client, refreshed = _resume_scope(args, importer, mpaths, mstore, exclude)
     adopting_client = getattr(args, "adopt", None)
-    refreshed = _refresh(root, importer)
     import_incomplete = bool(refreshed and refreshed.get("timed_out"))
     conn = mstore.open_project_db(root)
     try:
-        exclude = _exclude_self()
         if getattr(args, "candidates", False):
             _print_resume_candidates(args, conn, importer, mstore, checkpoint, root, exclude, refreshed)
             return
@@ -561,11 +601,16 @@ def cmd_resume(args, importer, mpaths, mstore):
         # prefix of at least 8 characters) before falling back to a name match -- a real
         # session id never contains a space, so a multi-word argument is a name outright.
         if len(name_tokens) == 1:
-            row = mstore.find_session_by_id(conn, name_tokens[0], exclude=exclude)
+            row = mstore.find_session_by_id(conn, name_tokens[0], exclude=exclude,
+                                            client=args.client, exact_only=bool(expected_client))
+            if expected_client and (row is None or row["client"] != expected_client):
+                raise ValueError(f"cannot confirm session {name!r} in {root!r} after refresh. "
+                                 "Run `pa2s recall import --project PATH` in the intended repository, "
+                                 "then retry `pa2s recall resume --project PATH ID`.")
             if row is not None:
                 target = (row["client"], row["session_id"])
                 target_name = row["name"]
-        if target is None and name:
+        if target is None and name and not args.client:
             row = mstore.find_session_by_name(conn, name, exclude=exclude)
             if row is not None:
                 target = (row["client"], row["session_id"])
@@ -600,6 +645,8 @@ def cmd_resume(args, importer, mpaths, mstore):
                     print("(the import behind this answer is incomplete; the next run picks up the rest.)")
                 if name:
                     print("Check the session name or ID, or run `recall resume` to select the latest other session.")
+                    print("For an unindexed project run `pa2s recall import --project PATH`, "
+                          "then `pa2s recall resume --project PATH ID`.")
                 else:
                     print("Save a handoff in a coding session with /ai-new ($ai-new in Codex), "
                           "then open a fresh session in this project and retry.")
@@ -607,6 +654,7 @@ def cmd_resume(args, importer, mpaths, mstore):
                     print(f"({adoption_note})")
             return
         client, session_id = target
+        import_incomplete |= mstore.import_incomplete(conn, client, session_id)
         if client == 'codex':
             import_incomplete |= importer.refresh_codex_checkpoints(root, session_id)
         at, _tokens, text = checkpoint.latest_valid_checkpoint(conn, client, session_id)
@@ -633,7 +681,7 @@ def cmd_resume(args, importer, mpaths, mstore):
         adopted, adoption_note = _adopt(mstore, root, adopting_client, target) if adopting_client else (None, None)
         if args.json:
             data = {
-                "found": True, "client": client, "session_id": session_id, "name": target_name,
+                "found": True, "client": client, "session_id": session_id, "name": target_name, "project_root": root,
                 "checkpoint": {"at": at, "text": text} if text else None,
                 "messages_after": [dict(row) for row in after_rows],
                 "closing": {"operator": dict(closing) if closing else None, "answer": closing_answer},
@@ -644,7 +692,8 @@ def cmd_resume(args, importer, mpaths, mstore):
             print(json.dumps(data))
             return
         label = f"{client}/{session_id}" + (f" ({target_name})" if target_name else "")
-        print(f"Most recent other session: {label}\n")
+        print(f"Project: {root}")
+        print(f"{'Selected session' if name else 'Most recent other session'}: {label}\n")
         if text:
             print(f"Latest checkpoint ({_readable_time(at)}):\n{text}\n")
         else:
@@ -1352,8 +1401,10 @@ def recall_main(argv):
     session_p = command_parser("session", "List a session's operator messages.", "session")
     session_p.add_argument("id", nargs="?", help="Session ID; defaults to the most recent session.")
 
-    resume_p = command_parser("resume", "Recover the latest other session, or one by name or ID.",
-                              'resume "my plan"')
+    resume_p = command_parser("resume", "Recover a session by full ID across recorded Git projects. "
+                              "Names, prefixes and recency stay local. Use --project PATH to restrict lookup.",
+                              'resume --project . --client codex ID')
+    resume_p.add_argument("--client", choices=clients, help="Select a client with --project PATH and a full ID.")
     # Milestone review 1, finding 2: a name is one or more words (Claude Code's own rename
     # accepts a sentence, e.g. "my plan"); `nargs="*"` collects every token, joined with a
     # single space in `cmd_resume`, rather than `nargs="?"`'s single token, which rejected
@@ -1443,6 +1494,8 @@ def recall_main(argv):
     args = parser.parse_args(argv)
     if args.command == "resume" and args.candidates and (args.name or args.all_projects):
         resume_p.error("--candidates lists sessions of one project; omit the session name and --all-projects")
+    if args.command == "resume" and args.client and (not args.project or len(args.name) != 1):
+        resume_p.error("--client requires --project PATH and one full session ID")
     importer, mpaths, mstore, slices, register = _load_memory()
     os.umask(0o077)
     handlers = {"search": cmd_search, "session": cmd_session, "resume": cmd_resume, "show": cmd_show,

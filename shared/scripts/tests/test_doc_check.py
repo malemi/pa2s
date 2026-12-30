@@ -809,7 +809,7 @@ class DocCheckTests(Repository):
 
 
 class ProtocolReleaseInvariantTests(Repository):
-    """Kit-self invariant: HARNESS_VERSION equals the newest release tag's major.
+    """Kit-self invariant: HARNESS_VERSION matches the release's protocol.
 
     The fixture is a complete clean leaf harness repo plus the kit marker
     (shared/scripts/doc-check.py with a HARNESS_VERSION line), so CLI exit
@@ -865,6 +865,31 @@ class ProtocolReleaseInvariantTests(Repository):
         result, payload = self.gate()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(self.violations(payload)), 1)
+
+    def test_product_major_without_protocol_change(self) -> None:
+        self.git("tag", "v9.30.1")
+        self.write("CHANGELOG.md", "## Unreleased\n\n## v10.0.0 — 2026-12-30\n\n## v9.30.1\n")
+        result, payload = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("v10 release pending", self.advisories(payload)[0])
+        self.git("tag", "v10.0.0")
+        result, payload = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.advisories(payload), [])
+        self.profile(version="10")
+        result, payload = self.gate()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("newer than installed version 9", payload["violations"]["PROFILE"][0])
+        self.profile()
+        self.set_constant(10)
+        result, payload = self.gate()
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(self.violations(payload))
+        self.git("tag", "v11.0.0")
+        self.set_constant(11)
+        result, payload = self.gate()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Unknown protocol", self.violations(payload)[0])
 
     def test_behind_newest_tag_blocks(self) -> None:
         self.set_constant(8)

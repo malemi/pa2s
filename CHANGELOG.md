@@ -1,12 +1,14 @@
 # Changelog
 
-Versions are `MAJOR.MINOR.PATCH` with the major equal to the harness protocol
-(`HARNESS_VERSION` in `shared/scripts/doc-check.py`); the rule and the release
-command are in [`docs/documentation-harness.md`](docs/documentation-harness.md),
+Versions are `MAJOR.MINOR.PATCH`. Product majors 9 and 10 use documentation
+protocol 9. The compatibility rule and release command are in [`docs/documentation-harness.md`](docs/documentation-harness.md),
 section "Releasing". Each released section below is the body of its GitHub
 Release, after an optional first line naming the commit.
 
 ## Unreleased
+
+- Resume a recorded session by full ID from another Git repository on the same machine. PA²S identifies the project and asks for a choice when several match. Names, prefixes and automatic selection stay local.
+- PA²S v10 retains documentation protocol v9. Existing v9 projects need no migration.
 
 ## v9.30.1 — 2026-12-29
 

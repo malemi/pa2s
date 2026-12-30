@@ -3,8 +3,8 @@
 # --publication-status checks a staged version without mutating its publication
 # (0 complete, 3 pending, 1 conflict or inspection failure).
 #
-# The version's major is the harness protocol (HARNESS_VERSION in
-# shared/scripts/doc-check.py); the rule is in docs/documentation-harness.md,
+# Product majors map to harness protocols in shared/scripts/doc-check.py.
+# The release rule is in docs/documentation-harness.md,
 # section "Releasing". Every check below runs and prints one PASS/FAIL line,
 # so a single run shows everything that is wrong; any FAIL stops before the
 # tag. All green: annotated tag, push, GitHub Release whose body is the
@@ -113,14 +113,21 @@ if (( STATUS_ONLY )); then
     exit 3
   fi
 else
-  # 2. Major equals the harness protocol.
-  HARNESS="$(sed -nE 's/^HARNESS_VERSION = ([0-9]+)$/\1/p' "$GATE" | head -1)"
-  if [[ -z "$HARNESS" ]]; then
-    fail "harness version: no 'HARNESS_VERSION = N' line in $GATE"
-  elif [[ "$MAJOR" == "$HARNESS" ]]; then
-    pass "major $MAJOR equals HARNESS_VERSION $HARNESS"
+  if compatibility="$(python3 - "$GATE" "$MAJOR" 2>&1 <<'PY'
+import runpy
+import sys
+
+gate = runpy.run_path(sys.argv[1])
+major = int(sys.argv[2])
+protocol = gate["HARNESS_VERSION"]
+if gate["RELEASE_PROTOCOLS"].get(major) != protocol:
+    sys.exit(f"major {major} is incompatible with HARNESS_VERSION {protocol}")
+print(f"major {major} supports HARNESS_VERSION {protocol}")
+PY
+  )" && [[ -n "$compatibility" ]]; then
+    pass "$compatibility"
   else
-    fail "major $MAJOR differs from HARNESS_VERSION $HARNESS: a release of this protocol is v$HARNESS.x.y"
+    fail "${compatibility:-Missing release protocol information in $GATE}. Check docs/documentation-harness.md and retry."
   fi
 
   # 3. Check absent or recoverable tag. An unreachable remote is a FAIL.

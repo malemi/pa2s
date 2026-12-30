@@ -555,6 +555,31 @@ On Claude Code four more rules apply. They were observed natively on that client
 prints nothing to the model, except the after-compaction and `PreCompact` text. On Claude Code a
 worker's hook call imports nothing (above).
 
+## Cross-project resume
+
+A complete session ID supplied to `pa2s recall resume ID` can select another
+recorded project on this machine, even from outside Git. A match requires exact equality. The
+private catalog and per-project records provide discovery without duplicating
+transcripts. An exact ID takes precedence over a local name or prefix.
+A recorded working directory can identify another possible owner even
+before it has a store. The selected project must confirm the exact ID
+after refresh. An unreadable database can prevent an unambiguous choice.
+Success reports the project in text and as `project_root` in JSON.
+Several project or client matches require a choice before any handoff or
+adoption. Use `--project PATH` to pin the repository and `--client CLIENT` to
+resolve a client collision there. For task-based requests the installed
+workflows pass `--project .` when restoring a locally selected candidate.
+
+The helper does not change the caller's working directory. The agent must
+orient and work in the selected project, or direct the operator to reopen the
+client there if the host prevents access. Discovery is limited to available
+records. A missing result cannot establish that the session never existed.
+Run `pa2s recall import` in the original repository and retry there if needed.
+Claude Code records adoption under the resolved root. A compaction hook
+running in the starting repository cannot retrieve the other project's
+adoption. For automatic recovery after compaction, open the client in the
+resolved repository and resume there. See the [native cross-project trial](execution-plans/2026-12-30-cross-project-resume.md#verification).
+
 ## The checkpoint
 
 A hand-off is a delimited block the operator explicitly asks the running session to write
@@ -695,8 +720,8 @@ Code, Codex, and Antigravity CLI (OpenCode has no self-exclusion ID wired, so it
 caller if indexed) and deprioritizing any Claude Code session confirmed still running when another
 candidate exists — without filtering to sessions that hold a checkpoint, so a session that never ran `/ai-new` is still the
 one resumed rather than skipped in favour of an older, stale hand-off. A single-token argument is
-tried first as a session id (`store.find_session_by_id`) — an exact match at any length, or an
-unambiguous prefix of at least 8 characters, matched within the project across every client —
+tried first as a session id (`store.find_session_by_id`) — an [exact match](#cross-project-resume) or an
+unambiguous prefix of at least 8 characters within the selected project —
 before falling back to a name match, since a real session id never contains a space; a prefix
 matching more than one session raises a refusal naming every match, the same single path every
 other CLI error already uses, rather than guessing. On Claude Code, a session a

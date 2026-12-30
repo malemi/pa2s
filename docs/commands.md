@@ -24,6 +24,13 @@ Muse Code has no column of its own: it loads every skill of the Codex column fro
 | **`ai-resume`** | `/ai-resume [ID\|NAME]` | `$ai-resume [ID\|NAME]` | `/ai-resume [ID\|NAME]` | `/ai-resume [ID\|NAME]` | Selects among the project's other sessions automatically on Claude Code, Codex, and `agy` (deprioritizing still-running Claude Code sessions when another candidate exists, so an older non-running candidate may be selected; OpenCode has no session-ID self-exclusion wired), or targets a specific ID prefix / name, returning the latest valid handoff (when recorded and imported; imports can be incomplete), available operator messages, and closing exchange to continue from `Next` (or available operator messages when no valid checkpoint exists). On Claude Code it also records that the new session works from the resumed one, so that session's handoff comes back after a compaction. | `memory` *(default)* |
 | **`recall`** | Ask naturally or `recall` skill | Ask naturally or `$recall` | Ask naturally or `/recall` | Ask naturally, `recall` skill or `/recall` | Imports and queries supported local client readers (`claude`, `codex`, `opencode`, `agy`; even when hooks are disabled) for prompts, answers, and handoffs. Never pushes transcripts to Git. | `memory` *(default)* |
 
+A full session ID can select another recorded Git project on this machine.
+Use `pa2s recall resume ID --json` to see the resolved `project_root`.
+To limit lookup to a specific project, run `pa2s recall resume --project PATH ID`.
+When clients share an ID there, add `--client CLIENT` using the indicated client.
+A name, prefix, task description or bare resume stays local.
+See [project selection](memory.md#cross-project-resume) for limits.
+
 Ask to save progress for a fresh session, resume an explicit earlier task, or recover a recorded decision. For a task-specific resume the agent uses `recall resume --candidates --json` to inspect the project's eligible records and bounded task clues without resuming or recording adoption. It resolves the matching session and then runs the existing exact-ID resume. An ambiguous intent requires a recognizable session choice. Explicit bare/name/ID resume and existing recency rules remain available. Ordinary new work, current-task continuation, file saving and decision-only search do not request a handoff. See [memory](memory.md#the-checkpoint) for the selection contract and measured limits. OpenCode handoff commands and routing have installed/fixture evidence only.
 
 Enable automatic recording and context restoration after compaction with `recall on` for Claude Code, OpenCode and agy, or `recall on codex` plus `/hooks` trust for Codex.

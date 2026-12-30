@@ -137,6 +137,26 @@ The reverse works the same way. The explicit save command accepts the target cli
 its ID (or an 8+ character prefix) or a renamed Claude Code / `agy` session
 name: `/ai-resume <ID-OR-NAME>` or `$ai-resume <ID-OR-NAME>`.
 
+### Resume from another project
+
+If you opened a different Git repository, paste the complete ID from your
+handoff into the new chat, for example:
+
+```text
+/ai-resume 00000000-0000-4000-8000-000000000057
+```
+
+Use `$ai-resume` in Codex. PA²S looks for the exact ID across recorded
+projects on this machine. If several match, choose the project and client
+before the agent reads the handoff. Names, shorter prefixes, descriptions
+and requests for the latest session stay in the current project.
+
+The agent should name the project and follow its instructions there. A
+terminal command cannot move the client itself. If the client lacks access,
+open it in the reported project and repeat the command. If the session has
+never been indexed, try again in the original repository. For terminal
+diagnostics and explicit scope see the [command reference](commands.md#1-session-continuity--local-recall).
+
 Controlled native TUI evidence covers Claude Code → Codex → Antigravity CLI → Codex → Claude Code transitions, including exact pending actions, constraints, a newer unrelated session and current-task boundaries. The reviewed Codex routing instructions pass both targeted resume retries; the earlier routing and permission-driver interruptions remain in the [execution evidence](execution-plans/2026-12-28-conversational-continuity-and-coordination.md). OpenCode's natural-language skill and explicit commands have installed/fixture evidence, with real-model handoff still unverified.
 
 **Muse Code (`muse`)** loads the kit's skills, but the kit does not read its
@@ -178,7 +198,8 @@ Ask your agent to enable the automatic PA²S memory hooks for the clients you us
   new operator messages `open` so `doc-start` surfaces unresolved requests.
 - **After-compaction restore:** injects your verbatim operator messages and
   latest handoff back after context compaction. On Claude Code a session
-  started with `/ai-resume` also gets back the handoff it resumed from, and
+  started with `/ai-resume` also gets back the handoff it resumed from when
+  the hook runs in the resolved project, and
   the compaction summary is asked for a "Working state" section.
 - **Hand-offs are requested:** ask the running session to preserve progress for a fresh session or another client. The explicit `/ai-new` (`$ai-new` on Codex) also requests one.
 

@@ -41,3 +41,22 @@ approvals and closes documentation with independent critic and final review.
 Verify exact release commit Linux/macOS jobs before publishing v10.0.0.
 Verify assets and a preserving upgrade. Revert owned changes before
 publication if needed. After publication use a corrective release.
+
+## Verification
+
+A Linux trial uses two disposable Git repositories with different proof
+files, an isolated copy install and a synthetic Codex handoff indexed in
+the first project. Before the fix the installed command in the second
+project returns `found: false`. Headless Claude Code 2.1.357 with access
+to both projects invokes the installed `/ai-resume ID` from the second,
+identifies the first, reads its AGENTS.md and returns its random proof
+value. This verifies read-only continuation with granted directory access.
+Other clients' cross-project agent behavior remains unmeasured.
+A repeat trial with the post-refresh ownership check also returns the
+target proof. Claude reports a host refusal for shell parameter expansion
+and uses the default installed helper in that run. Custom-home recovery
+under that host restriction is unverified.
+
+An isolated release dry run uses the real checker, a throwaway remote and
+simulated GitHub. Both the pending v10 release and a simulated v10 tag
+accept protocol v9. The release suite checks incompatible combinations.

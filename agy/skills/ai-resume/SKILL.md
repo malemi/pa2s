@@ -18,12 +18,18 @@ session, run with a shell tool:
 python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume <ID-OR-NAME-OR-NOTHING>
 ```
 
-With no argument this finds the project's most recent OTHER session; given a session id, the whole
-of it or an unambiguous start of at least 8 characters, it resumes that session directly; otherwise
-it finds the session the operator gave that name to with `/rename`. It excludes the session you are
-running in automatically via `ANTIGRAVITY_CONVERSATION_ID` — the operator does not need to
-supply an id. An id matching more than one session is refused with the matches listed;
-say so and wait.
+A complete session ID can resolve to another recorded Git project on this machine.
+Names, unambiguous ID prefixes (at least 8 characters) and the most recent other
+session (no argument) stay in the current project. If several matches are listed,
+ask which project and client to use, then retry with the reported scope.
+Use the helper's recovery guidance for missing records. Avoid manual transcript scans.
+
+When the result identifies another project, name it alongside the session.
+The helper cannot change your workspace. Before acting on the hand-off, verify
+access, load that project's instructions and orient there. Use that directory
+for all subsequent work on the task. If the host cannot work there, tell the
+operator where to reopen the client and repeat the same resume command.
+Never apply the other project's work in the starting repository.
 
 For a natural-language request to recover earlier work, select using recorded evidence before
 resuming. If the operator specifically asks for the latest eligible session, the usual bare resume
@@ -44,7 +50,7 @@ uses the existing recency rules. Otherwise:
    supply the missing information. Do not act on an unresolved choice.
    If the selected full ID occurs under more than one client, the existing explicit ID lookup
    cannot distinguish them. Report that ambiguity instead of resuming an arbitrary record.
-3. Run the existing resume helper with the full selected ID as a quoted shell argument, then
+3. Run the existing resume helper with `resume --project . ID` and the full selected ID as a quoted shell argument, then
    follow its output as described below. An exact choice is made only when supported by the
    available records. A request to recover a remembered decision rather than continue its work
    belongs to `recall search --operator`, not resume.

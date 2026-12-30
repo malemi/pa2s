@@ -20,6 +20,7 @@ MD_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 # An inline code span: a run of backticks, its content, the same run again.
 INLINE_CODE = re.compile(r"(`+)[^`]*?\1")
 HARNESS_VERSION = 9
+RELEASE_PROTOCOLS = {8: 8, 9: 9, 10: 9}
 PRE_REBRAND_V9_DELIVERY_SHA256 = "1c1cc934cabe4779a41dbb8a4863a005bc37a6e0ab3cebe9ea41e3f01c76cb55"
 PREVIOUS_V9_DELIVERY_SHA256 = "6fea65231f0e861b04c3d66264b8b5d55cc26322d7eb3e86aae55dae1a675a60"
 UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
@@ -938,26 +939,37 @@ def check_protocol_release(root: Path) -> tuple[list[str], list[str]]:
             "invariant cannot be verified (fresh or shallow clone? run `git fetch --tags`)"
         ]
     newest_version, newest_tag = max(versions)
-    if newest_version[0] == protocol:
-        return [], []
+    major = newest_version[0]
+    required = RELEASE_PROTOCOLS.get(major)
     stale = " If local tags are stale, run `git fetch --tags`."
-    if newest_version[0] > protocol:
+    if required is None:
+        return [f"Unknown protocol for {newest_tag}. Run pa2s update, restart and retry doc-start.{stale}"], []
+    if required > protocol:
         return [
             f"HARNESS_VERSION {protocol} is behind the newest release tag {newest_tag}: this "
             "checkout enforces a protocol older than its own release — restore the released "
             f"protocol with an ordinary commit (revert the downgrade).{stale}"
         ], []
     changelog = root / "CHANGELOG.md"
-    pending = changelog.is_file() and re.search(
-        rf"^## v{protocol}\.\d+\.\d+",
-        changelog.read_text(encoding="utf-8", errors="replace"),
-        re.M,
-    )
-    if pending:
-        return [], [
-            f"protocol v{protocol} release pending: CHANGELOG.md carries a v{protocol} section but no "
-            f"v{protocol}.x tag exists — complete the release (doc-end Phase 5 retries it).{stale}"
-        ]
+    if changelog.is_file():
+        heading = re.search(
+            r"^## v(\d+)\.\d+\.\d+(?: |$)",
+            changelog.read_text(encoding="utf-8", errors="replace"),
+            re.M,
+        )
+        if heading and int(heading.group(1)) > major:
+            pending = int(heading.group(1))
+            if pending == major + 1 and RELEASE_PROTOCOLS.get(pending) == protocol:
+                return [], [
+                    f"PA²S v{pending} release pending for protocol v{protocol}: "
+                    f"complete the release (doc-end Phase 5 retries it).{stale}"
+                ]
+            return [
+                f"PA²S v{pending} cannot follow {newest_tag} with HARNESS_VERSION {protocol}. "
+                f"Check the release sequence and protocol in docs/documentation-harness.md and retry doc-end.{stale}"
+            ], []
+    if required == protocol:
+        return [], []
     return [
         f"HARNESS_VERSION {protocol} is ahead of the newest release tag {newest_tag}: unreleased "
         "protocol — cut the release via doc-end Phase 5, or revert the bump." + stale

@@ -1592,23 +1592,60 @@ def find_session_by_name(conn, name, exclude=()):
     return dict(row) if row else None
 
 
-def find_session_by_id(conn, token, exclude=()):
-    """Task item 10: `recall resume ID` resolves `ID` as an exact session id, or an unambiguous
-    prefix of at least 8 characters, matched within this project across every client -- a name
-    (`find_session_by_name`) still works, tried by the caller only when this returns no match.
-    An exact match wins outright even shorter than 8 characters, since it can never be
-    ambiguous; a real session id is a client-generated identifier (a UUID or similar), never an
-    operator-chosen name, so an accidental exact collision with one is not a real risk. A prefix
-    match naming more than one live candidate raises `ValueError` listing every one, so the
-    ambiguous-prefix contract (list the candidates, exit nonzero) reaches the operator through
-    the same single path every other CLI refusal already uses."""
+def recorded_session_projects(token, current, exclude=()):
+    """Return candidate (root, client) pairs. The selected store must confirm the exact ID after refresh."""
+    matches = set()
+    unavailable = []
+    if not paths.catalog_db_path(ensure=False).exists():
+        return matches, unavailable
+    with closing(open_catalog_db()) as catalog:
+        roots = {row[0] for row in catalog.execute("SELECT root FROM projects WHERE root NOT LIKE 'retired:%'")}
+        if current:
+            roots.add(current)
+        for root in sorted(roots):
+            db = paths.project_db_path(root, ensure=False)
+            if not db.exists():
+                continue
+            try:
+                with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
+                    clients = [client for (client,) in conn.execute(
+                        'SELECT client FROM sessions WHERE session_id=?', (token,))
+                        if (client, token) not in exclude]
+            except sqlite3.Error as error:
+                unavailable.append(f"{root!r}: {error}")
+                continue
+            if not clients:
+                continue
+            canonical = paths.canonical_project_root(root)
+            if (not os.path.isabs(root) or paths.project_root(canonical) != canonical
+                    or paths.is_replaced_project_store(root, catalog_conn=catalog)[0]
+                    or (root != canonical and root not in paths.project_alias_roots(canonical))):
+                raise ValueError(f"cannot verify the recorded Git project {root!r} for {token!r}. "
+                                 "Check its location and retry `pa2s recall resume --project PATH ID`.")
+            matches.update((canonical, client) for client in clients)
+        for client, directory in catalog.execute(
+                "SELECT DISTINCT client, working_dir FROM files WHERE session_id=? "
+                "AND working_dir IS NOT NULL AND project_root NOT LIKE 'retired:%'", (token,)):
+            if (client, token) in exclude or not os.path.isabs(directory):
+                continue
+            owner = paths.project_root(directory)
+            if owner and not session_retired_for_root(catalog, client, token, owner):
+                matches.add((owner, client))
+    return matches, unavailable
+
+
+def find_session_by_id(conn, token, exclude=(), client=None, exact_only=False):
+    """Match an exact session ID first. Prefixes are local and require eight characters."""
     exact = [dict(row) for row in conn.execute(
         'SELECT client, session_id, name, last_at FROM sessions WHERE session_id=?', (token,)).fetchall()
-        if (row['client'], row['session_id']) not in exclude]
+        if (row['client'], row['session_id']) not in exclude and (not client or row['client'] == client)]
+    if len(exact) > 1:
+        labels = ', '.join(row['client'] for row in exact)
+        raise ValueError(f"ambiguous session id {token!r} matches clients {labels}. "
+                         "Choose one with `pa2s recall resume --project PATH --client CLIENT ID`.")
     if exact:
-        exact.sort(key=lambda row: row['last_at'] or 0, reverse=True)
         return exact[0]
-    if len(token) < 8:
+    if client or exact_only or len(token) < 8:
         return None
     escaped = token.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
     rows = conn.execute(
