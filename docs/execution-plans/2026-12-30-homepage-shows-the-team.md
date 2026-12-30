@@ -87,11 +87,14 @@ Owner: site worker. Depends on the wording settled in M3.
   [the visual tour](../pa2s.md) and the repository description introduce the team
   first and continuity as one of its supports. The panel reads the README's first
   screen too.
-- An independent reviewer approves M3 and M4 together.
+- An independent reviewer approves M3 before its publication and M4 before its own.
 
 ## M5 — Closure and publication
 
-Owner: lead. Depends on the release of M2.
+Owner: lead. The page goes public as soon as M3 is approved. In M1, on 10.0.0 and
+the maintainer's installation, both helpers joined the board and the lead used
+their answers, after their user approved each board command. The page says so
+until M2 is released. Everything below depends on that release.
 
 - Rebase `team-homepage` on `main` after the release.
 - Carry out acceptance 3 in full on the page's own steps and prompts: its public

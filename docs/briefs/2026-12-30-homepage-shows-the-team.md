@@ -73,11 +73,13 @@ commit.
   Name other companies' products in text only, without their logos.
 - The installer, the clients and the release process stay as they are, with one
   exception that wins over this rule. A PA²S defect that stops a visitor who
-  follows the page's steps is fixed in the product and released before the page
-  goes live. One is known: in Codex's default sandbox the board cannot register,
-  wait or ask, because its folder is outside the project. Such a fix never widens
-  a client's permissions without asking its user, and board data stays outside
-  the repository.
+  follows the page's steps is fixed in the product and released. One is known: in
+  Codex's default sandbox the board cannot register, wait or ask, because its
+  folder is outside the project. In the recorded run Codex asked its user for
+  approval each time and took part, so the page may go live before this fix, if
+  it tells visitors to approve the board commands. Such a fix never widens a
+  client's permissions without asking its user, and board data stays outside the
+  repository.
 
 ## Acceptance
 
