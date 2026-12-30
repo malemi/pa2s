@@ -1,3 +1,40 @@
+## 2026-12-29 — Release, local installation and site verification through v9.30.1
+
+PA²S emits canonical `PA2S_*` notices, checkpoint and memory envelopes, managed markers, plugin identifiers and environment overrides. Readers preserve predecessor-format hand-offs and message provenance; exact old managed blocks remain migratable. The [upgrade contract](user-guide.md#8-commands-update-troubleshoot--uninstall) includes shell/cron migration, retained assets and registrations, copy/symlink installation and mixed-version writer exclusion. The maintainer’s copy installation is v9.30.0 with all four clients, active memory for Claude Code, Codex and OpenCode, and dormant Antigravity hooks. The refreshed Codex definitions require normal `/hooks` review.
+
+The [first preserving upgrade repair](execution-plans/2026-12-29-first-preserving-upgrade.md#progress) is published in v9.29.1. The real local preserving upgrade from v9.28.0 completes after the dashboard and a lingering board-reader timer are stopped. Native Codex sessions verify `doc-create`, ordinary documentation-only closure with independent critic approval, and an explicit fresh-session handoff round trip. The local memory advisory includes unfamiliar Claude Code record types; content-loss impact is unverified.
+
+The reviewed human-first UX program is published in v9.29.0. [Maintenance](user-guide.md#8-commands-update-troubleshoot--uninstall) includes the offline read-only `pa2s status`, preserving copy update, and concise installer help. Natural save/resume and recorded-decision discovery have controlled native evidence on Claude Code, Codex and Antigravity CLI ([memory](memory.md#the-checkpoint)); OpenCode has installed/fixture evidence. A native one-lead board exchange with two peers and a native dashboard terminal-recovery and browser-login journey passed in their measured Linux configurations ([board and dashboard](board-and-dashboard.md)). The public [Pages deployment](https://github.com/malemi/pa2s/actions/runs/52350042174) matches tested HTML and live browser controls.
+
+The [supervision project-root repair](execution-plans/2026-12-28-supervision-project-root-validation.md) aligns task project identity with the effective board resolver. Invalid Git ancestors cannot redirect a task, and existing incorrectly stored identities require explicit operator-provided correction. Six installed copy/symlink feature configurations pass the actual controlled-runtime VETO, lift and recovery journey; the original default `/tmp` regression passes with the foreign marker untouched. The renewed retained-update repair at `e84b4af` verifies the supervision resolver and cron dependencies together and preserves the package and cron when a required member cannot be verified. Actual tagged partial updates, the dashboard test boundary, explicit v9.24.0 supervision recovery and an independent retained symlink runtime/dashboard/uninstall journey pass. The renewed development plan and independent final closure are complete at `4c6ca69`. The official v9.29.0 tag archive, installed by the attached bootstrap, provides the verified supervision module bytes and both malformed-marker project identity checks pass offline.
+
+The opt-in [board and dashboard](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md)
+support local coordination and reactive cross-provider peer messaging across
+five clients (`claude`, `codex`, `opencode`, `agy` push-capable; `muse`
+pull-only). `board.sqlite3` remains schema `v1` append-only while sibling
+`router.sqlite3` schema v2 tracks presence, filtered `wait_leases`, receipts,
+submission attempts and circuit breakers. Automatic delivery fixes a target
+once resolved, requires explicit auto metadata, persists claims before native
+submission, and retains an unresolved receipt for ambiguous outcomes.
+`board wait` uses Linux `inotify` / macOS `kqueue`, and `board router`
+installs dormant with loop, rate, `veto`, and fail-closed token-spend guards.
+Stop previous-version board router/wait processes and finish in-flight
+pushes before a writer transactionally upgrades v1 router state. The public README,
+site and [two-session walkthrough](user-guide.md#make-two-agents-talk)
+explain board-only dialogue using two copyable chat prompts. Those exact prompts
+completed an exchange with real Codex 0.180.0 and Claude Code 2.1.357 headless
+sessions on Linux, with two `delivered` wait receipts. The public site serves the reviewed page, with desktop and mobile browser
+checks and exact published-byte verification. The interactive TUI was not separately exercised.
+Standalone `--features board` installs ledger and native transport helpers
+without `supervision/store.py`, and dashboard `/api/board` projects redacted
+router/presence/delivery state strictly read-only. Dashboard supervision
+actions require the separate supervision feature. The installed browser flow
+through login, preview, launch, logout and uninstall has Chromium coverage
+against a simulated Codex server. Kit cron changes and dashboard launches share
+a per-user lock. An overlapping mutation returns a busy error.
+
+The [maintenance recovery UX](execution-plans/2026-12-29-maintenance-recovery-ux.md) exposes dashboard, board, recall and maintenance recovery at the public launcher and bootstrap. Isolated genuine v9.29.1 copy trials verify automatic verified-dashboard suspension and restoration, same-port custom routing, actionable refusal, interrupted launcher and receipt recovery, and legacy-start exclusion during code replacement. The actual published preserving update through the installed `pa2s update --yes` on the maintainer’s four-client v9.29.1 copy completes while its dashboard is running; `pa2s status` confirms v9.30.0 ready, the dashboard has a new PID at its original port and home, and its loopback HTTP root returns 200. No manual service stop or start is used. A separate same-version preserving reinstall also completes. The v9.30.1 progress patch reports each client and phase plus ten-second elapsed-time messages. Real preserving bootstrap apply in an isolated copy and the actual published preserving dry-run against the maintainer’s v9.30.0 installation both pass; the live dashboard retains its exact process identity during the preview. The installed v9.30.0 launcher downloads this patch on its next `pa2s update`.
+
 ## 2026-12-29 — v9.29.1 state before publication
 
 [PA²S v9.29.0](https://github.com/malemi/pa2s/releases/tag/v9.29.0) is published on 2026-12-29 at tag commit `1b3ad4e`. The exact [Linux/macOS CI](https://github.com/malemi/pa2s/actions/runs/52413278528) passes both jobs. Linux reports 23 shell tests passed, 1229 Python passes, 28 skips and 748 passing subtests. All 14 macOS steps pass. The normal local release gate passes on the same commit, and the actual attached bootstrap and uninstaller match their published digests. An isolated genuine release install validates 34 selected asset identities, eight offline commands and removal of all 82 manifest-owned assets while preserving foreign state ([publication evidence](execution-plans/2026-12-28-human-first-cli.md#progress)). The four development plans and independent closures are complete.

@@ -160,3 +160,4 @@ that settled it. A document listed here is never asked about again.
 - `docs/board-and-dashboard.md` — **keep whole**, 492 lines, 2026-12-28.
   The local board and dashboard share the same coordination state, delivery
   receipts, identity and operator-facing boundaries; the sections route by capability.
+- `docs/execution-plans/2026-12-29-first-preserving-upgrade.md` — **keep whole**, 624 lines, 2026-12-30. One upgrade path links its ownership checks, recovery cases and verification by milestone.

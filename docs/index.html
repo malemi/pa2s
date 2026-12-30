@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>pa2s — Persistent Agents Across Sessions</title>
-  <meta name="description" content="Handoffs, searchable session history and checked project documents for Claude Code, Codex, OpenCode and Antigravity. An optional local board lets live agents exchange questions and replies." />
+  <meta name="description" content="Give one lead your goal. PA²S helps your coding agents carry decisions across sessions and coordinate independent work." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -38,7 +38,7 @@
       font-family: var(--font-sans);
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
-      overflow-x: hidden;
+
     }
     ::selection { background: var(--yellow); color: var(--ink); }
     a { color: inherit; text-decoration: none; }
@@ -201,7 +201,7 @@
     .hero-grid {
       display: grid;
       grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-      grid-template-areas: "intro setup" "sample setup";
+      grid-template-areas: "intro sample";
       column-gap: 44px;
       row-gap: 18px;
       align-items: start;
@@ -451,114 +451,6 @@
       92% { transform: rotate(-8deg) scale(0.98); }
     }
 
-    /* Infinite Neo-Pop Marquee Strip */
-    .marquee-band {
-      background: var(--ink);
-      color: var(--paper);
-      border-bottom: 2.5px solid var(--ink);
-      overflow: hidden;
-      padding: 12px 0;
-    }
-    .marquee-track {
-      display: flex;
-      width: max-content;
-      animation: marquee-scroll 30s linear infinite;
-    }
-    .marquee-band:hover .marquee-track { animation-play-state: paused; }
-    .marquee-group {
-      display: flex;
-      align-items: center;
-      gap: 22px;
-      padding-right: 22px;
-      font-family: var(--font-display);
-      font-size: 1.25rem;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-    .mq-star { color: var(--red); }
-    .mq-pill {
-      background: var(--yellow);
-      color: var(--ink);
-      padding: 2px 10px;
-      border: 2px solid var(--paper);
-      font-family: var(--font-mono);
-      font-size: 0.78rem;
-      font-weight: 700;
-    }
-    .mq-pill.blue { background: var(--blue); color: var(--paper); }
-    .mq-pill.red { background: var(--red); color: var(--paper); }
-    @keyframes marquee-scroll {
-      0% { transform: translateX(0); }
-      100% { transform: translateX(-50%); }
-    }
-
-    /* Pillar Strip */
-    .pillars-strip {
-      padding: 48px 0;
-      border-bottom: 2.5px solid var(--ink);
-      background: var(--paper);
-    }
-    .pillars-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 24px;
-    }
-    .pillar-card {
-      border: 3px solid var(--ink);
-      box-shadow: var(--shadow);
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      position: relative;
-      transition: transform 0.16s ease, box-shadow 0.16s ease;
-    }
-    .pillar-card:hover {
-      transform: translate(-4px, -4px);
-      box-shadow: 10px 10px 0 var(--ink);
-    }
-    .pillar-yellow { background: var(--yellow); color: var(--ink); }
-    .pillar-blue { background: var(--blue); color: var(--paper); }
-    .pillar-red { background: var(--red); color: var(--paper); }
-    .pillar-eyebrow {
-      font-size: 0.76rem;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      margin-bottom: 10px;
-    }
-    .pillar-blue .pillar-eyebrow,
-    .pillar-red .pillar-eyebrow { color: var(--yellow); }
-    .pillar-card h2 {
-      font-size: 2.35rem;
-      margin-bottom: 12px;
-      text-transform: uppercase;
-    }
-    .pillar-pill {
-      display: inline-block;
-      align-self: flex-start;
-      padding: 4px 10px;
-      font-family: var(--font-mono);
-      font-size: 0.8rem;
-      font-weight: 700;
-      border: 2px solid var(--ink);
-      margin-bottom: 14px;
-    }
-    .pillar-yellow .pillar-pill { background: var(--ink); color: var(--yellow); }
-    .pillar-blue .pillar-pill { background: var(--paper); color: var(--ink); }
-    .pillar-red .pillar-pill { background: var(--ink); color: var(--paper); }
-    .pillar-card p { margin: 0 0 16px; font-size: 0.96rem; }
-    .pillar-link {
-      margin-top: auto;
-      font-weight: 700;
-      font-size: 0.88rem;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      border-bottom: 2px solid currentColor;
-      align-self: flex-start;
-      padding-bottom: 2px;
-    }
-
     /* Sections */
     .section {
       padding: 64px 0;
@@ -583,148 +475,6 @@
       margin: 0;
       color: var(--muted);
       font-size: 0.98rem;
-    }
-
-    .mind-layout {
-      display: grid;
-      grid-template-columns: 4fr 5fr;
-      align-items: center;
-      gap: 48px;
-    }
-    #consciousness h2 {
-      font-size: clamp(2.2rem, 4vw, 3.65rem);
-      text-transform: uppercase;
-    }
-    #consciousness h2 span { color: var(--blue); }
-    #consciousness summary {
-      font-weight: 700;
-      cursor: pointer;
-      color: var(--blue);
-      width: fit-content;
-      margin-top: 10px;
-    }
-    #consciousness a { text-decoration: underline; color: var(--blue); }
-    .mind-notes { font-size: .92rem; }
-    .mind-story { padding-left: 1.5em; }
-    .mind-story li + li { margin-top: .6em; }
-    .mind-player {
-      min-width: 0;
-      border: 3px solid var(--ink);
-      background: var(--ice);
-      box-shadow: var(--shadow);
-      text-align: center;
-    }
-    .mind-player header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      background: var(--ink);
-      color: var(--yellow);
-      font: 700 .85rem var(--font-mono);
-      padding: 9px 14px;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .mind-player button {
-      background: var(--paper);
-      border: 2px solid var(--ink);
-      font: inherit;
-      color: var(--ink);
-      padding: 7px 10px;
-    }
-    .mind-player button:hover { background: var(--yellow); }
-    .mind-player button:focus-visible { outline-color: var(--yellow); outline-offset: 0; }
-    .mind-stage {
-      padding: 14px 8px;
-      background-color: var(--blue);
-      color: var(--white);
-      background-image: radial-gradient(#ffffff40 1px, transparent 1px);
-      background-size: 10px 10px;
-    }
-    [data-shot="alarm"] .mind-stage { background-color: #b51a11; }
-    [data-shot="sleep"] .mind-stage { background-color: #101638; }
-    .mind-cue {
-      display: grid;
-      place-items: center;
-      min-height: 3.75em;
-      font-size: 1.12rem;
-      font-weight: 700;
-      line-height: 1.25;
-      margin: 0 auto 10px;
-      max-width: 26em;
-    }
-    .mind-voice {
-      position: relative;
-      display: inline-block;
-      background: var(--paper);
-      color: var(--ink);
-      border: 3px solid var(--ink);
-      box-shadow: var(--shadow-sm);
-      padding: 8px 18px;
-      border-radius: 20px;
-      font: 400 clamp(1.45rem, 4vw, 2.6rem)/1.1 var(--font-display);
-      text-transform: uppercase;
-      transform: rotate(-2deg);
-    }
-    .mind-voice::after {
-      content: '';
-      position: absolute;
-      bottom: -11px;
-      left: 44%;
-      width: 14px;
-      height: 14px;
-      border: solid var(--ink);
-      border-width: 0 3px 3px 0;
-      background: inherit;
-      transform: rotate(45deg);
-    }
-    .mind-stage svg { margin: 12px auto 0; width: min(100%, 440px); }
-    .mind-wires { stroke-dasharray: 6 8; animation: mind-flow .75s linear infinite; }
-    @keyframes mind-flow { to { stroke-dashoffset: -28; } }
-    .mind-ring { animation: mind-orbit 2.8s linear infinite; }
-    .mind-ring.reverse { animation-duration: 1.9s; animation-direction: reverse; }
-    .mind-ring.slow { animation-duration: 3.6s; }
-    [data-shot="solve"] .mind-wires { stroke: var(--yellow); stroke-width: 6; }
-    [data-shot="sleep"] .mind-wires, [data-shot="sleep"] .mind-ring { animation-play-state: paused; }
-    @keyframes mind-orbit { to { transform: rotate(360deg); } }
-    .mind-pop { animation: mind-pop .36s ease-out; }
-    @keyframes mind-pop {
-      from { transform: scale(.75) rotate(-6deg); }
-      65% { transform: scale(1.08); }
-    }
-    .mind-player:not(.playing) * { animation-play-state: paused; }
-    .mind-face > *, .mind-team { display: none; }
-    [data-shot="alarm"] .startled, [data-shot="sleep"] .sleeping,
-    [data-shot="search"] .thinking, [data-shot="search"] .mind-team,
-    [data-shot="solve"] .mind-team,
-    .mind-player:not(:is([data-shot="alarm"], [data-shot="sleep"], [data-shot="search"])) .happy { display: inline; }
-    .mind-clues {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      max-width: 440px;
-      margin: 0 auto;
-      font: 700 clamp(.76rem, 2vw, .93rem)/1.4 var(--font-mono);
-    }
-    .mind-clues b { justify-self: center; padding: 3px; }
-    .mind-clues .saved { color: var(--ink); background: var(--yellow); transform: rotate(-4deg); }
-    .mind-caption {
-      margin: 0;
-      padding: 12px;
-      font-weight: 700;
-      line-height: 1.35;
-      min-height: calc(2.7em + 26px);
-      border-top: var(--border);
-      display: grid;
-      place-items: center;
-    }
-    @media (max-width: 960px) {
-      .mind-layout { grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 680px; }
-    }
-    @media (max-width: 500px) {
-      #consciousness .container { padding: 0 16px; }
-      .mind-player header { padding: 8px; font-size: .76rem; }
-      .mind-cue { font-size: 1rem; }
-      .mind-caption { font-size: .94rem; min-height: calc(4.05em + 26px); }
     }
 
     /* Interactive Animated Terminal Demo */
@@ -943,249 +693,6 @@
     .advanced-guide { margin: 24px 0 0; background: var(--paper); border: var(--border); padding: 16px 20px; }
     .advanced-guide summary { cursor: pointer; font-weight: 700; }
     .advanced-guide[open] summary { margin-bottom: 20px; }
-    .advanced-guide .demo-shell { margin-bottom: 0; }
-    @media (max-width: 760px) {
-      .header-inner { flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 10px; padding-bottom: 10px; }
-      .nav { gap: 10px 14px; font-size: 0.86rem; }
-      .nav .btn-gh { padding: 6px 12px; }
-      .hero-grid { gap: 24px; }
-      .hero { padding: 28px 0; }
-      .scenario-card { padding: 16px; }
-      .prompt-grid { grid-template-columns: 1fr; }
-      .session-prompt { flex-direction: column; }
-      .session-prompt .copy-btn { align-self: flex-end; }
-      .cmd-row { flex-direction: column; }
-      .cmd-row .copy-btn { align-self: flex-end; }
-    }
-
-    .tutorial-banner {
-      background: var(--yellow);
-      border: 3px solid var(--ink);
-      box-shadow: var(--shadow);
-      padding: 24px 26px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 24px;
-      flex-wrap: wrap;
-      transition: transform 0.14s ease, box-shadow 0.14s ease;
-    }
-    .tutorial-banner:hover {
-      transform: translate(-2px, -2px);
-      box-shadow: var(--shadow-lg);
-    }
-    .tutorial-banner h3 { font-size: 1.9rem; margin-bottom: 6px; }
-    .tutorial-banner p { margin: 0; max-width: 600px; font-size: 0.96rem; }
-    /* Harness Docs */
-    .poster-frame {
-      border: 3px solid var(--ink);
-      box-shadow: var(--shadow);
-      background: var(--paper);
-      margin-bottom: 28px;
-      transition: transform 0.16s ease, box-shadow 0.16s ease;
-    }
-    .poster-frame:hover {
-      transform: translate(-2px, -2px);
-      box-shadow: var(--shadow-lg);
-    }
-    .cards-4 {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 20px;
-    }
-    .info-card {
-      background: var(--white);
-      border: 2.5px solid var(--ink);
-      box-shadow: var(--shadow-sm);
-      padding: 20px;
-      transition: transform 0.14s ease, box-shadow 0.14s ease;
-    }
-    .info-card:hover {
-      transform: translate(-3px, -3px);
-      box-shadow: 7px 7px 0 var(--ink);
-    }
-    .info-card h3 {
-      font-size: 1.55rem;
-      margin-bottom: 8px;
-      color: var(--ink);
-    }
-    .info-card p { margin: 0; font-size: 0.95rem; }
-
-    /* Cross-Runtime Supervision */
-    .sup-layout {
-      display: grid;
-      grid-template-columns: 1.1fr 0.9fr;
-      gap: 28px;
-      align-items: start;
-    }
-    .status-strip {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin: 18px 0 22px;
-    }
-    .status-pill {
-      border: 2px solid var(--ink);
-      box-shadow: 2px 2px 0 var(--ink);
-      padding: 6px 12px;
-      font-size: 0.8rem;
-      font-weight: 700;
-      background: var(--white);
-    }
-    .status-live { background: var(--yellow); }
-    .status-road { background: var(--ice); }
-    .status-exp { background: #ffe4e2; }
-    .layer-list {
-      display: grid;
-      gap: 14px;
-    }
-    .layer-item {
-      background: var(--white);
-      border: 2.5px solid var(--ink);
-      box-shadow: var(--shadow-sm);
-      padding: 16px 18px;
-      transition: transform 0.14s ease, box-shadow 0.14s ease;
-    }
-    .layer-item:hover {
-      transform: translate(-2px, -2px);
-      box-shadow: 6px 6px 0 var(--ink);
-    }
-    .layer-item strong { display: block; margin-bottom: 4px; font-size: 1rem; }
-    .layer-item p { margin: 0; font-size: 0.92rem; color: var(--muted); }
-
-    /* Roles & Budget */
-    .split-2 {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 24px;
-    }
-    .poster-box {
-      border: 3px solid var(--ink);
-      box-shadow: var(--shadow);
-      padding: 28px;
-      transition: transform 0.16s ease, box-shadow 0.16s ease;
-    }
-    .poster-box:hover {
-      transform: translate(-3px, -3px);
-      box-shadow: var(--shadow-lg);
-    }
-    .poster-box.bg-yellow { background: var(--yellow); }
-    .poster-box.bg-blue { background: var(--blue); color: var(--paper); }
-    .poster-box h3 { font-size: 2.2rem; margin-bottom: 14px; }
-    .role-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-      display: grid;
-      gap: 10px;
-    }
-    .role-list li {
-      border-top: 1.5px solid var(--ink);
-      padding-top: 10px;
-      font-size: 0.95rem;
-    }
-    .poster-box.bg-blue .role-list li { border-top-color: rgba(255, 253, 247, 0.35); }
-    .badge-inline {
-      display: inline-block;
-      background: var(--ink);
-      color: var(--yellow);
-      font-family: var(--font-mono);
-      font-size: 0.82rem;
-      font-weight: 700;
-      padding: 2px 8px;
-      margin-right: 6px;
-    }
-    .poster-box.bg-blue .badge-inline { background: var(--paper); color: var(--ink); }
-
-    /* Filterable Command Table */
-    .filter-toolbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-    .filter-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .filter-btn {
-      background: var(--white);
-      border: 2px solid var(--ink);
-      padding: 7px 14px;
-      font-size: 0.84rem;
-      font-weight: 700;
-      transition: transform 0.1s ease, background 0.1s ease, box-shadow 0.1s ease;
-    }
-    .filter-btn:hover {
-      background: var(--yellow);
-      transform: translate(-1px, -1px);
-      box-shadow: 2px 2px 0 var(--ink);
-    }
-    .filter-btn.active {
-      background: var(--red);
-      color: var(--paper);
-      box-shadow: 3px 3px 0 var(--ink);
-    }
-    .filter-count {
-      font-family: var(--font-mono);
-      font-size: 0.82rem;
-      font-weight: 700;
-      background: var(--ink);
-      color: var(--yellow);
-      padding: 6px 12px;
-      border: 2px solid var(--ink);
-    }
-    .table-wrap {
-      border: var(--border);
-      box-shadow: var(--shadow);
-      background: var(--white);
-      overflow-x: auto;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.92rem;
-      text-align: left;
-    }
-    th, td {
-      padding: 13px 16px;
-      border-bottom: 1.5px solid var(--ink);
-      vertical-align: top;
-    }
-    thead th {
-      background: var(--ink);
-      color: var(--paper);
-      font-size: 0.8rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-    }
-    tbody tr { transition: background 0.12s ease; }
-    tbody tr:hover { background: #fff9db; }
-    tbody tr:last-child td { border-bottom: 0; }
-    tbody tr.hidden { display: none; }
-    td code {
-      background: var(--ice);
-      padding: 2px 6px;
-      border: 1px solid var(--ink);
-      font-size: 0.82rem;
-      white-space: nowrap;
-    }
-
-    /* Scroll-triggered staggered reveals (only active when JS enables .js-anim) */
-    .js-anim .reveal {
-      opacity: 0;
-      transform: translateY(18px);
-      transition: opacity 0.42s cubic-bezier(0.22, 0.8, 0.3, 1), transform 0.42s cubic-bezier(0.22, 0.8, 0.3, 1);
-      transition-delay: var(--delay, 0ms);
-    }
-    .js-anim .reveal.in-view {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
     /* Footer */
     .site-footer {
       background: var(--ink);
@@ -1218,17 +725,6 @@
       max-width: 760px;
     }
 
-    @media (max-width: 960px) {
-      :root { scroll-padding-top: 16px; }
-      .site-header { position: static; }
-      .hero-grid, .sup-layout, .split-2 { grid-template-columns: 1fr; }
-      .hero-grid { grid-template-areas: "intro" "setup" "sample"; }
-      .pillars-grid, .steps-3 { grid-template-columns: 1fr; }
-      .cards-4 { grid-template-columns: 1fr; }
-      .handoff-card { transform: none; }
-      .hero-sticker-top { position: static; display: inline-block; margin-bottom: 12px; }
-      .resumed-stamp { position: static; display: inline-block; margin-top: 14px; transform: rotate(-3deg); }
-    }
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       *, *::before, *::after {
@@ -1236,23 +732,56 @@
         animation-iteration-count: 1 !important;
         transition-duration: 0.001ms !important;
       }
-      .marquee-track {
-        width: 100%;
-        flex-wrap: wrap;
-        justify-content: center;
-        padding: 0 20px;
-      }
-      .marquee-group.dup { display: none; }
-      .marquee-group {
-        white-space: normal;
-        flex-wrap: wrap;
-        justify-content: center;
-        gap: 12px;
-      }
-      .js-anim .reveal {
-        opacity: 1;
-        transform: none;
-      }
+    }
+
+    .hero-grid { align-items: center; }
+    .hero-title { font-size: min(7vw, 6rem); line-height: 1.06; }
+    .hero-lead { max-width: 46ch; font-size: 1.2rem; }
+    .try { display: inline-flex; gap: 30px; margin-top: 24px; padding: 12px 24px; font-size: 1.2rem; font-weight: 700; background: var(--yellow); border: var(--border); box-shadow: var(--shadow-sm); }
+    .try:hover { background: var(--blue); color: white; }
+    .step-card { min-width: 0; background: var(--white); }
+    .step-card .step-num { color: #b32015; }
+    .step-card h3 { font-size: 1.85rem; line-height: 1.15; }
+    .step-card p { color: var(--ink); font-size: 1rem; }
+    .copy-btn, .demo-ctl-btn.accent { background: #c5291c; }
+    .copy-btn.copied { background: #096644; }
+    .evidence { margin: 24px 0 0; max-width: 85ch; }
+    .peer-setup { margin-top: 8px; }
+    .peer-setup summary { color: var(--blue); }
+    .answer p { margin-top: 18px; font-size: 1.15rem; }
+    .answer { padding: 16px 20px; background: var(--yellow); border: var(--border); box-shadow: var(--shadow-sm); font-size: 1.15rem; }
+    .setup { display: grid; grid-template-columns: 3fr 2fr; gap: 30px; align-items: start; }
+    .setup > * { min-width: 0; }
+    .install-note { font-size: .96rem; color: var(--ink); }
+    .step-card .session-prompt { flex-direction: column; }
+    .step-card .copy-btn { align-self: flex-end; }
+    summary { cursor: pointer; font-weight: 700; }
+    @media (max-width: 960px) {
+      :root { scroll-padding-top: 12px; }
+      .site-header { position: static; }
+      .container { max-width: 680px; padding: 0 18px; }
+      .hero-grid, .steps-3, .prompt-grid, .setup { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+      .hero-grid { grid-template-areas: "intro" "sample"; }
+      .hero { padding: 32px 0; }
+      .hero-title { font-size: min(13.5vw, 6rem); }
+      .hero-lead { font-size: 1.06rem; }
+      .hero-card-wrap { padding: 26px 8px 32px 2px; }
+      .handoff-body { padding: 16px 14px 36px; }
+      .handoff-bar { padding: 10px; gap: 6px; font-size: .72rem; }
+      .resumed-stamp { font-size: 1.45rem; }
+      .section { padding: 36px 0; }
+      .section-head { margin-bottom: 20px; gap: 14px; }
+      .section-head h2 { line-height: 1.08; }
+      .session-prompt, .cmd-row { flex-direction: column; }
+      .session-prompt .copy-btn, .cmd-row .copy-btn { align-self: flex-end; }
+      .header-inner { min-height: 60px; gap: 12px; }
+      .nav { font-size: .85rem; gap: 14px; }
+      .nav .btn-gh { padding: 5px 8px; }
+      .wordmark { font-size: 1.6rem; }
+      .hero::after, .hero::before { display: none; }
+      .eyebrow { font-size: .65rem; letter-spacing: .04em; }
+      .advanced-guide { padding: 12px; }
+      .demo-body { padding: 14px; }
     }
   </style>
 </head>
@@ -1266,11 +795,8 @@
     <div class="container header-inner">
       <a href="#top" class="wordmark">pa2s<span class="dot">.</span></a>
       <nav class="nav" aria-label="Primary">
-        <a href="#installer">Get started</a>
-        <a href="#continuity">Save &amp; resume</a>
-        <a href="#harness">Project docs</a>
-        <a href="#board">Connect agents</a>
-        <a href="#commands">Reference</a>
+        <a href="#continuity">Story</a>
+        <a href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md">Guide</a>
         <a href="https://github.com/malemi/pa2s" class="btn-gh">GitHub ↗</a>
       </nav>
     </div>
@@ -1278,27 +804,159 @@
 
   <main id="top">
     <!-- HERO -->
-    <section class="hero halftone-bg" id="install">
+    <section class="hero halftone-bg">
       <div class="container hero-grid">
         <div class="hero-intro">
-          <div class="eyebrow">
-            <span class="eyebrow-dot" aria-hidden="true"></span>
-            <span>Claude Code · Codex · Antigravity (agy) · OpenCode · Muse Code (skills)</span>
-          </div>
-          <h1 class="hero-title">
-            Your agent forgot<span class="accent-red">.</span><br />
-            <span class="accent-blue">We didn’t</span><span class="accent-red">.</span>
-          </h1>
-          <p class="hero-lead">
-            <strong>pa2s (Persistent Agents Across Sessions)</strong> helps your coding agents remember decisions, keep project docs current, and resume work across clients. With the optional board, they can talk to each other. Install once, then use PA²S in your chat.
-          </p>
+          <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Persistent Agents Across Sessions</div>
+          <h1 class="hero-title">Many agents<span class="accent-red">.</span> <br><span class="accent-blue">One team</span><span class="accent-red">.</span></h1>
+          <p class="hero-lead">Give one lead your goal. PA²S helps your coding agents carry decisions across sessions and coordinate independent work.</p>
+          <a class="try" href="#installer">Try PA²S <span aria-hidden="true">↓</span></a>
         </div>
-        <div class="hero-setup">
-          <div class="install-box" id="installer" aria-label="One-line installer">
-            <h2 class="action-heading">1. Install or maintain in your terminal</h2>
+        <div class="hero-card-wrap">
+          <div class="hero-sticker-top">EXAMPLE HANDOFF</div>
+          <div class="handoff-card">
+            <div class="handoff-bar">
+              <span class="dot-r"></span>
+              <span class="dot-y"></span>
+              <span class="dot-g"></span>
+              <span>CODEX → CLAUDE CODE</span>
+            </div>
+            <div class="handoff-body">
+              <div><span class="k">Goal</span> One receipt per order, even on retry.</div>
+              <div><span class="k">Test</span> One charge. Two emails.</div>
+              <div><span class="k">Decision</span> Leave the payment gateway alone.</div>
+              <hr class="handoff-divider" />
+              <div><span class="k">Next</span> Check the email queue.<span class="term-cursor" aria-hidden="true"></span></div>
+            </div>
+          </div>
+          <div class="resumed-stamp">RESUMED ✓</div>
+        </div>
+      </div>
+    </section>
+
+
+    <section class="section" id="continuity">
+      <div class="container">
+        <div class="section-head">
+          <h2>One charge. <em>Two receipts.</em></h2>
+          <p class="section-sub">A customer gets two emails when checkout retries. Here’s how the investigation can move from Codex to Claude Code overnight.</p>
+        </div>
+        <div class="steps-3">
+          <article class="step-card">
+            <div class="step-num">01 · Today in Codex</div>
+            <h3>Give your lead the goal</h3>
+            <div class="session-prompt"><span id="goal">Find out why checkout sends two receipts on retry. Reproduce it before changing anything.</span><button class="copy-btn" aria-label="Copy goal" data-copy-target="goal">Copy</button></div>
+            <p>The test shows one charge. You decide to leave payments alone.</p>
+          </article>
+          <article class="step-card">
+            <div class="step-num">02 · Before you close</div>
+            <h3>Save the decision</h3>
+              <div class="session-prompt"><span id="save-prompt">Save this progress so I can finish it in a fresh session.</span><button type="button" class="copy-btn" aria-label="Copy save handoff prompt" data-copy-target="save-prompt">Copy</button></div>
+            <p>Wait for your agent’s handoff. Switching tools? Name your next client when you ask.</p>
+          </article>
+          <article class="step-card">
+            <div class="step-num">03 · Tomorrow in Claude Code</div>
+            <h3>Pick up the thread</h3>
+            <div class="session-prompt"><span id="resume-prompt">Continue the earlier checkout receipt investigation. Keep the decision we made.</span><button class="copy-btn" aria-label="Copy resume prompt" data-copy-target="resume-prompt">Copy</button></div>
+            <p>In a fresh session in the same repository on this machine, the lead checks the email queue first.</p>
+          </article>
+        </div>
+        <p class="evidence"><a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/platforms.md">Handoff trials</a> cover Claude Code, Codex and Antigravity CLI. OpenCode has only installation and simulated checks. If several tasks match, the agent asks which you mean.</p>
+        <details class="advanced-guide">
+          <summary>Save and resume commands by client</summary>
+          <p>Choose your client at each step. A resume command alone selects a recent session. Add a name or ID to target one.</p>
+          <div class="client-tabs" role="group" aria-label="Select coding client">
+            <button type="button" class="client-btn active" aria-pressed="true" data-save="/ai-new" data-reset="/clear (or close &amp; switch)" data-resume="/ai-resume">Claude Code</button>
+            <button type="button" class="client-btn" aria-pressed="false" data-save="$ai-new" data-reset="/new (or close &amp; switch)" data-resume="$ai-resume">Codex</button>
+            <button type="button" class="client-btn" aria-pressed="false" data-save="/ai-new" data-reset="New session (or close &amp; switch)" data-resume="/ai-resume">Antigravity (agy)</button>
+            <button type="button" class="client-btn" aria-pressed="false" data-save="/ai-new" data-reset="New session (or close &amp; switch)" data-resume="/ai-resume">OpenCode</button>
+          </div>
+
+          <div class="steps-3" id="steps-3">
+            <div class="step-card">
+              <h3>Save Handoff</h3>
+              <div class="session-prompt"><code id="c-save">/ai-new</code><button type="button" class="copy-btn" aria-label="Copy save handoff command" data-copy-target="c-save">Copy</button></div>
+            </div>
+            <div class="step-card">
+              <h3>Reset or Switch</h3>
+              <span class="step-cmd" id="c-reset">/clear (or close &amp; switch)</span>
+            </div>
+            <div class="step-card">
+              <h3>Resume Cleanly</h3>
+              <div class="session-prompt"><code id="c-resume">/ai-resume</code><button type="button" class="copy-btn" aria-label="Copy resume command" data-copy-target="c-resume">Copy</button></div>
+            </div>
+          </div>
+        </details>
+        <details class="advanced-guide">
+          <summary>Watch an example handoff</summary>
+        <!-- Animated Terminal Demo -->
+        <div class="demo-shell" aria-label="Interactive animated terminal demo of a handoff">
+          <div class="demo-topbar">
+            <div class="demo-title">
+              <span class="dot-r"></span>
+              <span class="dot-y"></span>
+              <span class="dot-g"></span>
+              <span>EXAMPLE · CODEX → CLAUDE CODE</span>
+            </div>
+            <div class="demo-controls">
+              <button type="button" class="demo-step-btn active" data-stage="0">01 · Test</button>
+              <button type="button" class="demo-step-btn" data-stage="1">02 · $ai-new</button>
+              <button type="button" class="demo-step-btn" data-stage="2">03 · /ai-resume</button>
+              <button type="button" class="demo-ctl-btn accent" id="demo-toggle">Pause</button>
+              <button type="button" class="demo-ctl-btn" id="demo-replay">Replay</button>
+            </div>
+          </div>
+          <div class="demo-meter-bar">
+            <span>HANDOFF</span>
+            <div class="meter-track"><div class="meter-fill danger" id="demo-meter-fill"></div></div>
+            <span class="meter-label" id="demo-meter-label">TEST</span>
+          </div>
+          <div class="demo-body" id="demo-body" aria-live="polite"></div>
+        </div>
+
+        </details>
+      </div>
+    </section>
+
+
+    <section class="section section-alt" id="board">
+      <div class="container">
+        <div class="section-head">
+          <h2>Two checks. <em>One answer.</em></h2>
+          <div class="section-sub">
+            Install <a class="text-link" href="#installer" data-install-preset="preset-board">+ Board</a> and restart your clients. Your lead needs two agents waiting in the same repository.
+            <details class="peer-setup">
+              <summary>Prepare two extra sessions</summary>
+              <p>Open each session and paste this prompt. Allow its shell to wait.</p>
+              <div class="session-prompt"><span id="board-codex">Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.</span><button type="button" class="copy-btn" aria-label="Copy waiting prompt" data-copy-target="board-codex">Copy</button></div>
+            </details>
+          </div>
+        </div>
+        <div class="prompt-grid">
+          <article class="step-card">
+            <h3>Once both are waiting, tell your lead</h3>
+            <div class="session-prompt"><span id="board-lead">Use only the board. Ask one waiting agent where duplicate emails enter the queue. Ask the other independently which test catches them. Combine their answers.</span><button class="copy-btn" aria-label="Copy lead prompt" data-copy-target="board-lead">Copy</button></div>
+          </article>
+          <article class="step-card answer">
+            <h3>Example reply from your lead</h3>
+            <p>“Each retry queues another email. Our automated test counts charges alone. I’d check the receipt count too, then prevent duplicate jobs for the same order.”</p>
+          </article>
+        </div>
+        <p class="evidence">In a <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk">headless Linux trial</a>, a Claude Code lead got two matching replies from Claude Code and Codex peers. Waiting on macOS remains unverified.</p>
+      </div>
+    </section>
+    <section class="section" id="installer">
+      <div class="container" id="install">
+        <div class="section-head">
+          <h2>Start with <em>a handoff.</em></h2>
+          <p class="section-sub">Linux or macOS with Bash, Python 3.9+, tar and curl. <a class="text-link" href="https://github.com/malemi/pa2s/releases/latest/download/get.sh">Download the installer to inspect it</a> before running it.</p>
+        </div>
+        <div class="setup">
+          <div class="install-box">
+            <h3 class="action-heading">1. In your terminal</h3>
             <div class="install-tabs" role="group" aria-label="Install and maintenance commands">
-              <button type="button" class="tab-btn active" aria-pressed="true" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh" data-note="Sets up the clients it finds: Claude Code, Codex, OpenCode, Antigravity (agy). Memory hooks stay off unless enabled. Needs Linux or macOS, bash, Python 3.9+, tar, and curl or wget. No sudo.">Default</button>
-              <button type="button" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --clients all --activate-memory --yes" data-note="Installs for all four clients without asking, and turns on hooks that record each turn and restore context after a compaction. In Codex, approve them in /hooks.">+ Auto Hooks</button>
+              <button type="button" class="tab-btn active" aria-pressed="true" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh" data-note="Press Enter at both prompts to install for detected clients and keep automatic memory hooks off. You can still ask for a handoff.">Default</button>
+              <button type="button" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --clients all --activate-memory --yes" data-note="Installs for all four clients without asking and enables local session recording. Context recovery varies by client. In Codex, review the hooks in /hooks.">+ Auto Hooks</button>
               <button type="button" id="preset-board" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board --yes" data-note="Adds the local board for question and reply conversations, on Linux or macOS. Live macOS watcher execution is unverified. Restart open clients.">+ Board</button>
               <button type="button" id="preset-dashboard" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --features doc-harness,memory,board,dashboard --yes" data-note="Adds the shared board and the local dashboard. The dashboard needs Linux.">+ Board &amp; Dashboard</button>
               <button type="button" id="preset-supervision" class="tab-btn" aria-pressed="false" data-cmd="curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh -s -- --clients claude,codex --features doc-harness,memory,board,dashboard,supervision --yes" data-note="Adds experimental supervision for running Claude Code and Codex sessions, plus board and dashboard. Requires Linux.">+ Supervision</button>
@@ -1310,585 +968,17 @@
               <pre class="cmd-code" id="install-cmd">curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh</pre>
               <button type="button" class="copy-btn" aria-label="Copy terminal command" data-copy-target="install-cmd">Copy</button>
             </div>
-            <p class="install-note" id="install-note">Sets up the clients it finds: Claude Code, Codex, OpenCode, Antigravity (agy). Memory hooks stay off unless enabled. Needs Linux or macOS, bash, Python 3.9+, tar, and curl or wget. No sudo.</p>
-            <p class="install-note">After installation, run <code>pa2s help</code>. If the launcher is unavailable, use the public bootstrap maintenance command in the <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#8-commands-update-troubleshoot--uninstall">first upgrade and migration guide ↗</a>.</p>
+            <p class="install-note" id="install-note" aria-live="polite">Press Enter at both prompts to install for detected clients and keep automatic memory hooks off. You can still ask for a handoff.</p>
+            <p class="install-note">Run <code>pa2s status</code>. If unavailable, use the maintenance command the installer prints, replacing <code>help</code> with <code>status</code>. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#8-commands-update-troubleshoot--uninstall">Recovery guide</a></p>
           </div>
           <div class="first-action" id="tutorial">
-            <h2 class="action-heading">2. Try it in your agent</h2>
-            <p>Restart your client, open a Git project, and paste this into the chat. PA²S walks you through one short lesson at a time.</p>
-            <p>If you enabled Codex memory hooks, trust them in <code>/hooks</code>.</p>
+            <h3 class="action-heading">2. In your chat</h3>
+            <p>Restart your client, open a Git project and try the prompts above with your own task. Or ask for a guided lesson.</p>
             <div class="session-prompt">
               <span id="tutorial-phrase">I want to do a pa2s tutorial</span>
               <button type="button" class="copy-btn" aria-label="Copy tutorial prompt" data-copy-target="tutorial-phrase">Copy</button>
             </div>
           </div>
-        </div>
-        <div class="hero-card-wrap">
-          <div class="hero-sticker-top">SAVE A HANDOFF BEFORE COMPACT</div>
-          <div class="handoff-card">
-            <div class="handoff-bar">
-              <span class="dot-r"></span>
-              <span class="dot-y"></span>
-              <span class="dot-g"></span>
-              <span>## HAND-OFF · CODEX → CLAUDE / AGY</span>
-            </div>
-            <div class="handoff-body">
-              <div><span class="k">Goal:</span> Stop duplicate checkout receipts</div>
-              <div><span class="k">Constraints:</span> Keep gateway idempotency key untouched</div>
-              <div><span class="k">Rejected:</span> Gateway patch (already charges once)</div>
-              <div><span class="k">State:</span> Retry test reproduced 2 emails</div>
-              <hr class="handoff-divider" />
-              <div><span class="k">Next:</span> Check retry idempotency in queue</div>
-              <div>Continue the earlier checkout work.<span class="term-cursor" aria-hidden="true"></span></div>
-            </div>
-          </div>
-          <div class="resumed-stamp">RESUMED ✓</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- MARQUEE TICKER -->
-    <div class="marquee-band" aria-label="Highlights">
-      <div class="marquee-track">
-        <div class="marquee-group">
-          <span class="mq-pill">BEAT COMPACT</span>
-          <span class="mq-star">✦</span>
-          <span>ZERO SESSION IDS</span>
-          <span class="mq-star">✦</span>
-          <span class="mq-pill blue">BOARD · CLAUDE · CODEX · AGY · OPENCODE · MUSE</span>
-          <span class="mq-star">✦</span>
-          <span>HARNESS-STYLE LIVING DOCS</span>
-          <span class="mq-star">✦</span>
-          <span class="mq-pill red">DOC-CRITIC READS THE CODE</span>
-          <span class="mq-star">✦</span>
-          <span>SUPERVISION · CLAUDE ↔ CODEX</span>
-          <span class="mq-star">✦</span>
-          <span>127.0.0.1 CONTROL ROOM</span>
-          <span class="mq-star">✦</span>
-        </div>
-        <div class="marquee-group dup" aria-hidden="true">
-          <span class="mq-pill">BEAT COMPACT</span>
-          <span class="mq-star">✦</span>
-          <span>ZERO SESSION IDS</span>
-          <span class="mq-star">✦</span>
-          <span class="mq-pill blue">BOARD · CLAUDE · CODEX · AGY · OPENCODE · MUSE</span>
-          <span class="mq-star">✦</span>
-          <span>HARNESS-STYLE LIVING DOCS</span>
-          <span class="mq-star">✦</span>
-          <span class="mq-pill red">DOC-CRITIC READS THE CODE</span>
-          <span class="mq-star">✦</span>
-          <span>SUPERVISION · CLAUDE ↔ CODEX</span>
-          <span class="mq-star">✦</span>
-          <span>127.0.0.1 CONTROL ROOM</span>
-          <span class="mq-star">✦</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- THREE PILLARS -->
-    <section class="pillars-strip" aria-label="Three pillars">
-      <div class="container pillars-grid">
-        <article class="pillar-card pillar-yellow reveal" style="--delay:0ms;">
-          <div class="pillar-eyebrow">01 · Session Continuity</div>
-          <h2>Beat compact.</h2>
-          <span class="pillar-pill">Save → resume</span>
-          <p>Save decisions before <code>compact</code>, or close one coding tool and resume in another.</p>
-          <a href="#continuity" class="pillar-link">See how handoffs work ↓</a>
-        </article>
-
-        <article class="pillar-card pillar-blue reveal" style="--delay:90ms;">
-          <div class="pillar-eyebrow">02 · Harness-Style Docs</div>
-          <h2>Check docs.</h2>
-          <span class="pillar-pill">Project tasks · reviewed delivery</span>
-          <p>A thin <code>AGENTS.md</code> index, a living snapshot, reviewed briefs and plans. The managed instructions guide the agent through the appropriate checks for your task when loaded.</p>
-          <a href="#harness" class="pillar-link">See the doc loop ↓</a>
-        </article>
-
-        <article class="pillar-card pillar-red reveal" style="--delay:180ms;">
-          <div class="pillar-eyebrow">03 · Optional coordination</div>
-          <h2>Multi-client.</h2>
-          <span class="pillar-pill">board · dashboard · supervisor</span>
-          <p>Ask another live session a question, receive its answer, and share work claims. On Linux, supervise Claude Code and Codex from a local dashboard.</p>
-          <a href="#board" class="pillar-link">Make two agents talk ↓</a>
-        </article>
-      </div>
-    </section>
-
-    <!-- PILLAR 1: CONTINUITY -->
-    <section class="section section-alt" id="continuity">
-      <div class="container">
-        <div class="section-head">
-          <h2>01 · Fresh context <em>before compact</em></h2>
-          <p class="section-sub">Prompts and answers are indexed on your machine, and the next session starts from a short written handoff.</p>
-        </div>
-
-        <div class="scenario-card reveal">
-          <p>Ask your agent to save your decisions before you start a fresh session or switch tools. Select a client for the explicit command forms.</p>
-
-          <div class="client-tabs" role="group" aria-label="Select coding client">
-            <button type="button" class="client-btn active" aria-pressed="true" data-save="/ai-new" data-reset="/clear (or close &amp; switch)" data-resume="/ai-resume">Claude Code</button>
-            <button type="button" class="client-btn" aria-pressed="false" data-save="$ai-new" data-reset="/new (or close &amp; switch)" data-resume="$ai-resume">Codex</button>
-            <button type="button" class="client-btn" aria-pressed="false" data-save="/ai-new" data-reset="New session (or close &amp; switch)" data-resume="/ai-resume">Antigravity (agy)</button>
-            <button type="button" class="client-btn" aria-pressed="false" data-save="/ai-new" data-reset="New session (or close &amp; switch)" data-resume="/ai-resume">OpenCode</button>
-          </div>
-
-          <div class="steps-3" id="steps-3">
-            <div class="step-card">
-              <div class="step-num">Step 01 · Distill</div>
-              <h3>Save Handoff</h3>
-              <div class="session-prompt"><span id="save-prompt">Save this progress so I can finish it in a fresh session.</span><button type="button" class="copy-btn" aria-label="Copy save handoff prompt" data-copy-target="save-prompt">Copy</button></div>
-              <p>Or use the explicit command:</p>
-              <div class="session-prompt"><code id="c-save">/ai-new</code><button type="button" class="copy-btn" aria-label="Copy save handoff command" data-copy-target="c-save">Copy</button></div>
-              <p>Writes <code>Goal</code>, <code>Constraints</code>, <code>Decided</code>, <code>Rejected</code>, <code>State</code>, <code>Next</code>, and <code>Ask</code>.</p>
-            </div>
-            <div class="step-card">
-              <div class="step-num">Step 02 · Clean Window</div>
-              <h3>Reset or Switch</h3>
-              <span class="step-cmd" id="c-reset">/clear (or close &amp; switch)</span>
-              <p>Start a new session in the same repository. To switch tools, name the destination when you save the handoff. Select your new client here if you use the explicit resume command.</p>
-            </div>
-            <div class="step-card">
-              <div class="step-num">Step 03 · Build Clean</div>
-              <h3>Resume Cleanly</h3>
-              <div class="session-prompt"><span id="resume-prompt">Continue the earlier report-export work; honor the decision we made.</span><button type="button" class="copy-btn" aria-label="Copy earlier task resume prompt" data-copy-target="resume-prompt">Copy</button></div>
-              <p>Replace the task description with your own. Or use the explicit command:</p>
-              <div class="session-prompt"><code id="c-resume">/ai-resume</code><button type="button" class="copy-btn" aria-label="Copy resume command" data-copy-target="c-resume">Copy</button></div>
-              <p>The agent finds the matching earlier task and loads its handoff and recorded messages. It asks which task to continue if the evidence is ambiguous. Explicit bare resume uses recency.</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="tutorial-banner">
-          <div>
-            <h3>Recover a past decision</h3>
-            <p>Ask in your current session. A decision-only question searches the local record without resuming earlier work.</p>
-          </div>
-          <div class="session-prompt">
-            <span id="recall-phrase">Use recall to find what we decided in our last session, including the constraints and rejected approaches.</span>
-            <button type="button" class="copy-btn" aria-label="Copy recall prompt" data-copy-target="recall-phrase">Copy</button>
-          </div>
-          <p>Controlled real-client trials cover conversational handoffs between Claude Code, Codex and Antigravity, including earlier-task selection. OpenCode handoffs have installed and fixture evidence only. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#3-save-resume-and-switch-clients">Handoff and recall guide ↗</a></p>
-        </div>
-        <details class="advanced-guide">
-          <summary>Watch an example handoff</summary>
-        <!-- Animated Terminal Demo -->
-        <div class="demo-shell reveal" aria-label="Interactive animated terminal demo of pa2s beating auto-compact">
-          <div class="demo-topbar">
-            <div class="demo-title">
-              <span class="dot-r"></span>
-              <span class="dot-y"></span>
-              <span class="dot-g"></span>
-              <span>EXAMPLE · WATCH PA2S BEAT AUTO-COMPACT</span>
-            </div>
-            <div class="demo-controls">
-              <button type="button" class="demo-step-btn active" data-stage="0">01 · 94% Full</button>
-              <button type="button" class="demo-step-btn" data-stage="1">02 · $ai-new</button>
-              <button type="button" class="demo-step-btn" data-stage="2">03 · /ai-resume</button>
-              <button type="button" class="demo-ctl-btn accent" id="demo-toggle">Pause</button>
-              <button type="button" class="demo-ctl-btn" id="demo-replay">Replay</button>
-            </div>
-          </div>
-          <div class="demo-meter-bar">
-            <span>CONTEXT WINDOW:</span>
-            <div class="meter-track"><div class="meter-fill danger" id="demo-meter-fill"></div></div>
-            <span class="meter-label" id="demo-meter-label">94% · COMPACT IMMINENT</span>
-          </div>
-          <div class="demo-body" id="demo-body" aria-live="polite"></div>
-        </div>
-
-        </details>
-      </div>
-    </section>
-
-    <!-- PILLAR 2: HARNESS DOCS -->
-    <section class="section" id="harness">
-      <div class="container">
-        <div class="section-head">
-          <h2>02 · Keep your project docs <span class="em-red">current</span></h2>
-          <p class="section-sub">Coding agents break down on stale Markdown. PA²S gives them documents to read before the work and a check against the code after it.</p>
-        </div>
-
-        <div class="scenario-card">
-          <p>Describe the task you want to finish in your coding session.</p>
-          <div class="prompt-grid">
-            <div class="step-card">
-              <h3>Ask for the task</h3>
-              <div class="session-prompt"><span id="docs-work">Add a command that exports the current project's report as JSON. Make sure it works and finish the work.</span><button type="button" class="copy-btn" aria-label="Copy project task prompt" data-copy-target="docs-work">Copy</button></div>
-              <p id="docs-preflight">Requires a v9 harness and the client loading its managed root <code>AGENTS.md</code> instructions. Inspect setup with <code>pa2s status</code>. If loading is uncertain or orientation is skipped, run <code>/doc-start</code> (<code>$doc-start</code> in Codex), confirm the loaded project state, then ask for the task.</p>
-              <p id="docs-support">This substantial example passed on Claude Code 2.1.357 (Fable 5.2, medium, interactive auto). Host permissions may prompt. Model compliance is not guaranteed.</p>
-            </div>
-            <div class="step-card">
-              <h3>Set up once, if needed</h3>
-              <div class="session-prompt"><span id="docs-setup">Set up this Git project with doc-create.</span><button type="button" class="copy-btn" aria-label="Copy project setup prompt" data-copy-target="docs-setup">Copy</button></div>
-              <p>In an unmanaged Git project, create its index and current-state snapshot. The explicit setup and closure commands remain available: <code>/doc-create</code>, <code>/doc-end</code> (<code>$doc-create</code>, <code>$doc-end</code> in Codex). Follow any missing-workflow or version diagnostic before work.</p>
-            </div>
-          </div>
-          <p>Separate measured paths: Claude Code 2.1.357 Fable 5.2 medium headless auto (explanation), Codex 0.180.0 <code>gpt-6.2-sol</code> high headless full access with approvals off (brief-only and documentation-only), Antigravity CLI 1.6.4 <code>gemini-4-neon-high</code> single-model interactive accept-edits (fast path). Request the named reviewer explicitly for the Antigravity review-only fallback. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/harness-runtime-support.md#ordinary-task-evidence">Measured scopes and limits ↗</a></p>
-        </div>
-        <details class="advanced-guide">
-          <summary>How the document workflow works</summary>
-        <div class="poster-frame reveal">
-          <img src="./assets/pa2s-harness.svg" alt="Four-step harness docs loop: doc-create, doc-start, brief/review/plan/build, doc-end + doc-critic" width="1200" height="250" />
-        </div>
-
-        <div class="cards-4">
-          <div class="info-card reveal" style="--delay:0ms;">
-            <h3>High-Signal Context Without Bloat</h3>
-            <p>A thin root <code>AGENTS.md</code> index and living snapshot (<code>docs/active-context.md</code>) give oriented sessions and teammates the current state without flooding the context window.</p>
-          </div>
-          <div class="info-card reveal" style="--delay:70ms;">
-            <h3>Catch Bad Framing Early</h3>
-            <p>Substantial work goes through a written brief and execution plan checked by a fresh <code>reviewer</code>, while small reversible fixes stay on a lightweight fast path.</p>
-          </div>
-          <div class="info-card reveal" style="--delay:140ms;">
-            <h3>Catch Stale Docs</h3>
-            <p>When work closes, a script checks links and structure, and an agent, <code>doc-critic</code>, compares the documents the work affected with the code. It reports what does not match, such as dead code documented as live.</p>
-          </div>
-          <div class="info-card reveal" style="--delay:210ms;">
-            <h3>Tool-Agnostic Team Memory</h3>
-            <p>The docs are plain Markdown in Git, readable by every client and every teammate. Your session history stays on your machine, outside Git.</p>
-          </div>
-        </div>
-        <p><a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md">Document workflow reference ↗</a></p>
-        </details>
-      </div>
-    </section>
-
-    <!-- PILLAR 3: SHARED LOCAL BOARD -->
-    <section class="section section-alt" id="board">
-      <div class="container">
-        <div class="section-head">
-          <h2>03 · Make two agents <em>talk</em></h2>
-          <p class="section-sub">Have Claude Code ask Codex a question in the same repository and receive its reply. The board works independently of supervision.</p>
-        </div>
-        <div class="scenario-card">
-          <p>Select <a href="#installer" class="text-link" data-install-preset="preset-board">+ Board</a> in the installer, then restart and open Codex and Claude Code in the same Git repository. Paste these two prompts into the respective chats.</p>
-          <div class="prompt-grid">
-            <div class="step-card">
-              <div class="step-num">1. In Codex</div>
-              <h3>Be ready to answer</h3>
-              <div class="session-prompt"><span id="board-codex">Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.</span><button type="button" class="copy-btn" aria-label="Copy Codex board prompt" data-copy-target="board-codex">Copy</button></div>
-              <p>Wait until Codex is registered and waiting. If asked, allow its shell tool to wait for the full five minutes. Waiting uses no model tokens while the shell is blocked.</p>
-            </div>
-            <div class="step-card">
-              <div class="step-num">2. In Claude Code</div>
-              <h3>Ask Codex a question</h3>
-              <div class="session-prompt"><span id="board-claude">Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.</span><button type="button" class="copy-btn" aria-label="Copy Claude Code board prompt" data-copy-target="board-claude">Copy</button></div>
-              <p>Claude finds Codex, sends the question and waits for the response. If several sessions match, choose which one to ask.</p>
-            </div>
-          </div>
-          <p class="workflow-result"><strong>Success:</strong> Codex investigates and replies. Claude shows you the answer, and both can check their delivery receipts. The agents handle the session IDs and board commands.</p>
-          <h3>One lead, more peers</h3>
-          <p>Prepare two receiving sessions with the waiting prompt above. Once both are waiting, give your lead two independent questions:</p>
-          <div class="session-prompt"><span id="board-lead">Ask our two waiting agents independently about the questions below, then give me their combined answers. Use the board only.</span><button type="button" class="copy-btn" aria-label="Copy single lead board prompt" data-copy-target="board-lead">Copy</button></div>
-          <p>The lead finds ready waiters and reports which questions are saved, delivered and answered. Waiting is bounded; the agents handle addressing and matching replies.</p>
-        </div>
-        <p>Headless Linux trials cover the two-prompt exchange and a single Claude Code lead coordinating two Claude Code/Codex peers. The latter records two questions, two matching answers and four delivered receipts.</p>
-        <details class="advanced-guide">
-          <summary>Native delivery, relay and technical reference</summary>
-          <p>An addressed message can also be delivered directly to a receptive Claude Code, Codex, Antigravity or OpenCode session. Native delivery may trigger model work and its usual cost. An optional relay can retry eligible deliveries when needed. Muse Code pulls messages.</p>
-          <p>Linux CLI wakeup, router lifecycle and read-only native discovery are verified. Live write pushes to external client daemons and macOS watcher execution have simulated coverage only.</p>
-          <p><a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk">Full walkthrough, addressing, prerequisites and recovery ↗</a></p>
-        </details>
-      </div>
-    </section>
-
-    <!-- CROSS-RUNTIME SUPERVISION -->
-    <section class="section section-alt" id="supervision">
-      <div class="container">
-        <div class="section-head">
-          <h2>Follow your agents <em>from one place</em></h2>
-          <p class="section-sub">Choose these optional features if you want to monitor several sessions. Both are currently Linux-only, and supervision is experimental.</p>
-        </div>
-        <div class="prompt-grid">
-          <article class="step-card">
-            <h3>See your sessions in a browser</h3>
-            <p>Install with <a class="text-link" href="#installer" data-install-preset="preset-dashboard">+ Board &amp; Dashboard</a> and restart your client.</p>
-            <div class="session-prompt"><span id="dashboard-prompt">Open the PA²S dashboard.</span><button type="button" class="copy-btn" aria-label="Copy dashboard prompt" data-copy-target="dashboard-prompt">Copy</button></div>
-            <p>The agent checks status and gives you the local URL when running. For first sign-in, run its exact start command in your own ordinary terminal. Enter the displayed token directly into the browser login form.</p>
-            <div class="session-prompt"><span id="dashboard-recover-prompt">I opened the PA²S dashboard in a fresh browser but lost the login token. How can I sign in?</span><button type="button" class="copy-btn" aria-label="Copy dashboard recovery prompt" data-copy-target="dashboard-recover-prompt">Copy</button></div>
-            <p>Run the recovery command in your own terminal. Restart signs out existing browser sessions and preserves the verified configuration and local data. Keep tokens out of chat. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md">Dashboard guide ↗</a></p>
-          </article>
-          <article class="step-card">
-            <h3>Supervise a running session</h3>
-            <p>Install with <a class="text-link" href="#installer" data-install-preset="preset-supervision">+ Supervision</a> and restart your clients. Open two sessions, and give the target one a task.</p>
-            <div class="session-prompt"><span id="supervisor-prompt">Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.</span><button type="button" class="copy-btn" aria-label="Copy supervision prompt" data-copy-target="supervisor-prompt">Copy</button></div>
-            <p>Paste into a separate Claude Code or Codex session. Adapt the task, acceptance criteria and token limit. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/supervision.md">Supervision setup and requirements ↗</a></p>
-          </article>
-        </div>
-        <details class="advanced-guide">
-          <summary>How the board, supervisor and dashboard fit together</summary>
-        <div class="sup-layout">
-          <div class="reveal">
-            <div class="poster-frame">
-              <img src="./assets/pa2s-supervision.svg" alt="Three-layer cross-runtime architecture: one supervisor and a local control room, a shared local board, and five coding clients" width="1200" height="330" />
-            </div>
-            <div class="status-strip">
-              <span class="status-pill status-live">OPTIONAL: board · dashboard · supervision</span>
-              <span class="status-pill status-road">LINUX ONLY: dashboard · supervision</span>
-              <span class="status-pill status-exp">EXPERIMENTAL: supervision</span>
-            </div>
-            <article class="info-card" id="two-supervisors">
-              <h3>Two repositories, two supervisors, one dashboard</h3>
-              <p>In the API repository, Claude Code supervises a Codex session fixing retries. In the web repository, Codex supervises a Claude Code session updating the checkout form. Both tasks appear together on one dashboard.</p>
-              <p style="margin-top:12px;"><a href="https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md#monitor-two-repositories-from-one-dashboard" style="text-decoration:underline;color:var(--blue);font-weight:700;">How to set it up ↗</a></p>
-            </article>
-          </div>
-
-          <div class="layer-list">
-            <div class="layer-item reveal" style="--delay:0ms;">
-              <strong>Layer 1 · Shared Local Board</strong>
-              <p>A message board on your machine where sessions post updates, claim work, link handoffs, address questions and replies, and raise a <code>HOLD</code> or <code>VETO</code>.</p>
-            </div>
-            <div class="layer-item reveal" style="--delay:70ms;">
-              <strong>Layer 2 · Cross-Runtime Supervisor</strong>
-              <p>Follows Claude Code and Codex sessions you already have open: checks their progress and board vetoes on a schedule, within a spending limit.</p>
-            </div>
-            <div class="layer-item reveal" style="--delay:140ms;">
-              <strong>Layer 3 · Local Control Room</strong>
-              <p>A dashboard in your browser, served from your own machine, with handoffs, the live board, supervised tasks and what they have spent.</p>
-            </div>
-            <div class="layer-item reveal" style="--delay:210ms;">
-              <strong>OpenCode Alternative · In-Session <code>/orchestrator</code></strong>
-              <p>Leads a task inside a single OpenCode workspace and delegates to roles such as <code>execute</code>, <code>verify</code> and <code>reviewer</code>. Install <code>orchestration</code> and <code>workers</code>, then invoke <code>/orchestrator</code> in OpenCode.</p>
-            </div>
-          </div>
-        </div>
-        </details>
-      </div>
-    </section>
-
-    <!-- ROLES & BUDGET -->
-    <section class="section" id="roles">
-      <div class="container">
-        <div class="section-head">
-          <h2>Get independent <em>review</em></h2>
-          <p class="section-sub">Ask your agent to use an installed role for a focused task.</p>
-        </div>
-        <div class="scenario-card">
-          <div class="session-prompt"><span id="role-prompt">Ask an independent reviewer to check this plan against my requirements. Tell me the verdict and any issues.</span><button type="button" class="copy-btn" aria-label="Copy independent review prompt" data-copy-target="role-prompt">Copy</button></div>
-          <p>Use this in Claude Code, Codex or Antigravity after default setup, or OpenCode with the optional orchestration feature. Add the plan or name its file.</p>
-        </div>
-        <details class="advanced-guide">
-          <summary>Role names, model budgets and refresh</summary>
-        <div class="split-2">
-          <div class="poster-box bg-yellow reveal" style="--delay:0ms;">
-            <h3>Five Dedicated Roles</h3>
-            <ul class="role-list">
-              <li><span class="badge-inline">execute</span> Implements work that is already decided.</li>
-              <li><span class="badge-inline">debugger</span> Traces failing data function by function to where it first goes wrong, without editing product code.</li>
-              <li><span class="badge-inline">verify</span> Checks independently that claims are true and that the software works the way a user runs it.</li>
-              <li><span class="badge-inline">plan</span> Builds a milestone plan from an approved brief (read-only).</li>
-              <li><span class="badge-inline">reviewer</span> Judges briefs, plans, milestones, and final delivery (<code>APPROVED</code> / <code>REVISE</code>).</li>
-            </ul>
-          </div>
-
-          <div class="poster-box bg-blue reveal" style="--delay:100ms;">
-            <h3>One Machine Budget</h3>
-            <ul class="role-list">
-              <li><span class="badge-inline">/ai-budget</span> Shows the budget and the model each role uses, on Claude Code and OpenCode.</li>
-              <li><span class="badge-inline">low | medium | high</span> Sets the budget, and with it the model of each role.</li>
-              <li><span class="badge-inline">refresh</span> Updates model selections from the free catalogue without an API key or model calls. Supported on copy installations.</li>
-              <li><span class="badge-inline">auto on | off</span> Enables or disables hourly checks that refresh selections when they are at least 24 hours old. Requires cron and is off by default. Restart OpenCode after budget changes.</li>
-              <li><span class="badge-inline">Codex &amp; agy</span> Roles use the model of your session.</li>
-            </ul>
-          </div>
-        </div>
-        </details>
-      </div>
-    </section>
-
-    <section class="section halftone-bg" id="consciousness" aria-labelledby="mind-title">
-      <div class="container mind-layout">
-        <div>
-          <h2 id="mind-title">One voice.<br><span>Many processes.</span></h2>
-          <p>When you solve a riddle, you notice the answer. How many clues did your mind try first? Unconscious processes can work in parallel while you hear just one voice.</p>
-          <p>Consciousness is a design analogy for pa2s. You talk to <strong>one project manager session per project</strong>. It can coordinate specialists already at work and bring you one answer.</p>
-          <p>Every session has limited context. Your client may compact the conversation into a summary. For a handoff, run <code>ai-new</code> to save key clues, then <code>ai-resume</code> in a fresh session. It’s like waking from sleep with a thread to follow.</p>
-          <details class="mind-notes">
-            <summary>Books and research behind the analogy</summary>
-            <p>Inspired by Daniel Kahneman’s <cite>Thinking, Fast and Slow</cite>, Daniel Goleman’s <cite>Emotional Intelligence</cite>, Stanislas Dehaene’s <cite>Consciousness and the Brain</cite> and the <a href="https://pubmed.ncbi.nlm.nih.gov/9826734/">global workspace model</a> proposed by Dehaene and colleagues.</p>
-            <p>In a <a href="https://doi.org/10.1371/journal.pbio.0020097">word association experiment</a>, researchers saw a burst of EEG activity about 300 milliseconds before people pressed a button to report solutions they classified as insights. The timing of awareness itself remains uncertain.</p>
-            <p>In a <a href="https://pubmed.ncbi.nlm.nih.gov/14737168/">number task</a>, participants who slept after training were more likely to discover a hidden rule than those who stayed awake.</p>
-          </details>
-        </div>
-        <div>
-          <div class="mind-player" hidden>
-            <header>
-              <span class="mind-step"></span>
-              <div>
-                <button type="button" class="mind-toggle">Pause</button>
-                <button type="button" class="mind-next">Next →</button>
-              </div>
-            </header>
-            <div class="mind-stage" aria-hidden="true">
-              <p class="mind-cue"></p>
-              <strong class="mind-voice"></strong>
-              <svg viewBox="0 0 420 184" stroke="var(--ink)" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-                <path class="mind-wires" d="M70 102 Q70 50 173 50 M210 102V80 M350 102 Q350 50 247 50" stroke="white"/>
-                <circle cx="214" cy="48" r="39" fill="var(--ink)"/>
-                <circle cx="210" cy="44" r="39" fill="var(--yellow)"/>
-                <g class="mind-face">
-                  <path class="happy" d="M197 31v10m26-10v10M191 52q19 24 38 0"/>
-                  <g class="startled" fill="white">
-                    <circle cx="196" cy="34" r="10"/><circle cx="224" cy="34" r="10"/>
-                    <path d="M196 33v2m28-2v2"/><ellipse cx="210" cy="60" rx="8" ry="11" fill="var(--ink)"/>
-                    <path d="M160 35l-25-6 13-6-12-13 30 10M260 35l25-6-13-6 12-13-30 10"/>
-                  </g>
-                  <path class="thinking" d="M200 29v9m26-9v9m-19 22q10-8 20-2M191 24l10-4"/>
-                  <g class="sleeping">
-                    <path d="M188 34q8 11 16 0m12 0q8 11 16 0"/><circle cx="210" cy="58" r="5"/>
-                    <path stroke="white" d="M265 35h13l-13 13h13M288 8h20l-20 20h20"/>
-                  </g>
-                </g>
-                <g transform="translate(70 139)">
-                  <circle r="35" stroke="white" stroke-width="2"/>
-                  <g class="mind-ring"><circle cx="35" r="7" fill="var(--yellow)" stroke-width="3"/></g>
-                </g>
-                <g transform="translate(210 139)">
-                  <circle r="35" stroke="white" stroke-width="2"/>
-                  <g class="mind-ring reverse"><circle cx="35" r="7" fill="var(--yellow)" stroke-width="3"/></g>
-                </g>
-                <g transform="translate(350 139)">
-                  <circle r="35" stroke="white" stroke-width="2"/>
-                  <g class="mind-ring slow"><circle cx="35" r="7" fill="var(--yellow)" stroke-width="3"/></g>
-                </g>
-                <g stroke="white">
-                  <path d="M50 139h6l4-13 7 28 7-35 6 27 5-7h6"/>
-                  <path d="M187 139q23-29 46 0-23 29-46 0Z"/><circle cx="210" cy="139" r="6" fill="white"/>
-                  <circle cx="350" cy="139" r="19"/><path d="M350 126v14l9 5"/>
-                </g>
-                <g class="mind-team" fill="var(--yellow)" stroke-width="3">
-                  <path d="M91 111v16m-8-8h16M231 111v16m-8-8h16M371 111v16m-8-8h16" stroke="var(--yellow)"/>
-                </g>
-              </svg>
-              <div class="mind-clues"><b></b><b></b><b></b></div>
-            </div>
-            <p class="mind-caption"></p>
-          </div>
-          <details class="mind-transcript" open>
-            <summary>Read the story</summary>
-            <ol class="mind-story">
-              <li><strong>6 × 7 = 42.</strong> If you know it by heart, the answer can arrive in an instant. Kahneman calls this kind of fast thinking System 1.</li>
-              <li><strong>A roar!</strong> You startle, then relax when you see the lion is in a film on TV.</li>
-              <li><strong>What speaks without a mouth and gives your words back?</strong> You check the clues deliberately (System 2) as the loops keep turning. Three specialists join in. One hears your voice, one sees a cliff and one measures a delay. The project manager puts the clues together. “An echo!”</li>
-              <li><strong>Sleep and waking.</strong> You save “cliff” in a handoff before sleep. In the morning, a fresh session uses that clue to ask how far the cliff is.</li>
-            </ol>
-          </details>
-        </div>
-      </div>
-    </section>
-
-    <!-- COMMAND REFERENCE -->
-    <section class="section section-alt" id="commands">
-      <div class="container">
-        <div class="section-head">
-          <h2>Command Reference <span class="em-red">At a Glance</span></h2>
-          <p class="section-sub">Use these commands when you need exact syntax, or ask your agent for the corresponding skill. <a class="text-link" href="https://github.com/malemi/pa2s/blob/main/docs/commands.md">Full command &amp; skill reference ↗</a>.</p>
-        </div>
-
-        <div class="filter-toolbar">
-          <div class="filter-bar" role="group" aria-label="Filter commands by category">
-            <button type="button" class="filter-btn active" data-filter="all">All</button>
-            <button type="button" class="filter-btn" data-filter="continuity">Continuity &amp; Recall</button>
-            <button type="button" class="filter-btn" data-filter="tutorial">Tutorial &amp; Discovery</button>
-            <button type="button" class="filter-btn" data-filter="harness">Harness Docs</button>
-            <button type="button" class="filter-btn" data-filter="roles">Roles &amp; Budget</button>
-            <button type="button" class="filter-btn" data-filter="collab">Board &amp; Supervision</button>
-            <button type="button" class="filter-btn" data-filter="extras">Extras</button>
-          </div>
-          <div class="filter-count" id="filter-count">Showing 18 of 18</div>
-        </div>
-
-        <div class="table-wrap reveal">
-          <table>
-            <thead>
-              <tr>
-                <th>Capability</th>
-                <th>Claude Code</th>
-                <th>Codex</th>
-                <th>Antigravity (agy)</th>
-                <th>OpenCode</th>
-                <th>What it does</th>
-                <th>Feature</th>
-              </tr>
-            </thead>
-            <tbody id="cmd-tbody">
-              <tr data-cat="continuity"><td><strong>ai-new</strong></td><td><code>/ai-new</code></td><td><code>$ai-new</code></td><td><code>/ai-new</code></td><td><code>/ai-new</code></td><td>Save a handoff before <code>compact</code> or switching clients.</td><td><code>memory</code></td></tr>
-              <tr data-cat="continuity"><td><strong>ai-resume</strong></td><td><code>/ai-resume</code></td><td><code>$ai-resume</code></td><td><code>/ai-resume</code></td><td><code>/ai-resume</code></td><td>Ask to continue an earlier task. The explicit command also accepts an ID or name.</td><td><code>memory</code></td></tr>
-              <tr data-cat="continuity"><td><strong>recall</strong></td><td><code>recall</code> skill</td><td><code>$recall</code></td><td><code>/recall</code></td><td><code>/recall</code></td><td>Search this project’s session history in plain language.</td><td><code>memory</code></td></tr>
-              <tr data-cat="tutorial"><td><strong>pa2s-tutorial</strong></td><td>Ask <code>"I want to do a pa2s tutorial"</code></td><td>Ask or <code>$pa2s-tutorial</code></td><td>Ask or <code>/pa2s-tutorial</code></td><td>Ask <code>"I want to do a pa2s tutorial"</code></td><td>Interactive, step-by-step hands-on tutorial.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="tutorial"><td><strong>ai-help / ai-tutorial</strong></td><td><code>/ai-help</code>, <code>/ai-tutorial</code></td><td>Ask which PA²S skills are installed</td><td>Ask which PA²S skills are installed</td><td><code>/ai-help</code>, <code>/ai-tutorial</code></td><td>List what is installed and explain what each part is for.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="tutorial"><td><strong>Terminal maintenance</strong></td><td colspan="4"><code>pa2s help</code>, <code>pa2s status</code>, <code>pa2s update</code></td><td>Discover commands, inspect health offline, and update verified installed selections.</td><td>All installations</td></tr>
-              <tr data-cat="harness"><td><strong>doc-create</strong></td><td><code>/doc-create</code></td><td><code>$doc-create</code></td><td><code>/doc-create</code></td><td><code>/doc-create</code></td><td>Bootstrap <code>AGENTS.md</code>, <code>docs/</code>, briefs, and execution plans.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="harness"><td><strong>doc-start</strong></td><td><code>/doc-start</code></td><td><code>$doc-start</code></td><td><code>/doc-start</code></td><td><code>/doc-start</code></td><td>Load the project’s current state and show open plans and requests.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="harness"><td><strong>doc-end &amp; doc-critic</strong></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>$doc-end</code>, <code>$doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td><code>/doc-end</code>, <code>doc-critic</code></td><td>Update the docs when work closes, check them and compare them with the code.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="roles"><td><strong>ai-budget</strong></td><td><code>/ai-budget</code></td><td>—</td><td>—</td><td><code>/ai-budget</code></td><td>Show or set the role budget (<code>low</code>, <code>medium</code>, <code>high</code>), <code>refresh</code> model choices or switch automatic refresh <code>auto on</code>/<code>auto off</code>.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="roles"><td><strong>Role agents</strong></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code></td><td><code>execute</code>, <code>debugger</code>, <code>verify</code>, <code>plan</code>, <code>reviewer</code>, <code>build</code>, <code>orchestrator</code></td><td>Agents with one job each. On OpenCode, <code>execute</code> needs <code>workers</code>, and <code>plan</code>, <code>reviewer</code>, <code>build</code> and <code>orchestrator</code> need <code>orchestration</code>.</td><td><code>doc-harness</code> / <code>workers</code> / <code>orchestration</code></td></tr>
-              <tr data-cat="collab"><td><strong>board</strong></td><td><code>board</code> skill</td><td><code>$board</code></td><td><code>board</code> skill</td><td><code>board</code> skill</td><td>Exchange addressed questions and replies, wait for messages, and share work claims. Optional native delivery and relay. <a href="#board" style="text-decoration:underline;color:var(--blue);">Try it</a>.</td><td><code>board</code></td></tr>
-              <tr data-cat="collab"><td><strong>dashboard</strong></td><td colspan="4">Ask <code>Open the PA²S dashboard.</code></td><td>Credential-free status, local browser view and operator-terminal login and recovery. Linux only.</td><td><code>dashboard</code></td></tr>
-              <tr data-cat="collab"><td><strong>supervisor</strong></td><td><code>supervisor</code> skill</td><td><code>$supervisor</code></td><td>—</td><td>—</td><td>Follow the progress of open Claude Code and Codex sessions. Experimental, Linux only.</td><td><code>supervision</code></td></tr>
-              <tr data-cat="collab"><td><strong>/orchestrator</strong></td><td>—</td><td>—</td><td>—</td><td><code>/orchestrator</code></td><td>Lead a task inside OpenCode and delegate it to the role agents.</td><td><code>orchestration</code> + <code>workers</code></td></tr>
-              <tr data-cat="extras"><td><strong>ai-update-features</strong></td><td>Skill</td><td><code>$ai-update-features</code></td><td>Skill</td><td>Skill</td><td>Build or refresh customer feature catalogs from local Git history.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="extras"><td><strong>test-prune</strong></td><td>Skill</td><td><code>$test-prune</code></td><td>Skill</td><td>Skill</td><td>Consolidate redundant tests and record why.</td><td><code>doc-harness</code></td></tr>
-              <tr data-cat="extras"><td><strong>nr / av / sc</strong></td><td><code>/nr</code>, <code>/av</code>, <code>/sc</code></td><td><code>$nr</code>, <code>$av</code>, <code>$sc</code></td><td>—</td><td><code>/nr</code>, <code>/av</code>, <code>/sc</code></td><td>Answer one question without tools (<code>nr</code>), get a stalled session moving again (<code>av</code>), re-read an answer before giving it (<code>sc</code>).</td><td><code>shortcuts</code> / <code>reread</code></td></tr>
-              <tr data-cat="extras"><td><strong>/router / guards / migrate</strong></td><td><code>/router</code>, <code>/scope-guard</code>, <code>/verification-warnings</code></td><td><code>$scope-guard</code>, <code>$verification-warnings</code></td><td>—</td><td><code>/migrate-check</code>, <code>/scope-guard</code>, <code>/verification-warnings</code></td><td>Route prompts to the role agents (<code>router</code>), keep protected docs within their scope (<code>scope-guard</code>), warn about missing verification, move a Claude Code setup to OpenCode (<code>migrate-check</code>).</td><td><code>router</code> / opt-in</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- PLATFORMS -->
-    <section class="section" id="platforms">
-      <div class="container">
-        <div class="section-head">
-          <h2>Platform <em>Matrix</em></h2>
-        </div>
-
-        <div class="table-wrap reveal">
-          <table>
-            <thead>
-              <tr>
-                <th>Platform</th>
-                <th>Install Target</th>
-                <th>Continuity &amp; Recall</th>
-                <th>Docs, Roles &amp; Supervision</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>Claude Code</strong></td>
-                <td><code>get.sh --clients claude</code></td>
-                <td><code>/ai-new</code>, <code>/ai-resume</code>, <code>recall</code>, optional hooks</td>
-                <td><code>/doc-*</code>, <code>doc-critic</code>, roles, <code>/ai-budget</code>, <code>board</code>, <code>supervisor</code> (Claude ↔ Codex), <code>/router</code></td>
-              </tr>
-              <tr>
-                <td><strong>Codex</strong></td>
-                <td><code>get.sh --clients codex</code></td>
-                <td><code>$ai-new</code>, <code>$ai-resume</code>, <code>$recall</code>, optional hooks</td>
-                <td><code>$doc-*</code>, <code>$doc-critic</code>, roles, <code>board</code>, <code>supervisor</code> (Claude ↔ Codex)</td>
-              </tr>
-              <tr>
-                <td><strong>Antigravity (<code>agy</code>)</strong></td>
-                <td><code>get.sh --clients agy</code></td>
-                <td><code>/ai-new</code>, <code>/ai-resume</code>, <code>/recall</code>, optional hooks</td>
-                <td><code>/doc-*</code>, <code>doc-critic</code>, roles, <code>board</code></td>
-              </tr>
-              <tr>
-                <td><strong>OpenCode</strong></td>
-                <td><code>get.sh --clients opencode</code></td>
-                <td><code>/ai-new</code>, <code>/ai-resume</code>, <code>/recall</code>, optional hooks (experimental)</td>
-                <td><code>/doc-*</code>, <code>doc-critic</code>, roles, <code>/ai-budget</code>, <code>board</code>, <code>/orchestrator</code>, <code>/migrate-check</code></td>
-              </tr>
-              <tr>
-                <td><strong>Muse Code (<code>muse</code>)</strong></td>
-                <td><code>get.sh --clients codex</code>: Muse loads the skills installed for Codex</td>
-                <td>No handoffs or <code>recall</code></td>
-                <td>Skills only, including pull-only <code>board</code> (untested in Muse)</td>
-              </tr>
-            </tbody>
-          </table>
         </div>
       </div>
     </section>
@@ -1907,6 +997,7 @@
           <a href="https://github.com/malemi/pa2s/blob/main/docs/documentation-harness.md">Documentation Harness</a>
           <a href="https://github.com/malemi/pa2s/blob/main/docs/supervision.md">Supervision</a>
           <a href="https://github.com/malemi/pa2s/blob/main/docs/platforms.md">Platforms</a>
+          <a href="design-note.html">Founder’s design note</a>
           <a href="https://github.com/malemi/pa2s/blob/main/LICENSE">MIT License</a>
         </div>
       </div>
@@ -1920,9 +1011,6 @@
   <script>
     (function () {
       var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reduceMotion && 'IntersectionObserver' in window) {
-        document.documentElement.classList.add('js-anim');
-      }
 
       // Top scroll progress ribbon
       var scrollFill = document.getElementById('scroll-fill');
@@ -1933,21 +1021,6 @@
       }
       window.addEventListener('scroll', updateRibbon, { passive: true });
       updateRibbon();
-
-      // Scroll-triggered pop-in reveals
-      if (!reduceMotion && 'IntersectionObserver' in window) {
-        var observer = new IntersectionObserver(function (entries) {
-          entries.forEach(function (entry) {
-            if (entry.isIntersecting) {
-              entry.target.classList.add('in-view');
-              observer.unobserve(entry.target);
-            }
-          });
-        }, { threshold: 0.12 });
-        document.querySelectorAll('.reveal').forEach(function (el) { observer.observe(el); });
-      } else {
-        document.querySelectorAll('.reveal').forEach(function (el) { el.classList.add('in-view'); });
-      }
 
       // Install command preset switcher
       var cmdEl = document.getElementById('install-cmd');
@@ -2005,118 +1078,21 @@
         });
       });
 
-      const player = document.querySelector('.mind-player');
-      const story = document.querySelector('.mind-transcript');
-      const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-      const riddle = 'What speaks without a mouth and gives your words back?';
-      const scenes = [
-        ['recall', 3900, '01 / Recall', '6 × 7 = ?', '42!', 'Sound', 'Sight', 'Time', 'System 1 · A familiar answer comes in a flash.'],
-        ['alarm', 1800, '02 / Alarm', 'ROOOAR!', 'Danger!', 'Roar', '?', 'Now', 'You jump before you know what made the sound.'],
-        ['relief', 3600, '02 / Relief', 'A lion in a film on TV.', 'Whew!', 'Roar', 'TV', 'Now', 'Once you see the screen, you relax.'],
-        ['riddle', 4200, '03 / Riddle', riddle, 'Hmm…', 'Sound', 'Sight', 'Time', 'System 2 · You check each clue as the loops keep turning.'],
-        ['search', 3000, '03 / Search', riddle, 'A sound?', 'Voice', '…', '…', 'Three specialists join the search. One hears your voice.'],
-        ['search', 3000, '03 / Search', riddle, 'A reflection?', 'Voice', 'Cliff', 'Delay', 'One sees a cliff. Another measures a delay.'],
-        ['solve', 3600, '03 / Insight', riddle, 'An echo!', 'Voice', 'Cliff', 'Delay', 'Your project manager brings the clues together.'],
-        ['sleep', 3700, '04 / Sleep', 'Save the clue before closing.', 'Zzz…', '·', 'Cliff', '·', 'ai-new · You save “cliff” in the handoff.'],
-        ['wake', 4000, '04 / Wake', 'Morning. A fresh session opens.', 'How far away?', 'Voice', 'Cliff', 'Delay', 'ai-resume · The saved clue leads back to the cliff.']
-      ];
-      let scene = 0;
-      let paused = false;
-      let visible = false;
-      let timer;
-      const control = player.querySelector('.mind-toggle');
-      const voice = player.querySelector('.mind-voice');
 
-      function scheduleScene() {
-        clearTimeout(timer);
-        const running = visible && !paused && !player.hidden;
-        player.classList.toggle('playing', running);
-        control.textContent = paused ? 'Play' : 'Pause';
-        if (running) timer = setTimeout(nextScene, scenes[scene][1]);
-      }
-
-      function showScene() {
-        const [shot, , step, cue, answer, sound, sight, time, caption] = scenes[scene];
-        player.dataset.shot = shot;
-        player.querySelector('.mind-step').textContent = step;
-        player.querySelector('.mind-cue').textContent = cue;
-        voice.textContent = answer;
-        voice.classList.remove('mind-pop');
-        if (!paused) {
-          void voice.offsetWidth;
-          voice.classList.add('mind-pop');
-        }
-        player.querySelectorAll('.mind-clues b').forEach((label, index) => {
-          label.textContent = [sound, sight, time][index];
-          label.classList.toggle('saved', label.textContent === 'Cliff');
-        });
-        player.querySelector('.mind-caption').textContent = caption;
-        scheduleScene();
-      }
-
-      function nextScene() {
-        scene = (scene + 1) % scenes.length;
-        showScene();
-      }
-
-      function setStoryMode() {
-        story.open = player.hidden = motion.matches;
-        showScene();
-      }
-
-      control.addEventListener('click', () => {
-        paused = !paused;
-        scheduleScene();
-      });
-      player.querySelector('.mind-next').addEventListener('click', () => {
-        paused = true;
-        nextScene();
-      });
-      if ('IntersectionObserver' in window) {
-        new IntersectionObserver(([entry]) => {
-          visible = entry.isIntersecting;
-          scheduleScene();
-        }, { threshold: .35 }).observe(player);
-        motion.addEventListener('change', setStoryMode);
-        setStoryMode();
-      }
-
-      // Animated 3-stage Terminal Demo ("Watch pa2s beat compact")
       var stages = [
-        {
-          meterPct: '94%',
-          meterClass: 'danger',
-          meterLabel: '94% · COMPACT IMMINENT',
-          lines: [
-            '<span class="tag y">CODEX · 58m IN</span> After a long architecture discussion, 14 decisions and rejected paths live in this window.',
-            '<span class="tag warn">⚠ CONTEXT 94%</span> Auto-<code>compact</code> is about to fire and flatten your constraints into a generic summary.',
-            '<span class="dim">→ Instead of gambling on compaction, run $ai-new before resetting or switching tools.</span>'
-          ]
-        },
-        {
-          meterPct: '94%',
-          meterClass: 'saved',
-          meterLabel: 'HANDOFF SAVED · COMPACT DODGED',
-          lines: [
-            '<span class="tag y">$ai-new</span> Writing the handoff from this discussion...',
-            '<span class="k">Goal:</span> Stop duplicate checkout receipts &nbsp;·&nbsp; <span class="k">Constraints:</span> Keep gateway idempotency key untouched',
-            '<span class="k">Decided:</span> Dedupe in worker queue &nbsp;·&nbsp; <span class="k">Rejected:</span> Gateway patch (already charges once)',
-            '<span class="tag ok">✓ SAVED</span> Safe to close Codex or run /new.'
-          ]
-        },
-        {
-          meterPct: '8%',
-          meterClass: 'fresh',
-          meterLabel: '8% · FRESH WINDOW · RESUMED',
-          lines: [
-            '<span class="tag">CLAUDE CODE</span> Opened fresh session in the same repo and ran <code>/ai-resume</code> (zero session IDs).',
-            '<span class="k">Loaded:</span> The Codex session’s handoff, your messages after it and the closing exchange.',
-            '<span class="k">Next:</span> Check retry idempotency in queue &amp; run the webhook replay test.',
-            '<span class="tag ok">READY TO BUILD</span> The new session has the next step.'
-          ]
-        }
+        { meterPct: '33%', meterClass: 'danger', meterLabel: 'TEST', lines: [
+          '<span class="tag y">CODEX</span> Retry reproduced.',
+          'One charge, two receipts. Leave the gateway alone.'
+        ] },
+        { meterPct: '67%', meterClass: 'saved', meterLabel: 'SAVE', lines: [
+          '<span class="tag y">$ai-new</span> Save a handoff for Claude Code.',
+          '<span class="k">Next</span> Check the email queue.'
+        ] },
+        { meterPct: '100%', meterClass: 'fresh', meterLabel: 'RESUME', lines: [
+          '<span class="tag">CLAUDE CODE</span> Fresh session in the same repository.',
+          '<span class="k">/ai-resume</span> I’ll trace the jobs queued on retry.'
+        ] }
       ];
-
       var demoBody = document.getElementById('demo-body');
       var meterFill = document.getElementById('demo-meter-fill');
       var meterLabel = document.getElementById('demo-meter-label');
@@ -2208,28 +1184,6 @@
             void stepsWrap.offsetWidth;
             stepsWrap.classList.add('flash');
           }
-        });
-      });
-
-      // Command reference category filter + live counter
-      var rows = document.querySelectorAll('#cmd-tbody tr');
-      var filterCount = document.getElementById('filter-count');
-      var totalRows = rows.length;
-      document.querySelectorAll('.filter-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          document.querySelectorAll('.filter-btn').forEach(function (b) { b.classList.remove('active'); });
-          btn.classList.add('active');
-          var filter = btn.getAttribute('data-filter');
-          var shown = 0;
-          rows.forEach(function (row) {
-            if (filter === 'all' || row.getAttribute('data-cat') === filter) {
-              row.classList.remove('hidden');
-              shown += 1;
-            } else {
-              row.classList.add('hidden');
-            }
-          });
-          if (filterCount) filterCount.textContent = 'Showing ' + shown + ' of ' + totalRows;
         });
       });
     })();
