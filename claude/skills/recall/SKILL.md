@@ -36,8 +36,8 @@ uses the existing recency rules. Otherwise:
    where useful, and do not infer an absent decision or silently substitute another task. If there
    is no supported matching record, explain how to save a hand-off in the earlier session or
    supply the missing information. Do not act on an unresolved choice.
-   If the selected full ID occurs under more than one client, the existing explicit ID lookup
-   cannot distinguish them. Report that ambiguity instead of resuming an arbitrary record.
+   If the selected full ID occurs under more than one client, ask which client to
+   use. Add `--client CLIENT` alongside `--project .` in step 3 after the choice.
 3. Read the installed `$HOME/.claude/commands/ai-resume.md`, then run
    `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume --project . --adopt claude ID` with the full
    selected ID quoted (omit ID only for the explicit latest request). Execute the helper once

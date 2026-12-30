@@ -157,6 +157,8 @@ open it in the reported project and repeat the command. If the session has
 never been indexed, try again in the original repository. For terminal
 diagnostics and explicit scope see the [command reference](commands.md#1-session-continuity--local-recall).
 
+### Verified client transitions within one project
+
 Controlled native TUI evidence covers Claude Code → Codex → Antigravity CLI → Codex → Claude Code transitions, including exact pending actions, constraints, a newer unrelated session and current-task boundaries. The reviewed Codex routing instructions pass both targeted resume retries; the earlier routing and permission-driver interruptions remain in the [execution evidence](execution-plans/2026-12-28-conversational-continuity-and-coordination.md). OpenCode's natural-language skill and explicit commands have installed/fixture evidence, with real-model handoff still unverified.
 
 **Muse Code (`muse`)** loads the kit's skills, but the kit does not read its

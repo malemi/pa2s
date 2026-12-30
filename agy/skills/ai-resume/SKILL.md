@@ -48,8 +48,8 @@ uses the existing recency rules. Otherwise:
    where useful, and do not infer an absent decision or silently substitute another task. If there
    is no supported matching record, explain how to save a hand-off in the earlier session or
    supply the missing information. Do not act on an unresolved choice.
-   If the selected full ID occurs under more than one client, the existing explicit ID lookup
-   cannot distinguish them. Report that ambiguity instead of resuming an arbitrary record.
+   If the selected full ID occurs under more than one client, ask which client to
+   use. Add `--client CLIENT` alongside `--project .` in step 3 after the choice.
 3. Run the existing resume helper with `resume --project . ID` and the full selected ID as a quoted shell argument, then
    follow its output as described below. An exact choice is made only when supported by the
    available records. A request to recover a remembered decision rather than continue its work

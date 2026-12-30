@@ -528,8 +528,8 @@ On Claude Code four more rules apply. They were observed natively on that client
   the form `/ai-resume` runs on Claude Code, records an adoption: the asking session, named by
   `CLAUDE_CODE_SESSION_ID`, works from the session found. The catalog keeps one adoption per
   adopting session, the latest replacing an earlier one; `recall forget` removes the project's
-  adoptions and `import --rebuild` keeps them. Until the session writes a hand-off of its own
-  after the adoption, its after-compaction text opens with the adopted session's latest valid
+  adoptions and `import --rebuild` keeps them. When the hook runs in the resolved project, until the session writes its own
+  hand-off after adoption, its after-compaction text opens with the adopted session's latest valid
   hand-off as it stood when it was adopted, under a line that names that session and
   `recall resume <id>`, the command that prints the hand-off whole; the session's operator
   messages follow. The hand-off and the messages share the room: each gets at least half of it
