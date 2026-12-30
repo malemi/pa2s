@@ -18,6 +18,10 @@ from .store import BoardError, RUNTIMES, default_board_home, validate_session_id
 
 ROUTER_SCHEMA_VERSION = 2
 RECLAIMABLE_STATES = ('pending_relay', 'deferred_waiting', 'rate_limited', 'circuit_open')
+# In these states nothing was handed to the session, so its own wait still returns the entry. Only the
+# reclaimable ones are pushed again.
+NOT_SUBMITTED_STATES = (*RECLAIMABLE_STATES, 'pull_only', 'failed', 'blocked_veto', 'blocked_max_hops',
+                        'blocked_ping_pong', 'blocked_spend_limit')
 _UNSET = object()
 _SECRET_ENDPOINT_KEYS = frozenset({'csrf_token', 'password', 'token', 'peer_token', 'auth', 'secret'})
 
@@ -87,9 +91,11 @@ def redact_endpoint(endpoint):
 
 
 class RouterStore:
-    def __init__(self, board_home=None, read_only=False, env=None):
+    def __init__(self, board_home=None, read_only=False, env=None, *, lock_timeout=None):
         self.root = Path(board_home or default_board_home(env)).expanduser().absolute()
         self.path = self.root / 'router.sqlite3'
+        if lock_timeout is None:
+            lock_timeout = 1 if read_only else 10
         self.read_only = bool(read_only)
         self.conn = None
         self.version = ROUTER_SCHEMA_VERSION
@@ -109,10 +115,9 @@ class RouterStore:
                 wal_present = Path(str(self.path) + '-wal').exists()
                 mode = 'mode=ro' if wal_present else 'mode=ro&immutable=1'
                 self.conn = sqlite3.connect(
-                    f'file:{quote(str(self.path))}?{mode}', uri=True, timeout=1, isolation_level=None
+                    f'file:{quote(str(self.path))}?{mode}', uri=True, timeout=lock_timeout, isolation_level=None
                 )
                 self.conn.row_factory = sqlite3.Row
-                self.conn.execute('PRAGMA busy_timeout=1000')
                 version = self.conn.execute('PRAGMA user_version').fetchone()[0]
                 if version not in (1, ROUTER_SCHEMA_VERSION):
                     raise BoardError(
@@ -151,9 +156,8 @@ class RouterStore:
             if not self.path.exists():
                 self._create_initial_db()
             self._private(self.path)
-            self.conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            self.conn = sqlite3.connect(self.path, timeout=lock_timeout, isolation_level=None)
             self.conn.row_factory = sqlite3.Row
-            self.conn.execute('PRAGMA busy_timeout=10000')
             try:
                 self.conn.execute('PRAGMA journal_mode=WAL')
                 with self._transaction():
@@ -467,6 +471,19 @@ class RouterStore:
                 ),
             )
 
+    def first_seen(self, runtime, session_id):
+        """When this session first used the board. One without a registration leaves a note, which names no project."""
+        now = time.time()
+        with self._transaction():
+            self.conn.execute(
+                'INSERT OR IGNORE INTO presence(runtime, session_id, project_root, endpoint_json, '
+                "capabilities_json, registered_at, last_seen_at, state) VALUES(?,?,'','{}','{}',?,?,'unregistered')",
+                (runtime, session_id, now, now),
+            )
+            return self.conn.execute(
+                'SELECT registered_at FROM presence WHERE runtime=? AND session_id=?', (runtime, session_id),
+            ).fetchone()[0]
+
     def get_presence_private(self, runtime, session_id):
         """Internal transport helper: includes endpoint_json for local delivery only."""
         if self.conn is None:
@@ -496,16 +513,15 @@ class RouterStore:
         """Public redacted projection of registered sessions (never returns secrets)."""
         if self.conn is None:
             return []
-        clauses, params = [], []
+        clauses, params = ["project_root<>''"], []  # Without a project it is a note of first_seen().
         if project_root is not None:
             clauses.append('project_root=?')
             params.append(project_root)
         if runtime is not None:
             clauses.append('runtime=?')
             params.append(runtime)
-        where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
         rows = self.conn.execute(
-            f'SELECT * FROM presence {where} ORDER BY last_seen_at DESC',
+            f"SELECT * FROM presence WHERE {' AND '.join(clauses)} ORDER BY last_seen_at DESC",
             tuple(params),
         ).fetchall()
         out = []
@@ -555,7 +571,8 @@ class RouterStore:
                 (runtime, session_id),
             ).fetchone()
             if previous is not None and self._lease_live(previous):
-                raise BoardError('another board waiter already owns this session')
+                raise BoardError(f'this session already has a board wait running (process {previous["waiter_pid"]}); '
+                                 'use that one instead of starting another')
             self.conn.execute(
                 'INSERT OR REPLACE INTO wait_leases('
                 'runtime, session_id, waiter_pid, waiter_start_ticks, project_root, since_seq, expires_at, kind, lease_id'
@@ -659,6 +676,13 @@ class RouterStore:
             and (session_id is None or row['session_id'] == session_id)
             and self._lease_matches(row, project_root, sequence, kind)
         ]
+
+    def has_unexpired_wait(self, project_root):
+        """True if a wait on this project has not expired, whether or not its process is visible from here."""
+        return self.conn is not None and self.conn.execute(
+            'SELECT 1 FROM wait_leases WHERE expires_at>? AND (? IS NULL OR project_root IS NULL OR project_root=?)',
+            (time.time(), project_root, project_root),
+        ).fetchone() is not None
 
     # ---- Deliveries ----
 
@@ -812,7 +836,7 @@ class RouterStore:
                     entry['id'], entry['sequence'], entry['project_root'], entry['runtime'], entry['session_id'],
                     runtime, session_id, via='wait', state='claimed',
                 )
-            if len(own) != 1 or (unresolved is None and own[0]['state'] not in RECLAIMABLE_STATES):
+            if len(own) != 1 or (unresolved is None and own[0]['state'] not in NOT_SUBMITTED_STATES):
                 return False
             pid, start = self._claim_owner()
             self.conn.execute(

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import sqlite3
 import stat
 import subprocess
@@ -20,6 +22,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from shared.board.cli import _build_parser
 from shared.board.router_store import (
     ROUTER_SCHEMA_VERSION,
     RouterStore,
@@ -37,7 +40,9 @@ from shared.board.store import (
     default_kit_home,
     detect_actor,
 )
+from shared.board.transports import TransportError
 from shared.board.watch import BoardCursorWatcher, wait_for_entries
+from shared.board import watch
 from shared.dashboard import data as dash_data
 
 CLI = ROOT / 'shared/scripts/board.py'
@@ -637,7 +642,7 @@ class BoardMessagingM1Tests(unittest.TestCase):
         )
         try:
             progress = waiter.stderr.readline()
-            self.assertIn(f"Waiting for board entries after #{previous['sequence']}", progress)
+            self.assertIn('Waiting for the oldest entry this session has not received', progress)
             self.assertIn('kind=question, recipient=codex:ready, deadline in ', progress)
             self.assertIsNone(waiter.poll())
             with RouterStore(self.board_home, read_only=True) as rs:
@@ -675,6 +680,338 @@ class BoardMessagingM1Tests(unittest.TestCase):
             if waiter.poll() is None:
                 waiter.kill()
                 waiter.wait()
+
+    def test_unchanging_wait_returns_each_unread_message_once_oldest_first(self):
+        proj = str(self.repo.resolve())
+        peer = ['--runtime', 'codex', '--session-id', 'peer']
+
+        def wait():
+            return self.run_cli([*peer, 'wait', '--for-me', '--timeout', '0']).stdout
+
+        with BoardStore(self.board_home) as store:
+            old = store.post(proj, 'claude', 'lead', 'Goodbye to every session', target_runtime='codex', deliver='none')
+            early = store.question(proj, 'claude', 'lead', 'Asked before the session appeared', target_runtime='codex',
+                                   target_session_id='peer', deliver='none')
+        # A new session gets what was sent to it, never what was sent to its whole client before it appeared.
+        self.assertIn(early['id'], wait())
+        self.assertIn('run the same command again', wait())
+
+        # Messages that arrive between two waits come back one at a time, oldest first, once.
+        with BoardStore(self.board_home) as store:
+            store.post(proj, 'claude', 'lead', 'Not for this session', target_runtime='codex',
+                       target_session_id='another', deliver='none')
+            exact = store.question(proj, 'claude', 'lead', 'First', target_runtime='codex',
+                                   target_session_id='peer', deliver='none')
+            whole_client = store.post(proj, 'claude', 'lead', 'Second', target_runtime='codex', deliver='none')
+        outputs = [wait(), wait(), wait()]
+        self.assertIn(exact['id'], outputs[0])
+        self.assertNotIn(whole_client['id'], outputs[0])
+        self.assertIn(whole_client['id'], outputs[1])
+        self.assertIn('run the same command again', outputs[2])
+
+        # An explicit position still returns every match after it that this session has not received.
+        explicit = json.loads(self.run_cli([*peer, '--json', 'wait', '--for-me', '--since', '0', '--timeout', '0']).stdout)
+        self.assertEqual([entry['id'] for entry in explicit['result']['entries']], [old['id']])
+
+    def test_idle_wait_sleeps_until_the_board_is_written_and_misses_nothing(self):
+        proj = str(self.repo.resolve())
+
+        def ask(store, body):
+            return store.question(proj, 'claude', 'lead', body, target_runtime='codex', target_session_id='peer',
+                                  deliver='none')
+
+        def wait(timeout):
+            return [entry['body'] for entry in wait_for_entries(
+                self.board_home, project=proj, for_me=True, runtime='codex', session_id='peer', timeout=timeout,
+                env=self.env)['entries']]
+
+        # A session that reads while another one writes leaves the -wal file behind. From then on every
+        # read makes SQLite touch its side files, and a wait that takes that for a change never sleeps.
+        with BoardStore(self.board_home) as store:
+            ask(store, 'One')
+            reader = BoardStore(self.board_home, read_only=True)
+            reader.max_sequence()
+        reader.close()
+        self.assertTrue((self.board_home / 'board.sqlite3-wal').exists())
+        self.assertEqual(wait(0), ['One'])
+        reads, unseen = [], []
+        read_since = watch.BoardCursorWatcher.read_since
+
+        def counted(*args, **kwargs):
+            entries = read_since(*args, **kwargs)
+            reads.append(entries)
+            if entries and entries[-1]['body'] == 'Two' and not unseen:
+                # The operating system reports a write before SQLite shows the commit to readers.
+                unseen.append(entries)
+                return []
+            return entries
+
+        with patch.object(watch.BoardCursorWatcher, 'read_since', counted):
+            self.assertEqual(wait(1), [])
+            self.assertLess(len(reads), 10)
+
+            returned = threading.Event()
+
+            def write():
+                with BoardStore(self.board_home) as store:
+                    ask(store, 'Two')
+                    # Closing writes to the board once more and would wake the wait by itself.
+                    returned.wait(6)
+
+            writer = threading.Timer(0.3, write)
+            writer.start()
+            started = time.monotonic()
+            self.assertEqual(wait(20), ['Two'])
+            elapsed = time.monotonic() - started
+            returned.set()
+            writer.join()
+        self.assertTrue(unseen)
+        self.assertLess(elapsed, 5)
+
+    def test_wait_outlasts_a_board_that_a_slow_disk_keeps_locked(self):
+        proj = str(self.repo.resolve())
+        with BoardStore(self.board_home) as store:
+            store.post(proj, 'claude', 'lead', 'Here')
+        waiter = subprocess.Popen(
+            [sys.executable, str(CLI), '--runtime', 'codex', '--session-id', 'peer', 'wait', '--for-me', '--timeout', '20'],
+            cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            deadline, waiting = time.monotonic() + 10, []
+            while not waiting and time.monotonic() < deadline:
+                time.sleep(0.05)
+                with RouterStore(self.board_home, read_only=True) as rs:
+                    waiting = rs.matching_waiter_details(proj, None, None)
+            self.assertTrue(waiting, 'the wait did not start')
+            # The last writer to close keeps every reader out until the disk has synced its checkpoint.
+            with BoardStore(self.board_home) as store:
+                store.conn.execute('PRAGMA locking_mode=EXCLUSIVE')
+                asked = store.question(proj, 'claude', 'lead', 'Still there?', target_runtime='codex',
+                                       target_session_id='peer', deliver='none')
+                time.sleep(2.5)
+            output, _ = waiter.communicate(timeout=10)
+            self.assertEqual(waiter.returncode, 0, output)
+            self.assertIn(asked['id'], output)
+        finally:
+            if waiter.poll() is None:
+                waiter.kill()
+                waiter.communicate()
+
+    def test_caller_without_a_registration_first_appears_once(self):
+        lead = ['--runtime', 'claude', '--session-id', 'lead']
+        for caller, client in ((['--all-projects', '--runtime', 'codex', '--session-id', 'peer'], 'codex'),
+                               (['--runtime', 'operator', '--session-id', 'me'], 'operator')):
+            with self.subTest(client=client):
+                def wait():
+                    return self.run_cli([*caller, 'wait', '--for-me', '--timeout', '0']).stdout
+
+                self.run_cli([*lead, 'post', '--to-runtime', client, '--no-push', f'Before {client} came'])
+                self.assertIn('no message for this session yet', wait())
+                self.run_cli([*lead, 'post', '--to-runtime', client, '--no-push', f'Between two waits of {client}'])
+                self.assertIn(f'Between two waits of {client}', wait())
+                self.assertIn('no message for this session yet', wait())
+        # The note about the first appearance belongs to no project and is no registration.
+        with RouterStore(self.board_home, read_only=True) as rs:
+            self.assertEqual([row['session_id'] for row in rs.list_presence()], ['lead'])
+        self.assertEqual([row['session_id'] for row in dash_data.read_board(board_home=self.board_home)['presence']], ['lead'])
+
+    def test_unchanging_wait_returns_messages_that_no_push_delivered(self):
+        proj = str(self.repo.resolve())
+        transport = _ControlledTransport('peer')
+
+        def refuse(*_args, **_kwargs):
+            raise TransportError('the client is closed')
+
+        transport.send = refuse
+
+        def ask(runtime, session, body):
+            with BoardStore(self.board_home) as store:
+                return store.question(proj, 'claude', 'lead', body, target_runtime=runtime, target_session_id=session)
+
+        def wait(runtime, session, timeout=0):
+            result = wait_for_entries(self.board_home, project=proj, for_me=True, runtime=runtime,
+                                      session_id=session, timeout=timeout, env=self.env)
+            return [entry['id'] for entry in result['entries']]
+
+        # Pushed between two waits, and refused by the client.
+        self.assertEqual(wait('codex', 'peer'), [])
+        refused = ask('codex', 'peer', 'Refused push')
+        self.assertEqual(deliver_entry_inline(self.board_home, refused, env=self.env,
+                                              transport_for=lambda _: transport)['state'], 'pending_relay')
+        self.assertEqual(wait('codex', 'peer'), [refused['id']])
+        self.assertEqual(wait('codex', 'peer'), [])
+
+        # Still being pushed when the wait starts: the same wait returns it once the push has failed.
+        pending = ask('codex', 'peer', 'Push in progress')
+        with RouterStore(self.board_home) as rs:
+            receipt, _queue = rs.claim_for_push(pending, 'codex', 'peer', via='inline')
+        looked, answers = threading.Event(), []
+        still_to_come = watch._still_to_come
+
+        def observed(*args):
+            found = still_to_come(*args)
+            if found:
+                looked.set()
+            return found
+
+        with patch.object(watch, '_still_to_come', observed):
+            waiter = threading.Thread(target=lambda: answers.append(wait('codex', 'peer', timeout=10)))
+            waiter.start()
+            self.assertTrue(looked.wait(5), 'the wait did not see the push in progress')
+            with RouterStore(self.board_home) as rs:
+                rs.update_delivery(receipt['delivery_id'], state='pending_relay', last_error='the client is closed')
+            waiter.join(9)
+        self.assertEqual(answers, [[pending['id']]])
+
+        # The push fails right after the wait was refused the message, before it looks at the receipt.
+        racing = ask('codex', 'peer', 'Failed in between')
+        with RouterStore(self.board_home) as rs:
+            receipt, _queue = rs.claim_for_push(racing, 'codex', 'peer', via='inline')
+        claim_wait, failed = RouterStore.claim_wait, []
+
+        def refused_then_failed(store, entry, *args):
+            row = claim_wait(store, entry, *args)
+            if not row and entry['id'] == racing['id'] and not failed:
+                with RouterStore(self.board_home) as rs:
+                    failed.append(rs.update_delivery(receipt['delivery_id'], state='pending_relay',
+                                                     last_error='the client is closed'))
+            return row
+
+        with patch.object(RouterStore, 'claim_wait', refused_then_failed):
+            self.assertEqual(wait('codex', 'peer', timeout=8), [racing['id']])
+        self.assertTrue(failed)
+
+        # Muse Code is never pushed to: its exact session fetches the message with a wait.
+        pulled = ask('muse', 'reader', 'Fetch me')
+        self.assertEqual(deliver_entry_inline(self.board_home, pulled, env=self.env,
+                                              transport_for=lambda _: transport)['state'], 'pull_only')
+        self.assertEqual(wait('muse', 'reader'), [pulled['id']])
+        self.assertEqual(wait('muse', 'reader'), [])
+
+    def test_unchanging_wait_returns_messages_whose_push_a_guard_refused(self):
+        proj = str(self.repo.resolve())
+        transport = _ControlledTransport('peer')
+
+        def deliver(entry):
+            return deliver_entry_inline(self.board_home, entry, env=self.env, transport_for=lambda _: transport)
+
+        def wait(session='peer'):
+            result = wait_for_entries(self.board_home, project=proj, for_me=True, runtime='codex',
+                                      session_id=session, timeout=0, env=self.env)
+            return [entry['id'] for entry in result['entries']]
+
+        self.assertEqual(wait(), [])
+        with BoardStore(self.board_home) as store:
+            veto = store.veto(proj, 'claude', 'lead', 'The schema is frozen')
+            asked = store.question(proj, 'claude', 'lead', 'Sent under a VETO', target_runtime='codex',
+                                   target_session_id='peer')
+            self.assertEqual(deliver(asked)['state'], 'blocked_veto')
+            self.assertEqual(wait(), [asked['id']])
+            store.lift('claude', 'lead', veto['id'], 'Decided')
+            # The fifth reply of a thread is one hop too many for a push. Its session still gets it.
+            last = asked
+            for number in range(1, 6):
+                author = ('codex', 'peer') if number % 2 else ('claude', 'lead')
+                last = store.reply(*author, last['id'], f'Reply {number}', deliver='none' if number < 5 else None)
+        self.assertEqual(deliver(last)['state'], 'blocked_max_hops')
+        result = wait_for_entries(self.board_home, project=proj, for_me=True, runtime='claude', session_id='lead',
+                                  timeout=0, env=self.env, since_seq=last['sequence'] - 1)
+        self.assertEqual([entry['id'] for entry in result['entries']], [last['id']])
+        self.assertEqual(transport.sent, [])
+
+        # Every state in which nothing was handed over leaves the message to the wait. In the others the
+        # session has it or may have it.
+        outcomes = {}
+        for state in ('pending_relay', 'deferred_waiting', 'rate_limited', 'circuit_open', 'pull_only', 'failed',
+                      'blocked_veto', 'blocked_max_hops', 'blocked_ping_pong', 'blocked_spend_limit',
+                      'uncertain', 'unresolved', 'delivered'):
+            with BoardStore(self.board_home) as store:
+                entry = store.question(proj, 'claude', 'lead', state, target_runtime='codex', target_session_id=state)
+            with RouterStore(self.board_home) as rs:
+                rs.claim_delivery(entry['id'], entry['sequence'], proj, 'claude', 'lead', 'codex', state, state=state)
+            outcomes[state] = wait(state) == [entry['id']]
+        self.assertEqual([state for state, returned in outcomes.items() if not returned],
+                         ['uncertain', 'unresolved', 'delivered'])
+
+    def test_unchanging_wait_returns_what_automatic_delivery_assigned_to_a_new_session(self):
+        proj = str(self.repo.resolve())
+        transport = _ControlledTransport('peer')
+
+        def refuse(*_args, **_kwargs):
+            raise TransportError('the client is closed')
+
+        def wait(session):
+            result = wait_for_entries(self.board_home, project=proj, for_me=True, runtime='codex',
+                                      session_id=session, timeout=0, env=self.env)
+            return [entry['id'] for entry in result['entries']]
+
+        transport.send = refuse
+        with BoardStore(self.board_home) as store:
+            assigned = store.question(proj, 'claude', 'lead', 'To whichever Codex is open', target_runtime='codex')
+            store.question(proj, 'claude', 'lead', 'Old and assigned to nobody', target_runtime='codex', deliver='none')
+        receipt = deliver_entry_inline(self.board_home, assigned, env=self.env, transport_for=lambda _: transport)
+        self.assertEqual((receipt['state'], receipt['target_session_id']), ('pending_relay', 'peer'))
+        # Only this session can take it now, although it first uses the board after the message was sent.
+        self.assertEqual(wait('someone-else'), [])
+        self.assertEqual(wait('peer'), [assigned['id']])
+        self.assertEqual(wait('peer'), [])
+
+    def test_skill_commands_work_as_written_and_keep_one_approval(self):
+        text = (ROOT / 'shared/skills/board/SKILL.md').read_text(encoding='utf-8')
+        blocks = re.findall(r'^( *)```sh\n(.*?)^\1```', text, re.S | re.M)
+        commands = [line.strip() for _indent, block in blocks for line in block.splitlines() if line.strip()]
+        program = '/ABSOLUTE/PATH/board'
+        # A client can remember one approval for every command that starts with the approved words.
+        # A path to expand, a pipe or a substitution makes it ask its user again. With `python3` in
+        # front, Claude Code offers to allow every Python command instead of the board alone.
+        self.assertEqual(commands[0], program)
+        self.assertIn(f'`["{program}"]`', text)
+        # The agent, its user and Codex's automatic review decide on these texts. Each one has to say
+        # where the messages are and who gets to read them.
+        opening = text[text.index('# Board'):text.index('## Run the command')]
+        reason = re.search(r'`justification` set to `([^`]+)`', text).group(1)
+        for told in (opening, reason):
+            self.assertIn('a file on this computer', told)
+            self.assertRegex(told, r'other (coding )?sessions .*read .*each client sends what it reads to its (own )?model provider')
+        for command in commands:
+            self.assertTrue(f'{command} '.startswith(f'{program} '), command)
+            self.assertNotRegex(command, r'[~$`"|&;<>\\]')
+            _build_parser().parse_args(shlex.split(command)[1:])
+
+        def written(start, **replaced):
+            command = next(c for c in commands if c.startswith(f'{program} {start}'))
+            for old, new in {program: str(CLI), **replaced}.items():
+                command = command.replace(old, new)
+            return command
+
+        def run(session, command):
+            done = subprocess.run(command, shell=True, cwd=self.repo, env={**self.env, **session},
+                                  capture_output=True, text=True, timeout=15)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            return done.stdout
+
+        lead, peer = {'CLAUDE_CODE_SESSION_ID': 'lead'}, {'CODEX_THREAD_ID': 'peer'}
+        peer_wait, lead_wait = [c for c in commands if ' wait ' in c]
+        waiting = [subprocess.Popen(shlex.split(peer_wait.replace(program, str(CLI))), cwd=self.repo,
+                                    env={**self.env, **peer}, stdout=subprocess.PIPE, text=True)]
+        try:
+            status = ''
+            deadline = time.monotonic() + 5
+            while 'codex:peer' not in status and time.monotonic() < deadline:
+                status = run(lead, commands[0].replace(program, str(CLI)))
+            self.assertIn('Sessions waiting for a message: codex:peer', status)
+            asked = run(lead, written('question', SESSION_ID='peer')).split()[1]
+            self.assertEqual(waiting[0].communicate(timeout=5)[0].split()[1], asked)
+            run(peer, written('reply', **{'bd-0123456789ab': asked}))
+            self.assertIn(f'-> {asked} ', run(lead, lead_wait.replace(program, str(CLI))))
+            waiting.append(subprocess.Popen(waiting[0].args, cwd=self.repo, env={**self.env, **peer},
+                                            stdout=subprocess.PIPE, text=True))
+            run(lead, written('post', SESSION_ID='peer'))
+            self.assertIn('The work is over.', waiting[1].communicate(timeout=5)[0])
+        finally:
+            for process in waiting:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
 
     def test_lead_reply_cursor_handles_early_and_unrelated_answers(self):
         proj = str(self.repo.resolve())

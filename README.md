@@ -182,27 +182,25 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --features doc-harness,memory,board --yes
 ```
 
-Open Codex and Claude Code in the same Git repository.
+Open each client in the same Git repository. One helper is enough. This example uses two.
 
-**1. In Codex, paste:**
-
-```text
-Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.
-```
-
-**2. Once Codex is waiting, paste into Claude Code:**
+**1. In each helper, here Codex and Antigravity CLI, type:**
 
 ```text
-Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
+Join the board. Answer the team's questions until the lead says we're done.
 ```
 
-Codex investigates and replies. Claude gives you the answer, and both can
-check their delivery receipts. The agents handle the IDs and shell commands.
-Waiting on the board uses no model tokens while the shell is blocked.
+**2. When the helpers are waiting, ask your lead, here Claude Code:**
 
-To coordinate two workers, prepare both receiving sessions with the first prompt. Then tell the lead which independent questions to ask and request the combined answers. Once the peers are waiting, the operator talks only to the lead. A controlled Claude Code lead and Claude Code/Codex peer trial records two questions, two matching answers and four delivered receipts.
+```text
+What could break in this project? Ask Codex and Antigravity to work it out separately, each with its own method. If they disagree, find out why.
+```
 
-The [walkthrough](docs/user-guide.md#make-two-agents-talk) covers both flows, optional native delivery and recovery.
+The lead sends each helper its question, compares the answers, asks again where they differ and gives you one result. Then the helpers stop by themselves.
+
+The board is a file on your computer. The other sessions read the messages, and each client sends what it reads to its own model provider. A client may ask you to allow the board command the first time. If you agree, choose the answer that always allows it, not the one for this conversation only. A helper may also ask in its own window before it runs a test or, in Codex, before it sends a long answer.
+
+The [walkthrough](docs/user-guide.md#make-two-agents-talk) names the answer to choose in each client. The guide also covers [native delivery and recovery](docs/user-guide.md#deliver-to-receptive-sessions-automatically).
 
 ---
 

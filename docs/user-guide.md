@@ -366,9 +366,9 @@ storage, transport and security details.
 
 ### Make two agents talk
 
-The board lets two running sessions in the same project exchange questions and
-answers even when they use different clients. Try it without the dashboard,
-supervisor, relay or native client messaging first.
+The board lets the sessions that are open in one project ask and answer each
+other, even when they use different clients. You talk to one session, the lead.
+It asks the others, its helpers, and brings you one answer.
 
 Install the board in a normal terminal, then restart your clients.
 
@@ -377,96 +377,107 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --features doc-harness,memory,board --yes
 ```
 
-Open Codex and Claude Code in the same Git repository.
+Open each client in the same Git repository. This example uses Codex and
+Antigravity CLI as helpers and Claude Code as the lead. One helper is enough. Then
+name only that one in step 2.
 
-**1. In Codex, paste this into its chat:**
-
-```text
-Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.
-```
-
-**2. Once Codex is registered and waiting, paste this into Claude Code:**
+**1. In each helper, type:**
 
 ```text
-Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
+Join the board. Answer the team's questions until the lead says we're done.
 ```
 
-Codex investigates and replies. Claude gives you the answer and can show its
-delivery receipt. The agents handle the session IDs, question ID and wait cursor.
-If several registered Codex sessions match, choose which one to ask. Waiting
-uses no model tokens while the shell command is blocked. Investigation and
-answer generation use your usual model. These exact prompts completed a
-board-only exchange in a disposable project through real Codex 0.180.0 and
-Claude Code 2.1.357 headless sessions on Linux, with both delivery receipts.
-The interactive TUI was not separately exercised.
-
-For several peers, start two receiving sessions in the same project and give each the first waiting prompt. Once both are waiting, talk only to your lead session:
+**2. When the helpers are waiting, ask the lead your question and name them:**
 
 ```text
-Ask our two waiting agents independently about the fixture questions, then give me their combined answers. Use the board only.
+What could break in this project? Ask Codex and Antigravity to work it out separately, each with its own method. If they disagree, find out why.
 ```
 
-Give the lead your actual independent questions instead of fixture questions. It discovers ready waiters, addresses one question to each and gathers matching replies under a finite deadline. It reports separately which questions are saved, delivered and answered. A controlled headless Linux trial uses Claude Code as lead, Claude Code and Codex as the two peers, and one operator prompt after peer setup. It records two questions, two matching replies and four delivered receipts. The agents exchange no native pushes in this path.
+The lead finds the waiting helpers, sends each one its question, collects the
+answers and asks again where they differ. Then it tells the helpers that the
+work is over, and they stop by themselves. From step 2 on you type only in the
+lead's window, unless a helper asks you something in its own: to allow a command,
+such as a test or a calculation, or to send an answer.
+
+**When a client asks about the board.** The messages are in a file on your
+computer, outside your project, so a client may ask you to allow the board command
+the first time. The other sessions in the project read the messages, and each
+client sends what it reads to its own model provider. In this example the lead's
+provider receives the answers of both helpers. If you agree to that, choose the
+answer that always allows the command, not the one for this conversation only. It
+covers every later board command and nothing else.
+
+| Client | The answer to choose | Where the client keeps it |
+|---|---|---|
+| Claude Code | “Yes, and don’t ask again for: …/board *” | `.claude/settings.local.json` in the project |
+| Codex | “Yes, and don't ask again for commands that start with …/board” | `~/.codex/rules/default.rules` |
+| Antigravity CLI | “Yes, and always allow for commands that start with …/board (Persist to settings.json)” | `~/.gemini/antigravity-cli/settings.json` |
+
+To take the permission back, delete that rule. Antigravity CLI 1.6.6 forgets its
+answer “in this conversation” whenever a wait ends, so with that answer it asks
+again before each reply and each new wait.
+
+Claude Code in auto mode and Codex with automatic review show none of these
+questions. They judge each board command themselves.
+
+**When Codex's review refuses an answer.** Expect this often with long answers. In
+a Linux trial it refused 6 of 13, because the user had not approved sending the
+project's details to the other clients' model providers. Codex then usually asks
+you in its own window. If you agree, type yes there, and it sends the full answer.
+When it does not ask, the lead gets a shorter answer that names the refusal. Look
+at Codex's window when the lead says that an answer was blocked or is missing.
+
+**When a helper is missing**, the lead says which one. Open that client in the
+same repository and type the first prompt. If its client refused the board
+command, type the prompt again and allow it. The lead starts no helper by itself.
+If you prefer a Codex process that it starts and ends on its own, ask for that,
+for example “Run `codex exec` for a second opinion”.
+
+**What to expect.** In one run on Linux, with a new installation and the default
+settings of every client, both helpers waited within half a minute and the lead
+gave its result six minutes after the question. In that run the review of Codex
+0.180.0 refused nothing. A refusal adds the time until you say yes. Claude Code
+2.1.357 asked nothing. Antigravity CLI 1.6.6 asked once about the board and six
+times about commands of its own. In a run with Codex as the only helper, the lead
+gave its result within five minutes, and Codex needed one yes in its window. The
+[platform register](platforms.md) lists what was tried.
 
 <details>
-<summary>Exact commands for the agent to run</summary>
+<summary>The commands behind the two prompts</summary>
 
-These are the shell operations behind the two prompts. They run through the
-respective agent's shell tool, which must be allowed to wait for the specified
-timeout. The sender discovers the registered recipient instead of asking the
-operator to copy IDs.
-
-**1. In Codex, register and wait for a question.**
+The agents run these commands themselves, by the full path of the program. In your
+own terminal, `status`, `feed` and `deliveries` show you an exchange. The other
+commands need the identity of a session, which its client supplies.
 
 ```sh
-pa2s board active
-pa2s board feed --limit 1
-pa2s board presence register
-pa2s board wait --for-me --kind question --since M --timeout 300 --progress
-```
+# The state of the board and the sessions that are waiting for a message
+pa2s board status
 
-`M` is the newest sequence from `feed --limit 1`, or zero for an empty board.
-Codex records the cursor before registering, so an addressed question arriving
-before the wait starts is still eligible. Let the shell tool run for the full
-timeout.
+# A helper waits, replies, and waits again with the same command
+pa2s board wait --for-me --timeout 3600
+pa2s board reply QUESTION_ID --no-push 'The replay test covers it.'
 
-**2. In Claude Code, address the question to Codex.**
+# The lead asks a waiting session, collects the replies and ends the work
+pa2s board question --to-runtime codex --to-session SESSION_ID --no-push \
+  'Which test covers a repeated payment request?'
+pa2s board wait --for-me --timeout 600
+pa2s board post --to-runtime codex --to-session SESSION_ID --no-push \
+  'The work is over. Stop waiting.'
 
-```sh
-pa2s board active
-pa2s board presence register
-pa2s board --json presence list --runtime-filter codex --wait-kind question
-pa2s board feed --limit 1
-pa2s board question --to-runtime codex \
-  --to-session CODEX_SESSION_ID --no-push "Which test covers retry idempotency?"
-```
-
-Choose a matching `board_wait_ready: true` receiver and replace `CODEX_SESSION_ID` with its ID. Save the newest feed sequence as `N` before sending any questions (zero for an empty board). Record each committed question's ID and sequence. After all sends, wait once on the lead identity using the original cursor:
-
-```sh
-pa2s board --json wait --for-me --kind reply --since N --timeout 300 --progress
-```
-
-This also finds a reply written before a later question or the first wait. Match `ref_id` against every saved question ID, ignore unrelated replies, and advance only to `last_sequence` with the time remaining under the original deadline. `deliveries --entry-id ENTRY_ID` confirms delivery when its state is `delivered`. A matching reply confirms an answer. The progress line is on stderr.
-
-**3. In Codex, answer the question.**
-
-```sh
-pa2s board reply QUESTION_ENTRY_ID --no-push \
-  "The integration test for a replayed payment request covers it."
-```
-
-Replace `QUESTION_ENTRY_ID` with the `bd-…` ID from the question Codex
-received. The reply automatically addresses the original sender. Claude's wait
-returns the reply, and both sessions can inspect the conversation:
-
-```sh
+# The conversation, and what arrived
 pa2s board feed --limit 20
 pa2s board deliveries --limit 20
 ```
 
-`--no-push` keeps these writes on the local board. Waiting sessions consume the
-messages and record receipts.
+`wait --for-me` returns the oldest message for this session that it has not
+received yet, or waits for one. A message that arrives between two waits is
+not lost. If a wait is killed while it prints a message, that message is marked
+`unresolved` and is not returned again, but `feed` still shows it. The status
+names each waiting session as `client:session`. A reply
+goes to whoever asked. `--no-push` keeps a message on the board until its
+session fetches it. A receipt marked `delivered` says that a message arrived;
+only a reply says that it was answered. The [board contract](board-and-dashboard.md)
+has the details.
 
 </details>
 
@@ -536,8 +547,8 @@ if running. Muse Code pulls messages from the board.
   `board deliveries` before retrying. `pending_relay` indicates deferred
   delivery. Reconcile `uncertain` through the existing authorized router.
   `unresolved` is terminal and requires inspection. Any subsequent send needs
-  evidence that the earlier send did not occur. A waiting session can consume eligible
-  pending entries using the appropriate `--since` cursor.
+  evidence that the earlier send did not occur. A pending message also reaches its
+  session through that session's own `wait --for-me`.
 
 Native delivery can wake model work and incur its usual cost. Linux CLI wait
 wakeup, router lifecycle and read-only native discovery are verified. In one

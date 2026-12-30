@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import sqlite3
 import sys
 import time
@@ -24,6 +25,7 @@ from .store import (
     BoardError,
     BoardStore,
     canonical_project,
+    default_board_home,
     detect_actor,
 )
 from .watch import WaitOutputError, wait_for_entries
@@ -51,7 +53,7 @@ def _build_parser():
     parser.add_argument('--session-id', help='Explicit actor session identifier (1-128 printable non-whitespace chars)')
     parser.add_argument('--json', action='store_true', help='Emit structured JSON output')
 
-    sub = parser.add_subparsers(dest='command', required=True)
+    sub = parser.add_subparsers(dest='command')
 
     p_post = sub.add_parser('post', help='Post a message to the shared board')
     p_post.add_argument('--scope', help='Optional scope key')
@@ -106,8 +108,11 @@ def _build_parser():
     p_feed.add_argument('--limit', type=int, default=50, help='Maximum entries (1..1000)')
 
     p_wait = sub.add_parser('wait', help='Wait at zero tokens via OS watcher for new board entries')
-    p_wait.add_argument('--since', type=int, default=None, help='Wait for entries with sequence > N (default: current max)')
-    p_wait.add_argument('--for-me', action='store_true', help='Only match entries addressed to this session and register a wait lease')
+    p_wait.add_argument('--since', type=int, default=None,
+                        help='Return every matching entry with sequence > N. Default: with --for-me, the oldest entry '
+                             'this session has not received yet; otherwise the next new entries')
+    p_wait.add_argument('--for-me', action='store_true',
+                        help='Only match entries addressed to this session, and show it to the others as waiting')
     p_wait.add_argument('--kind', choices=KINDS, help='Filter by entry kind')
     p_wait.add_argument('--timeout', type=float, default=None, help='Optional timeout in seconds')
     p_wait.add_argument('--progress', action='store_true', help='Report waiting scope and deadline on stderr')
@@ -139,9 +144,10 @@ def _build_parser():
     p_deliv.add_argument('--limit', type=int, default=50, help='Maximum delivery rows (1..500)')
 
     sub.add_parser('active', help='List active claims, HOLDs, VETOes, and open questions')
-    p_status = sub.add_parser('status', help='Show board summary and store status')
-    p_status.add_argument('--json', action='store_true', default=argparse.SUPPRESS,
-                          help='Emit structured JSON output')
+    sub.add_parser('status', help='Show board summary, store status and waiting sessions')
+    for command in (*sub.choices.values(), *rsub.choices.values()):
+        command.add_argument('--json', action='store_true', default=argparse.SUPPRESS,
+                             help='Emit structured JSON output')
     return parser
 
 
@@ -175,7 +181,8 @@ def _print_result(result, as_json, command, extra=None):
             print(_format_entry(item))
     elif command == 'wait':
         if result.get('timed_out'):
-            print(f"(wait timed out at sequence #{result['last_sequence']})")
+            print('(no message for this session yet; run the same command again to keep waiting)' if extra == 'unread'
+                  else f"(wait timed out at sequence #{result['last_sequence']})")
             return
         for item in result.get('entries', []):
             print(_format_entry(item))
@@ -257,6 +264,11 @@ def _print_result(result, as_json, command, extra=None):
             f"HOLDs: {len(result['active_holds'])} | VETOes: {len(result['active_vetoes'])} | "
             f"Open questions: {len(result['open_questions'])}"
         )
+        waiting = result['waiting_sessions']
+        print('Sessions waiting for a message: ' + (
+            f"unknown. {result['waiting_sessions_unknown']}" if waiting is None
+            else ', '.join(f"{item['runtime']}:{item['session_id']}" for item in waiting) or 'none'
+        ))
     else:
         print(_format_entry(result))
 
@@ -284,7 +296,8 @@ def _publish_wait_result(result, as_json):
 def _wait_progress(cursor, deadline, project, runtime, session_id, kind):
     remaining = 'no deadline' if deadline is None else f'deadline in {max(0.0, deadline - time.monotonic()):.3g}s'
     recipient = f'{runtime}:{session_id}' if runtime else 'any'
-    print(f'Waiting for board entries after #{cursor} (project={project or "all"}, '
+    wanted = 'the oldest entry this session has not received' if cursor is None else f'board entries after #{cursor}'
+    print(f'Waiting for {wanted} (project={project or "all"}, '
           f'kind={kind or "any"}, recipient={recipient}, {remaining}).', file=sys.stderr, flush=True)
 
 
@@ -305,9 +318,27 @@ def _maybe_touch_read_caller(board_home, args, project):
         pass
 
 
+def _waiting_sessions(board_home, project):
+    """Sessions with a live wait on this project. None when that cannot be known, and then the reason."""
+    root = Path(board_home or default_board_home()).expanduser()
+    # A client's sandbox shows the board read-only and hides the processes outside it.
+    sandbox = root.exists() and not os.access(root, os.W_OK)
+    hidden = "This client's sandbox hides the other sessions. Run this command again outside the sandbox."
+    try:
+        with RouterStore(board_home, read_only=True) as rstore:
+            found = rstore.matching_waiter_details(project, None, None)
+            if not found and sandbox and rstore.has_unexpired_wait(project):
+                return None, hidden
+            return found, None
+    except (BoardError, OSError, sqlite3.Error) as error:
+        return None, hidden if sandbox else f'The wait records cannot be read: {error}'
+
+
 def main(argv=None):
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.command is None:
+        args.command = 'status'
     read_commands = ('feed', 'active', 'status', 'wait', 'deliveries')
     is_read = args.command in read_commands or (args.command == 'presence' and args.action == 'list')
 
@@ -439,6 +470,9 @@ def main(argv=None):
                     }
                 else:
                     result = store.status(project=project)
+                    result['waiting_sessions'], unknown = _waiting_sessions(args.board_home, project)
+                    if unknown:
+                        result['waiting_sessions_unknown'] = unknown
             _maybe_touch_read_caller(args.board_home, args, project)
         else:
             runtime, session_id, source = detect_actor(args.runtime, args.session_id)
@@ -523,7 +557,8 @@ def main(argv=None):
                 if deliv is not None:
                     result = dict(result, delivery=deliv)
 
-        _print_result(result, args.json, args.command)
+        unread = args.command == 'wait' and args.for_me and args.since is None
+        _print_result(result, args.json, args.command, extra='unread' if unread else None)
         return 0
     except WaitOutputError as error:
         print(f'board: {error}', file=sys.stderr)

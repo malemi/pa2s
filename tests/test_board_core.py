@@ -1,8 +1,10 @@
 """Deterministic tests for Layer 1 shared local board (store and CLI)."""
+import argparse
 import concurrent.futures
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -15,6 +17,8 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from shared.board.cli import _build_parser
+from shared.board.router_store import RouterStore
 from shared.board.store import (
     BoardError,
     BoardStore,
@@ -30,6 +34,7 @@ CLI = ROOT / 'shared/scripts/board.py'
 class BoardCoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='board-core-'))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / 'home'
         self.home.mkdir()
         self.state_parent = self.home / '.local/state/pa2s'
@@ -109,6 +114,52 @@ class BoardCoreTests(unittest.TestCase):
             self.assertEqual(result.stderr, '')
         self.assertIn('Store:', self.run_cli(['status']).stdout)
         self.assertFalse(self.board_home.exists())
+
+    def test_cli_without_a_command_shows_the_status_and_who_is_waiting(self):
+        bare = self.run_cli([])
+        self.assertEqual(bare.stdout, self.run_cli(['status']).stdout)
+        self.assertIn('Sessions waiting for a message: none', bare.stdout)
+        self.assertEqual(self.run_cli(['--json']).stdout, self.run_cli(['status', '--json']).stdout)
+        self.assertFalse(self.board_home.exists())
+        with RouterStore(self.board_home) as store:
+            store.register_wait_lease('codex', 'peer', str(self.repo.resolve()), 0)
+            store.register_wait_lease('agy', 'elsewhere', '/another/project', 0)
+        self.assertIn('Sessions waiting for a message: codex:peer\n', self.run_cli([]).stdout)
+        self.assertEqual([item['session_id'] for item in json.loads(self.run_cli(['--json']).stdout)['result']['waiting_sessions']],
+                         ['peer'])
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can write to every folder')
+    def test_cli_status_in_a_sandbox_does_not_call_a_running_wait_ended(self):
+        with RouterStore(self.board_home) as store:
+            # A client's sandbox hides the processes outside it, so each of them looks as if it had ended.
+            store.register_wait_lease('codex', 'peer', str(self.repo.resolve()), 0, start_id='not visible from here')
+        self.assertIn('Sessions waiting for a message: none\n', self.run_cli([]).stdout)
+        self.board_home.chmod(0o500)
+        self.addCleanup(self.board_home.chmod, 0o700)
+        status = self.run_cli([]).stdout
+        self.assertIn('Sessions waiting for a message: unknown', status)
+        self.assertIn('Run this command again outside the sandbox', status)
+        result = json.loads(self.run_cli(['--json']).stdout)['result']
+        self.assertIsNone(result['waiting_sessions'])
+        self.assertIn('outside the sandbox', result['waiting_sessions_unknown'])
+        # Nobody waits in this other project, sandbox or not.
+        other = self.run_cli(['--project', str(self.tmp)]).stdout
+        self.assertIn('Sessions waiting for a message: none\n', other)
+
+    def test_every_subcommand_accepts_json_after_it(self):
+        def commands(parser):
+            for action in parser._actions:
+                if isinstance(action, argparse._SubParsersAction):
+                    for name, child in action.choices.items():
+                        yield name, child
+                        yield from commands(child)
+
+        found = dict(commands(_build_parser()))
+        self.assertLess({'post', 'question', 'reply', 'wait', 'presence', 'router', 'run-once'}, set(found))
+        self.assertEqual([name for name, parser in found.items() if '--json' not in parser._option_string_actions], [])
+        env = {**self.env, 'CODEX_THREAD_ID': 'cx-1'}
+        for args in (['post', '--no-push', 'Hello', '--json'], ['feed', '--json'], ['wait', '--timeout', '0', '--json']):
+            self.assertTrue(json.loads(self.run_cli(args, env=env).stdout)['ok'], args)
 
     def test_symlink_hardlink_and_unsafe_permissions_refused(self):
         with BoardStore(self.board_home) as store:

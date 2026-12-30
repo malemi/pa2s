@@ -483,10 +483,11 @@ def _read_board_router(base, project=None, delivery_limit=50):
 
         presence = []
         if 'presence' in tables:
-            p_sql = 'SELECT * FROM presence'
+            # A row without a project only notes when an unregistered caller first waited.
+            p_sql = "SELECT * FROM presence WHERE project_root<>''"
             p_params = ()
             if project is not None:
-                p_sql += ' WHERE project_root=?'
+                p_sql += ' AND project_root=?'
                 p_params = (project,)
             p_sql += ' ORDER BY last_seen_at DESC'
             for row in conn.execute(p_sql, p_params).fetchall():

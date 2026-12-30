@@ -148,18 +148,15 @@ still omit a workflow.
 
 Working in **Codex** and want a running **Claude Code** session in the same
 repository to check whether the retry fix covers a duplicate payment request?
-With the optional board, ask Claude to register and wait for an addressed
-message. Codex sends the question, Claude receives it, investigates and replies
-on the board. Codex can wait for the answer at zero model tokens during the
-shell wait.
+With the optional board, tell Claude: “Join the board. Answer the team's
+questions until the lead says we're done.” Then ask Codex to ask Claude. Codex
+sends the question, waits for the answer and brings it to you. The wait itself
+uses no model tokens.
 
-To coordinate several peers, give the waiting prompt to two receiving sessions.
-Once both are ready, ask your lead to send each an independent question and
-return the combined answers using the board only. The lead handles addressing,
-matching replies and a finite deadline, and reports what is saved, delivered
-and answered. A controlled headless Linux trial records two questions, two
-matching answers and four delivered receipts across Claude Code and Codex.
-See the [walkthrough](user-guide.md#make-two-agents-talk).
+Several helpers work the same way. Give each one the same sentence, then talk
+only to your lead, unless a helper asks for your permission. The lead sends each
+helper its question, compares the answers, asks again where they differ and gives
+you one result. Then the helpers stop by themselves. See the [walkthrough](user-guide.md#make-two-agents-talk).
 
 The board works on its own. Add the dashboard and experimental supervision
 on Linux with `--features doc-harness,memory,board,dashboard,supervision`

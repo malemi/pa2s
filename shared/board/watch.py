@@ -15,16 +15,25 @@ import sys
 import time
 from urllib.parse import quote
 
-from .router_store import RouterStore
+from .router_store import NOT_SUBMITTED_STATES, RouterStore
 from .store import BoardError, BoardStore, default_board_home
 
 # Linux inotify constants
 _IN_MODIFY = 0x00000002
-_IN_CLOSE_WRITE = 0x00000008
 _IN_MOVED_TO = 0x00000080
 _IN_CREATE = 0x00000100
-_IN_MASK = _IN_MODIFY | _IN_CLOSE_WRITE | _IN_MOVED_TO | _IN_CREATE
+# A commit or a checkpoint writes to one of these files. Every read of the board, this watcher's own
+# included, makes SQLite rewrite board.sqlite3-shm and close board.sqlite3-wal as a writable file. Taking
+# either for a change would make each read cause the next one.
+_IN_MASK = _IN_MODIFY | _IN_MOVED_TO | _IN_CREATE
+_CHANGED_BY_A_WRITE = (b'board.sqlite3', b'board.sqlite3-wal')
 _INOTIFY_EVENT_HDR = struct.Struct('iIII')
+# SQLite writes a commit to board.sqlite3-wal and syncs the disk before readers can see it. A read in
+# between misses it, so the watcher looks again after each of these pauses, at its start and after a write.
+_LOOK_AGAIN_SECONDS = (0.02, 0.1, 0.5, 2.0)
+# On a slow or busy disk another process can keep the board locked for seconds. A wait that gives up then
+# takes its session out of the team.
+_LOCK_TIMEOUT = 30
 
 
 def _init_linux_inotify(watch_dir):
@@ -79,6 +88,7 @@ class BoardCursorWatcher:
         self._kq_wal_ino = None
         self._last_wal_sig = None
         self._last_data_version = None
+        self._look_again = _LOOK_AGAIN_SECONDS
 
         self._setup_os_watcher()
 
@@ -226,12 +236,25 @@ class BoardCursorWatcher:
                 offset += _INOTIFY_EVENT_HDR.size
                 raw_name = buf[offset:offset + length].rstrip(b'\x00')
                 offset += length
-                if not raw_name or raw_name.startswith(b'board.sqlite3'):
+                if not raw_name or raw_name in _CHANGED_BY_A_WRITE:
                     relevant = True
         return relevant
 
     def wait_for_change(self, timeout=None):
-        """Block until board.sqlite3* changes or timeout expires. Returns True if notified."""
+        """Block until the board may hold something new or timeout expires. Returns True if notified."""
+        if self.backend == 'poll':
+            return self._wait_for_write(timeout)
+        pause = self._look_again[0] if self._look_again else None
+        looking_again = pause is not None and (timeout is None or pause < timeout)
+        if self._wait_for_write(pause if looking_again else timeout):
+            self._look_again = _LOOK_AGAIN_SECONDS
+            return True
+        if looking_again:
+            self._look_again = self._look_again[1:]
+        return looking_again
+
+    def _wait_for_write(self, timeout):
+        """Block until the operating system reports a write to the board. Returns True if it did."""
         if self.backend == 'inotify':
             deadline = None if timeout is None else (time.monotonic() + max(0.0, float(timeout)))
             while True:
@@ -291,7 +314,7 @@ class BoardCursorWatcher:
                     continue
                 return None
             try:
-                return BoardStore(self.root, read_only=True, env=self.env)
+                return BoardStore(self.root, read_only=True, env=self.env, lock_timeout=_LOCK_TIMEOUT)
             except BoardError as exc:
                 msg = str(exc)
                 transient_init = (
@@ -377,6 +400,12 @@ def entry_matches_recipient(entry, runtime, session_id):
     return True
 
 
+def _still_to_come(rstore, entry, runtime, session_id):
+    """True for an entry that this session could not take, but may get: a push is attempting it or has just failed."""
+    receipt = rstore.get_delivery_for(entry['id'], runtime, session_id)
+    return receipt is not None and receipt['state'] in ('claimed', *NOT_SUBMITTED_STATES)
+
+
 class WaitOutputError(BoardError):
     def __init__(self, message, *, partial):
         super().__init__(message)
@@ -386,51 +415,75 @@ class WaitOutputError(BoardError):
 def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=False,
                      runtime=None, session_id=None, kind=None, timeout=None, env=None,
                      publish=None, progress=None):
-    """Wait at zero tokens until matching board entries appear after since_seq."""
+    """Wait at zero tokens for matching board entries.
+
+    With since_seq, return every match after that sequence. Without it, for_me returns the oldest
+    entry addressed to this session that it has not received, already saved or still to come, so
+    repeating the same call walks through them; any other wait returns the next new entries.
+    """
     if for_me and (not runtime or not session_id):
         raise BoardError('--for-me requires an identifiable actor (env or --runtime/--session-id)')
     if timeout is not None and (isinstance(timeout, bool) or float(timeout) < 0):
         raise BoardError('--timeout must be a nonnegative number of seconds')
 
+    next_unread = for_me and since_seq is None
+
+    def receipts():
+        return RouterStore(watcher.root, env=env, lock_timeout=_LOCK_TIMEOUT)
+
     with BoardCursorWatcher(board_home=board_home, env=env, ensure_dir=True) as watcher:
         deadline = None if timeout is None else (time.monotonic() + float(timeout))
         lease_id = None
-        # Snapshot before making the lease visible. A sender in this interval
-        # competes through the same receipt claim as the waiter, so it cannot
-        # be suppressed by a lease whose eventual cursor may discard the entry.
-        cursor = watcher.current_max_sequence() if since_seq is None else int(since_seq)
+        if since_seq is not None:
+            cursor = int(since_seq)
+        else:
+            # Receipts, not a position, record what this session already has.
+            cursor = 0 if next_unread else watcher.current_max_sequence()
 
         if for_me:
             ttl = max(60.0, float(timeout) + 60.0) if timeout is not None else 3600.0
-            with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+            with receipts() as rstore:
                 rstore.recover_abandoned_claims()
+                first_seen = rstore.first_seen(runtime, session_id)
                 lease = rstore.register_wait_lease(runtime, session_id, project, cursor,
                                                    ttl_seconds=ttl, kind=kind)
                 lease_id = lease['lease_id']
 
         try:
             if progress is not None:
-                progress(cursor, deadline)
+                progress(None if next_unread else cursor, deadline)
             page_limit = 200
+            held = None  # Sequence of the first unread entry that is still to come.
             while True:
                 entries = watcher.read_since(cursor, project=project, kind=kind, limit=page_limit)
                 if entries:
                     cursor = max(cursor, entries[-1]['sequence'])
                     matched = [e for e in entries if entry_matches_recipient(e, runtime, session_id)] if for_me else entries
                     if for_me:
-                        with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                        with receipts() as rstore:
                             with rstore.delivery_claim_scope() as claimed:
                                 deliverable = []
                                 for item in matched:
+                                    # A session answers for its whole client only since it first appeared
+                                    # here, or when automatic delivery chose it.
+                                    if (next_unread and not item['metadata'].get('to_session')
+                                            and item['created_at'] < first_seen
+                                            and not rstore.get_delivery_for(item['id'], runtime, session_id)):
+                                        continue
                                     row = rstore.claim_wait(item, runtime, session_id, lease_id)
                                     if row:
                                         claimed.append(row)
                                         deliverable.append(item)
+                                        if next_unread:
+                                            break
+                                    elif (next_unread and held is None
+                                          and _still_to_come(rstore, item, runtime, session_id)):
+                                        held = item['sequence']
                                 if deliverable:
                                     result = {
                                         'timed_out': False,
                                         'backend': watcher.backend,
-                                        'last_sequence': cursor,
+                                        'last_sequence': deliverable[-1]['sequence'] if next_unread else cursor,
                                         'entries': deliverable,
                                     }
                                     ids = [row['delivery_id'] for row in claimed]
@@ -446,7 +499,8 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
                                     return result
                                 # Scanned entries not consumed by this waiter
                                 # must no longer be deferred to its lease.
-                                rstore.advance_wait_lease(runtime, session_id, lease_id, cursor, ttl)
+                                rstore.advance_wait_lease(runtime, session_id, lease_id,
+                                                          cursor if held is None else held - 1, ttl)
                             matched = []
                     if matched:
                         return {
@@ -468,15 +522,22 @@ def wait_for_entries(board_home=None, *, project=None, since_seq=None, for_me=Fa
                         }
                     wait_slice = min(remaining, 30.0)
                 else:
-                    wait_slice = 30.0 if for_me else None
+                    wait_slice = 30.0
+                if held is not None:
+                    wait_slice = min(wait_slice, 2.0)
                 watcher.wait_for_change(timeout=wait_slice)
+                if held is not None:
+                    # A push that failed hands its entry back to this session: look at it again.
+                    cursor, held = held - 1, None
+                    with receipts() as rstore:
+                        rstore.recover_abandoned_claims()
                 if for_me and deadline is None:
-                    with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                    with receipts() as rstore:
                         rstore.advance_wait_lease(runtime, session_id, lease_id, cursor, ttl)
         finally:
             if lease_id is not None:
                 try:
-                    with RouterStore(watcher.root, read_only=False, env=env) as rstore:
+                    with receipts() as rstore:
                         rstore.release_wait_lease(runtime, session_id, lease_id=lease_id)
                 except (BoardError, OSError, sqlite3.Error):
                     pass

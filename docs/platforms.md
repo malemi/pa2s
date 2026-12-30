@@ -99,7 +99,27 @@ the [user guide](user-guide.md#refresh-model-selections).
   session and received a matching reply. Native pushes to other clients and
   board waits on macOS remain unverified. A separate headless Linux board-only
   trial uses a Claude Code lead and two
-  Claude Code/Codex peers with matching waiters and four delivered receipts. Optional
+  Claude Code/Codex peers with matching waiters and four delivered receipts.
+  An interactive Linux run uses the two prompts of the
+  [walkthrough](user-guide.md#make-two-agents-talk) in a new installation with
+  every client's default settings: Claude Code 2.1.357 (Opus 5.6) leads, Codex
+  0.180.0 (GPT-6.3 Astra low) and Antigravity CLI 1.6.6 (Gemini Neon high) help.
+  Both helpers wait within 26 seconds of their prompt. The lead gives its result six
+  minutes after the question, and both helpers stop by themselves. Claude Code shows
+  no permission request, and Codex's automatic review refuses nothing. Antigravity
+  CLI asks once about the board and six times about commands of its own. In a second
+  trial every client is set to ask. Each one asks once about the board, and that
+  answer covers its status, two replies and three waits. Both trials use a skill text
+  that does not name the model providers. With the text that names them, Codex's
+  automatic review refuses 6 of 13 long replies in nine sessions, and three of three
+  yeses typed in Codex's window send the full reply. In an interactive run with that
+  text and Codex as the only helper, Codex waits 22 seconds after its prompt. Its one
+  long reply is refused and follows 18 seconds after a yes in its window. The lead
+  gives its result 4 minutes 45 seconds after the question, and Codex stops by itself.
+  The skill's description tells a client to look at the board before it starts another
+  tool itself. Without that sentence Claude Code starts its own `codex exec` in five of
+  five sessions that get the question with only Codex named. With it, six of six go to
+  the board. OpenCode and Muse Code have not been tried this way. Optional
   `--features dashboard` installs `$KIT_GLOBAL/dashboard` and its skill for selected
   clients. The Linux server binds to `127.0.0.1` (`SameSite=Strict`, ephemeral token,
   CSRF/Host/Origin checks), reading `board.sqlite3` and redacted

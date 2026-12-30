@@ -48,7 +48,7 @@ submission, and retains an unresolved receipt for ambiguous outcomes.
 installs dormant with loop, rate, `veto`, and fail-closed token-spend guards.
 Stop previous-version board router/wait processes and finish in-flight
 pushes before a writer transactionally upgrades v1 router state.
-The [board walkthrough](user-guide.md#make-two-agents-talk) has Linux headless evidence with Codex and Claude Code, including a lead and two waiting peers. Interactive TUI coverage of the walkthrough remains unverified. A separate Linux Codex-to-Codex exchange has one confirmed inline delivery and a matching board reply.
+The two prompts of the [board walkthrough](user-guide.md#make-two-agents-talk) pass on Linux in the interactive interfaces of a Claude Code lead with Codex and Antigravity CLI helpers, and with Codex alone. New users have not tried them. Codex's automatic review holds back many long answers until its user says yes ([measurements](platforms.md)). Headless evidence with other prompts covers Codex and Claude Code, including a lead and two waiting peers. A separate Linux Codex-to-Codex exchange has one confirmed inline delivery and a matching board reply.
 Standalone `--features board` installs ledger and native transport helpers
 without `supervision/store.py`, and dashboard `/api/board` projects redacted
 router/presence/delivery state strictly read-only. Dashboard supervision
@@ -97,6 +97,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 - `watchdog-cli` and `watchdog.py` find no worker on OpenCode 2 ([backlog](harness-backlog.md)). The dashboard requires Linux process identity; unsafe start, restart and live/unprobeable stop refuse, and macOS dashboard runtime is unverified ([platform register](platforms.md)).
 - Muse Code loads the kit's shared skills, `board` included; none has been tried there, and it has no session reader or runtime hooks ([platform register](platforms.md)).
 - A retained v9.24.0 board symlink with the old launcher can fail uninstall because its old CLI lacks `router`; the same board refresh selection is present in published v9.28.0. Explicit board recovery for this older combination is unverified ([probe results](execution-plans/2026-12-28-supervision-project-root-validation.md#progress)).
+- Several processes that open the board's router store in a tight loop rarely fail with “hard-linked router file refused” (17 of 66,558 openings in one trial, in v10.0.0 as well).
 - The server-default compaction point and long-session behavior on agy remain unverified.
 - Live mixed-runtime supervision peer turns, native board pushes to Claude Code, OpenCode or `agy`, macOS `kqueue` `board wait` execution, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
 - On Codex, memory hooks are terminal-observed only; split resumed sessions remain unobserved, and `/hooks` re-trusts changed definitions without content verification in `recall status`.

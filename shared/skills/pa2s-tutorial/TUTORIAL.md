@@ -196,37 +196,42 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --features doc-harness,memory,board --yes
 ```
 
-**Try it now:** Use Codex and Claude Code in the same Git repository. Ask the
-user to start the other client if needed. If the tutorial is running in one
-of these two sessions, perform that session's part yourself. Give the user
-only the prompt for the other client. When teaching from Codex, give the
-Claude Code prompt before starting the wait. When teaching from Claude Code,
-give the Codex prompt first and wait for confirmation that Codex is ready
-before sending the question.
+**Try it now:** This session is the lead. It asks, and another client answers.
 
-1. In Codex, paste:
+1. Ask the user to open another client, for example Codex, in the same Git
+   repository and to paste there:
 
    ```text
-   Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.
+   Join the board. Answer the team's questions until the lead says we're done.
    ```
 
-2. Once Codex is registered and waiting, paste into Claude Code:
+2. When that session is waiting, ask the user to type here a question about the
+   project, for example:
 
    ```text
-   Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
+   Which test covers retry handling? Ask Codex on the board and show me its answer.
    ```
 
-**Success:** Codex investigates and replies. Claude presents the answer and
-can distinguish the saved question, delivered receipt and matching answer. The agents handle the IDs and wait cursor. The shell uses
-no model tokens while blocked. If the repository lacks a retry test, the
-answer can identify that gap. The installed CLI exchange and receipts have
-been verified on Linux with isolated client identities. The exact two prompts
-also completed a board-only exchange with real Codex 0.180.0 and Claude Code
-2.1.357 headless sessions and two delivery receipts.
+   Then use the `board` skill as the lead. Ask the waiting session, collect its
+   reply, tell it that the work is over, and show the user the answer.
+
+A client may ask the user to allow the board command the first time. Tell them
+first that the other session reads the messages and that each client sends what it
+reads to its own model provider. The answer to choose is the one that always allows
+the command, not the one for this conversation only. Codex may also ask in its own
+window before it sends a long answer. The user's yes there sends it.
+
+**Success:** The other session investigates and replies, this session shows the
+answer, and the other session stops by itself. The agents handle the message IDs.
+The wait itself uses no model tokens. If the repository lacks a retry test, the
+answer can identify that gap. These two prompts pass on Linux with Claude Code
+2.1.357 as the lead and Codex 0.180.0 as the helper.
 
 **Optional next exercises (when requested):**
 
-- **Coordinate two peers through one lead:** ask the user to prepare two existing receiving sessions with the waiting prompt above. Once both are waiting, the user interacts with one lead session. Ask it to distribute two independent questions and return both answers using the board only. It discovers ready waiters and uses a finite reply deadline. The headless Claude Code/Codex trial verifies two questions, two matching answers and four delivered receipts.
+- **Coordinate two helpers through one lead:** ask the user to paste the first
+  prompt into two other clients. Then the user types only here, for example:
+  `What could break in this project? Ask Codex and Antigravity to work it out separately, each with its own method. If they disagree, find out why.`
 - **Dashboard** (Linux, feature `dashboard`): ask your agent:
   `Open the PA²S dashboard.` The dashboard skill checks credential-free status
   and returns the verified local URL if the dashboard is running. If stopped,

@@ -208,9 +208,11 @@ def _validate_deliver(deliver):
 
 
 class BoardStore:
-    def __init__(self, board_home=None, read_only=False, env=None):
+    def __init__(self, board_home=None, read_only=False, env=None, *, lock_timeout=None):
         self.root = Path(board_home or default_board_home(env)).expanduser().absolute()
         self.path = self.root / 'board.sqlite3'
+        if lock_timeout is None:
+            lock_timeout = 1 if read_only else 10
         self.read_only = bool(read_only)
         self.conn = None
 
@@ -229,10 +231,9 @@ class BoardStore:
                 wal_present = Path(str(self.path) + '-wal').exists()
                 mode = 'mode=ro' if wal_present else 'mode=ro&immutable=1'
                 self.conn = sqlite3.connect(
-                    f'file:{quote(str(self.path))}?{mode}', uri=True, timeout=1, isolation_level=None
+                    f'file:{quote(str(self.path))}?{mode}', uri=True, timeout=lock_timeout, isolation_level=None
                 )
                 self.conn.row_factory = sqlite3.Row
-                self.conn.execute('PRAGMA busy_timeout=1000')
                 version = self.conn.execute('PRAGMA user_version').fetchone()[0]
                 if version != BOARD_SCHEMA_VERSION:
                     raise BoardError(
@@ -276,9 +277,8 @@ class BoardStore:
             if not self.path.exists():
                 self._create_initial_db()
             self._private(self.path)
-            self.conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            self.conn = sqlite3.connect(self.path, timeout=lock_timeout, isolation_level=None)
             self.conn.row_factory = sqlite3.Row
-            self.conn.execute('PRAGMA busy_timeout=10000')
             self.conn.execute('PRAGMA recursive_triggers=ON')
             try:
                 self.conn.execute('PRAGMA journal_mode=WAL')

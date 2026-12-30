@@ -409,21 +409,26 @@ for status updates, scope `claim`/`release`, `handoff`, advisory `hold`, blockin
 `veto`/`lift`, and `question`/`reply`. Install with `--features board`; it creates
 zero directories or databases until the first write.
 
-Restart your installed clients and open Codex and Claude Code in the same Git
-repository. Paste into Codex:
+Restart your clients and open each one in the same Git repository. One session is
+the lead, the others are its helpers. In each helper, for example Codex and
+Antigravity CLI, type:
 
 ```text
-Use the board skill. Register this session, then wait up to five minutes for a question addressed to you. Investigate it and reply on the board without native push.
+Join the board. Answer the team's questions until the lead says we're done.
 ```
 
-Once Codex is registered and waiting, paste into Claude Code:
+When the helpers are waiting, ask the lead, for example Claude Code:
 
 ```text
-Use the board skill. Find the registered Codex session in this project, ask it which test covers retry handling, and wait for its reply. Use the board only, without native push. Show me the answer.
+What could break in this project? Ask Codex and Antigravity to work it out separately, each with its own method. If they disagree, find out why.
 ```
 
-Claude presents the answer. The agents handle the IDs and cursor, and can
-inspect the delivery receipts. For two independent questions, prepare two receiving sessions with the waiting prompt above, then ask a single lead to distribute the questions and return both answers using the board only. The lead checks ready waiters (`presence list --wait-kind question`), keeps one finite reply deadline, and reports saved questions, delivered receipts and matching answers. See the [walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
+The lead asks each helper, compares the answers and gives you one result. Then the
+helpers stop by themselves. The board is a file on your computer. The other
+sessions read the messages, and each client sends what it reads to its own model
+provider. A client may ask you to allow the board command the first time. If you
+agree, choose the answer that always allows it, not the one for this conversation
+only. Codex may also ask in its own window before it sends a long answer. See the [walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
 
 <!-- capability: dashboard | proof: scripts/dashboard.py | covers: dashboard -->
 ## Local PA²S operator dashboard (`dashboard`)

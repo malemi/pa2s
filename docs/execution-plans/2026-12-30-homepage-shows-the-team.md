@@ -65,16 +65,26 @@ The correction:
   and the end to the exact session. The rules on claims, HOLD, VETO and peer
   messages stay; the lead's message that the work is over is the one peer
   message that ends a wait.
+- The skill's description names the request “ask Codex” and tells the client to look
+  at the board before it starts that tool itself. Without this, a question that names
+  only Codex makes Claude Code 2.1.357 start its own `codex exec`, and the helper that
+  is waiting is never asked.
 - The skill makes the agent ask its user to run the board command outside the
   sandbox, in the client's own dialog. Codex 0.180.0 remembers one approval for
   all board commands only when they carry the absolute path, without `~` or
-  variables, and the agent suggests `python3 <absolute path>/board` as the prefix
-  to remember. The installed skill is the same file for everyone, so it tells
-  the agent to print that path once and to use it in every command.
-- The first board command of a session is the bare `python3 <absolute path>/board`,
-  which shows a short status and succeeds. Antigravity CLI offers to remember the
-  text of the approved command, and this text begins every later board command.
-  That is inferred from its dialog, so the worker tries it before building on it.
+  variables, and the agent suggests `<absolute path>/board` as the prefix to
+  remember. With `python3` in front, Claude Code 2.1.357 offers to allow every
+  Python command. The installed skill is the same file for everyone, so the agent
+  takes the path from the skill's own location and uses it in every command.
+- The first board command of a session is the bare `<absolute path>/board`, which
+  shows a short status and succeeds. The clients offer to remember the text of the
+  approved command, and this text begins every later board command. Antigravity
+  CLI 1.6.6 forgets an answer for the conversation when a wait ends, so the skill
+  and the guide name the lasting answer.
+- The text on which the user and Codex's automatic review decide says that the
+  board is a file on this computer, that the other sessions in the project read
+  the messages, and that each client sends what it reads to its own model provider.
+  It is not worded to lower the number of refusals: after one, Codex asks its user.
 - The installer does not touch any sandbox configuration, and the board folder is
   not made writable inside the sandbox. That would widen it silently, and a
   session waiting inside it looks not ready from outside.
@@ -91,7 +101,10 @@ permissions and three clients, on the prompts of the page:
 
 Regression checks cover the unchanging wait, a message that arrives between two
 waits, an old message sent to a whole client, the bare command, and the form of
-the commands in the skill's text.
+the commands in the skill's text. They also cover a push that a guard refuses or
+that fails while the wait looks, a message that automatic delivery assigned to a
+new session, a caller without a registration, a board that a slow disk keeps
+locked, and a status inside a sandbox.
 
 An independent reviewer approves the milestone. The lead reconciles the documents
 with `doc-end` and `doc-critic`, obtains a separate final review, pushes to

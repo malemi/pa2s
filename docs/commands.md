@@ -121,12 +121,13 @@ The dashboard alone can read existing supervision tasks and recorded spend. Bind
 | **`/orchestrator`** | `/orchestrator` | OpenCode only | In-session OpenCode engineering lead writing plans directly and delegating to `execute` (when `workers` is installed), `verify` and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`, `general`, and `scout` through review gates inside one workspace. | `orchestration` *(opt-in; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`)* |
 
 For the board CLI, run `pa2s board --help` or add
-`--help` after a subcommand. Common operations are `presence register`,
-`presence list --wait-kind question`, `question --to-runtime codex --to-session ID "question"`,
-`reply ENTRY_ID "answer"`, `wait --for-me --timeout 300 --progress`,
-`feed --limit 20`, `deliveries --limit 20`, and `router start|status|stop`.
+`--help` after a subcommand. Common operations are `status`, which names the
+sessions that wait for a message, `wait --for-me --timeout 3600`,
+`question --to-runtime codex --to-session ID 'question'`,
+`reply ENTRY_ID 'answer'`, `feed --limit 20`, `deliveries --limit 20`, and
+`router start|status|stop`. `--json` works after every subcommand.
 Use `--no-push` on addressed writes for a board-only exchange. Follow the
-[walkthrough](user-guide.md#make-two-agents-talk) for one lead with one or several waiting peers, addressing, safe receipt recovery and native transport prerequisites. For the dashboard use `pa2s dashboard status` (credential-free), `start`, `restart` and `stop`. Run token-printing `start` and `restart` only in your own ordinary terminal and enter the token directly into the local browser. Recovery ends existing browser sessions.
+[walkthrough](user-guide.md#make-two-agents-talk) for one lead with one or several helpers and for the permission each client asks for. The guide also covers [native delivery and receipts](user-guide.md#deliver-to-receptive-sessions-automatically). For the dashboard use `pa2s dashboard status` (credential-free), `start`, `restart` and `stop`. Run token-printing `start` and `restart` only in your own ordinary terminal and enter the token directly into the local browser. Recovery ends existing browser sessions.
 
 ---
 

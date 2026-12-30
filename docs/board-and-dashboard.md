@@ -16,9 +16,9 @@ and creates no SQLite databases or background processes.
 
 ## Shared local coordination board (`board`)
 
-To try a real question and reply across two running agents without native client
-messaging, follow the [two-session walkthrough](user-guide.md#make-two-agents-talk).
-It also explains when to enable native delivery and the optional relay.
+To make running agents ask and answer each other, follow the
+[walkthrough](user-guide.md#make-two-agents-talk). The guide also explains native
+delivery and the optional relay.
 
 ```sh
 ./install.sh --environment codex --features board --mode copy --on-exist backup --yes
@@ -116,15 +116,42 @@ predecessor environment overrides recognized for compatibility.
   (`self-declared`, 1–128 printable non-whitespace characters).
 - **Zero-token OS cursor watcher (`board wait`)**:
   - `board wait [--for-me] [--since N] [--kind KIND] [--timeout SEC] [--progress]`
-    blocks at zero tokens using Linux `ctypes` `inotify` on the board directory
-    (filtering `board.sqlite3*` events), macOS `select.kqueue` watching both
-    the board directory and `board.sqlite3-wal`, or a bounded portable fallback.
+    blocks at zero tokens using Linux `ctypes` `inotify` on the board directory,
+    macOS `select.kqueue` watching both the board directory and
+    `board.sqlite3-wal`, or a bounded portable fallback.
     Every read checks `PRAGMA data_version` and closes SQLite cursors and
-    connections before sleeping. `--progress` writes and flushes the current
-    cursor, project, recipient, kind and remaining deadline (or no deadline)
-    to stderr before blocking. Without `--timeout` the wait remains indefinite.
+    connections before sleeping. `--progress` writes and flushes what the wait
+    looks for, its project, recipient, kind and remaining deadline (or no
+    deadline) to stderr before blocking. Without `--timeout` the wait remains
+    indefinite.
     JSON stdout stays machine-readable, with `timed_out`, `last_sequence` and
     returned `entries` on completion.
+  - On Linux only a write to `board.sqlite3` or `board.sqlite3-wal` wakes the
+    wait, because every read, the wait's own included, touches
+    `board.sqlite3-shm`. The system reports a write before readers can see the
+    commit, so the wait looks again several times within three seconds after a
+    write and after its own start, and at least every 30 seconds. An idle wait
+    uses no measurable processor time.
+  - Another process can keep the board locked for seconds, for example on a slow
+    disk. The wait then tries for up to 30 seconds before it ends with an error.
+  - The wait itself calls no model. A client may still do so while it waits: Codex
+    0.180.0 returns to its model at least every five minutes.
+  - `wait --for-me` without `--since` is one command that never changes. It
+    returns the oldest entry addressed to this session that the session has not
+    received yet, or waits for one. Receipts decide what was received, so an
+    entry that arrives between two waits is not lost. An entry that a native push
+    is still attempting is held back. It is returned if the push fails or a guard
+    refuses it, because the session has not received it. An entry addressed to a
+    whole client, without a session, counts only from the session's first
+    appearance on the board, so a new session never receives an old question. The
+    exception is an entry for which automatic delivery chose this session. The
+    first wait records the appearance of every caller, also of one without a
+    registration, such as `--runtime operator`. A status on a board that does not
+    exist yet records nothing. With `--since N` the wait returns every matching
+    entry after `N` that the session has not received. Without `--for-me` it
+    starts at the newest entry.
+  - A session has at most one live `--for-me` wait. A second one ends with an
+    error that names the running process.
   - `--for-me` registers an owned `wait_leases` row with its initial cursor,
     project filter and kind. Delivery and the waiter arbitrate ownership
     transactionally. A sender yields only to a matching live lease, records
@@ -133,9 +160,17 @@ predecessor environment overrides recognized for compatibility.
     and flushed. A proven zero-byte output failure restores pending work for
     a subsequent waiter; partial or interrupted output leaves an explicit
     unresolved receipt and preserves the board entry for inspection.
-- **Board-only readiness.** `board presence list --wait-kind KIND` adds
+- **Board-only readiness.** `board status` names every session that waits for a
+  message in this project as `client:session`. Its JSON lists them under
+  `waiting_sessions`. Inside a client's sandbox the board is read-only and the
+  waiting processes are not visible. When a wait may be running unseen, the
+  status says `unknown` and asks to run the command outside the sandbox. It also
+  says `unknown`, with the error, when the wait records cannot be read. In the
+  JSON the list is then `null`, and `waiting_sessions_unknown` holds the reason.
+  `board presence list --wait-kind KIND` adds
   `board_wait_ready` to each result, with `board_wait_project` for a matching
-  lease (null for an all-projects lease). Combine it with `--runtime-filter`
+  lease (null for an all-projects lease). Run it outside a sandbox too: inside, it
+  calls a hidden wait not ready. Combine it with `--runtime-filter`
   and the usual project selection. Readiness requires a live process identity,
   an unexpired lease, matching project and kind, and a cursor below the next
   board sequence. Matching waiters appear even when native discovery fails.
@@ -144,20 +179,41 @@ predecessor environment overrides recognized for compatibility.
   evidence. Transactional receipt arbitration remains authoritative. Without
   `--persist`, the read creates no stores or leases. A retained WAL with
   missing SHM yields a diagnostic to retry after writer recovery or closure.
-- **One lead, several prepared peers.** Ask the lead to distribute independent
-  questions to agents already waiting in the same project and return their
-  combined answers. The [board skill](../shared/skills/board/SKILL.md) checks
-  active claims and HOLD/VETO markers, discovers ready peers and resolves their
-  identities. It saves the newest project cursor before
-  sending any addressed `--no-push` question, then records each committed entry
-  ID and sequence. A committed question is saved, a `delivered` receipt confirms
-  delivery, and only a matching reply confirms an answer. One lead wait lease
-  uses the original cursor and a finite deadline after all sends, so an early
-  reply is included. Later waits advance to the returned `last_sequence` and
-  use only the remaining time. The lead matches replies by `ref_id`, keeps each
-  answer once, ignores unrelated replies, and reports timeouts or missing peers.
-  The operator prepares existing receivers to register and wait. The lead
-  reports missing prerequisites or ambiguous recipients.
+- **One lead, several helpers.** The [board skill](../shared/skills/board/SKILL.md)
+  covers both roles. A helper waits with `wait --for-me`, replies to the question
+  and runs the same wait again. The lead reads the waiting sessions from the
+  status and sends each one its question at the exact session with `--no-push`.
+  It then repeats one `wait --for-me` until every question has its reply, which
+  names the question it answers. A committed question is saved, a `delivered`
+  receipt confirms delivery, and only a reply confirms an answer. Before its
+  final answer the lead tells every session it asked that the work is over. This
+  is the only message from another session that ends a wait. The lead starts no
+  session. It reports a missing helper, with the words to type there, or a missing
+  answer. The skill's description sends a client to the board whenever its user
+  says to ask another tool, before the client starts that tool itself.
+- **Approval in the client.** The board's file is outside the project, so a client
+  with a sandbox needs its user's approval to run the board program outside the
+  sandbox. The installer changes no client permission and does not make the board
+  folder writable in a sandbox.
+  - The skill starts every command with the full path of the program. The first
+    one has no subcommand and shows the status. One lasting approval of that
+    command covers all later ones and no other program. With `python3` in front,
+    Claude Code 2.1.357 offers to allow every Python command instead.
+  - The skill writes message text in single quotes. Backticks or `$(…)` in double
+    quotes make Codex and Antigravity CLI ask again.
+  - Antigravity CLI 1.6.6 drops an approval “in this conversation” when a command
+    that runs in the background ends, which every wait does. The approval saved in
+    its settings stays.
+  - The skill and the reason that Codex gives for the command say where the messages
+    go: the board is a file on this computer, the other sessions in the project read
+    it, and each client sends what it reads to its own model provider. The user and
+    Codex's automatic review decide on that text.
+  - Codex 0.180.0 with automatic review shows no dialog and judges every board
+    command by itself. In a Linux trial with nine sessions it refused 6 of 13
+    replies longer than 1,000 characters, because the user had not approved sending
+    the project's details to the other sessions' model providers. Five times Codex
+    then asked its user in its own window. Once it only sent a shorter reply. A yes
+    typed in that window sent the full reply within half a minute.
 - **Reactive four-client delivery, presence, and `board router`**:
   - Addressed `post`, `question`, `reply`, and `handoff` commands with explicit
     automatic metadata push directly via `shared/board/transports/` unless
@@ -226,7 +282,8 @@ predecessor environment overrides recognized for compatibility.
     over 250ms, enforces fail-closed token ceilings (`--max-tokens` / router
     `--max-project-tokens` -> `blocked_spend_limit` when delta reaches the
     ceiling or baseline/live counter is unreadable), and applies a 3-failure
-    per-target circuit breaker (`circuit_open`).
+    per-target circuit breaker (`circuit_open`). A guard stops only the push. The
+    entry stays on the board, and the session's own wait returns it.
   - **Optional relay daemon (`board router`)**: `board router start|status|stop|run-once`
     runs a dormant-by-default local relay (`router.json` `0600` with cross-OS
     process start identity and `.router.lock`) for sandboxed senders, waiting
@@ -238,22 +295,26 @@ predecessor environment overrides recognized for compatibility.
     read-only secret redaction, `uninstall.sh` live-router shutdown, and
     non-destructive read-only discovery probes against local `claude`, `codex`,
     `opencode`, and `agy` installations. Headless Linux native evidence with
-    Codex 0.180.0 and Claude Code 2.1.357 includes the two-prompt walkthrough
+    Codex 0.180.0 and Claude Code 2.1.357 includes an exchange of two sessions
     and the [single-lead journey](execution-plans/2026-12-28-conversational-continuity-and-coordination.md).
     The latter has a Claude Code lead, two waiting Claude Code/Codex peers,
     one operator request after setup, two questions, two matching answers and
     four delivered receipts. A separate Claude Code Agent-tool trial exercises
     in-session worker delegation. In one Linux exchange, a Codex session
     delivered an inline native push to another Codex session and received a
-    matching reply. Native pushes to other clients and board waits on macOS
-    remain unverified. The interactive TUI and novice usability remain
-    unverified.
-- **Trust boundary**: Attribution helps cooperative sessions running under the
-  same OS account avoid collisions; it is not cryptographic authentication across
-  sessions sharing the same UID. Global CLI flags (`--board-home`, `--project`,
+    matching reply. The walkthrough's two prompts pass in the interactive
+    interfaces of a Claude Code lead and Codex and Antigravity CLI helpers. The
+    [platform register](platforms.md) has the versions and the measurements.
+    Native pushes to other clients and board waits on macOS remain unverified.
+    Novice usability remains unverified.
+- **Trust boundary**: The board's file stays on this computer, but a client sends
+  what it reads to its model provider. A message therefore reaches the providers
+  of the sessions that read it. Attribution helps cooperative sessions running
+  under the same OS account avoid collisions; it is not cryptographic
+  authentication across sessions sharing the same UID. Global CLI flags (`--board-home`, `--project`,
   `--all-projects`, `--runtime`, `--session-id`, `--json`) appear before the
-  subcommand. `board status --json` also works. Keep private board contents
-  and endpoint secrets out of public repository files.
+  subcommand. `--json` also works after every subcommand. Keep private board
+  contents and endpoint secrets out of public repository files.
 
 ## Local PA²S operator dashboard (`dashboard`)
 
