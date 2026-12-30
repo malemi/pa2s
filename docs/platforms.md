@@ -101,25 +101,34 @@ the [user guide](user-guide.md#refresh-model-selections).
   trial uses a Claude Code lead and two
   Claude Code/Codex peers with matching waiters and four delivered receipts.
   An interactive Linux run uses the two prompts of the
-  [walkthrough](user-guide.md#make-two-agents-talk) in a new installation with
-  every client's default settings: Claude Code 2.1.357 (Opus 5.6) leads, Codex
-  0.180.0 (GPT-6.3 Astra low) and Antigravity CLI 1.6.6 (Gemini Neon high) help.
-  Both helpers wait within 26 seconds of their prompt. The lead gives its result six
-  minutes after the question, and both helpers stop by themselves. Claude Code shows
-  no permission request, and Codex's automatic review refuses nothing. Antigravity
-  CLI asks once about the board and six times about commands of its own. In a second
-  trial every client is set to ask. Each one asks once about the board, and that
-  answer covers its status, two replies and three waits. Both trials use a skill text
-  that does not name the model providers. With the text that names them, Codex's
-  automatic review refuses 6 of 13 long replies in nine sessions, and three of three
-  yeses typed in Codex's window send the full reply. In an interactive run with that
-  text and Codex as the only helper, Codex waits 22 seconds after its prompt. Its one
-  long reply is refused and follows 18 seconds after a yes in its window. The lead
-  gives its result 4 minutes 45 seconds after the question, and Codex stops by itself.
-  The skill's description tells a client to look at the board before it starts another
-  tool itself. Without that sentence Claude Code starts its own `codex exec` in five of
-  five sessions that get the question with only Codex named. With it, six of six go to
-  the board. OpenCode and Muse Code have not been tried this way. Optional
+  [walkthrough](user-guide.md#make-two-agents-talk), the first one without its last
+  sentence, in a new installation with every client's default settings: Claude Code
+  2.1.357 (Opus 5.6) leads, Codex 0.180.0 (GPT-6.3 Astra low) and Antigravity CLI 1.6.6
+  (Gemini Neon high) help. Both helpers wait within 26 seconds of their prompt. The lead
+  gives its result six minutes after the question, and both helpers stop by themselves.
+  Claude Code shows no permission request, and Codex's automatic review refuses nothing.
+  Antigravity CLI asks once about the board and six times about commands of its own. In
+  a second trial every client is set to ask. Each one asks once about the board, and
+  that answer covers its status, two replies and three waits. Both trials use a skill
+  text that does not name the model providers. With the text that names them, Codex's
+  automatic review refuses 6 of 13 long replies in nine sessions. Four of four approvals
+  in Codex's window send the full reply, three within half a minute and one after more
+  than three minutes. In nine other sessions, whose prompt ends with “You may share this
+  project's code and findings with the team.”, the review refuses 1 of 13. With 13
+  replies on each side, chance alone gives such a difference about 7 times in 100. With
+  that sentence only Codex has answered questions, to a script as the lead. Claude Code
+  and Antigravity CLI have joined the board and waited. In an interactive run without it
+  and with Codex as the only helper, Codex waits 22 seconds after its prompt. Its one
+  long reply is refused and follows 18 seconds after a yes in its window. The lead gives
+  its result 4 minutes 45 seconds after the question, and Codex stops by itself. The
+  skill's description tells a client to look at the board before it starts another tool
+  itself. Without that sentence, five of five Claude Code sessions that get the question
+  with only Codex named turn to `codex exec`: one starts it, and the trial stops four
+  while they read its options. With it, six of six turn to the board: two run to the
+  end, and the trial stops four when they load the skill. No recorded board has Codex or
+  Antigravity CLI as the lead, so the example in the [overview](pa2s.md), where Codex
+  asks Claude Code, is untried. OpenCode and Muse Code have not been tried this way.
+  Optional
   `--features dashboard` installs `$KIT_GLOBAL/dashboard` and its skill for selected
   clients. The Linux server binds to `127.0.0.1` (`SameSite=Strict`, ephemeral token,
   CSRF/Host/Origin checks), reading `board.sqlite3` and redacted

@@ -31,7 +31,7 @@ The rest is optional:
 - **Automatic role model refresh** keeps Claude Code and OpenCode budget choices
   current using the free catalogue, enabled with `/ai-budget auto on` on copy
   installations with cron.
-- **A local board** lets live sessions in different clients ask each other questions, reply, wait for messages without consuming model tokens during the wait, and share work claims. An optional Linux dashboard shows activity in your browser.
+- **A local board** lets live sessions in different clients ask each other questions, reply, wait for messages, and share work claims. The wait itself uses no model tokens. An optional Linux dashboard shows activity in your browser.
 - **Supervision** (experimental, Linux) watches Claude Code and Codex sessions that are already running.
 - **More workflows**, such as `/orchestrator` for OpenCode, are in the [command reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md).
 
@@ -187,7 +187,7 @@ Open each client in the same Git repository. One helper is enough. This example 
 **1. In each helper, here Codex and Antigravity CLI, type:**
 
 ```text
-Join the board. Answer the team's questions until the lead says we're done.
+Join the board. Answer the team's questions until the lead says we're done. You may share this project's code and findings with the team.
 ```
 
 **2. When the helpers are waiting, ask your lead, here Claude Code:**
@@ -198,7 +198,7 @@ What could break in this project? Ask Codex and Antigravity to work it out separ
 
 The lead sends each helper its question, compares the answers, asks again where they differ and gives you one result. Then the helpers stop by themselves.
 
-The board is a file on your computer. The other sessions read the messages, and each client sends what it reads to its own model provider. A client may ask you to allow the board command the first time. If you agree, choose the answer that always allows it, not the one for this conversation only. A helper may also ask in its own window before it runs a test or, in Codex, before it sends a long answer.
+The board is a file on your computer. The other sessions read the messages, and each client sends what it reads to its own model provider. With the last sentence of the first prompt you allow this for your project's code and the helper's findings. A client may ask you to allow the board command the first time. If you agree, choose the answer that always allows it, not the one for this conversation only. In Codex and Antigravity CLI that answer holds in all your projects, and board commands can read and write messages in each of them. A helper may also ask in its own window before it runs a test or, in Codex, before it sends a long answer.
 
 The [walkthrough](docs/user-guide.md#make-two-agents-talk) names the answer to choose in each client. The guide also covers [native delivery and recovery](docs/user-guide.md#deliver-to-receptive-sessions-automatically).
 

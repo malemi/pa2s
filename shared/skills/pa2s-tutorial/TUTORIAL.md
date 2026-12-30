@@ -202,7 +202,7 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
    repository and to paste there:
 
    ```text
-   Join the board. Answer the team's questions until the lead says we're done.
+   Join the board. Answer the team's questions until the lead says we're done. You may share this project's code and findings with the team.
    ```
 
 2. When that session is waiting, ask the user to type here a question about the
@@ -215,17 +215,22 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
    Then use the `board` skill as the lead. Ask the waiting session, collect its
    reply, tell it that the work is over, and show the user the answer.
 
-A client may ask the user to allow the board command the first time. Tell them
-first that the other session reads the messages and that each client sends what it
-reads to its own model provider. The answer to choose is the one that always allows
-the command, not the one for this conversation only. Codex may also ask in its own
-window before it sends a long answer. The user's yes there sends it.
+Before step 1, tell the user that each session reads the other's messages and that
+each client sends what it reads to its own model provider. With the last sentence
+of the prompt they allow this for the project's code and findings. A client may
+also ask them to allow the board command the first time. The answer to choose is
+the one that always allows the command, not the one for this conversation only. In
+Codex and Antigravity CLI it holds in all their projects, in Claude Code only in
+this one. Board commands can also read messages from other projects and write
+messages there. Codex may also ask in its own window before it sends a long answer.
+The user's yes there sends it.
 
 **Success:** The other session investigates and replies, this session shows the
 answer, and the other session stops by itself. The agents handle the message IDs.
 The wait itself uses no model tokens. If the repository lacks a retry test, the
 answer can identify that gap. These two prompts pass on Linux with Claude Code
-2.1.357 as the lead and Codex 0.180.0 as the helper.
+2.1.357 as the lead and Codex 0.180.0 as the helper, the first one without its last
+sentence.
 
 **Optional next exercises (when requested):**
 

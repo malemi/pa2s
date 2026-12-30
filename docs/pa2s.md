@@ -149,11 +149,13 @@ still omit a workflow.
 Working in **Codex** and want a running **Claude Code** session in the same
 repository to check whether the retry fix covers a duplicate payment request?
 With the optional board, tell Claude: “Join the board. Answer the team's
-questions until the lead says we're done.” Then ask Codex to ask Claude. Codex
-sends the question, waits for the answer and brings it to you. The wait itself
-uses no model tokens.
+questions until the lead says we're done. You may share this project's code and
+findings with the team.” Then ask Codex to ask Claude. Codex sends the question,
+waits for the answer and brings it to you. The wait itself uses no model tokens.
+With the last sentence you allow Claude to send your project's code and its
+findings to Codex, and so to Codex's model provider.
 
-Several helpers work the same way. Give each one the same sentence, then talk
+Several helpers work the same way. Give each one the same prompt, then talk
 only to your lead, unless a helper asks for your permission. The lead sends each
 helper its question, compares the answers, asks again where they differ and gives
 you one result. Then the helpers stop by themselves. See the [walkthrough](user-guide.md#make-two-agents-talk).

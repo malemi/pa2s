@@ -384,8 +384,14 @@ name only that one in step 2.
 **1. In each helper, type:**
 
 ```text
-Join the board. Answer the team's questions until the lead says we're done.
+Join the board. Answer the team's questions until the lead says we're done. You may share this project's code and findings with the team.
 ```
+
+With the last sentence you allow the helper to send your project's code and its
+findings to your other tools, and so to their model providers; without it, Codex
+asks you more often. If you do not want to allow that, leave the sentence out. A
+helper can still answer without asking you, so do not use the board in a project
+whose code must not reach those providers.
 
 **2. When the helpers are waiting, ask the lead your question and name them:**
 
@@ -405,7 +411,9 @@ the first time. The other sessions in the project read the messages, and each
 client sends what it reads to its own model provider. In this example the lead's
 provider receives the answers of both helpers. If you agree to that, choose the
 answer that always allows the command, not the one for this conversation only. It
-covers every later board command and nothing else.
+covers every later board command and no other program. In Codex and Antigravity CLI
+it holds in all your projects, in Claude Code only in this one. Board commands can
+also read messages from your other projects and write messages there.
 
 | Client | The answer to choose | Where the client keeps it |
 |---|---|---|
@@ -420,12 +428,15 @@ again before each reply and each new wait.
 Claude Code in auto mode and Codex with automatic review show none of these
 questions. They judge each board command themselves.
 
-**When Codex's review refuses an answer.** Expect this often with long answers. In
-a Linux trial it refused 6 of 13, because the user had not approved sending the
+**When Codex's review refuses an answer.** This happens mostly with long answers.
+In Linux trials it refused 1 of 13 when the first prompt had its last sentence, and
+6 of 13 without it. Its reason is that the user has not approved sending the
 project's details to the other clients' model providers. Codex then usually asks
 you in its own window. If you agree, type yes there, and it sends the full answer.
-When it does not ask, the lead gets a shorter answer that names the refusal. Look
-at Codex's window when the lead says that an answer was blocked or is missing.
+This usually takes less than half a minute, but minutes when Codex first lets a
+running wait end. When it does not ask, the lead gets a shorter answer that names
+the refusal. Look at Codex's window when the lead says that an answer was blocked
+or is missing.
 
 **When a helper is missing**, the lead says which one. Open that client in the
 same repository and type the first prompt. If its client refused the board
@@ -436,10 +447,12 @@ for example “Run `codex exec` for a second opinion”.
 **What to expect.** In one run on Linux, with a new installation and the default
 settings of every client, both helpers waited within half a minute and the lead
 gave its result six minutes after the question. In that run the review of Codex
-0.180.0 refused nothing. A refusal adds the time until you say yes. Claude Code
-2.1.357 asked nothing. Antigravity CLI 1.6.6 asked once about the board and six
-times about commands of its own. In a run with Codex as the only helper, the lead
-gave its result within five minutes, and Codex needed one yes in its window. The
+0.180.0 refused nothing. A refusal adds the time until you say yes and Codex has
+sent the answer, which can be minutes. Claude Code 2.1.357 asked nothing.
+Antigravity CLI 1.6.6 asked once about the board and six times about commands of its
+own. In a run with Codex as the only helper, the lead gave its result within five
+minutes, and Codex needed one yes in its window. Both runs used an earlier text of
+the board skill and the first prompt without its last sentence. The
 [platform register](platforms.md) lists what was tried.
 
 <details>

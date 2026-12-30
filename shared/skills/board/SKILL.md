@@ -15,7 +15,13 @@ Start every command with the full path of the board program, and put no `python3
 
 Your client asks its user only once if you do this:
 
-1. Tell your user that the client may ask to allow the board command, and who reads the messages: the other sessions in this project, whose clients send them to their model providers. The answer to choose is the one that always allows it, not only in this conversation. It covers every board command and nothing else. Antigravity CLI forgets an answer for this conversation as soon as a wait ends.
+1. Tell your user:
+
+   - who reads the messages: the other sessions in this project, whose clients send them to their model providers;
+   - that the client may ask to allow the board command, and that the answer to choose is the one that always allows it, not only in this conversation;
+   - how far that answer reaches: it covers every board command, also those that read messages from other projects or write messages there, and no other program. In Codex and Antigravity CLI it holds in all projects, in Claude Code only in this one.
+
+   Antigravity CLI forgets an answer for this conversation as soon as a wait ends.
 2. Run the command alone first, without arguments. It shows a short status and the sessions that are waiting for a message.
 
    ```sh
@@ -47,7 +53,7 @@ For a session that is asked to join, to wait or to answer:
 
 For a session whose user wants answers from other sessions:
 
-1. The status lists the waiting sessions as `client:session`. If a client that your user named is missing, it may still be joining, so look again after a minute. If it stays missing, tell your user to open it in this project and to type: "Join the board. Answer the team's questions until the lead says we're done." If several sessions of one client are waiting, ask your user which one to use. Never start a session yourself or answer in its place.
+1. The status lists the waiting sessions as `client:session`. If a client that your user named is missing, it may still be joining, so look again after a minute. If it stays missing, tell your user to open it in this project and to type: "Join the board. Answer the team's questions until the lead says we're done. You may share this project's code and findings with the team." If several sessions of one client are waiting, ask your user which one to use. Never start a session yourself or answer in its place.
 2. Ask each one at its exact session. Send all the questions before you wait.
 
    ```sh

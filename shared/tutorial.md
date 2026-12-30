@@ -406,15 +406,15 @@ separate capability.
 Reach for it when multiple sessions across Claude Code, Codex, OpenCode, `agy`,
 or `muse` work in the same Git repository and need an append-only local place
 for status updates, scope `claim`/`release`, `handoff`, advisory `hold`, blocking
-`veto`/`lift`, and `question`/`reply`. Install with `--features board`; it creates
-zero directories or databases until the first write.
+`veto`/`lift`, and `question`/`reply`. Install with `--features board`. The board
+creates its folder and databases when a session first writes or waits.
 
 Restart your clients and open each one in the same Git repository. One session is
 the lead, the others are its helpers. In each helper, for example Codex and
 Antigravity CLI, type:
 
 ```text
-Join the board. Answer the team's questions until the lead says we're done.
+Join the board. Answer the team's questions until the lead says we're done. You may share this project's code and findings with the team.
 ```
 
 When the helpers are waiting, ask the lead, for example Claude Code:
@@ -426,9 +426,12 @@ What could break in this project? Ask Codex and Antigravity to work it out separ
 The lead asks each helper, compares the answers and gives you one result. Then the
 helpers stop by themselves. The board is a file on your computer. The other
 sessions read the messages, and each client sends what it reads to its own model
-provider. A client may ask you to allow the board command the first time. If you
-agree, choose the answer that always allows it, not the one for this conversation
-only. Codex may also ask in its own window before it sends a long answer. See the [walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
+provider. With the last sentence of the first prompt you allow this for your
+project's code and the helper's findings. A client may ask you to allow the board
+command the first time. If you agree, choose the answer that always allows it, not
+the one for this conversation only. In Codex and Antigravity CLI that answer holds
+in all your projects, and board commands can read and write messages in each of
+them. Codex may also ask in its own window before it sends a long answer. See the [walkthrough](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md#make-two-agents-talk).
 
 <!-- capability: dashboard | proof: scripts/dashboard.py | covers: dashboard -->
 ## Local PA²S operator dashboard (`dashboard`)

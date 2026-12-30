@@ -109,8 +109,9 @@ def _build_parser():
 
     p_wait = sub.add_parser('wait', help='Wait at zero tokens via OS watcher for new board entries')
     p_wait.add_argument('--since', type=int, default=None,
-                        help='Return every matching entry with sequence > N. Default: with --for-me, the oldest entry '
-                             'this session has not received yet; otherwise the next new entries')
+                        help='Return matching entries with sequence > N, at most 200 per call; go on from the last '
+                             'sequence. With --for-me, only those this session has not received. Default: with '
+                             '--for-me, the oldest entry this session has not received yet; otherwise the next new entries')
     p_wait.add_argument('--for-me', action='store_true',
                         help='Only match entries addressed to this session, and show it to the others as waiting')
     p_wait.add_argument('--kind', choices=KINDS, help='Filter by entry kind')

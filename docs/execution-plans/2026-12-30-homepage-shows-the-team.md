@@ -80,11 +80,15 @@ The correction:
   shows a short status and succeeds. The clients offer to remember the text of the
   approved command, and this text begins every later board command. Antigravity
   CLI 1.6.6 forgets an answer for the conversation when a wait ends, so the skill
-  and the guide name the lasting answer.
+  and the guide name the lasting answer and how far it reaches.
 - The text on which the user and Codex's automatic review decide says that the
   board is a file on this computer, that the other sessions in the project read
   the messages, and that each client sends what it reads to its own model provider.
   It is not worded to lower the number of refusals: after one, Codex asks its user.
+- The helper's prompt ends with “You may share this project's code and findings with
+  the team.”, because only the user can approve this. Codex's review then refused 1 of
+  13 long answers instead of 6 of 13, and six of six sessions declined a question for
+  a private file outside the project.
 - The installer does not touch any sandbox configuration, and the board folder is
   not made writable inside the sandbox. That would widen it silently, and a
   session waiting inside it looks not ready from outside.
@@ -96,7 +100,8 @@ permissions and three clients, on the prompts of the page:
 - each client asks at most once for the board. If Antigravity CLI cannot remember the bare
   command, one request for each of its answers is accepted and the page says so;
 - once the peers are ready, the user types in the lead's window alone, apart from
-  permissions for the peers' own calculations and the exception above;
+  permissions for the peers' own calculations, the exception above, and the answer
+  when Codex asks before it sends something that its review refused;
 - both peers stop by themselves after the lead's answer.
 
 Regression checks cover the unchanging wait, a message that arrives between two
