@@ -176,9 +176,10 @@ repository to check whether the retry fix covers a duplicate payment request?
 Tell Codex: “Join the board. Answer the team's questions until the lead says
 we're done. You may share this project's code and findings with the team.” Then
 ask Claude to ask Codex. Claude sends the question, waits for the answer and
-brings it to you. The wait itself uses no model tokens. With the last sentence
-you allow Codex to send your project's code and its findings to Claude, and so to
-Claude's model provider.
+brings it to you. The wait itself uses no model tokens, but Codex calls its model
+about every five minutes to look at it. With the last sentence you allow Codex to
+send your project's code and its findings to Claude, and so to Claude's model
+provider.
 
 Several helpers work the same way. Give each one the same prompt, then talk
 only to your lead, unless a helper asks for your permission. The lead sends each

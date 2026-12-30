@@ -136,7 +136,8 @@ predecessor environment overrides recognized for compatibility.
     disk. The wait then keeps trying for at least 30 seconds, also past its own
     `--timeout`, before it ends with an error.
   - The wait itself calls no model. A client may still do so while it waits: Codex
-    0.180.0 returns to its model at least every five minutes.
+    0.180.0 returns to its model at least every five minutes, in Linux trials with
+    18,000 to 27,000 input tokens each time, almost all of them cached.
   - `wait --for-me` without `--since` is one command that never changes. It
     returns the oldest entry addressed to this session that the session has not
     received yet, or waits for one. Receipts decide what was received, so an
@@ -193,6 +194,9 @@ predecessor environment overrides recognized for compatibility.
   session. It reports a missing helper, with the words to type there, or a missing
   answer. The skill's description sends a client to the board whenever its user
   says to ask another tool, before the client starts that tool itself.
+  - A helper that missed the end of earlier work receives it when it joins again,
+    before a newer question, because the oldest message comes first. The skill then
+    makes it stop. When its user types the prompt again, it receives the question.
 - **Approval in the client.** The board's file is outside the project, so a client
   with a sandbox needs its user's approval to run the board program outside the
   sandbox. The installer changes no client permission and does not make the board

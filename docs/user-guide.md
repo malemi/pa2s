@@ -446,6 +446,13 @@ command, type the prompt again and allow it. The lead starts no helper by itself
 If you prefer a Codex process that it starts and ends on its own, ask for that,
 for example “Run `codex exec` for a second opinion”.
 
+**When a helper stops at once** and says that the work is over, it has received the
+goodbye of earlier work that it had missed. Type the first prompt again.
+
+**While a helper waits**, the wait itself uses no model tokens, but Codex calls its
+model about every five minutes to look at it. A helper waits until the lead ends the
+work. If the lead is gone, stop the helper in its own window.
+
 **What to expect.** In one run on Linux, with these prompts, a new installation and
 the default settings of every client, both helpers waited within half a minute and
 the lead gave its result six minutes after the question. In that run the review of

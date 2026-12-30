@@ -36,7 +36,7 @@ The installer needs Linux or macOS, bash 3.2+, Python 3.9+, `tar`, and `curl` or
 
 What keeps them together:
 
-- **They talk.** A board on your machine carries messages and shows who does what. Each provider sees what its own tool reads there. The wait for a message itself uses no model tokens.
+- **They talk.** A board on your machine carries messages and shows who does what. Each provider sees what its own tool reads there. The wait for a message itself uses no model tokens, but Codex calls its model about every five minutes to look at it.
 - **They remember.** Stop today, continue tomorrow in another tool: `/ai-new` saves a handoff, `/ai-resume` restores it, and the `recall` skill searches past decisions. The record stays on your machine, outside Git.
 - **They check.** A fresh reviewer agent checks big changes: the brief, the plan and the result. `/doc-create` adds the project documents that ask for these reviews in every client that loads the managed `AGENTS.md` instructions.
 
