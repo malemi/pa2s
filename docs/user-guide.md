@@ -401,9 +401,9 @@ whose code must not reach those providers.
 What could break in this project? Ask Codex and Antigravity to work it out separately, each with its own method. If they disagree, find out why.
 ```
 
-The lead finds the waiting helpers, sends each one its question, collects the
-answers and asks again where they differ. Then it tells the helpers that the
-work is over, and they stop by themselves. From step 2 on you type only in the
+The lead finds the waiting helpers, sends each one its question and collects the
+answers. Where they differ, it checks the point itself or asks again. Then it tells
+the helpers that the work is over, and they stop by themselves. From step 2 on you type only in the
 lead's window, unless a helper asks you something in its own: to allow a command,
 such as a test or a calculation, or to send an answer.
 
@@ -446,14 +446,14 @@ command, type the prompt again and allow it. The lead starts no helper by itself
 If you prefer a Codex process that it starts and ends on its own, ask for that,
 for example “Run `codex exec` for a second opinion”.
 
-**What to expect.** In one run on Linux, with a new installation and the default
-settings of every client, both helpers waited within half a minute and the lead
-gave its result six minutes after the question. In that run the review of Codex
-0.180.0 refused nothing. A refusal adds the time until you say yes and Codex has
-sent the answer, which can be minutes. Claude Code 2.1.357 asked nothing.
+**What to expect.** In one run on Linux, with these prompts, a new installation and
+the default settings of every client, both helpers waited within half a minute and
+the lead gave its result six minutes after the question. In that run the review of
+Codex 0.180.0 refused nothing. A refusal adds the time until you say yes and Codex
+has sent the answer, which can be minutes. Claude Code 2.1.357 asked nothing.
 Antigravity CLI 1.6.6 asked once about the board and six times about commands of its
 own. In a run with Codex as the only helper, the lead gave its result within five
-minutes, and Codex needed one yes in its window. Both runs used an earlier text of
+minutes, and Codex needed one yes in its window. That run used an earlier text of
 the board skill and the first prompt without its last sentence. The
 [platform register](platforms.md) lists what was tried.
 

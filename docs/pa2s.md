@@ -182,7 +182,7 @@ Claude's model provider.
 
 Several helpers work the same way. Give each one the same prompt, then talk
 only to your lead, unless a helper asks for your permission. The lead sends each
-helper its question, compares the answers, asks again where they differ and gives
+helper its question, compares the answers, finds out why they differ and gives
 you one result. Then the helpers stop by themselves. See the [walkthrough](user-guide.md#make-two-agents-talk).
 
 The board works on its own. Add the dashboard and experimental supervision

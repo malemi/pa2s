@@ -157,7 +157,7 @@ Ask Codex and Antigravity to work it out separately, each with its own method.
 If they disagree, find out why.
 ```
 
-The lead sends each helper its question, compares the answers, asks again where they differ and gives you one result. Then the helpers stop by themselves.
+The lead sends each helper its question, compares the answers, finds out why they differ and gives you one result. Then the helpers stop by themselves.
 
 The board is a file on your computer. The other sessions read the messages, and each client sends what it reads to its own model provider. With the last sentence of the first prompt you allow this for your project's code and the helper's findings. Do not use the board in a project whose code must not reach those providers.
 
