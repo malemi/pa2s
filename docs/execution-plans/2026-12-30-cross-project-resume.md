@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Cross-project resume and PA²S v10
 
