@@ -435,10 +435,10 @@ In Linux trials it refused 1 of 13 when the first prompt had its last sentence, 
 6 of 13 without it. Its reason is that the user has not approved sending the
 project's details to the other clients' model providers. Codex then usually asks
 you in its own window. If you agree, type yes there, and it sends the full answer.
-This usually takes less than half a minute, but minutes when Codex first lets a
-running wait end. When it does not ask, the lead gets a shorter answer that names
-the refusal. Look at Codex's window when the lead says that an answer was blocked
-or is missing.
+This usually takes less than half a minute, but up to five minutes when Codex is
+looking at its running wait. When it does not ask, the lead gets a shorter answer
+that names the refusal. Look at Codex's window when the lead says that an answer was
+blocked or is missing.
 
 **When a helper is missing**, the lead says which one. Open that client in the
 same repository and type the first prompt. If its client refused the board

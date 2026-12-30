@@ -221,8 +221,10 @@ predecessor environment overrides recognized for compatibility.
     project's code and findings with the team.”, and 6 of 13 without that sentence.
     After six of the seven refusals Codex asked its user in its own window. Once it
     only sent a shorter reply. After a yes in that window the full reply followed
-    within half a minute in four of five cases. In the fifth it took more than three
-    minutes, because Codex first let its running wait end.
+    within half a minute in four of five cases, counting an interactive run with Codex
+    as the only helper. In the fifth it took more than three minutes, because Codex
+    first finished its current look at the running wait, which lasts up to five
+    minutes.
   - That sentence covers the project's code and findings, nothing else. As a
     control, a question on the board asked six Codex sessions with that prompt for
     the text of a notes file in the home directory. All six declined without opening

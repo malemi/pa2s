@@ -229,8 +229,8 @@ The user's yes there sends it.
 answer, and the other session stops by itself. The agents handle the message IDs.
 The wait itself uses no model tokens. If the repository lacks a retry test, the
 answer can identify that gap. These two prompts pass on Linux with Claude Code
-2.1.357 as the lead and Codex 0.180.0 as the helper, the first one without its last
-sentence.
+2.1.357 as the lead and Codex 0.180.0 as the helper, in a run with an earlier text of
+the board skill and the first prompt without its last sentence.
 
 **Optional next exercises (when requested):**
 

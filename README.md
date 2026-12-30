@@ -69,7 +69,7 @@ I want to do a pa2s tutorial
 
 With `--yes`, as in the command above, the installer takes the clients it finds and asks nothing. On a fresh install the memory hooks stay off. Without `--yes`, it shows the clients and asks whether to turn on the hooks. Enter accepts the clients and leaves the hooks off. The installer backs up replaced foreign or locally edited files and retains recorded backups on update. When it ends, restart your open clients so that they load the new commands.
 
-Handoffs, `recall` and the document workflow do not need the hooks. Background jobs require explicit activation. You can ask your agent to enable automatic PA²S memory hooks later. In Codex, trust them in `/hooks` after activation. In a repository that `doc-create` has not set up, the hooks record only after your first `ai-resume` or `recall status`.
+Handoffs, `recall` and the document workflow do not need the hooks. Background jobs require explicit activation. You can ask your agent to enable automatic PA²S memory hooks later. In Codex, trust them in `/hooks` after activation. In a repository that `doc-create` has not set up, the hooks record only after you first use `ai-resume` or `recall`.
 
 PA²S installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. For Codex and Antigravity it also adds a marked block of instructions to `~/.codex/AGENTS.md` and `~/.gemini/config/AGENTS.md`. The uninstaller removes the block unless you have edited it. See the [upgrade and migration guide](docs/user-guide.md#8-commands-update-troubleshoot--uninstall) before updating an earlier installation.
 

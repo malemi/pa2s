@@ -110,7 +110,7 @@ the [user guide](user-guide.md#refresh-model-selections).
   Antigravity CLI asks once about the board and six times about commands of its own. The
   first run uses a skill text that does not name the model providers and a first prompt
   without its last sentence. The second uses the texts as they are. In a trial with the
-  first run's texts every client is set to ask. Each one asks once about the board, and
+  first run's prompt every client is set to ask. Each one asks once about the board, and
   that answer covers its status, two replies and three waits. With the skill text that
   names the providers and the first run's prompt, Codex's automatic review refuses 6 of
   13 long replies in nine sessions. Four of four approvals in Codex's window send the
@@ -127,8 +127,8 @@ the [user guide](user-guide.md#refresh-model-selections).
   of five Claude Code sessions that get the question with only Codex named turn to
   `codex exec`: one starts it, and the trial stops four while they read its options.
   With it, six of six turn to the board: two run to the end, and the trial stops four
-  when they load the skill. No recorded board has Codex or Antigravity CLI as the lead.
-  OpenCode and Muse Code have not been tried this way.
+  when they load the skill. No recorded run of the walkthrough has Codex or Antigravity
+  CLI as the lead. OpenCode and Muse Code have not been tried this way.
   Optional
   `--features dashboard` installs `$KIT_GLOBAL/dashboard` and its skill for selected
   clients. The Linux server binds to `127.0.0.1` (`SameSite=Strict`, ephemeral token,
