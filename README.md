@@ -1,27 +1,40 @@
-<div align="center">
-  <img src="docs/assets/pa2s-hero.svg" alt="PA²S — Persistent Agents Across Sessions: Your agent forgot. We didn't." width="100%" />
-</div>
+<p align="center">
+  <img src="docs/assets/pa2s-hero.svg" alt="Claude Code, Codex and Antigravity. One team." width="100%" />
+</p>
 
-**PA²S (Persistent Agents Across Sessions)** adds handoffs, searchable session history and a project documentation workflow to the coding agents you already use: **Claude Code**, **Codex**, **OpenCode** and **Antigravity (`agy`)**. It is a set of commands, skills and local scripts.
+**PA²S** gets the coding agents you already use to work on the same job and check each other. You talk to one.
 
-It is for developers whose work on a Git project outlives one session, or moves from one of these agents to another.
+Each stays a whole coding tool, with its own terminal, its own view and its own subscription. In [a real run](https://pa2s.marioalemi.com/reactor.html), Codex and Antigravity worked out separately for how many days the pool of a new reactor keeps its core cool. They disagreed. Claude Code found that Codex's formula leaves out some of the heat, and that Antigravity's method gives 9.9 to 10.5 days. It gave one answer: about 10.
 
 ```bash
-curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+  sh -s -- --features doc-harness,memory,board --yes
 ```
 
-Run the command above in your terminal, then restart your coding client and open a Git project. Paste this into the agent's chat:
+Restart your tools and open them in the same Git project. Tell Codex and Antigravity:
 
 ```text
-I want to do a pa2s tutorial
+Join the board. Answer the team's questions until the lead says we're done.
+You may share this project's code and findings with the team.
 ```
 
-PA²S walks you through short hands-on lessons in your own client. The installer needs Linux or macOS, bash 3.2+, Python 3.9+, `tar`, and `curl` or `wget`. It installs in your user configuration without `sudo`.
+When they are waiting, ask Claude Code, naming them:
 
-You get two features:
+```text
+What could break in this project?
+Ask Codex and Antigravity to work it out separately, each with its own method.
+If they disagree, find out why.
+```
 
-- **Handoffs and recall.** Ask your agent to save your progress for a fresh session or another client, then ask the new session to continue the earlier work. `ai-new` records the handoff, `ai-resume` restores it, and `recall` searches past decisions. The record stays on your machine, outside Git.
-- **Project documents.** Set up a shared index and current-state snapshot with `doc-create`. In a client that loads the managed `AGENTS.md` instructions, describe your task normally and the harness guides orientation, reviews and applicable closure.
+A tool may ask for permission in its own window. [For the board, choose the answer that always allows it.](docs/user-guide.md#make-two-agents-talk)
+
+Two agents are enough: with one helper, name only that one. The installer needs Linux or macOS, bash 3.2+, Python 3.9+, `tar`, and `curl` or `wget`. It installs in your user configuration without `sudo`. The team has been [tried on Linux](docs/platforms.md) with Claude Code, Codex and Antigravity, but not yet with OpenCode or on macOS.
+
+What keeps them together:
+
+- **They talk.** A board on your machine carries messages and shows who does what. Each provider sees what its own tool reads there. The wait for a message itself uses no model tokens.
+- **They remember.** Stop today, continue tomorrow in another tool: `/ai-new` saves a handoff, `/ai-resume` restores it, and the `recall` skill searches past decisions. The record stays on your machine, outside Git.
+- **They check.** A second agent reviews big changes: the brief, the plan and the result. `/doc-create` adds the project documents that ask for these reviews in every client that loads the managed `AGENTS.md` instructions.
 
 In Codex, type `$` in place of `/`.
 
@@ -31,24 +44,26 @@ The rest is optional:
 - **Automatic role model refresh** keeps Claude Code and OpenCode budget choices
   current using the free catalogue, enabled with `/ai-budget auto on` on copy
   installations with cron.
-- **A local board** lets live sessions in different clients ask each other questions, reply, wait for messages, and share work claims. The wait itself uses no model tokens. An optional Linux dashboard shows activity in your browser.
+- **A dashboard** (Linux) shows the board's activity in your browser.
 - **Supervision** (experimental, Linux) watches Claude Code and Codex sessions that are already running.
 - **More workflows**, such as `/orchestrator` for OpenCode, are in the [command reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md).
 
+PA²S (Persistent Agents Across Sessions) walks you through short hands-on lessons in your own client. Paste this into the agent's chat:
+
+```text
+I want to do a pa2s tutorial
+```
+
 <p align="center">
   <a href="https://pa2s.marioalemi.com/"><img src="docs/assets/pa2s-cta-site.svg" alt="Explore pa2s live interactive site" width="300" height="78" /></a>
-  <a href="#play-2-just-ask-for-the-guided-tutorial"><img src="docs/assets/pa2s-cta-tutorial.svg" alt="Play guided interactive tutorial" width="300" height="78" /></a>
+  <a href="#play-3-just-ask-for-the-guided-tutorial"><img src="docs/assets/pa2s-cta-tutorial.svg" alt="Play guided interactive tutorial" width="300" height="78" /></a>
 </p>
-
-<div align="center">
-  <img src="docs/assets/pa2s-pillars.svg" alt="PA²S Three Pillars: 01 Session Continuity, 02 Harness-Style Docs, 03 Optional Multi-Client Coordination" width="100%" />
-</div>
 
 ---
 
 ## Install
 
-The installer shows the clients it found and asks whether to turn on the memory hooks. Enter accepts the clients and leaves the hooks off. It backs up replaced foreign or locally edited files and retains recorded backups on update. When it ends, restart your open clients so that they load the new commands.
+With `--yes`, as in the command above, the installer takes the clients it finds and asks nothing. On a fresh install the memory hooks stay off. Without `--yes`, it shows the clients and asks whether to turn on the hooks. Enter accepts the clients and leaves the hooks off. The installer backs up replaced foreign or locally edited files and retains recorded backups on update. When it ends, restart your open clients so that they load the new commands.
 
 Handoffs, `recall` and the document workflow do not need the hooks. Background jobs require explicit activation. You can ask your agent to enable automatic PA²S memory hooks later. In Codex, trust them in `/hooks` after activation. In a repository that `doc-create` has not set up, the hooks record only after your first `ai-resume` or `recall status`.
 
@@ -93,7 +108,7 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
 curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --clients all --activate-memory --yes
 
-# With the optional board and dashboard
+# With the board and the optional dashboard
 curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --features doc-harness,memory,board,dashboard --yes
 ```
@@ -117,13 +132,42 @@ This removes the files and hooks that the kit installed. It keeps files you have
 
 ---
 
-## Quick Start — Play with it in 60 seconds
+## Quick Start
+
+### Play 1: Put your team to work
+
+Install PA²S with the command at the top of this page, restart your clients and open each one in the same Git repository. One helper is enough. This example uses two.
+
+**1. In each helper, here Codex and Antigravity, type:**
+
+```text
+Join the board. Answer the team's questions until the lead says we're done.
+You may share this project's code and findings with the team.
+```
+
+**2. When the helpers are waiting, ask your lead, here Claude Code, naming them:**
+
+```text
+What could break in this project?
+Ask Codex and Antigravity to work it out separately, each with its own method.
+If they disagree, find out why.
+```
+
+The lead sends each helper its question, compares the answers, asks again where they differ and gives you one result. Then the helpers stop by themselves.
+
+The board is a file on your computer. The other sessions read the messages, and each client sends what it reads to its own model provider. With the last sentence of the first prompt you allow this for your project's code and the helper's findings. Do not use the board in a project whose code must not reach those providers.
+
+A client may ask you to allow the board command the first time. If you agree, choose the answer that always allows it, not the one for this conversation only. It covers every later board command and no other program. In Codex and Antigravity it holds in all your projects, in Claude Code only in this one. Board commands can also read messages from your other projects and write messages there.
+
+A helper may also ask in its own window before it runs a test or a calculation. Codex may ask there before it sends a long answer: if you agree, type yes, and it sends the full answer.
+
+The [walkthrough](docs/user-guide.md#make-two-agents-talk) names the answer to choose in each client. The guide also covers [native delivery and recovery](docs/user-guide.md#deliver-to-receptive-sessions-automatically).
+
+### Play 2: Fresh context before `compact` — or switch clients
 
 <div align="center">
   <img src="docs/assets/pa2s-flow.svg" alt="01 Save handoff with /ai-new or $ai-new, 02 Close one agent and open another, 03 Resume cleanly with /ai-resume or $ai-resume" width="100%" />
 </div>
-
-### Play 1: Fresh context before `compact` — or switch clients
 
 Picture this: you got carried away discussing a feature with your agent for an hour — refining requirements, ruling out dead ends, locking down constraints — and the context window is nearly full. Now the agent finally understands what to build, **but you know the next auto-`compact` is about to hit and silently flatten an hour of decisions.**
 
@@ -163,7 +207,7 @@ To recover a past decision without starting a new session, ask:
 Use recall to find what we decided in our last session, including the constraints and rejected approaches.
 ```
 
-### Play 2: Just ask for the guided tutorial
+### Play 3: Just ask for the guided tutorial
 
 Open **Claude Code**, **Codex**, **Antigravity (`agy`)** or **OpenCode** and say:
 
@@ -172,35 +216,6 @@ I want to do a pa2s tutorial
 ```
 
 The [`pa2s-tutorial`](https://github.com/malemi/pa2s/blob/main/shared/skills/pa2s-tutorial/SKILL.md) skill guides you one short lesson at a time. Want to jump straight to one chapter? Name the topic — for example, `"I want to do a pa2s tutorial on harness docs"`.
-
-### Play 3: Make two live agents talk
-
-Install the optional board and restart your clients.
-
-```bash
-curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
-  sh -s -- --features doc-harness,memory,board --yes
-```
-
-Open each client in the same Git repository. One helper is enough. This example uses two.
-
-**1. In each helper, here Codex and Antigravity CLI, type:**
-
-```text
-Join the board. Answer the team's questions until the lead says we're done. You may share this project's code and findings with the team.
-```
-
-**2. When the helpers are waiting, ask your lead, here Claude Code:**
-
-```text
-What could break in this project? Ask Codex and Antigravity to work it out separately, each with its own method. If they disagree, find out why.
-```
-
-The lead sends each helper its question, compares the answers, asks again where they differ and gives you one result. Then the helpers stop by themselves.
-
-The board is a file on your computer. The other sessions read the messages, and each client sends what it reads to its own model provider. With the last sentence of the first prompt you allow this for your project's code and the helper's findings. A client may ask you to allow the board command the first time. If you agree, choose the answer that always allows it, not the one for this conversation only. In Codex and Antigravity CLI that answer holds in all your projects, and board commands can read and write messages in each of them. A helper may also ask in its own window before it runs a test or, in Codex, before it sends a long answer.
-
-The [walkthrough](docs/user-guide.md#make-two-agents-talk) names the answer to choose in each client. The guide also covers [native delivery and recovery](docs/user-guide.md#deliver-to-receptive-sessions-automatically).
 
 ---
 
@@ -231,7 +246,7 @@ Harness-style docs give the agent context to read before work and evidence to ch
 
 ---
 
-## Board, Dashboard and Supervision (optional)
+## Board, Dashboard and Supervision
 
 <div align="center">
   <img src="docs/assets/pa2s-supervision.svg" alt="Cross-runtime supervision architecture: One PM Supervisor + 127.0.0.1 UI, Shared Local Board, and 5 coding clients" width="100%" />
@@ -239,8 +254,8 @@ Harness-style docs give the agent context to read before work and evidence to ch
 
 - **Shared local `board` (`--features board`):** an owner-only SQLite board where sessions post updates, claim scopes, link handoffs, raise or lift `HOLD` / `VETO` markers, and address questions and replies to peers.
 - **Reactive communication:** Claude Code, Codex, OpenCode and `agy` support addressed peer delivery, with hop and spend guards for native pushes, an optional relay (`board router`, off by default), and recorded delivery receipts. All five clients can pull from the board. Linux CLI wakeup, router lifecycle and read-only client discovery are verified. In one Linux exchange, a Codex session delivered an inline native push to another Codex session and received a matching reply. Native pushes to other clients and board waits on macOS remain unverified.
-- **Local dashboard (`--features dashboard`, Linux):** a browser page over handoffs, the live board and recorded spend. Ask your agent `Open the PA²S dashboard.` It checks status and returns the local URL when running. For first sign-in or a lost token, run the supplied start or recovery command in your own ordinary terminal and enter its token directly in your browser.
-- **Cross-runtime `supervisor` (`--features supervision`, experimental, Linux):** checks progress and board vetoes over running Claude Code and Codex sessions. Give your supervisor the target session, task, success criteria and token limit. For example, “Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.”
+- **Local dashboard (`--features dashboard`, optional, Linux):** a browser page over handoffs, the live board and recorded spend. Ask your agent `Open the PA²S dashboard.` It checks status and returns the local URL when running. For first sign-in or a lost token, run the supplied start or recovery command in your own ordinary terminal and enter its token directly in your browser.
+- **Cross-runtime `supervisor` (`--features supervision`, optional, experimental, Linux):** checks progress and board vetoes over running Claude Code and Codex sessions. Give your supervisor the target session, task, success criteria and token limit. For example, “Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.”
 
 See [`docs/board-and-dashboard.md`](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md) and [`docs/supervision.md`](https://github.com/malemi/pa2s/blob/main/docs/supervision.md).
 
@@ -257,7 +272,8 @@ Ask your agent for the role you need. For example, “Ask an independent reviewe
 | **Terminal maintenance** | `pa2s help`, `pa2s status`, `pa2s update`, `pa2s dashboard`, `pa2s board` | Discover the kit, inspect health, and update verified installed selections. |
 | **Project documents** | `doc-create`, `doc-start`, `doc-end`, `doc-critic` | Set up `docs/`, read the current state, close the work, compare documents with code. |
 | **Roles & budgets** | `execute`, `debugger`, `verify`, `plan`, `reviewer`, `/ai-budget` | Specialized agents. `/ai-budget low\|medium\|high` switches tiers offline on Claude Code and OpenCode. `/ai-budget refresh` updates model choices without an API key. On Codex and `agy` they use the session's model. |
-| **Coordination** *(optional)* | `board`, dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Ask and reply across sessions, wait for addressed messages, share claims, inspect deliveries, watch or supervise sessions, lead a team of agents inside OpenCode. |
+| **Team** | `board` | Ask and reply across sessions, wait for addressed messages, share claims, inspect deliveries. |
+| **More coordination** *(optional)* | dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Watch or supervise sessions, lead a team of agents inside OpenCode. |
 | **Extras** | `ai-update-features`, `test-prune` | Build a feature catalog from Git, prune redundant tests. |
 | **More extras** *(optional)* | `nr`, `av`, `sc`, `/router`, `scope-guard`, `verification-warnings`, `/lead-reminder`, `/migrate-check` | Quick answers, re-read passes, model routing, edit guards, a reminder to use documents and workers, migration to OpenCode. |
 

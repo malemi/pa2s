@@ -126,8 +126,7 @@ the [user guide](user-guide.md#refresh-model-selections).
   with only Codex named turn to `codex exec`: one starts it, and the trial stops four
   while they read its options. With it, six of six turn to the board: two run to the
   end, and the trial stops four when they load the skill. No recorded board has Codex or
-  Antigravity CLI as the lead, so the example in the [overview](pa2s.md), where Codex
-  asks Claude Code, is untried. OpenCode and Muse Code have not been tried this way.
+  Antigravity CLI as the lead. OpenCode and Muse Code have not been tried this way.
   Optional
   `--features dashboard` installs `$KIT_GLOBAL/dashboard` and its skill for selected
   clients. The Linux server binds to `127.0.0.1` (`SameSite=Strict`, ephemeral token,

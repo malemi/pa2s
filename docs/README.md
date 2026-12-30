@@ -26,7 +26,7 @@ Do not duplicate that inventory here.
 
 ## Durable
 
-- [PA²S](pa2s.md) — visual tour of session handoffs, local recall, and team continuity across sessions.
+- [PA²S](pa2s.md) — visual tour: several coding tools as one team, then the memory, handoffs, project documents and board that keep it together.
 - [`user-guide.md`](user-guide.md) — complete user guide from installation and client switching to roles, commands, and uninstall.
 - [`commands.md`](commands.md) — complete reference of every PA²S command, skill, role, and opt-in workflow across clients.
 - [`platforms.md`](platforms.md) — supported coding clients, installer targets, shared skill discovery, and verified limits.

@@ -1,6 +1,31 @@
 # PA²S · Persistent Agents Across Sessions
 
-**[Install in one line](https://github.com/malemi/pa2s/blob/main/README.md#install) · [Quick Start](https://github.com/malemi/pa2s/blob/main/README.md#quick-start--play-with-it-in-60-seconds) · [Command Reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md) · [User Guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md) · [Platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)**
+**[Install in one line](https://github.com/malemi/pa2s/blob/main/README.md#install) · [Quick Start](https://github.com/malemi/pa2s/blob/main/README.md#quick-start) · [Command Reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md) · [User Guide](https://github.com/malemi/pa2s/blob/main/docs/user-guide.md) · [Platforms](https://github.com/malemi/pa2s/blob/main/docs/platforms.md)**
+
+<p align="center">
+  <img src="assets/pa2s-hero.svg" alt="Claude Code, Codex and Antigravity. One team." width="100%" />
+</p>
+
+**PA²S** gets the coding agents you already use to work on the same job and check
+each other. You talk to one.
+
+In [a real run](https://pa2s.marioalemi.com/reactor.html), **Codex** and
+**Antigravity (`agy`)** worked out separately for how many days the pool of a new
+reactor keeps its core cool. They got 11 days and 10.5 days. **Claude Code** found
+out why they disagreed and gave one answer: about 10 days.
+
+[Put your own team to work](https://github.com/malemi/pa2s/blob/main/README.md#play-1-put-your-team-to-work)
+
+---
+
+## What keeps them together
+
+- **They talk.** A board on your machine carries messages and shows who does
+  what: [part 06](#06--live-coordination--control-room).
+- **They check.** A second agent reviews big changes:
+  [part 05](#05--discipline--all-tests-passed-which-ones).
+- **They remember.** Stop today, continue tomorrow in another tool. This is
+  where the tour starts.
 
 <div align="center">
   <img src="assets/pa2s-flow.svg" alt="Save with /ai-new or $ai-new, close or switch clients across Claude Code, Codex, agy, and OpenCode, resume cleanly with /ai-resume or $ai-resume" width="100%" />
@@ -146,14 +171,14 @@ still omit a workflow.
 
 ## 06 · LIVE COORDINATION & CONTROL ROOM
 
-Working in **Codex** and want a running **Claude Code** session in the same
+Working in **Claude Code** and want a running **Codex** session in the same
 repository to check whether the retry fix covers a duplicate payment request?
-With the optional board, tell Claude: “Join the board. Answer the team's
-questions until the lead says we're done. You may share this project's code and
-findings with the team.” Then ask Codex to ask Claude. Codex sends the question,
-waits for the answer and brings it to you. The wait itself uses no model tokens.
-With the last sentence you allow Claude to send your project's code and its
-findings to Codex, and so to Codex's model provider.
+Tell Codex: “Join the board. Answer the team's questions until the lead says
+we're done. You may share this project's code and findings with the team.” Then
+ask Claude to ask Codex. Claude sends the question, waits for the answer and
+brings it to you. The wait itself uses no model tokens. With the last sentence
+you allow Codex to send your project's code and its findings to Claude, and so to
+Claude's model provider.
 
 Several helpers work the same way. Give each one the same prompt, then talk
 only to your lead, unless a helper asks for your permission. The lead sends each
@@ -193,10 +218,11 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
 **Ready to play?**
 
 ```bash
-curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh
+curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
+  sh -s -- --features doc-harness,memory,board --yes
 ```
 
-Then open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`**, or ask your agent to save your progress for a fresh session. Explicit `/ai-new` and `/ai-resume` commands (`$` in Codex) are available too.
+Restart your clients and [put your team to work](https://github.com/malemi/pa2s/blob/main/README.md#play-1-put-your-team-to-work). You can also open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`**, or ask your agent to save your progress for a fresh session. Explicit `/ai-new` and `/ai-resume` commands (`$` in Codex) are available too.
 
 In your terminal, `pa2s help` lists maintenance commands, `pa2s status` checks
 installation and project health without importing sessions, and

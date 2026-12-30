@@ -112,7 +112,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Next
 
-- The [homepage plan](execution-plans/2026-12-30-homepage-shows-the-team.md): publish the README and the page's new sentence about permissions, then run the walkthrough with three clients from the public command.
+- The [homepage plan](execution-plans/2026-12-30-homepage-shows-the-team.md): follow the homepage's own steps from the public install command, once with three clients and once with two, and write what they showed into the [recorded run](reactor.html) and the platform register.
 - The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) has M3 and M4 pending for the session-model roles on Codex and Antigravity CLI.
 
 - Before resuming supervision after upgrading from v9.16.0 or earlier, follow the recovery procedure in the supervision guide across every root sharing the ledger.

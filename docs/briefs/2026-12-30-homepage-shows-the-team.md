@@ -40,7 +40,8 @@ the same time, check each other, and one of them answers to you.
 - **What holds the team together.** The board, the saved decisions and the
   independent reviews get one line each. Continuity is one of them.
 - **Try it.** It says what gets installed. The install command includes the
-  board. The prompts are the ones that worked in the recorded run.
+  board. The prompts are the ones that worked in the recorded run. The first one
+  also gives the user's consent to share the project with the team.
 
 GitHub is the other front door. The README opens with a picture that says “Your
 agent forgot. We didn't.”, introduces a handoff tool and gives a first command
@@ -66,8 +67,9 @@ commit.
 
 ## Constraints
 
-- Keep the visual identity. Use at most 350 visible words, one idea per section,
-  and leave commands, options and limits to the guides.
+- Keep the visual identity. Use at most 360 visible words, ten of them for the
+  sentence that asks the user's consent, one idea per section, and leave commands,
+  options and limits to the guides.
 - Claim only what the recorded run or the [platform register](../platforms.md)
   supports, and say where it was tried. Muse Code is not shown as a teammate.
   Name other companies' products in text only, without their logos.

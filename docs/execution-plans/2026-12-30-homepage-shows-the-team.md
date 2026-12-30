@@ -8,10 +8,10 @@ status: active
 copy, judges every result, closes the documentation and stays free for the
 operator. Workers do the run, the fix, the page, the checks and the reviews.
 
-There are two integrations, in this order. The correction of the board goes to
-`main` from its own branch, with this plan and its brief but no page commit, and
-is released. The page follows from the branch `team-homepage`, rebased on that
-release.
+There are two integrations, in this order. The page goes to `main` as soon as it is
+approved, and says what is true of the released board. The correction of the board,
+the README and the page's new sentences follow together from the branch
+`team-homepage`, as one release.
 
 ## M1 — The real run
 
@@ -153,17 +153,20 @@ Owner: site worker. Depends on the wording settled in M3.
 Owner: lead. The page goes public as soon as M3 is approved. In M1, on 10.0.0 and
 the maintainer's installation, both helpers joined the board and the lead used
 their answers, after their user approved each board command. The page says so
-until M2 is released. Everything below depends on that release.
+until M2 is released.
 
-- Rebase `team-homepage` on `main` after the release.
+- M4 and the page's new sentences describe the corrected board, so they go out in
+  one release with M2: `team-homepage` on top of the board's branch, one closure
+  with `doc-end` and `doc-critic`, then a separate final review.
+- Run the Linux and macOS jobs on the reviewed commit before it reaches `main`. Then
+  integrate by fast-forward, push and start the release at once: its script repeats the
+  whole suite on the exact release commit before it tags.
+- Wait for GitHub Pages, compare the served files with the reviewed ones and repeat
+  the browser check on the public site. The repository description is already set.
 - Carry out acceptance 3 in full on the page's own steps and prompts: its public
   install command, a clean installation, default permissions, once with three
-  clients and once with two.
-- Reconcile the documentation, run `doc-end` with `doc-critic`, then a separate
-  final review.
-- Integrate by fast-forward, push, wait for GitHub Pages, compare the served files
-  with the reviewed ones and repeat the browser check on the public site. Set the
-  repository description and read it back from GitHub.
+  clients and once with two. Write what it showed into the record page and the
+  platform register, then complete this plan.
 - If the public page is broken, correct it, or revert the site commits and check
   the restored page. If the released board command or skill misbehaves, release the previous
   behaviour of both.
