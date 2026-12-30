@@ -159,8 +159,9 @@ until M2 is released.
   one release with M2: `team-homepage` on top of the board's branch, one closure
   with `doc-end` and `doc-critic`, then a separate final review.
 - Run the Linux and macOS jobs on the branch after its last change of code, before it
-  reaches `main`. Then integrate by fast-forward, push and start the release at once:
-  its script repeats the whole suite on the exact release commit before it tags.
+  reaches `main`. Then integrate by fast-forward and push. Both jobs run again on the
+  exact release commit, and the release is tagged only after the lead has seen both
+  pass there.
 - Wait for GitHub Pages, compare the served files with the reviewed ones and repeat
   the browser check on the public site. The repository description is already set.
 - Carry out acceptance 3 in full on the page's own steps and prompts: its public
