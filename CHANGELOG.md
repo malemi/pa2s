@@ -7,6 +7,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v10.1.0 — 2026-12-30
+
 - Start `doc-create` in an empty directory. Choose a project name and confirm
   once to initialize local Git, commit a README on `main` and continue with
   documentation setup. The directory keeps its name and no remote is created.
