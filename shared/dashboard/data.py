@@ -350,14 +350,18 @@ def read_recall(project=None, env=None):
     }
 
 
-def _check_private_file(path, directory=False):
+def _check_private_file(path, directory=False, *, missing_ok=False):
     try:
         info = path.lstat()
     except OSError as error:
+        if missing_ok and isinstance(error, FileNotFoundError):
+            return
         raise DashboardError(f'unreadable path {path}: {error}') from None
     wanted = stat.S_ISDIR if directory else stat.S_ISREG
     if not wanted(info.st_mode) or info.st_uid != os.getuid() or (stat.S_IMODE(info.st_mode) & 0o077):
         raise DashboardError(f'unsafe ownership, type or permissions: {path}')
+    if missing_ok and not info.st_nlink:
+        return  # another process deleted it during the lstat call
     if not directory and info.st_nlink != 1:
         raise DashboardError(f'hard-linked file refused: {path}')
 
@@ -462,9 +466,7 @@ def _read_board_router(base, project=None, delivery_limit=50):
 
     _check_private_file(base, directory=True)
     for suffix in ('', '-wal', '-shm', '-journal'):
-        candidate = Path(str(router_db) + suffix)
-        if candidate.exists() or candidate.is_symlink():
-            _check_private_file(candidate)
+        _check_private_file(Path(str(router_db) + suffix), missing_ok=True)
 
     conn = None
     try:
@@ -565,9 +567,7 @@ def read_board(board_home=None, project=None, recent_limit=30, env=None):
         }
     _check_private_file(base, directory=True)
     for suffix in ('', '-wal', '-shm', '-journal'):
-        candidate = Path(str(db_path) + suffix)
-        if candidate.exists() or candidate.is_symlink():
-            _check_private_file(candidate)
+        _check_private_file(Path(str(db_path) + suffix), missing_ok=True)
     conn = None
     try:
         conn = _open_ro(db_path)

@@ -22,14 +22,18 @@ def _resolve_transport(transport, runtime):
     return transport(runtime) if callable(transport) else transport
 
 
-def _private_board_path(path, directory=False):
+def _private_board_path(path, directory=False, *, missing_ok=False):
     try:
         info = path.lstat()
     except OSError as error:
+        if missing_ok and isinstance(error, FileNotFoundError):
+            return
         raise StoreError(f'unreadable board path {path}: {error}') from None
     wanted = stat.S_ISDIR if directory else stat.S_ISREG
     if not wanted(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         raise StoreError(f'unsafe board ownership, type or permissions: {path}')
+    if missing_ok and not info.st_nlink:
+        return  # another process deleted it during the lstat call
     if not directory and info.st_nlink != 1:
         raise StoreError(f'hard-linked board file refused: {path}')
 
@@ -55,9 +59,7 @@ def _board_active_vetoes(project_path):
             return []
         _private_board_path(base, directory=True)
         for suffix in ('', '-wal', '-shm', '-journal'):
-            candidate = Path(str(db_path) + suffix)
-            if candidate.exists() or candidate.is_symlink():
-                _private_board_path(candidate)
+            _private_board_path(Path(str(db_path) + suffix), missing_ok=True)
         canonical = _canonical_project_fallback(project_path)
         conn = None
         try:

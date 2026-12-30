@@ -130,6 +130,13 @@ class InitializeCLI(unittest.TestCase):
         self.invoke("--name=Example", "--yes", root=child)
         self.assertEqual(list(child.iterdir()), [])
 
+    def test_empty_git_folder_above_the_target_is_no_project(self):
+        marker = self.base / ".git"
+        marker.mkdir()
+        self.assertEqual(self.invoke()["state"], "awaiting-authorization")
+        (marker / "HEAD").write_text("broken")
+        self.assertIn("existing Git project", json.dumps(self.invoke()))
+
     def test_failed_hook_preserves_partial_work(self):
         hook = self.base / "hooks/pre-commit"
         hook.parent.mkdir()

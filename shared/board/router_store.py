@@ -181,24 +181,22 @@ class RouterStore:
 
     def _check_sqlite_files(self):
         for suffix in ('', '-wal', '-shm', '-journal'):
-            candidate = Path(str(self.path) + suffix)
-            if candidate.exists() or candidate.is_symlink():
-                try:
-                    self._private(candidate)
-                except BoardError:
-                    if suffix and not candidate.exists() and not candidate.is_symlink():
-                        continue
-                    raise
+            # Another process can delete a sidecar at any moment. One lstat call decides.
+            self._private(Path(str(self.path) + suffix), missing_ok=True)
 
     @staticmethod
-    def _private(path, directory=False):
+    def _private(path, directory=False, *, missing_ok=False):
         try:
             info = path.lstat()
         except OSError as error:
+            if missing_ok and isinstance(error, FileNotFoundError):
+                return
             raise BoardError(f'unreadable router path {path}: {error}') from None
         wanted = stat.S_ISDIR if directory else stat.S_ISREG
         if not wanted(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
             raise BoardError(f'unsafe ownership, type or permissions: {path}')
+        if missing_ok and not info.st_nlink:
+            return  # another process deleted it during the lstat call
         if not directory and info.st_nlink != 1:
             raise BoardError(f'hard-linked router file refused: {path}')
 

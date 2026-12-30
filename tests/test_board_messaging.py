@@ -1265,6 +1265,53 @@ deliver_entry_inline(home, during, transport_for=lambda _: Interrupted())
         run_router_once(self.board_home, env=self.env, transport_for=lambda _: transport)
         self.assertEqual([sid for sid, _, _ in transport.sent], ['first', 'fourth'])
 
+    def test_every_store_check_skips_only_a_sidecar_that_another_process_deleted(self):
+        """A file that is deleted during lstat has zero links. That is no hard link, but a required file must exist."""
+        from shared.supervision import control
+        from shared.supervision.ledger import Ledger
+        from shared.supervision.store import Store
+        lstat = Path.lstat
+
+        def deleted(leaf, *args, **kwargs):
+            info = tuple(lstat(leaf, *args, **kwargs))
+            return os.stat_result(info[:3] + (0,) + info[4:])
+
+        sidecar, linked = self.repo / 'x.sqlite3-shm', self.repo / 'linked'
+        for check in (BoardStore._private, RouterStore._private, Ledger._private, Store._private,
+                      control._private_board_path, dash_data._check_private_file):
+            with self.subTest(check=f'{check.__module__}.{check.__qualname__}'):
+                check(sidecar, missing_ok=True)
+                with self.assertRaises((OSError, RuntimeError, ValueError)):
+                    check(sidecar)
+                sidecar.touch(mode=0o600)
+                with patch.object(Path, 'lstat', deleted):
+                    check(sidecar, missing_ok=True)
+                    with self.assertRaises((OSError, RuntimeError, ValueError)):
+                        check(sidecar)
+                os.link(sidecar, linked)
+                with self.assertRaisesRegex(Exception, 'hard-linked'):
+                    check(sidecar, missing_ok=True)
+                linked.unlink()
+                sidecar.chmod(0o644)
+                with patch.object(Path, 'lstat', deleted), self.assertRaisesRegex(Exception, 'permissions'):
+                    check(sidecar, missing_ok=True)
+                sidecar.unlink()
+
+    def test_open_survives_a_sidecar_deleted_during_the_check(self):
+        lstat = Path.lstat
+
+        def deleted(leaf, *args, **kwargs):
+            info = lstat(leaf, *args, **kwargs)
+            if leaf.name.endswith('-shm'):
+                return os.stat_result(tuple(info)[:3] + (0,) + tuple(info)[4:])
+            return info
+
+        for store in (BoardStore, RouterStore):
+            with self.subTest(store=store.__name__), store(self.board_home, read_only=False) as first:
+                self.assertTrue(Path(f'{first.path}-shm').exists())
+                with patch.object(Path, 'lstat', deleted), store(self.board_home, read_only=False):
+                    pass
+
     def test_attempt_rate_reservation_counts_delayed_retries_and_concurrent_senders(self):
         proj = str(self.repo.resolve())
         transport = _ControlledTransport()

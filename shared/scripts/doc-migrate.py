@@ -98,10 +98,14 @@ def empty_project(root):
         raise Refusal("init needs an empty directory with a printable path and no hidden files. "
                       "Use doc-create at a committed repository root or retry init in an empty directory.")
     for parent in root.parents:
+        marker = parent / ".git"
         try:
-            (parent / ".git").lstat()
+            if stat.S_ISDIR(marker.lstat().st_mode) and not any(marker.iterdir()):
+                continue  # Git ignores an empty folder of this name, which a client's sandbox can leave behind.
         except FileNotFoundError:
             continue
+        except PermissionError:
+            pass
         raise Refusal(f"inside an existing Git project at {parent}. Retry init outside it.")
     probe = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=root, capture_output=True)
     if probe.returncode == 0:

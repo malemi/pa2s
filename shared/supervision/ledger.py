@@ -185,6 +185,8 @@ class Ledger:
         wanted = stat.S_ISDIR if directory else stat.S_ISREG
         if not wanted(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
             raise LedgerError(f'unsafe ownership, type or permissions: {path}')
+        if missing_ok and not info.st_nlink:
+            return  # another process deleted it during the lstat call
         if not directory and info.st_nlink != 1:
             raise LedgerError(f'hard-linked ledger file refused: {path}')
 
