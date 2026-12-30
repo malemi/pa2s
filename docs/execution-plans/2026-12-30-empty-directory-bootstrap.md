@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Start documentation in an empty directory
 
