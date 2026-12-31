@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,9 @@ EVIDENCE = Path(tempfile.gettempdir()) / 'pa2s/supervisor-m4-install'
 
 class InstallTests(unittest.TestCase):
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp(prefix='supervision-install-')) / 'home'
+        base = Path(tempfile.mkdtemp(prefix='supervision-install-'))
+        self.addCleanup(shutil.rmtree, base)
+        self.home = base / 'home'
         self.home.mkdir()
         self.kit = self.home / '.config/pa2s'
         self.state = self.home / 'state space%percent'

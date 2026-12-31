@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -240,6 +241,7 @@ class ClaudeFixture(Shapes):
         self.stopped.set()
         self.server.close()
         self.thread.join(timeout=2)
+        shutil.rmtree(self.root)
 
 
 class ClaudeTransportTests(unittest.TestCase):
