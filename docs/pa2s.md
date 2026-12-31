@@ -50,7 +50,7 @@ your machine across **Claude Code**, **Codex**, **Antigravity (`agy`)**, and
 What did we decide yesterday about duplicate checkout invoices, and what did I reject?
 ```
 
-Your agent invokes `recall` (a skill on Claude Code, Codex, Antigravity CLI
+Your agent invokes `pa2s-recall` (a skill on Claude Code, Codex, Antigravity CLI
 and OpenCode, with `/pa2s-recall` also available on OpenCode), searches your
 recorded prompts, assistant answers and handoffs from imported sessions, and
 helps you recover prior decisions and rejections even after compaction. A
@@ -210,7 +210,7 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
   existing browser sessions and retains the verified configuration and local data.
   The dashboard alone can read existing supervision tasks and recorded spend.
   Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. *(Inside a single OpenCode workspace, **`/pa2s-settings orchestrator`**
-  runs an in-session engineering lead directly.)*
+  requests the in-session engineering lead. If needed, use Shift+Tab to select Orchestrator.)*
 
 [Explore every command](https://github.com/malemi/pa2s/blob/main/docs/commands.md)
 

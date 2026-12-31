@@ -15,7 +15,7 @@ continuation with executable acceptance, see [persistent goals](#persistent-goal
 ```
 
 Installation is dormant: no cron entry, native session, model turn or dependency
-download. Refresh skill discovery, then ask for `$supervisor` and identify the
+download. Refresh skill discovery, then ask for `$pa2s-supervise` and identify the
 sessions and the intended result. The skill scans the operator's messages into a
 registry, builds the task from them, shows the authority text exactly as Python
 renders it, the operator session and the identities, and creates the task.

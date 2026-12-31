@@ -55,7 +55,7 @@ Code roles receive them in the preloaded `kit-role-rules` skill; OpenCode roles 
 Codex roles carry them in `developer_instructions`; and Antigravity CLI roles carry them inline. Fixed report headers and
 the reviewer's verdict position take precedence over the checklist's
 answer-first wording. This is a model instruction, not a delivery hook. The
-optional `sc` command uses the editable installed checklist; edits to that
+optional `pa2s-settings recheck` action uses the editable installed checklist; edits to that
 copy do not change already generated agents.
 
 ## How a model is chosen
@@ -70,7 +70,7 @@ the rules choose, and both prices. With `--apply` it writes `models.json`; then
 roles rank on intelligence. OpenCode's medium `plan` and `orchestrate` roles
 have a hard ceiling of $6 per million output tokens. If no eligible model meets
 that ceiling, the refresh refuses to write a selection. The installed
-`ai-budget refresh` imports the same resolver and uses the installed
+`pa2s ai-budget refresh` imports the same resolver and uses the installed
 `requirements.json` and `agents.json`. A refreshed OpenCode choice requires
 the routes listed by `opencode models`; if the listing is unavailable, the
 machine retains its previous OpenCode choice and can refresh Claude Code.

@@ -320,9 +320,10 @@ Ask `Save this progress so I can finish it in Codex.` Name your actual next clie
 
 The explicit `/pa2s-save` (Claude Code, Antigravity CLI or OpenCode) or `$pa2s-save` (Codex) command also saves a hand-off. The agent writes a delimited block and tells you to
 start a new session and resume there — filling in its own id on Claude Code
-and Codex (`/pa2s-resume <ID>`, `$pa2s-resume <ID>`), instructing bare
+and Codex when lookup is allowed (`/pa2s-resume <ID>`, `$pa2s-resume <ID>`).
+If lookup is blocked, use bare resume in the same project. It suggests bare
 `/pa2s-resume` by default on Antigravity CLI (with optional `/pa2s-resume <NAME>`
-after `/rename` or `/pa2s-resume <ID>`), and instructing bare `/pa2s-resume` on
+after `/rename` or `/pa2s-resume <ID>`), and bare `/pa2s-resume` on
 OpenCode (where no session id is wired into the kit's exclusion). When the
 next session is another client, say so (`/pa2s-save the next session is Codex`):
 the agent then names that client's step.

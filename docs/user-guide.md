@@ -169,7 +169,7 @@ sessions: a handoff written there is not saved, and `recall` does not find it. S
 
 ---
 
-## 4. Ask about past decisions (`recall`)
+## 4. Ask about past decisions (`pa2s-recall`)
 
 Instead of hunting through old transcripts, ask your agent in plain language:
 
@@ -177,8 +177,8 @@ Instead of hunting through old transcripts, ask your agent in plain language:
 Use recall to find what we decided in our last session, including the constraints and rejected approaches.
 ```
 
-The agent invokes `recall` to search your past prompts, assistant answers,
-and handoffs for that project (and inspect files or commands from matching turns). The installed recall skill routes explicit requests to save or resume earlier work, and a decision-only question remains a search. On OpenCode the explicit `/pa2s-recall` command is also available.
+The agent invokes `pa2s-recall` to search your past prompts, assistant answers,
+and handoffs for that project (and inspect files or commands from matching turns). The installed `pa2s-recall` skill routes explicit requests to save or resume earlier work, and a decision-only question remains a search. On OpenCode the explicit `/pa2s-recall` command is also available.
 
 ### What stays local vs. what goes in Git
 
@@ -617,7 +617,7 @@ Pick the workflow for your client and task:
   an in-session autonomous engineering lead inside OpenCode writing plans
   directly and delegating to `execute` (when `workers` is installed), `verify`
   and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`,
-  `general`, and `scout` through review gates inside one OpenCode workspace.
+  `general`, and `scout` through review gates inside one OpenCode workspace. If needed, select Orchestrator with Shift+Tab and repeat your task.
 - **`pa2s-supervise` (experimental, Linux-only, feature `supervision`):**
   A cron job checks progress and board vetoes over already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`. See [`supervision.md`](https://github.com/malemi/pa2s/blob/main/docs/supervision.md).
 
