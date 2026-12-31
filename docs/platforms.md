@@ -115,28 +115,28 @@ the [user guide](user-guide.md#refresh-model-selections).
   maintainer's logins. The helpers wait within 25 seconds of their prompt. With both of
   them the lead gives its result 7 minutes 13 seconds after the question, and with Codex
   alone, on the question reworded for one helper, after 1 minute 49 seconds. Each helper
-  stops by itself, and Codex's automatic review refuses none of 13 board commands. Each
+  stops by itself, and Codex's automatic review refuses none of 12 board commands. Each
   client asks once whether to trust the folder. Antigravity CLI also asks once about the
-  board and eight times about commands of its own. In a trial with the
-  first run's prompt every client is set to ask. Each one asks once about the board, and
-  that answer covers its status, two replies and three waits. With the skill text that
-  names the providers and the first run's prompt, Codex's automatic review refuses 6 of
-  13 long replies in nine sessions. Four of four approvals in Codex's window send the
-  full reply, three within half a minute and one after more than three minutes. In nine
-  other sessions, whose prompt ends with “You may share this project's code and findings
-  with the team.”, the review refuses 1 of 13. With 13 replies on each side, chance
-  alone gives such a difference about 7 times in 100. These sessions answer a script as
-  the lead. As a helper with that sentence Claude Code has only joined the board and
-  waited. In an interactive run without it and with Codex as the only helper, Codex
-  waits 22 seconds after its prompt. Its one long reply is refused and follows 18
-  seconds after a yes in its window. The lead gives its result 4 minutes 45 seconds
-  after the question, and Codex stops by itself. The skill's description tells a client
-  to look at the board before it starts another tool itself. Without that sentence, five
-  of five Claude Code sessions that get the question with only Codex named turn to
-  `codex exec`: one starts it, and the trial stops four while they read its options.
-  With it, six of six turn to the board: two run to the end, and the trial stops four
-  when they load the skill. No recorded run of the walkthrough has Codex or Antigravity
-  CLI as the lead. OpenCode and Muse Code have not been tried this way.
+  board and eight times about commands of its own. In a trial with the first prompt
+  without its last sentence every client is set to ask. Each one asks once about the
+  board, and that answer covers its status, two replies and three waits. With the skill
+  text that names the providers and the first prompt without its last sentence, Codex's
+  automatic review refuses 6 of 13 long replies in nine sessions. Four of four approvals
+  in Codex's window send the full reply, three within half a minute and one after more
+  than three minutes. In nine other sessions, whose prompt ends with “You may share this
+  project's code and findings with the team.”, the review refuses 1 of 13. With 13 replies
+  on each side, chance alone gives such a difference about 7 times in 100. These sessions
+  answer a script as the lead. As a helper with that sentence Claude Code has only joined
+  the board and waited. In an interactive run without it and with Codex as the only
+  helper, Codex waits 22 seconds after its prompt. Its one long reply is refused and
+  follows 18 seconds after a yes in its window. The lead gives its result 4 minutes 45
+  seconds after the question, and Codex stops by itself. The skill's description tells a
+  client to look at the board before it starts another tool itself. Without that sentence,
+  five of five Claude Code sessions that get the question with only Codex named turn to
+  `codex exec`: one starts it, and the trial stops four while they read its options. With
+  it, six of six turn to the board: two run to the end, and the trial stops four when they
+  load the skill. No recorded run of the walkthrough has Codex or Antigravity CLI as the
+  lead. OpenCode and Muse Code have not been tried this way.
   Optional
   `--features dashboard` installs `$KIT_GLOBAL/dashboard` and its skill for selected
   clients. The Linux server binds to `127.0.0.1` (`SameSite=Strict`, ephemeral token,
