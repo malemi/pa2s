@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 
 # The homepage shows the team
