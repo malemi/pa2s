@@ -7,6 +7,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v11.0.1 — 2026-12-31
+
 - **Shared skill discovery.** If Antigravity CLI lists the Codex supervision skill, the skill explains which clients support it. Use `/pa2s-help` for the actions available in Antigravity CLI.
 
 - **Preserving upgrades from older installations.** PA²S keeps obsolete file records inactive when the directory that replaced them is retired with a verified backup. This fixes a false mixed version and missing `doc-create` files after the v11 rename. If v11.0.0 reported incomplete release provenance for these files, keep the backups in place, preview with `pa2s update --dry-run` and retry with `pa2s update`.
