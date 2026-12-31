@@ -21,9 +21,10 @@ that load skills. Shift+Tab selects its Orchestrator agent when installed.
 
 Codex executed help, status and settings. Claude Code print mode asked for
 a name and Git consent, initialized an empty directory, saved a handoff and
-resumed it by ID in a fresh session after local import. The isolated
-Antigravity CLI installation has 12 applicable actions on disk. Its menu
-requires sign-in and remains unverified. Earlier trials below cover the
+resumed it by ID in a fresh session after local import. Antigravity CLI has 12 applicable actions. On Linux, version 1.6.7 also
+listed Codex's `pa2s-supervise` from the shared skill directory when both
+clients were installed. Supervision is unavailable in Antigravity CLI.
+Use `/pa2s-help` for the supported list. Earlier trials below cover the
 underlying workflows under their original names.
 
 ## Client matrix

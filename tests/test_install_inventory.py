@@ -907,6 +907,59 @@ with budget_lock(kit):
         self.assertTrue(MODULE.receipt_owned(self.kit))
         self.assertIn('Dry-run completed', self.preview())
 
+    def test_genuine_v101_update_keeps_retired_skill_children_superseded(self):
+        source = self.predecessor('v10.1.0') / 'codex/skills/doc-create'
+        parent = self.home / '.agents/skills/doc-create'
+        children = [parent / name for name in ('SKILL.md', 'WORKFLOW.md')]
+        self.kit.mkdir(parents=True)
+        for child in children:
+            asset = source / child.name
+            self.record_copy(child, asset, asset.read_bytes())
+        self.old_install('codex', 'doc-harness', tag='v10.1.0')
+        manifest = self.kit / 'installed.tsv'
+        before = MODULE.manifest_rows(manifest)
+        self.assertTrue(set(children).isdisjoint(MODULE.effective_entries(before)))
+        self.assertEqual(self.inventory()['issues'], [])
+        self.assertIn('Dry-run completed', self.preview())
+        self.run_command('sh', ROOT / 'get.sh', '--preserve-installed', '--yes')
+        rows = MODULE.manifest_rows(manifest)
+        self.assertEqual(rows[:len(before)], before)
+        self.assertFalse(MODULE.exists(parent))
+        self.assertTrue((parent.with_name('pa2s-init') / 'SKILL.md').is_file())
+        entries = MODULE.effective_entries(rows)
+        self.assertEqual(entries[parent][1], 'retired')
+        self.assertTrue(set(children).isdisjoint(entries))
+        self.assertEqual(self.inventory()['issues'], [])
+        self.assertEqual(MODULE.groups(self.inventory()), [('codex', 'doc-harness')])
+        self.assertIn('Dry-run completed', self.preview())
+
+    def test_retired_parent_requires_verified_backup_and_later_directory_copy(self):
+        parent = self.home / '.agents/skills/doc-create'
+        child = parent / 'SKILL.md'
+        backup = self.kit / 'backups/doc-create'
+        backup.mkdir(parents=True)
+        (backup / child.name).write_text('original')
+        previous = ['', 'copy', str(child), '', '', '']
+        directory = ['', 'copy', str(parent), '', '', MODULE.item_digest(backup)]
+        retired = ['', 'retired', str(parent), '', str(backup), '']
+        rows = [previous, directory, retired]
+        self.assertNotIn(child, MODULE.effective_entries(rows))
+        self.assertIn(child, MODULE.effective_entries([directory, previous, retired]))
+        self.assertIn(child, MODULE.effective_entries([*rows, previous]))
+        self.assertIn(child, MODULE.effective_entries([previous, retired]))
+        parent.mkdir(parents=True)
+        self.assertIn(child, MODULE.effective_entries(rows))
+        parent.rmdir()
+        moved = backup.with_name('moved')
+        backup.rename(moved)
+        self.assertIn(child, MODULE.effective_entries(rows))
+        backup.symlink_to(moved)
+        self.assertIn(child, MODULE.effective_entries(rows))
+        backup.unlink()
+        moved.rename(backup)
+        (backup / child.name).write_text('modified')
+        self.assertIn(child, MODULE.effective_entries(rows))
+
     def test_genuine_full_legacy_with_superseded_nested_records(self):
         self.bootstrap_predecessor('all', 'all')
         manifest = self.kit / 'installed.tsv'

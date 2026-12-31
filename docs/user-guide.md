@@ -735,7 +735,12 @@ managed destination and retry after reconciling its contents. Check
 
   The latest bootstrap reads the existing ownership history, even if an
   earlier release did not write an installation receipt. A verified later
-  owned copy directory supersedes older nested asset records. Later child
+  owned copy directory supersedes older nested asset records. After
+  retirement, that rule still applies if the directory is absent and its
+  recorded backup verifies against the last copy. If v11.0.0 reports
+  incomplete release provenance with obsolete files under `doc-create`,
+  keep the backup in place. Preview `pa2s update --dry-run` and retry
+  `pa2s update` with v11.0.1 or later. Later child
   records, actual ownership conflicts, historical backups and the raw
   manifest are preserved. For a legacy global dashboard installation, the
   inventory recognizes complete ordered installer feature blocks in the

@@ -5,6 +5,10 @@ description: Drive explicitly connected Codex sessions toward verified task comp
 
 # Persistent supervisor
 
+This entry is for Codex only. If another client discovers it through
+`~/.agents/skills`, explain that supervision requires Codex or Claude Code
+and return without reading state or running commands.
+
 GOAL EVENT: `PA2S_GOAL_EVENT` uses the protected client/socket from the event.
 Read POLICY.md and COMMANDS.md protected-goal sections; inspect current generation,
 report evidence and request acceptance. Python owns continuation and completion.

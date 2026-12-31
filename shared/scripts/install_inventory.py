@@ -107,7 +107,13 @@ def unchanged(path: Path, entry: list[str]) -> bool:
 
 def effective_entries(rows: list[list[str]]) -> dict[Path, list[str]]:
     """Last records, with descendants superseded by verified directory copies."""
-    positions = {Path(row[2]): index for index, row in enumerate(rows)}
+    positions = {}
+    predecessors = {}
+    for index, row in enumerate(rows):
+        destination = Path(row[2])
+        if row[1] == 'retired':
+            predecessors[destination] = positions.get(destination, -1)
+        positions[destination] = index
     directories = {}
     result = {}
     for path, index in positions.items():
@@ -116,11 +122,20 @@ def effective_entries(rows: list[list[str]]) -> dict[Path, list[str]]:
             result[path] = row
             continue
         for parent in path.parents:
-            later = positions.get(parent, -1)
+            latest = positions.get(parent, -1)
+            if latest <= index:
+                continue
+            retired = rows[latest][1] == 'retired'
+            later = predecessors[parent] if retired else latest
             if later <= index or rows[later][1] != 'copy':
                 continue
             if parent not in directories:
-                directories[parent] = parent.is_dir() and unchanged(parent, rows[later])
+                candidate = parent
+                if retired:
+                    if exists(parent) or not rows[latest][4]:
+                        continue
+                    candidate = Path(rows[latest][4])
+                directories[parent] = candidate.is_dir() and unchanged(candidate, rows[later])
             if directories[parent]:
                 break
         else:

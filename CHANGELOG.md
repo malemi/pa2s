@@ -7,6 +7,10 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+- **Shared skill discovery.** If Antigravity CLI lists the Codex supervision skill, the skill explains which clients support it. Use `/pa2s-help` for the actions available in Antigravity CLI.
+
+- **Preserving upgrades from older installations.** PA²S keeps obsolete file records inactive when the directory that replaced them is retired with a verified backup. This fixes a false mixed version and missing `doc-create` files after the v11 rename. If v11.0.0 reported incomplete release provenance for these files, keep the backups in place, preview with `pa2s update --dry-run` and retry with `pa2s update`.
+
 ## v11.0.0 — 2026-12-31
 
 - **Breaking change to chat commands.** Type `$pa2s-` in Codex or `/pa2s-` in Claude Code, OpenCode or Antigravity CLI. Choose from twelve actions according to your client and installed features. The two developer tools remain separate as `pa2s-update-features` and `pa2s-test-prune`.
