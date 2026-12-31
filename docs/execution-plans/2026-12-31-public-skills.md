@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 # Public skills and upgrade to PA²S 11
 
