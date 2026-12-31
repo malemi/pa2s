@@ -7,6 +7,8 @@ Release, after an optional first line naming the commit.
 
 ## Unreleased
 
+## v11.0.0 — 2026-12-31
+
 - **Breaking change to chat commands.** Type `$pa2s-` in Codex or `/pa2s-` in Claude Code, OpenCode or Antigravity CLI. Choose from twelve actions according to your client and installed features. The two developer tools remain separate as `pa2s-update-features` and `pa2s-test-prune`.
 - Use `pa2s-init` for project setup, `pa2s-save` and `pa2s-resume` for handoffs, `pa2s-models` for role budgets and `pa2s-settings` for specialist controls. See the [complete name mapping](https://github.com/malemi/pa2s/blob/v11.0.0/docs/commands.md#moving-from-earlier-releases). Natural requests still work.
 - The Claude model router is retired. Remove `router` from explicit install selections. The board relay, role budgets and stored sessions are independent.
