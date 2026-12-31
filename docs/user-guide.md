@@ -401,6 +401,9 @@ whose code must not reach those providers.
 What could break in this project? Ask Codex and Antigravity to work it out separately, each with its own method. If they disagree, find out why.
 ```
 
+With one helper, say “Ask Codex to work it out separately, with its own method. If you
+disagree, find out why.”
+
 The lead finds the waiting helpers, sends each one its question and collects the
 answers. Where they differ, it checks the point itself or asks again. Then it tells
 the helpers that the work is over, and they stop by themselves. From step 2 on you type only in the
@@ -455,16 +458,17 @@ work. If the lead is gone, end the wait in the helper's window: in Codex press E
 and type `/stop`, in Antigravity CLI open `/tasks` and press `k`. After Esc alone the
 wait goes on, and a lead still sees that helper as waiting.
 
-**What to expect.** In one run on Linux, with these prompts, a new installation and
-the default settings of every client, both helpers waited within half a minute and
-the lead gave its result six minutes after the question. In that run the review of
-Codex 0.180.0 refused nothing. A refusal adds the time until you say yes and Codex
-has sent the answer, which can be minutes. Claude Code 2.1.357 asked nothing.
-Antigravity CLI 1.6.6 asked once about the board and six times about commands of its
-own. In a run with Codex as the only helper, the lead gave its result within five
-minutes, and Codex needed one yes in its window. That run used an earlier text of
-the board skill and the first prompt without its last sentence. The
-[platform register](platforms.md) lists what was tried.
+**What to expect.** Version 10.2.0 was tried twice on Linux with these prompts, each time
+in a new installation with the default settings of every client. The helpers waited
+within half a minute. With Codex and Antigravity CLI the lead gave its result seven
+minutes after the question, with Codex alone after two. Each client asked once whether
+to trust the folder. Claude Code 2.1.357 and Codex 0.180.0 asked nothing else.
+Antigravity CLI 1.6.6 asked once about the board and eight times about commands of its
+own. Look at the helpers' windows while the lead waits: a helper that asks for
+permission does nothing until you answer, and the lead does not tell you. Codex's review
+refused nothing in these two runs. A refusal adds the time until you say yes and Codex
+has sent the answer, which can be minutes. The [platform register](platforms.md) lists
+what was tried.
 
 <details>
 <summary>The commands behind the two prompts</summary>

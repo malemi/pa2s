@@ -104,11 +104,22 @@ on that time, and try it with Codex's automatic review.
 
 ## OPEN — a service that stops can look like a refused file
 
-**Logged**: 2026-12-30. `shared/board/router.py` and `shared/dashboard/data.py` check
-`router.json` and then read it, and `shared/dashboard/server.py` does the same with
-`server.json`. If the router or the dashboard stops at that instant, the file is gone or
-has zero links, and the reader can report a refused file. Closing it: treat a file that
-vanishes during the check as a stopped service.
+**Logged**: 2026-12-30. `shared/board/router.py`, `shared/board/router_store.py`
+(when it upgrades an old store) and `shared/dashboard/data.py` check `router.json` and
+then read it, and `shared/dashboard/server.py` does the same with `server.json`. If the
+router or the dashboard stops at that instant, the file is gone or has zero links, and
+the reader can report a refused file. Closing it: treat a file that vanishes during the
+check as a stopped service.
+
+## OPEN — a lead that waits does not say where its user is needed
+
+**Logged**: 2026-12-31. A board helper that asks for permission does so in its own window
+and does nothing until its user answers. In a run with 10.2.0 the window of the Claude
+Code lead said for four minutes that it was waiting for Antigravity CLI, which asked for
+permission five times in that time. The homepage, the README and the guide say beforehand
+that a tool may ask in its own window. Closing it: in step 3 of “Lead the team” in the
+board skill, make the lead name the session it waits for and say that it may be asking for
+permission there, and try this with a helper that asks.
 
 ## Oversized docs — reviewed
 

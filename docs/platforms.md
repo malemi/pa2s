@@ -109,7 +109,15 @@ the [user guide](user-guide.md#refresh-model-selections).
   Claude Code shows no permission request, and Codex's automatic review refuses nothing.
   Antigravity CLI asks once about the board and six times about commands of its own. The
   first run uses a skill text that does not name the model providers and a first prompt
-  without its last sentence. The second uses the texts as they are. In a trial with the
+  without its last sentence. The second uses the texts as they are. Two more runs follow
+  the homepage's steps with the published 10.2.0: its public install command, a new
+  installation each time, default settings, the same versions and models, and the
+  maintainer's logins. The helpers wait within 25 seconds of their prompt. With both of
+  them the lead gives its result 7 minutes 13 seconds after the question, and with Codex
+  alone, on the question reworded for one helper, after 1 minute 49 seconds. Each helper
+  stops by itself, and Codex's automatic review refuses none of 13 board commands. Each
+  client asks once whether to trust the folder. Antigravity CLI also asks once about the
+  board and eight times about commands of its own. In a trial with the
   first run's prompt every client is set to ask. Each one asks once about the board, and
   that answer covers its status, two replies and three waits. With the skill text that
   names the providers and the first run's prompt, Codex's automatic review refuses 6 of

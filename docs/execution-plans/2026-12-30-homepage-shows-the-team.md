@@ -153,7 +153,8 @@ Owner: site worker. Depends on the wording settled in M3.
 Owner: lead. The page goes public as soon as M3 is approved. In M1, on 10.0.0 and
 the maintainer's installation, both helpers joined the board and the lead used
 their answers, after their user approved each board command. The page says so
-until M2 is released.
+until M2 is released. Done: the page and 10.2.0 are public, and both runs of
+acceptance 3 passed at the first attempt ([platform register](../platforms.md)).
 
 - M4 and the page's new sentences describe the corrected board, so they go out in
   one release with M2: `team-homepage` on top of the board's branch, one closure

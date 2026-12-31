@@ -27,7 +27,7 @@ Session recording and `recall` ([contract](memory.md)) are active on the maintai
 
 Missing or incompatible kit helper diagnostics in session workflows supply the [published update command](documentation-harness.md#profile-and-version-handshake); a repository protocol upgrade remains explicit. `doc-end` takes about 10 KB of instructions, retains exact approved artifacts and reports, and settles each open operator message of the session in a document, as nothing durable, or left open with its reference here ([contract](documentation-harness.md#reconciliation-evidence-and-baseline)). The ordinary-task paths have native evidence for a substantial Claude Code journey, a Codex documentation-only closure, and an Antigravity interactive fast path in their recorded modes. The loaded v9 root instructions are a prerequisite; configuration-specific limits and the explicit fallback are in the [runtime register](harness-runtime-support.md#ordinary-task-evidence).
 
-The [homepage](index.html) shows Claude Code, Codex and Antigravity working as one team on one question, with quotations from a [recorded run](reactor.html) on 10.0.0. The [platform register](platforms.md) distinguishes native trials from simulated coverage. The [user guide](user-guide.md#make-two-agents-talk) holds the full board setup and prompts.
+The [homepage](index.html) shows Claude Code, Codex and Antigravity working as one team on one question, with quotations from a [recorded run](reactor.html) on 10.0.0. Its steps pass on Linux with the published 10.2.0, once with two helpers and once with Codex alone. The [platform register](platforms.md) distinguishes native trials from simulated coverage. The [user guide](user-guide.md#make-two-agents-talk) holds the full board setup and prompts.
 
 The [supervision project-root contract](execution-plans/2026-12-28-supervision-project-root-validation.md) aligns task identity with the effective board resolver. Invalid Git ancestors cannot redirect a task. Existing incorrect identities require explicit operator-provided correction. Retained supervision updates require verified resolver and cron dependencies.
 
@@ -49,7 +49,7 @@ submission, and retains an unresolved receipt for ambiguous outcomes.
 installs dormant with loop, rate, `veto`, and fail-closed token-spend guards.
 Stop previous-version board router/wait processes and finish in-flight
 pushes before a writer transactionally upgrades v1 router state.
-The two prompts of the [board walkthrough](user-guide.md#make-two-agents-talk) pass on Linux in the interactive interfaces of a Claude Code lead with Codex and Antigravity CLI helpers. With Codex as the only helper they have been tried only without the first prompt's last sentence, “You may share this project's code and findings with the team.”, and pass. With that sentence Codex's automatic review holds back 1 of 13 long answers until its user says yes, instead of 6 of 13 ([measurements](platforms.md)). New users have not tried the walkthrough. Headless evidence with other prompts covers Codex and Claude Code, including a lead and two waiting peers. A separate Linux Codex-to-Codex exchange has one confirmed inline delivery and a matching board reply.
+The two prompts of the [board walkthrough](user-guide.md#make-two-agents-talk) pass on Linux in the interactive interfaces of a Claude Code lead, with Codex and Antigravity CLI as helpers and with Codex alone. Codex's automatic review can hold back a long answer until its user says yes: 1 of 13 when the first prompt ends with “You may share this project's code and findings with the team.”, 6 of 13 without it ([measurements](platforms.md)). New users have not tried the walkthrough. Headless evidence with other prompts covers Codex and Claude Code, including a lead and two waiting peers. A separate Linux Codex-to-Codex exchange has one confirmed inline delivery and a matching board reply.
 Standalone `--features board` installs ledger and native transport helpers
 without `supervision/store.py`, and dashboard `/api/board` projects redacted
 router/presence/delivery state strictly read-only. Dashboard supervision
@@ -99,6 +99,7 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 - Muse Code loads the kit's shared skills, `board` included; none has been tried there, and it has no session reader or runtime hooks ([platform register](platforms.md)).
 - A retained v9.24.0 board symlink with the old launcher can fail uninstall because its old CLI lacks `router`; the same board refresh selection is present in published v9.28.0. Explicit board recovery for this older combination is unverified ([probe results](execution-plans/2026-12-28-supervision-project-root-validation.md#progress)).
 - A board helper that missed the lead's goodbye receives it when it joins again, before a newer question, and stops. Its user has to type the prompt again ([cause and a tried correction](harness-backlog.md)).
+- A lead that waits for a helper does not say that the helper may be asking for permission in its own window ([backlog](harness-backlog.md)).
 - The server-default compaction point and long-session behavior on agy remain unverified.
 - Live mixed-runtime supervision peer turns, native board pushes to Claude Code, OpenCode or `agy`, macOS `kqueue` `board wait` execution, convergence-review park challenges, spend-ceiling stops, task conclusions, and live Codex `turn/interrupt` remain unexercised end-to-end (`thread/list` in sandboxed probes and Claude reads without an active root session fail explicitly; bypassed Claude sessions hold kit messages for approval).
 - On Codex, memory hooks are terminal-observed only; split resumed sessions remain unobserved, and `/hooks` re-trusts changed definitions without content verification in `recall status`.
@@ -112,7 +113,6 @@ and names one that is not UTF-8 ([contract](documentation-harness.md)).
 
 ## Next
 
-- The [homepage plan](execution-plans/2026-12-30-homepage-shows-the-team.md): follow the homepage's own steps from the public install command, once with three clients and once with two, and write what they showed into the [recorded run](reactor.html) and the platform register.
 - The [model selection plan](execution-plans/2026-12-16-unified-role-model-selection.md) has M3 and M4 pending for the session-model roles on Codex and Antigravity CLI.
 
 - Before resuming supervision after upgrading from v9.16.0 or earlier, follow the recovery procedure in the supervision guide across every root sharing the ledger.
