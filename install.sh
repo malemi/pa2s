@@ -1811,7 +1811,7 @@ retire_item() { # $1=destination $2=the source the kit shipped it from — under
       note "  retired record $dst (already absent)"
       return
     fi
-    if ! unchanged_installed_item "$dst"; then
+    if ! PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/install_inventory.py" owns --retiring --kit "$KIT_GLOBAL" --source "$dst"; then
       echo "Update refused: retired asset $dst changed after preview; preserved." >&2; exit 1
     fi
   fi

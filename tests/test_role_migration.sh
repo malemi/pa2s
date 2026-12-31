@@ -39,6 +39,10 @@ KEPT=("$MODIFIED" "${LOOSE_DST[@]}")          # what it must leave, and list
 FOREIGN=(electron-app-specialist ipc-contract-reviewer python-engine-specialist release-engineer)
 LEADS=(agents/build.md agents/plan.md agents/reviewer.md agents/orchestrator.md commands/orchestrator.md)
 SKILL=.config/opencode/skills/orchestrator
+COMMAND=.config/opencode/commands/orchestrator.md
+PRIVATE=.config/pa2s/actions/opencode/orchestrator
+LEGACY=("$COMMAND" "$SKILL")
+ALL_RETIRED=("${RETIRED_KIT[@]}" "${LEGACY[@]}")
 
 # Commits that added or changed a repository path, oldest first.
 versions() { git -C "$KIT_DIR" log --all --format=%H --diff-filter=AM --reverse -- "$1"; }
@@ -132,6 +136,15 @@ assert_kept() { # $1 = home, $2 = output, $3 = case
   done
 }
 
+assert_private() {
+  local h="$1" d
+  for d in "${LEGACY[@]}"; do
+    [[ ! -e "$h/$d" && ! -L "$h/$d" ]] || fail "$h: legacy $d is still there"
+  done
+  cmp "$KIT_DIR/opencode/commands/orchestrator.md" "$h/$PRIVATE.md" || fail "$h: missing private command"
+  diff -r "$KIT_DIR/opencode/skills/orchestrator" "$h/$PRIVATE" || fail "$h: missing private skill"
+}
+
 # One pristine home to compare against; every case seeds its own.
 seed "$TEST_ROOT/pristine"
 if diff -rq "$KIT_DIR/opencode/skills/orchestrator" "$TEST_ROOT/pristine/$SKILL" >/dev/null; then
@@ -151,6 +164,17 @@ assert_kept "$home" "$out" skip
 [[ -z "$(retired_lines "$home")" ]] || fail "skip: recorded a retirement"
 echo "skip lists the kit's retired files and changes none: PASS"
 
+home="$TEST_ROOT/edited-orchestrator" ; seed "$home"
+printf 'Operator notes.\n' > "$home/$SKILL/notes.md"
+before="$(state "$home" "${SEEDED[@]}")"
+if out="$(HOME="$home" "$KIT_DIR/install.sh" --environment opencode --features orchestration \
+  --mode copy --on-exist overwrite --yes 2>&1)"; then
+  fail "overwrite: accepted an edited legacy skill"
+fi
+has "$out" "modified or foreign asset: $home/$SKILL" "edited skill"
+[[ "$(state "$home" "${SEEDED[@]}")" == "$before" ]] || fail "edited skill: changed seeded files"
+echo "an edited legacy orchestrator skill prevents retirement: PASS"
+
 # ── overwrite: the kit's retired files go, and nothing is backed up ────────
 home="$TEST_ROOT/overwrite" ; seed "$home"
 dry="$(run_install "$home" overwrite --dry-run)"
@@ -160,15 +184,15 @@ for d in "${OC_KIT[@]}"; do has "$dry" "$(line remove "$home/$d")  (shipped in "
 assert_kept "$home" "$dry" dry-run
 [[ -z "$(retired_lines "$home")" ]] || fail "dry-run: wrote the install log"
 out="$(run_install "$home" overwrite)"
-for d in "${RETIRED_KIT[@]}"; do
+for d in "${ALL_RETIRED[@]}"; do
   [[ ! -e "$home/$d" && ! -L "$home/$d" ]] || fail "overwrite: $d is still there"
   has "$out" "$(line remove "$home/$d") (retired)" overwrite
 done
 no_bak_in_scan_paths "$home"
 [[ ! -e "$home/.config/pa2s/backups" ]] || fail "overwrite: made a backup"
-diff -r "$KIT_DIR/opencode/skills/orchestrator" "$home/$SKILL" >/dev/null || fail "overwrite: the new orchestrator skill is not installed"
+assert_private "$home"
 assert_kept "$home" "$out" overwrite
-[[ "$(retired_lines "$home" | wc -l)" -eq "${#RETIRED_KIT[@]}" ]] || fail "overwrite: expected one log line per retirement"
+[[ "$(retired_lines "$home" | wc -l)" -eq "${#ALL_RETIRED[@]}" ]] || fail "overwrite: expected one log line per retirement"
 # A second run finds nothing more of the kit's to retire.
 again="$(run_install "$home" overwrite)"
 if grep -q '(retired)$' <<< "$again"; then fail "overwrite: a second run retired again"; fi
@@ -187,9 +211,9 @@ dry="$(run_install "$home" backup --dry-run)"
 unchanged "$home" "${SEEDED[@]}" || fail "backup dry-run: a seeded file changed"
 no_bak_in_scan_paths "$home"
 [[ ! -e "$home/.config/pa2s/backups" ]] || fail "backup dry-run: made a backup"
-for d in "${RETIRED_KIT[@]}"; do has "$dry" "$(line backup "$home/$d") -> $home/$d.bak  (" "backup dry-run"; done
+for d in "${RETIRED_KIT[@]}" "$COMMAND"; do has "$dry" "$(line backup "$home/$d") -> $home/$d.bak  (" "backup dry-run"; done
 out="$(run_install "$home" backup)"
-for d in "${RETIRED_KIT[@]}"; do
+for d in "${RETIRED_KIT[@]}" "$COMMAND"; do
   [[ ! -e "$home/$d" && ! -L "$home/$d" ]] || fail "backup: $d is still there"
   [[ "$(state "$home" "$d.bak" | sed 's#\.bak # #')" == "$(state "$TEST_ROOT/pristine" "$d")" ]] \
     || fail "backup: $d.bak is not the file that was there"
@@ -200,7 +224,7 @@ assert_kept "$home" "$out" backup
 moved="$home/.config/pa2s/backups/$SKILL"
 [[ ! -e "$home/$SKILL.bak" && ! -L "$home/$SKILL.bak" ]] || fail "backup: the skill's backup is where OpenCode loads skills"
 diff -r "$TEST_ROOT/pristine/$SKILL" "$moved" >/dev/null || fail "backup: the old skill is not at $moved"
-diff -r "$KIT_DIR/opencode/skills/orchestrator" "$home/$SKILL" >/dev/null || fail "backup: the new skill is not installed"
+assert_private "$home"
 last_bak="$(D="$home/$SKILL" awk -F'\t' '$3 == ENVIRON["D"] { b = $5 } END { print b }' "$home/.config/pa2s/installed.tsv")"
 [[ "$last_bak" == "$moved" ]] || fail "backup: the install log records the skill's backup as '$last_bak'"
 # These optional debug subcommands belong to OpenCode 1, not the v2 API.
@@ -209,27 +233,26 @@ if command -v opencode >/dev/null 2>&1 &&
   mkdir -p "$home/work"
   (cd "$home/work" && HOME="$home" opencode debug skill --print-logs \
     > "$TEST_ROOT/skills.json" 2> "$TEST_ROOT/skills.log") || fail "opencode debug skill failed"
-  python3 - "$TEST_ROOT/skills.json" "$home/$SKILL/SKILL.md" <<'EOF' || fail "backup: OpenCode does not load exactly one orchestrator skill, the new one"
+  python3 - "$TEST_ROOT/skills.json" <<'EOF' || fail "backup: OpenCode still loads an orchestrator skill"
 import json, sys
 found = [s["location"] for s in json.load(open(sys.argv[1])) if s["name"] == "orchestrator"]
-sys.exit(0 if found == [sys.argv[2]] else 1)
+sys.exit(1 if found else 0)
 EOF
-  # OpenCode keeps one of two same-named skills, and not always the same one,
-  # so the list alone cannot show that the old skill is out of reach. Its
-  # warning does: it names every duplicate it found. doc-critic, installed for
-  # both runtimes, is always one, so the warning's form is checked on it first.
   grep 'duplicate skill name' "$TEST_ROOT/skills.log" | grep -q 'name=doc-critic ' \
     || fail "OpenCode no longer logs a duplicate skill in the form this test reads"
   if grep 'duplicate skill name' "$TEST_ROOT/skills.log" | grep -q 'name=orchestrator '; then
     fail "backup: OpenCode found a second orchestrator skill"
   fi
-  echo "OpenCode loads one orchestrator skill, the new one: PASS"
+  echo "OpenCode keeps the private orchestrator out of discovery: PASS"
 else
   echo "SKIP: OpenCode 1 debug skill probe is unavailable for this client; filesystem migration checks still run"
 fi
 # The install log is enough to undo the migration, backups included.
 HOME="$home" "$KIT_DIR/uninstall.sh" --yes --restore-backups >/dev/null
 unchanged "$home" "${SEEDED[@]}" || fail "uninstall --restore-backups did not restore the seeded files"
+for d in "$PRIVATE" "$PRIVATE.md"; do
+  [[ ! -e "$home/$d" && ! -L "$home/$d" ]] || fail "uninstall left $d"
+done
 no_bak_in_scan_paths "$home"
 echo "backup moves the kit's retired files aside, and uninstall restores them: PASS"
 
@@ -288,19 +311,23 @@ echo "a copy the install log records is the kit's, edited or not: PASS"
 home="$TEST_ROOT/symlink"
 cmd="$home/.claude/commands/doc-start.md"
 unchanged_cmd="$home/.claude/commands/doc-end.md"
+active_skill=.config/opencode/skills/pa2s-help
 foreign_skill="$TEST_ROOT/foreign-skill"
 foreign_cmd="$TEST_ROOT/foreign-command.md"
 mkdir -p "$(dirname "$home/$SKILL")" "$(dirname "$cmd")" "$foreign_skill"
 printf 'An operator skill.\n' > "$foreign_skill/SKILL.md"
 printf 'An operator command.\n' > "$foreign_cmd"
 ln -s "$foreign_skill" "$home/$SKILL"
+ln -s "$foreign_skill" "$home/$active_skill"
 ln -s "$foreign_cmd" "$cmd"
 for on_exist in skip backup; do
   HOME="$home" "$KIT_DIR/install.sh" --environment both --features doc-harness,orchestration,workers \
     --mode symlink --on-exist "$on_exist" --yes >/dev/null 2>&1 || fail "symlink install --on-exist $on_exist failed"
 done
 no_dir_bak_in_scan_paths "$home"
-moved="$home/.config/pa2s/backups/$SKILL"
+[[ "$(readlink "$home/$SKILL")" == "$foreign_skill" ]] || fail "symlink backup: moved an unowned legacy link"
+[[ "$(readlink "$home/$PRIVATE")" == "$KIT_DIR/opencode/skills/orchestrator" ]] || fail "symlink backup: missing private skill"
+moved="$home/.config/pa2s/backups/$active_skill"
 [[ -L "$moved" && "$(readlink "$moved")" == "$foreign_skill" ]] \
   || fail "symlink backup: the skill's link is not at $moved"
 [[ -L "$cmd.bak" && "$(readlink "$cmd.bak")" == "$foreign_cmd" ]] \
@@ -314,7 +341,8 @@ out="$(printf 'y\n' | HOME="$home" "$KIT_DIR/uninstall.sh" --restore-backups)"
 [[ -L "$cmd.bak" ]] || fail "uninstall lost the backup it could not restore"
 has "$out" "backup stays at $cmd.bak: $cmd holds a file the kit did not put there" "uninstall preview"
 has "$out" "KEPT backup  $cmd.bak" uninstall
-[[ -L "$home/$SKILL" && "$(readlink "$home/$SKILL")" == "$foreign_skill" ]] \
+[[ "$(readlink "$home/$SKILL")" == "$foreign_skill" ]] || fail "uninstall changed an unowned legacy link"
+[[ -L "$home/$active_skill" && "$(readlink "$home/$active_skill")" == "$foreign_skill" ]] \
   || fail "uninstall did not restore the skill's link from $moved"
 [[ ! -e "$unchanged_cmd" && ! -L "$unchanged_cmd" ]] \
   || fail "uninstall left an unchanged manifest-owned link"
@@ -330,13 +358,14 @@ home="$TEST_ROOT/claude-only" ; seed "$home"
 out="$(HOME="$home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
   --mode symlink --on-exist overwrite --yes 2>&1)" || fail "claude-only install failed: $out"
 for d in "${CC_DST[@]}"; do [[ ! -e "$home/$d" && ! -L "$home/$d" ]] || fail "claude-only: $d is still there"; done
-unchanged "$home" "${OC_DST[@]}" "${LOOSE_DST[@]}" || fail "claude-only: changed OpenCode's files"
-not_listed "$out" "$home" claude-only "${OC_DST[@]}" "${LOOSE_DST[@]}"
+unchanged "$home" "${OC_DST[@]}" "${LOOSE_DST[@]}" "${LEGACY[@]}" || fail "claude-only: changed OpenCode's files"
+not_listed "$out" "$home" claude-only "${OC_DST[@]}" "${LOOSE_DST[@]}" "${LEGACY[@]}"
 home="$TEST_ROOT/opencode-only" ; seed "$home"
 out="$(HOME="$home" "$KIT_DIR/install.sh" --environment opencode --features orchestration,workers \
   --mode copy --on-exist overwrite --yes 2>&1)" || fail "opencode-only install failed: $out"
 for d in "${OC_KIT[@]}"; do [[ ! -e "$home/$d" ]] || fail "opencode-only: $d is still there"; done
 unchanged "$home" "${CC_DST[@]}" || fail "opencode-only: changed Claude Code's files"
+assert_private "$home"
 not_listed "$out" "$home" opencode-only "${CC_DST[@]}"
 echo "an install for one runtime retires and lists only that runtime's files: PASS"
 
@@ -351,7 +380,8 @@ for d in "${OC_KIT[@]}"; do has "$out" "$(line found "$home/$d")  (shipped in " 
 has "$out" "A runtime's retired files go only in a run that installs its role agents." no-roles
 has "$out" "for OpenCode workers, with orchestration if its leads are installed." no-roles
 has "$out" "Retired names: ${#RETIRED_KIT[@]} file(s) the kit once installed are still in place" no-roles
-[[ -z "$(retired_lines "$home")" ]] || fail "no-roles: recorded a retirement"
+assert_private "$home"
+[[ "$(retired_lines "$home" | wc -l)" -eq "${#LEGACY[@]}" ]] || fail "no-roles: expected only legacy orchestration retirements"
 # The shape of M6's second command: OpenCode's doc-harness, a feature that
 # ships agents on Claude Code and only the OpenCode verify prerequisite.
 home="$TEST_ROOT/doc-harness-only" ; seed "$home"
@@ -372,6 +402,6 @@ if HOME="$home" "$KIT_DIR/install.sh" --environment both --features doc-harness,
   echo "SKIP: this user writes into an unwritable directory, so a failed install cannot be staged"
 else
   chmod u+w "$home/.config/pa2s"
-  unchanged "$home" "${RETIRED_KIT[@]}" || fail "a failed install retired files"
+  unchanged "$home" "${ALL_RETIRED[@]}" || fail "a failed install retired files"
   echo "a failed install retires nothing: PASS"
 fi

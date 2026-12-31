@@ -635,6 +635,16 @@ See the [name mapping](commands.md#moving-from-earlier-releases) for saved
 prompts. Existing protocol v9 projects need no setup change. The Claude
 model router is retired. Remove `router` from explicit feature lists.
 The separate board relay and role budgets remain available.
+
+For old OpenCode installations that logged the orchestrator command and
+skill as copies without content digests, a direct install from a Git
+checkout can verify them against versions shipped at the same paths.
+An archive lacks that history. If the check refuses an asset, preserve
+the file or directory outside the installation and retry. For a checkout
+with the matching history, preview the selected features with
+`./install.sh --dry-run` and use `--on-exist backup` to keep the original
+copies for `./uninstall.sh --restore-backups`.
+
 If the installer reports a conflict, keep the edited file outside the
 managed destination and retry after reconciling its contents. Check
 `pa2s status` and review any changed Codex hook definitions in `/hooks`.

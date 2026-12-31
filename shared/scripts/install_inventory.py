@@ -953,6 +953,55 @@ def legacy_router_assets(home, kit, entries):
     return [*assets, script, command]
 
 
+def historical_orchestrator(path: Path, entry: list[str]) -> bool:
+    root = Path(__file__).resolve().parents[2]
+    opencode = Path.home() / ROOTS['opencode']
+    if (entry[1] != 'copy' or entry[5] or not (root / '.git').exists()
+            or path not in (opencode / 'commands/orchestrator.md', opencode / 'skills/orchestrator')):
+        return False
+    relative = 'opencode/' + path.relative_to(opencode).as_posix()
+    if not entry[3].endswith('/' + relative) or any(
+            parent.is_symlink() for parent in (path.parent, opencode, opencode.parent)):
+        return False
+
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(root), *args])
+
+    installed = {}
+
+    def inspect(item):
+        info = item.lstat()
+        if info.st_uid != os.getuid():
+            return False
+        name = os.fsencode('opencode/' + item.relative_to(opencode).as_posix())
+        if stat.S_ISDIR(info.st_mode):
+            installed[name] = None
+            return all(inspect(child) for child in item.iterdir())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return False
+        installed[name] = (bool(info.st_mode & stat.S_IXUSR), git('hash-object', '--no-filters', str(item)).strip())
+        return True
+
+    if not inspect(path):
+        return False
+    for commit in git('log', '--format=%H', '--', relative).splitlines():
+        shipped = {}
+        for record in git('ls-tree', '-r', '-t', '-z', commit, '--', relative).split(b'\0'):
+            if not record:
+                continue
+            metadata, name = record.split(b'\t', 1)
+            if name != os.fsencode(relative) and not name.startswith(os.fsencode(relative + '/')):
+                continue
+            mode, kind, oid = metadata.split()
+            if mode not in (b'040000', b'100644', b'100755'):
+                break
+            shipped[name] = None if kind == b'tree' else (mode == b'100755', oid)
+        else:
+            if shipped == installed:
+                return True
+    return False
+
+
 def retire_legacy(kit: Path, expected: set[Path], claude: bool):
     home = Path.home()
     entries = read_manifest(kit / 'installed.tsv')
@@ -966,9 +1015,13 @@ def retire_legacy(kit: Path, expected: set[Path], claude: bool):
         entry = entries.get(path)
         if path in expected or not entry or entry[1] == 'retired':
             continue
+        source = Path(__file__).absolute()
         if exists(path) and not unchanged(path, entry):
-            raise asset_conflict(path)
-        print(Path(__file__).absolute(), path, sep='\t')
+            if not historical_orchestrator(path, entry):
+                raise asset_conflict(path)
+            if not entry[4]:
+                source = Path(entry[3])
+        print(source, path, sep='\t')
 
 
 def declared_pairs(home: Path, entries: dict[Path, list[str]]) -> dict[str, list[str]]:
@@ -1928,6 +1981,7 @@ def main() -> int:
     parser.add_argument('--expected', nargs='*', type=Path, default=[])
     parser.add_argument('--retire-assets', default='')
     parser.add_argument('--claude', action='store_true')
+    parser.add_argument('--retiring', action='store_true')
     args = parser.parse_args()
     try:
         if args.action == 'observe':
@@ -1936,7 +1990,8 @@ def main() -> int:
             print(item_digest(args.source))
         elif args.action == 'owns':
             entry = read_manifest(args.kit / 'installed.tsv').get(args.source)
-            return 0 if entry and unchanged(args.source, entry) else 1
+            return 0 if entry and (unchanged(args.source, entry) or
+                                   args.retiring and historical_orchestrator(args.source, entry)) else 1
         elif args.action == 'retire-legacy':
             retire_legacy(args.kit, set(args.expected), args.claude)
         elif args.action == 'alias':
