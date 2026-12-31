@@ -1,5 +1,5 @@
 ---
-name: dashboard
+name: pa2s-dashboard
 description: Help the operator open the local PA²S dashboard, check its running state, sign in from their own terminal, or recover a lost login token. Use only credential-free status from the coding session.
 ---
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What each installed capability is for, and when to reach for it.
 #
-# `/ai-help` answers "what do I have"; this answers "what is it for". Different
+# `/pa2s-help` answers "what do I have"; this answers "what is it for". Different
 # questions, so two commands rather than one that does both badly.
 #
 # It prints only the sections whose proof artifact is on disk, so a reader is
@@ -17,12 +17,12 @@ WANT="${1:-}"
 here="Codex"
 tutorial_cmd='~/.config/pa2s/ai-tutorial.sh'
 help_cmd='~/.config/pa2s/ai-help.sh'
-[ -n "${CLAUDECODE:-}" ] && here="Claude Code" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
-[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && tutorial_cmd='/ai-tutorial' && help_cmd='/ai-help'
-[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI" && tutorial_cmd='~/.config/pa2s/ai-tutorial.sh' && help_cmd='~/.config/pa2s/ai-help.sh'
+[ -n "${CLAUDECODE:-}" ] && here="Claude Code" && tutorial_cmd='/pa2s-tutorial' && help_cmd='/pa2s-help'
+[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && tutorial_cmd='/pa2s-tutorial' && help_cmd='/pa2s-help'
+[ -n "${ANTIGRAVITY_AGENT:-}${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}${ANTIGRAVITY_CONVERSATION_ID:-}" ] && here="Antigravity CLI" && tutorial_cmd='~/.config/pa2s/ai-tutorial.sh' && help_cmd='~/.config/pa2s/ai-help.sh'
 
 tutorial_error() {
-  if [ "$tutorial_cmd" = /ai-tutorial ]; then
+  if [ "$tutorial_cmd" = /pa2s-tutorial ]; then
     printf '%s\n' "$1"
   else
     printf '%s\n' "$1" >&2
@@ -75,49 +75,45 @@ roots() {
 }
 
 have() { # $1 = proof path relative to a runtime root
-  local proof="$1" root name
+  local proof="$1" root name client
   while read -r root; do
     [ -n "$root" ] || continue
-    if [ "$root" = "$HOME/.agents" ]; then
-      if [ "$here" = "Antigravity CLI" ] && [ "$WANT" != all ]; then
-        case "$proof" in
-          skills/ai-update-features/SKILL.md) [ -e "$root/$proof" ] && return 0 ;;
-        esac
-        continue
-      fi
-      case "$proof" in
-        skills/*/SKILL.md) [ -e "$root/$proof" ] && return 0 ;;
-        commands/*.md)
-          name="${proof#commands/}"; name="${name%.md}"
-          [ -e "$root/skills/$name/SKILL.md" ] && return 0
-          if [ "$proof" = "commands/ai-help.md" ] && [ -e "$kit_home/ai-help.sh" ] && \
-             [ -e "$root/skills/doc-start/SKILL.md" ]; then
-            return 0
-          fi ;;
+    if [[ "$proof" == actions/* ]]; then
+      case "$root" in
+        "$HOME/.claude") client=claude ;;
+        "$HOME/.config/opencode") client=opencode ;;
+        "$HOME/.agents")
+          if [ "$here" = "Antigravity CLI" ] && [ "$WANT" != all ]; then continue; fi
+          client=codex ;;
+        *) continue ;;
       esac
+      name="$kit_home/actions/$client/${proof#actions/}"
+      if [ "$client" = codex ]; then
+        [ -f "$name/SKILL.md" ] && return 0
+      else
+        [ -f "$name.md" ] && return 0
+      fi
       continue
     fi
-    [ -e "$root/$proof" ] && return 0
+    if [ "$root" = "$HOME/.agents" ]; then
+      if [ "$here" = "Antigravity CLI" ] && [ "$WANT" != all ]; then
+        [ "$proof" = skills/pa2s-update-features/SKILL.md ] && [ -f "$root/$proof" ] && return 0
+        continue
+      fi
+      [[ "$proof" == agents/* ]] && continue
+    fi
+    [ -f "$root/$proof" ] && return 0
     case "$proof" in
       commands/*.md)
-        # Codex/Antigravity ship commands as skills: commands/x.md -> skills/x/SKILL.md
         name="${proof#commands/}"; name="${name%.md}"
-        [ -e "$root/skills/$name/SKILL.md" ] && return 0
-        # Codex/Antigravity install ai-help as a global shell script beside doc-harness rather than a command/skill
-        if [ "$proof" = "commands/ai-help.md" ] && [ -e "$kit_home/ai-help.sh" ] && \
-           { [ -e "$root/commands/doc-start.md" ] || [ -e "$root/skills/doc-start/SKILL.md" ]; }; then
-          return 0
-        fi ;;
+        [ -f "$root/skills/$name/SKILL.md" ] && return 0 ;;
       skills/*/SKILL.md)
-        # OpenCode/Claude can ship skills as commands: skills/x/SKILL.md -> commands/x.md
         name="${proof#skills/}"; name="${name%/SKILL.md}"
-        [ -e "$root/commands/$name.md" ] && return 0 ;;
+        [ -f "$root/commands/$name.md" ] && return 0 ;;
       agents/*.md)
         # Codex ships custom role agents as TOML under ~/.codex/agents/
         name="${proof#agents/}"; name="${name%.md}"
         [ "$root" = "$HOME/.codex" ] && [ -e "$root/agents/$name.toml" ] && return 0 ;;
-      scripts/dashboard.py)
-        [ -e "$HOME/.config/pa2s/dashboard" ] && return 0 ;;
     esac
   done < <(roots)
   return 1
@@ -132,7 +128,7 @@ while IFS= read -r line; do
       proof="${line##*proof: }"; proof="${proof%% *}"
       printing=0
       if [ -n "$WANT" ] && [ "$WANT" != all ]; then
-        if [ "$WANT" = "$cap" ]; then
+        if [ "$WANT" = "$cap" ] || [[ "$WANT" == pa2s-* && " ${line##*covers: }" == *" $WANT "* ]]; then
           matched=1
           have "$proof" && printing=1
         fi

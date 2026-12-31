@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-labelledby="pa2s-flow-title pa2s-flow-desc">
   <title id="pa2s-flow-title">How pa2s carries work across sessions</title>
-  <desc id="pa2s-flow-desc">Animated three-step flow: 01 Save a seven-field handoff with /ai-new or $ai-new; 02 Close one agent and open another across Claude Code, Codex, OpenCode, and Antigravity (agy); 03 Resume cleanly with /ai-resume or $ai-resume using a valid handoff or available operator messages and closing exchange.</desc>
+  <desc id="pa2s-flow-desc">Animated three-step flow: 01 Save a seven-field handoff with /pa2s-save or $pa2s-save; 02 Close one agent and open another across Claude Code, Codex, OpenCode, and Antigravity (agy); 03 Resume cleanly with /pa2s-resume or $pa2s-resume using a valid handoff or available operator messages and closing exchange.</desc>
   <defs>
     <pattern id="flow-dots-dark" width="8" height="8" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1.2" fill="#131313" fill-opacity="0.14" />
@@ -49,7 +49,7 @@
     <text x="22" y="34" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6" fill="#131313">01 · END OF SESSION</text>
     <text x="22" y="76" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="36" fill="#131313">SAVE HANDOFF</text>
     <rect x="22" y="94" width="218" height="30" fill="#131313" />
-    <text x="34" y="114" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#ffe142">/ai-new  or  $ai-new</text>
+    <text x="34" y="114" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#ffe142">/pa2s-save  or  $pa2s-save</text>
     <text x="22" y="152" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#131313">Writes Goal, Constraints, Decided,</text>
     <text x="22" y="174" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#131313">Rejected, State, Next, and Ask.</text>
     <text x="22" y="198" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" fill="#575757">No manual copy-paste required.</text>
@@ -97,7 +97,7 @@
     <text x="22" y="34" font-family="'DejaVu Sans', Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.6" fill="#ffe142">03 · FRESH SESSION</text>
     <text x="22" y="76" font-family="Impact, 'Arial Narrow', 'DejaVu Sans Condensed', sans-serif" font-size="36" fill="#fffdf7">RESUME</text>
     <rect x="22" y="94" width="250" height="30" fill="#131313" />
-    <text x="34" y="114" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#fffdf7">/ai-resume  or  $ai-resume</text>
+    <text x="34" y="114" font-family="'DejaVu Sans Mono', monospace" font-size="13" font-weight="700" fill="#fffdf7">/pa2s-resume  or  $pa2s-resume</text>
     <text x="22" y="152" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">Selects another project session (no ID;</text>
     <text x="22" y="174" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#fffdf7">or target ID/name), loads valid handoff</text>
     <text x="22" y="196" font-family="'DejaVu Sans', Arial, sans-serif" font-size="14" fill="#ffe142">or operator messages to continue cleanly.</text>

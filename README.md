@@ -37,8 +37,8 @@ The installer needs Linux or macOS, bash 3.2+, Python 3.9+, `tar`, and `curl` or
 What keeps them together:
 
 - **They talk.** A board on your machine carries messages and shows who does what. Each provider sees what its own tool reads there. The wait for a message itself uses no model tokens, but Codex calls its model about every five minutes to look at it.
-- **They remember.** Stop today, continue tomorrow in another tool: `/ai-new` saves a handoff, `/ai-resume` restores it, and the `recall` skill searches past decisions. The record stays on your machine, outside Git.
-- **They check.** A fresh reviewer agent checks big changes: the brief, the plan and the result. `/doc-create` adds the project documents that ask for these reviews in every client that loads the managed `AGENTS.md` instructions.
+- **They remember.** Stop today, continue tomorrow in another tool: `/pa2s-save` saves a handoff, `/pa2s-resume` restores it, and the `pa2s-recall` skill searches past decisions. The record stays on your machine, outside Git.
+- **They check.** A fresh reviewer agent checks big changes: the brief, the plan and the result. `/pa2s-init` adds the project documents that ask for these reviews in every client that loads the managed `AGENTS.md` instructions.
 
 In Codex, type `$` in place of `/`.
 
@@ -46,11 +46,11 @@ The rest is optional:
 
 - **Memory hooks** record each turn as it ends and restore context after a compaction.
 - **Automatic role model refresh** keeps Claude Code and OpenCode budget choices
-  current using the free catalogue, enabled with `/ai-budget auto on` on copy
+  current using the free catalogue, enabled with `/pa2s-models auto on` on copy
   installations with cron.
 - **A dashboard** (Linux) shows the board's activity in your browser.
 - **Supervision** (experimental, Linux) watches Claude Code and Codex sessions that are already running.
-- **More workflows**, such as `/orchestrator` for OpenCode, are in the [command reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md).
+- **More workflows**, such as `/pa2s-settings orchestrator` for OpenCode, are in the [command reference](https://github.com/malemi/pa2s/blob/main/docs/commands.md).
 
 PA²S (Persistent Agents Across Sessions) walks you through short hands-on lessons in your own client. Paste this into the agent's chat:
 
@@ -69,7 +69,7 @@ I want to do a pa2s tutorial
 
 With `--yes`, as in the command above, the installer takes the clients it finds and asks nothing. On a fresh install the memory hooks stay off. Without `--yes`, it shows the clients and asks whether to turn on the hooks. Enter accepts the clients and leaves the hooks off. The installer backs up replaced foreign or locally edited files and retains recorded backups on update. When it ends, restart your open clients so that they load the new commands.
 
-Handoffs, `recall` and the document workflow do not need the hooks. Background jobs require explicit activation. You can ask your agent to enable automatic PA²S memory hooks later. In Codex, trust them in `/hooks` after activation. In a repository that `doc-create` has not set up, the hooks record only after you first use `ai-resume` or `recall`.
+Handoffs, `recall` and the document workflow do not need the hooks. Background jobs require explicit activation. You can ask your agent to enable automatic PA²S memory hooks later. In Codex, trust them in `/hooks` after activation. In a repository that `pa2s-init` has not set up, the hooks record only after you first use `pa2s-resume` or `recall`.
 
 PA²S installs to `~/.config/pa2s/` and keeps the session record in `~/.local/state/pa2s/` by default. For Codex and Antigravity it also adds a marked block of instructions to `~/.codex/AGENTS.md` and `~/.gemini/config/AGENTS.md`. The uninstaller removes the block unless you have edited it. See the [upgrade and migration guide](docs/user-guide.md#8-commands-update-troubleshoot--uninstall) before updating an earlier installation.
 
@@ -170,7 +170,7 @@ The [walkthrough](docs/user-guide.md#make-two-agents-talk) names the answer to c
 ### Play 2: Fresh context before `compact` — or switch clients
 
 <div align="center">
-  <img src="docs/assets/pa2s-flow.svg" alt="01 Save handoff with /ai-new or $ai-new, 02 Close one agent and open another, 03 Resume cleanly with /ai-resume or $ai-resume" width="100%" />
+  <img src="docs/assets/pa2s-flow.svg" alt="01 Save handoff with /pa2s-save or $pa2s-save, 02 Close one agent and open another, 03 Resume cleanly with /pa2s-resume or $pa2s-resume" width="100%" />
 </div>
 
 Picture this: you got carried away discussing a feature with your agent for an hour — refining requirements, ruling out dead ends, locking down constraints — and the context window is nearly full. Now the agent finally understands what to build, **but you know the next auto-`compact` is about to hit and silently flatten an hour of decisions.**
@@ -193,16 +193,16 @@ The explicit commands are available too:
 
 | Step | Claude Code | Codex | Antigravity (`agy`) | OpenCode¹ |
 |---|---|---|---|---|
-| **1. Save handoff** | `/ai-new` | `$ai-new` | `/ai-new` | `/ai-new` |
+| **1. Save handoff** | `/pa2s-save` | `$pa2s-save` | `/pa2s-save` | `/pa2s-save` |
 | **2. Fresh context / switch** | `/clear` or close | `/new` or close | New session or close | New session or close |
-| **3. Resume from `Next`** | `/ai-resume` | `$ai-resume` | `/ai-resume` | `/ai-resume` |
+| **3. Resume from `Next`** | `/pa2s-resume` | `$pa2s-resume` | `/pa2s-resume` | `/pa2s-resume` |
 
-The handoff has seven fields: `Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next` and `Ask`. Bare `/ai-resume` selects another session using the project's recency rules. It loads that session's latest handoff, what you said after it and the closing exchange. If the session has no handoff, it loads your messages instead.
+The handoff has seven fields: `Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next` and `Ask`. Bare `/pa2s-resume` selects another session using the project's recency rules. It loads that session's latest handoff, what you said after it and the closing exchange. If the session has no handoff, it loads your messages instead.
 
 *(¹ Controlled real-client trials cover both directions through Codex between Claude Code and Antigravity, including task-specific selection and ordinary-work boundaries. OpenCode handoffs have fixture coverage only. See the [measured limits](docs/platforms.md).)*
 
-Opened the wrong Git project? Paste the **full session ID** after `/ai-resume`
-(`$ai-resume` in Codex). PA²S looks across recorded projects on this machine
+Opened the wrong Git project? Paste the **full session ID** after `/pa2s-resume`
+(`$pa2s-resume` in Codex). PA²S looks across recorded projects on this machine
 and identifies the repository to continue in. [How project selection works](docs/user-guide.md#resume-from-another-project).
 
 To recover a past decision without starting a new session, ask:
@@ -233,12 +233,12 @@ Add a command that exports the current project's report as JSON. Make sure it wo
 
 A complete run of this substantial example passed on Claude Code 2.1.357 (Fable 5.2, medium effort, interactive auto mode). Codex and Antigravity have narrower [verified request scopes](docs/harness-runtime-support.md#ordinary-task-evidence). The lifecycle depends on instruction loading and model compliance. Host permission prompts can still occur.
 
-For a repository without the harness, ask `Set up this Git project with doc-create.` Run `pa2s status` to inspect setup. If instruction loading is uncertain or the agent skips orientation, invoke `/doc-start` explicitly (`$doc-start` in Codex), confirm the current state, then ask for your task. `/doc-create` and `/doc-end` (`$doc-create` and `$doc-end` in Codex) remain available for setup and applicable closure. Resolve any version or missing-workflow diagnostic before work.
+For a repository without the harness, ask `Set up this Git project with pa2s-init.` Run `pa2s status` to inspect setup. If instruction loading is uncertain or the agent skips orientation, invoke `/doc-start` explicitly (`$doc-start` in Codex), confirm the current state, then ask for your task. `/pa2s-init` and `/doc-end` (`$pa2s-init` and `$doc-end` in Codex) remain available for setup and applicable closure. Resolve any version or missing-workflow diagnostic before work.
 
 Harness-style docs give the agent context to read before work and evidence to check before closing it.
 
 <div align="center">
-  <img src="docs/assets/pa2s-harness.svg" alt="Harness-style docs loop: /doc-create, /doc-start, brief/review/plan/build, /doc-end + doc-critic" width="100%" />
+  <img src="docs/assets/pa2s-harness.svg" alt="Harness-style docs loop: /pa2s-init, /doc-start, brief/review/plan/build, /doc-end + doc-critic" width="100%" />
 </div>
 
 - **High-signal context without bloat:** a thin root `AGENTS.md` index and living snapshot (`docs/active-context.md`) give oriented sessions and teammates the current state without the history.
@@ -259,7 +259,7 @@ Harness-style docs give the agent context to read before work and evidence to ch
 - **Shared local `board` (`--features board`):** an owner-only SQLite board where sessions post updates, claim scopes, link handoffs, raise or lift `HOLD` / `VETO` markers, and address questions and replies to peers.
 - **Reactive communication:** Claude Code, Codex, OpenCode and `agy` support addressed peer delivery, with hop and spend guards for native pushes, an optional relay (`board router`, off by default), and recorded delivery receipts. All five clients can pull from the board. Linux CLI wakeup, router lifecycle and read-only client discovery are verified. In one Linux exchange, a Codex session delivered an inline native push to another Codex session and received a matching reply. Native pushes to other clients and board waits on macOS remain unverified.
 - **Local dashboard (`--features dashboard`, optional, Linux):** a browser page over handoffs, the live board and recorded spend. Ask your agent `Open the PA²S dashboard.` It checks status and returns the local URL when running. For first sign-in or a lost token, run the supplied start or recovery command in your own ordinary terminal and enter its token directly in your browser.
-- **Cross-runtime `supervisor` (`--features supervision`, optional, experimental, Linux):** checks progress and board vetoes over running Claude Code and Codex sessions. Give your supervisor the target session, task, success criteria and token limit. For example, “Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.”
+- **Cross-runtime `pa2s-supervise` (`--features supervision`, optional, experimental, Linux):** checks progress and board vetoes over running Claude Code and Codex sessions. Give your supervisor the target session, task, success criteria and token limit. For example, “Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.”
 
 See [`docs/board-and-dashboard.md`](https://github.com/malemi/pa2s/blob/main/docs/board-and-dashboard.md) and [`docs/supervision.md`](https://github.com/malemi/pa2s/blob/main/docs/supervision.md).
 
@@ -269,17 +269,17 @@ See [`docs/board-and-dashboard.md`](https://github.com/malemi/pa2s/blob/main/doc
 
 Ask your agent for the role you need. For example, “Ask an independent reviewer to check this plan against my requirements. Tell me the verdict and any issues.” Claude Code, Codex and `agy` include the reviewer in the default setup. OpenCode requires the optional `orchestration` feature.
 
-| Category | Commands & Skills | Purpose |
-|---|---|---|
-| **Continuity & memory** | `ai-new`, `ai-resume`, `recall` | Ask to save work, continue an earlier task or recover recorded decisions. Explicit commands remain available. |
-| **Tutorial & discovery** | `pa2s-tutorial`, `ai-help`, `ai-tutorial` | Walk through the kit, list what is installed, explain it. |
-| **Terminal maintenance** | `pa2s help`, `pa2s status`, `pa2s update`, `pa2s dashboard`, `pa2s board` | Discover the kit, inspect health, and update verified installed selections. |
-| **Project documents** | `doc-create`, `doc-start`, `doc-end`, `doc-critic` | Set up `docs/`, read the current state, close the work, compare documents with code. |
-| **Roles & budgets** | `execute`, `debugger`, `verify`, `plan`, `reviewer`, `/ai-budget` | Specialized agents. `/ai-budget low\|medium\|high` switches tiers offline on Claude Code and OpenCode. `/ai-budget refresh` updates model choices without an API key. On Codex and `agy` they use the session's model. |
-| **Team** | `board` | Ask and reply across sessions, wait for addressed messages, share claims, inspect deliveries. |
-| **More coordination** *(optional)* | dashboard, `supervisor`, `/orchestrator` *(OpenCode)* | Watch or supervise sessions, lead a team of agents inside OpenCode. |
-| **Extras** | `ai-update-features`, `test-prune` | Build a feature catalog from Git, prune redundant tests. |
-| **More extras** *(optional)* | `nr`, `av`, `sc`, `/router`, `scope-guard`, `verification-warnings`, `/lead-reminder`, `/migrate-check` | Quick answers, re-read passes, model routing, edit guards, a reminder to use documents and workers, migration to OpenCode. |
+Type `$pa2s-` in Codex or `/pa2s-` in Claude Code, OpenCode or Antigravity CLI.
+Choose a separate action from the entries your client offers. Use
+`pa2s-help` for the installed list. Optional features add their own entries.
+
+| Task | Chat actions |
+|---|---|
+| Get started | `pa2s-help`, `pa2s-tutorial`, `pa2s-status`, `pa2s-init` |
+| Continue work | `pa2s-save`, `pa2s-resume`, `pa2s-recall` |
+| Work together | `pa2s-board`, `pa2s-dashboard`, `pa2s-supervise` |
+| Configure | `pa2s-models`, `pa2s-settings` |
+| Developer tools | `pa2s-update-features`, `pa2s-test-prune` |
 
 The [**complete reference**](https://github.com/malemi/pa2s/blob/main/docs/commands.md) has the exact syntax and feature flag of each one per client.
 
@@ -289,10 +289,10 @@ The [**complete reference**](https://github.com/malemi/pa2s/blob/main/docs/comma
 
 | Platform | Handoffs & `recall` | Hooks | Also |
 |---|---|---|---|
-| **Claude Code** | Tried with a real model | Lifecycle hooks | `supervisor`, `/router` |
-| **Codex** | Tried with a real model | Lifecycle hooks. Trust them in `/hooks`, and again when a definition changes | `supervisor` |
+| **Claude Code** | Tried with a real model | Lifecycle hooks | `pa2s-supervise` |
+| **Codex** | Tried with a real model | Lifecycle hooks. Trust them in `/hooks`, and again when a definition changes | `pa2s-supervise` |
 | **Antigravity (`agy`)** | Tried with a real model | `PreInvocation` and `Stop` hooks | — |
-| **OpenCode** | Handoffs pass fixture tests only | Plugin | `/orchestrator`, `/migrate-check` |
+| **OpenCode** | Handoffs pass fixture tests only | Plugin | `/pa2s-settings orchestrator`, `/pa2s-settings migrate-check` |
 | **Muse Code (`muse`)** | The kit does not read its sessions | — | Loads every kit skill in `~/.agents/skills`, where the Codex installation puts them. None has been tried there |
 
 [`docs/platforms.md`](https://github.com/malemi/pa2s/blob/main/docs/platforms.md) has the measured limits of each client, and what is tested on macOS.

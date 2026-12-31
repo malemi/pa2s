@@ -1,6 +1,6 @@
 """M4 ("First deliverable: continuity into a new session"), shipped ahead of the automatic
-continuity text: `/ai-new`/`$ai-new` writes a checkpoint on request; `recall resume [NAME]` (and
-the matching `/ai-resume`/`$ai-resume`) finds another session's own hand-off with no session id.
+continuity text: `/pa2s-save`/`$pa2s-save` writes a checkpoint on request; `recall resume [NAME]` (and
+the matching `/pa2s-resume`/`$pa2s-resume`) finds another session's own hand-off with no session id.
 This file covers the session-naming reader path, `store`'s own name/resume accessors, the
 `recall resume` CLI, and `register.py`'s read-only Codex hook-trust reading.
 
@@ -457,7 +457,7 @@ class CmdResumeCLITests(unittest.TestCase):
         output = self.run_cli('resume').stdout
         self.assertIn('No other session of this project exists yet.', output)
         self.assertIn('Save a handoff', output)
-        self.assertIn('/ai-new ($ai-new in Codex)', output)
+        self.assertIn('/pa2s-save ($pa2s-save in Codex)', output)
         self.assertEqual(self.resumed(), {
             'found': False, 'message': 'No other session of this project exists yet.',
             'import_incomplete': False,

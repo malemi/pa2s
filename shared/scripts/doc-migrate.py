@@ -96,7 +96,7 @@ def empty_project(root):
         raise Refusal(f"unset {' '.join(active)} and retry init from a normal shell")
     if not str(root).isprintable() or not root.is_dir() or any(root.iterdir()):
         raise Refusal("init needs an empty directory with a printable path and no hidden files. "
-                      "Use doc-create at a committed repository root or retry init in an empty directory.")
+                      "Use pa2s-init at a committed repository root or retry init in an empty directory.")
     for parent in root.parents:
         marker = parent / ".git"
         try:
@@ -155,7 +155,7 @@ def initialize(root, args, result):
         "operation": "inspect-git-state",
         "instruction": "Preserve the partial setup. Inspect .git and git status. Correct the reported problem. "
                        "On unborn main, verify README.md, run git add -- README.md and "
-                       "git commit -m 'Initial commit' --only -- README.md, then retry doc-create. "
+                       "git commit -m 'Initial commit' --only -- README.md, then retry pa2s-init. "
                        "If HEAD exists, verify it before continuing without another commit."
     })
     git("init", "--initial-branch=main")
@@ -175,7 +175,7 @@ def initialize(root, args, result):
             or readme.read_text(encoding="utf-8") != title):
         raise Refusal("the initial commit or README.md differs from the approved setup")
     result.update(state="initialized", ready=True, name=name, head=head,
-                  next_action={"operation": "doc-create", "instruction": "Continue doc-create at this repository root using HEAD as the baseline."})
+                  next_action={"operation": "doc-create", "instruction": "Continue pa2s-init at this repository root using HEAD as the baseline."})
 
 
 def instruction_files(root):
@@ -616,7 +616,7 @@ def main():
         "init --repo PATH prompts in an operator terminal for a name and permission "
         "to create local main and commit README.md in an empty independent directory. "
         "init --repo PATH --json only checks eligibility and requests authorization (exit 1). "
-        "After confirmation use init --repo PATH --name TITLE --yes, then continue doc-create. "
+        "After confirmation use init --repo PATH --name TITLE --yes, then continue pa2s-init. "
         "Migration rollback leaves Git and README.md intact. "
         "inspect and dry-run never write repository content or save transactions. "
         "Client compatibility reports are optional; without a report compatibility is not evaluated. "

@@ -6,11 +6,11 @@ one real workflow inside the user's active coding agent.
 ## Menu
 
 - **Lesson 0 — See what you have** (30s): check installed commands, skills, and client syntax.
-- **Lesson 1 — Beat compaction with a fresh session**: hand off a full-context discussion with `ai-new` and `ai-resume` (zero session IDs).
+- **Lesson 1 — Beat compaction with a fresh session**: hand off a full-context discussion with `pa2s-save` and `pa2s-resume` (zero session IDs).
 - **Lesson 2 — Switch coding clients mid-task**: close Codex and pick up in `agy`, Claude Code, or OpenCode.
-- **Lesson 3 — Ask about past decisions (`recall`)**: search your local project history in plain language.
-- **Lesson 4 — Harness-style docs & team memory (`doc-*`)**: `doc-create`, `doc-start`, fast path vs. reviewed plans, `doc-end` + `doc-critic`.
-- **Lesson 5 — Dedicated roles & `/ai-budget`**: `execute`, `debugger`, `verify`, `plan`, `reviewer`, offline budget switching, model refresh and session-model inheritance.
+- **Lesson 3 — Ask about past decisions (`pa2s-recall`)**: search your local project history in plain language.
+- **Lesson 4 — Harness-style docs & team memory (`doc-*`)**: `pa2s-init`, `doc-start`, fast path vs. reviewed plans, `doc-end` + `doc-critic`.
+- **Lesson 5 — Dedicated roles & `/pa2s-models`**: `execute`, `debugger`, `verify`, `plan`, `reviewer`, offline budget switching, model refresh and session-model inheritance.
 - **Lesson 6 — Make two agents talk**: exchange a question and answer on the board, then optionally try the dashboard or supervision.
 
 ---
@@ -25,10 +25,11 @@ one real workflow inside the user's active coding agent.
 What PA²S skills are installed?
 ```
 
-The tutorial agent checks the installed inventory. Claude Code and OpenCode
-have `/ai-help`; Codex and Antigravity (`agy`) can run the installed
-`ai-help.sh` helper through their shell tools. In Muse Code, check
-`~/.agents/skills/` directly.
+Type `$pa2s-` in Codex or `/pa2s-` in Claude Code, Antigravity CLI
+and OpenCode. Try `pa2s-help` with your client's prefix to see available
+actions. Inspect health with `pa2s-status` and available controls with
+`pa2s-settings`. Both checks leave the installation unchanged. In Muse
+Code, check `~/.agents/skills/` directly.
 
 For terminal maintenance, `pa2s help` lists the available operations and
 `pa2s status` checks local installation, hook and project health without
@@ -37,8 +38,8 @@ importing sessions. If the short command is unavailable, use
 claiming a capability is ready.
 
 **What to remember:**
-- Codex invokes skills with `$name` (`$ai-new`, `$ai-resume`, `$doc-start`).
-- Claude Code, `agy`, and OpenCode use `/name` (`/ai-new`, `/ai-resume`, `/doc-start`; note `ai-help.sh`/`ai-tutorial.sh` are global scripts on Codex and `agy`).
+- Codex invokes skills with `$name` (`$pa2s-save`, `$pa2s-resume`, `$doc-start`).
+- Claude Code, `agy`, and OpenCode use `/name` (`/pa2s-save`, `/pa2s-resume`, `/doc-start`).
 - Muse Code loads every kit skill in `~/.agents/skills/`. None has been tried there.
 
 *Reply `next` (or `1`) for Lesson 1 if `--features memory` is installed — otherwise reply `4` for Lesson 4 (`doc-harness`) or `6` for Lesson 6 (`board`), or pick any lesson number.*
@@ -52,8 +53,8 @@ claiming a capability is ready.
 **Why you need it:** You have been going back and forth with your agent for an hour — refining requirements, rejecting bad ideas, locking in constraints — and the context window is nearly full. The agent finally gets what to build, but letting the next `compact` compress the conversation risks losing the exact nuance that matters.
 
 **How it works:** *(Requires `--features memory`.)*
-- `ai-new` writes a 7-field handoff (`Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next`, `Ask`) in the session; indexing recorded messages runs separately at turn end via hooks or when `recall import` / `ai-resume` reads the session file (subject to complete import).
-- `ai-resume` hands that distilled state (when recorded), subsequent operator messages, and the closing exchange to a clean session.
+- `pa2s-save` writes a 7-field handoff (`Goal`, `Constraints`, `Decided`, `Rejected`, `State`, `Next`, `Ask`) in the session; indexing recorded messages runs separately at turn end via hooks or when `recall import` / `pa2s-resume` reads the session file (subject to complete import).
+- `pa2s-resume` hands that distilled state (when recorded), subsequent operator messages, and the closing exchange to a clean session.
 
 **Try it now:**
 1. Pick a real task or constraint you are thinking about (or ask the agent to summarize your current repo goal without editing files).
@@ -61,7 +62,7 @@ claiming a capability is ready.
 3. Open a fresh session (`/clear` in Claude Code, `/new` in Codex, or start a new session in `agy` / OpenCode).
 4. Ask it to continue the earlier task, for example `Continue the earlier report-export work; honor the decision we made.` Replace the task description with the one from step 1.
 
-**What just happened:** PA²S inspects candidate records for the requested earlier task before restoring the selected handoff, subsequent operator messages and the closing exchange. If the record is ambiguous or incomplete, the agent reports what it knows and any choice or recovery needed. You can also use the explicit `/ai-new` and `/ai-resume [ID-OR-NAME]` commands (`$` in Codex). Bare resume follows the project's existing recency rules and excludes the asking session on Claude Code, Codex and `agy`. OpenCode has no session-ID self-exclusion wired, and its handoff commands and routing have installed/fixture evidence only.
+**What just happened:** PA²S inspects candidate records for the requested earlier task before restoring the selected handoff, subsequent operator messages and the closing exchange. If the record is ambiguous or incomplete, the agent reports what it knows and any choice or recovery needed. You can also use the explicit `/pa2s-save` and `/pa2s-resume [ID-OR-NAME]` commands (`$` in Codex). Bare resume follows the project's existing recency rules and excludes the asking session on Claude Code, Codex and `agy`. OpenCode has no session-ID self-exclusion wired, and its handoff commands and routing have installed/fixture evidence only.
 
 *Tell me how it went, or reply `next` for Lesson 2.*
 
@@ -69,7 +70,7 @@ claiming a capability is ready.
 
 ## Lesson 2 — Switch coding clients mid-task
 
-**Goal:** Start work in one tool, close it, and continue seamlessly in another. *(Requires `--features memory` on both clients; OpenCode `/ai-new`/`/ai-resume` remain fixture-verified only.)*
+**Goal:** Start work in one tool, close it, and continue seamlessly in another. *(Requires `--features memory` on both clients; OpenCode `/pa2s-save`/`/pa2s-resume` remain fixture-verified only.)*
 
 **Try it now:**
 1. In **Codex**, ask `Save this progress so I can finish it in Claude Code.` Follow the saved handoff's next-client instructions, then close Codex.
@@ -78,13 +79,13 @@ claiming a capability is ready.
 
 **Why it works:**
 - PA²S indexes sessions from every supported client (`claude`, `codex`, `opencode`, `agy`) of a repository into **one local per-project store** on your machine (`~/.local/state/pa2s/memory/` by default; overridable via `XDG_STATE_HOME` / `PA2S_MEMORY_HOME` — on-demand `recall search` and `recall resume` refresh from supported readers within the import budget even when hooks are off).
-- Explicit `$ai-new`, `/ai-new` and `/ai-resume` or `$ai-resume` remain available. Target a named or identified session with the explicit form. For a natural task-specific request, the agent uses the available recorded evidence and asks which session only if several match.
+- Explicit `$pa2s-save`, `/pa2s-save` and `/pa2s-resume` or `$pa2s-resume` remain available. Target a named or identified session with the explicit form. For a natural task-specific request, the agent uses the available recorded evidence and asks which session only if several match.
 
 *Reply `next` for Lesson 3, or ask a question about switching clients.*
 
 ---
 
-## Lesson 3 — Ask about past decisions (`recall`)
+## Lesson 3 — Ask about past decisions (`pa2s-recall`)
 
 **Goal:** Recover *why* something was decided or rejected days ago without scrolling transcripts.
 
@@ -125,14 +126,14 @@ A model can still omit the workflow. Normal tool permissions can require input.
 **Try it now (optional, in a test or working repo):**
 
 ```text
-Set up this Git project with doc-create, then load its current state with doc-start.
+Set up this Git project with pa2s-init, then load its current state with doc-start.
 ```
 
-This creates the index, living snapshot, briefs and plans, then loads project
+In an empty directory, the agent asks for a repository name and consent to initialize Git and commit a README first. Setup creates the index, living snapshot, briefs and plans, then loads project
 context. Use `pa2s status` to inspect setup. If instruction loading is uncertain
 or the agent skips orientation, run `/doc-start` (`$doc-start` in Codex),
 confirm it loaded the project instructions and then ask for the task. Explicit
-`/doc-create` and `/doc-end` (`$doc-create` and `$doc-end` in Codex) remain
+`/pa2s-init` and `/doc-end` (`$pa2s-init` and `$doc-end` in Codex) remain
 available for setup and applicable closure. Follow any reported version or
 missing-workflow recovery before work.
 
@@ -149,7 +150,7 @@ been tested there. Continue to Lesson 6 if using Muse.
 
 ---
 
-## Lesson 5 — Dedicated roles & `/ai-budget`
+## Lesson 5 — Dedicated roles & `/pa2s-models`
 
 **Goal:** Check which roles and models your client uses.
 
@@ -173,9 +174,9 @@ requires the optional `orchestration` feature.
 
 If you want to inspect or change the models those roles use:
 
-- On **Claude Code** or **OpenCode**, run `/ai-budget` to inspect the active budget (`low`, `medium` default, or `high`), each client's selection date and automatic refresh status. Switch tiers offline with `/ai-budget low|medium|high`.
-- On a copy installation, `/ai-budget refresh` selects current models using the free catalogue without an API key. Use `/ai-budget auto on` if you want hourly freshness checks via cron, or `/ai-budget auto off` to disable them. They are off by default.
-- **Codex** and **Antigravity (`agy`)** role agents inherit your active session model and are not switched by `/ai-budget`.
+- On **Claude Code** or **OpenCode**, run `/pa2s-models` to inspect the active budget (`low`, `medium` default, or `high`), each client's selection date and automatic refresh status. Switch tiers offline with `/pa2s-models low|medium|high`.
+- On a copy installation, `/pa2s-models refresh` selects current models using the free catalogue without an API key. Use `/pa2s-models auto on` if you want hourly freshness checks via cron, or `/pa2s-models auto off` to disable them. They are off by default.
+- **Codex** and **Antigravity (`agy`)** role agents inherit your active session model and are not switched by `/pa2s-models`.
 
 Restart OpenCode after changing tiers or refreshing models.
 
@@ -212,7 +213,7 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
    Which test covers retry handling? Ask Codex on the board and show me its answer.
    ```
 
-   Then use the `board` skill as the lead. Ask the waiting session, collect its
+   Then use the `pa2s-board` skill as the lead. Ask the waiting session, collect its
    reply, tell it that the work is over, and show the user the answer.
 
 Before step 1, tell the user that each session reads the other's messages and that
@@ -239,7 +240,7 @@ the board skill and the first prompt without its last sentence.
   prompt into two other clients. Then the user types only here, for example:
   `What could break in this project? Ask Codex and Antigravity to work it out separately, each with its own method. If they disagree, find out why.`
 - **Dashboard** (Linux, feature `dashboard`): ask your agent:
-  `Open the PA²S dashboard.` The dashboard skill checks credential-free status
+  `Open the PA²S dashboard.` The `pa2s-dashboard` skill checks credential-free status
   and returns the verified local URL if the dashboard is running. If stopped,
   run the exact start command it supplies in your own ordinary terminal. Enter
   the token displayed in that terminal directly in the browser login form. For
@@ -253,7 +254,7 @@ the board skill and the first prompt without its last sentence.
   Claude Code or Codex session, ask:
 
   ```text
-  Use supervisor to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.
+  Use pa2s-supervise to follow my already-running Codex session fixing retry handling, with a ceiling of 50,000 tokens. Success means a verified fix and passing replay test. Show the authority preview before starting.
   ```
 
   Adapt the prompt to the user's real target, task and limits. If the feature
@@ -261,7 +262,7 @@ the board skill and the first prompt without its last sentence.
   `--features doc-harness,memory,board,dashboard,supervision --yes`.
   The [supervision guide](https://github.com/malemi/pa2s/blob/main/docs/supervision.md)
   covers the supported runtimes and spend units.
-- **OpenCode**: `/orchestrator` leads a project task within that client when
+- **OpenCode**: `/pa2s-settings orchestrator` leads a project task within that client when
   the optional `orchestration` and `workers` features are installed.
 
 *Ask whether the user received the answer, then close the lesson or explain

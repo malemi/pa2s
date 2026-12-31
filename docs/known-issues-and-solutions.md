@@ -8,7 +8,7 @@ Recurring problems and their fixes.
 or removed from `~/.claude/agents/` during a session takes effect at that
 session's next turn. An agent file edited in a project's `.claude/agents/`,
 including a link re-pointed to another file, takes effect at the next
-delegation. An edit at user level, which is what a `/ai-budget` switch makes, was
+delegation. An edit at user level, which is what a `/pa2s-models` switch makes, was
 not run itself; it is expected to reach sessions already open the same way,
 because the directory is re-read in both places.
 
@@ -22,7 +22,7 @@ agents: ... execute ... reviewer ... verify`.
 turns, each delegating to an agent in the project's `.claude/agents/`. Between
 the turns the agent's `model:` was changed from `claude-haiku-4-5` to
 `claude-sonnet-5`, and in a second run its symlink was re-pointed from a
-`claude-sonnet-5` file to a `claude-haiku-4-5` one, as `/ai-budget` does in
+`claude-sonnet-5` file to a `claude-haiku-4-5` one, as `/pa2s-models` does in
 symlink mode. In both runs each subagent ran on the model its file named at the
 time of the call, as the subagent's own transcript records (`message.model`).
 An agent added to the project between the turns was callable at the second.
@@ -59,7 +59,7 @@ old model, also for a session created after the edit, and a prompt through the
 server (`opencode run --attach`), which opens a new session, resolved the old
 model id. A fresh `opencode run` resolved the new one. The ids were ones no
 provider has, so the check called no model. The TUI was not driven. So a
-`/ai-budget` switch reaches an OpenCode started after it; one already running
+`/pa2s-models` switch reaches an OpenCode started after it; one already running
 keeps its old models, in new sessions too, until it is restarted.
 
 **Solution**: restart OpenCode so the new agent, or the agent's new model,
@@ -94,16 +94,16 @@ the skill it looks for, or a duplicate of it.
 **Solution**: write the output to a file and read the file, as
 `tests/test_role_migration.sh` does.
 
-## `/ai-budget` on OpenCode shows only what the script prints on stdout
+## `/pa2s-models` on OpenCode shows only what the script prints on stdout
 
 **Behavior** (verified 2026-09-25, opencode 1.17.18): a command's `!` shell line
 is replaced by that line's stdout; stderr is dropped and the exit status is
-ignored. So `/ai-budget` runs `ai-budget.py --report`, which prints every
+ignored. So `/pa2s-models` runs `ai-budget.py --report`, which prints every
 outcome, a refusal included, on stdout and exits 0. An empty block therefore
 means the script did not run.
 
 **Verification**: a temporary home whose only OpenCode provider was a local
-stand-in endpoint that records requests; no model ran. `/ai-budget extreme` and
+stand-in endpoint that records requests; no model ran. `/pa2s-models extreme` and
 a refused switch each reached the recorded prompt with the script's message in
 the block.
 

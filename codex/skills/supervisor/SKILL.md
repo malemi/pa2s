@@ -1,5 +1,5 @@
 ---
-name: supervisor
+name: pa2s-supervise
 description: Drive explicitly connected Codex sessions toward verified task completion, operate persistent PA²S supervision, or assess PA2S_SUPERVISOR_EVENT. Honor explicit observation-only scope. Not for ordinary answers or unrelated coding work.
 ---
 

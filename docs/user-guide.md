@@ -29,7 +29,7 @@ The command above installs the latest release. The installer:
    `~/.config/pa2s/` and each client's config directory. It backs up
    replaced foreign or locally edited files and retains existing recorded
    backups when updating unchanged kit-owned files.
-3. Explains that `ai-new`, `ai-resume`, and on-demand `recall` already work
+3. Explains that `pa2s-save`, `pa2s-resume`, and on-demand `recall` already work
    without hooks, and asks whether to turn the automatic hooks on. Enter leaves
    them off, and the installer prints the command that turns them on later.
 
@@ -114,11 +114,11 @@ The explicit command route remains available:
 
 | Step | Claude Code | Codex | Antigravity (`agy`) | OpenCode¹ |
 |---|---|---|---|---|
-| **Save handoff** | `/ai-new` | `$ai-new` | `/ai-new` | `/ai-new` |
+| **Save handoff** | `/pa2s-save` | `$pa2s-save` | `/pa2s-save` | `/pa2s-save` |
 | **Fresh context** | `/clear` | `/new` | Start a new session | Start a new session |
-| **Resume from `Next`** | `/ai-resume` | `$ai-resume` | `/ai-resume` | `/ai-resume` |
+| **Resume from `Next`** | `/pa2s-resume` | `$pa2s-resume` | `/pa2s-resume` | `/pa2s-resume` |
 
-¹ *OpenCode `/ai-new` and `/ai-resume` install with `memory` and pass fixture tests, and are not yet verified with a real model; OpenCode also has no session-ID self-exclusion wired, so it can select its own session if already indexed.*
+¹ *OpenCode `/pa2s-save` and `/pa2s-resume` install with `memory` and pass fixture tests, and are not yet verified with a real model; OpenCode also has no session-ID self-exclusion wired, so it can select its own session if already indexed.*
 
 ### Switch clients
 
@@ -128,16 +128,16 @@ You are never locked into the client you started with:
 
 1. In **Codex**, ask `Save this progress so I can finish it in Claude Code.` The agent writes the handoff and gives the step for Claude Code. Close Codex when ready.
 2. Open **Claude Code** in the same Git repository and ask to continue the earlier task by its description. You can also switch to Antigravity (`agy`) or OpenCode.
-3. The explicit bare command `/ai-resume` (`$ai-resume` in Codex) selects from the project's other sessions
+3. The explicit bare command `/pa2s-resume` (`$pa2s-resume` in Codex) selects from the project's other sessions
    (excluding the asking session on Claude Code, Codex, and `agy`, and
    deprioritizing still-running Claude Code sessions when another candidate
    exists), returning its latest valid handoff (`Goal`, `Constraints`,
    `Decided`, `Rejected`, `State`, `Next`, `Ask`) when recorded, subsequent
    operator messages, and the closing exchange so you can pick up from `Next`.
 
-The reverse works the same way. The explicit save command accepts the target client as in `$ai-new the next session is Claude Code`. You can also target an older session by pasting
+The reverse works the same way. The explicit save command accepts the target client as in `$pa2s-save the next session is Claude Code`. You can also target an older session by pasting
 its ID (or an 8+ character prefix) or a renamed Claude Code / `agy` session
-name: `/ai-resume <ID-OR-NAME>` or `$ai-resume <ID-OR-NAME>`.
+name: `/pa2s-resume <ID-OR-NAME>` or `$pa2s-resume <ID-OR-NAME>`.
 
 ### Resume from another project
 
@@ -145,10 +145,10 @@ If you opened a different Git repository, paste the complete ID from your
 handoff into the new chat, for example:
 
 ```text
-/ai-resume 00000000-0000-4000-8000-000000000057
+/pa2s-resume 00000000-0000-4000-8000-000000000057
 ```
 
-Use `$ai-resume` in Codex. PA²S looks for the exact ID across recorded
+Use `$pa2s-resume` in Codex. PA²S looks for the exact ID across recorded
 projects on this machine. If several match, choose the project and client
 before the agent reads the handoff. Names, shorter prefixes, descriptions
 and requests for the latest session stay in the current project.
@@ -178,7 +178,7 @@ Use recall to find what we decided in our last session, including the constraint
 ```
 
 The agent invokes `recall` to search your past prompts, assistant answers,
-and handoffs for that project (and inspect files or commands from matching turns). The installed recall skill routes explicit requests to save or resume earlier work, and a decision-only question remains a search. On OpenCode the explicit `/recall` command is also available.
+and handoffs for that project (and inspect files or commands from matching turns). The installed recall skill routes explicit requests to save or resume earlier work, and a decision-only question remains a search. On OpenCode the explicit `/pa2s-recall` command is also available.
 
 ### What stays local vs. what goes in Git
 
@@ -198,14 +198,14 @@ Ask your agent to enable the automatic PA²S memory hooks for the clients you us
 - **Turn-end capture:** keeps the local store updated continuously (in repos
   with `docs/.doc-profile`, hooks initialize it on first event; in Git repos
   without `docs/.doc-profile`, initialize it first with an explicit command such
-  as `recall import`, `recall status`, or `/ai-resume`) and marks
+  as `recall import`, `recall status`, or `/pa2s-resume`) and marks
   new operator messages `open` so `doc-start` surfaces unresolved requests.
 - **After-compaction restore:** injects your verbatim operator messages and
   latest handoff back after context compaction. On Claude Code a session
-  started with `/ai-resume` also gets back the handoff it resumed from when
+  started with `/pa2s-resume` also gets back the handoff it resumed from when
   the hook runs in the resolved project, and
   the compaction summary is asked for a "Working state" section.
-- **Hand-offs are requested:** ask the running session to preserve progress for a fresh session or another client. The explicit `/ai-new` (`$ai-new` on Codex) also requests one.
+- **Hand-offs are requested:** ask the running session to preserve progress for a fresh session or another client. The explicit `/pa2s-save` (`$pa2s-save` on Codex) also requests one.
 
 ---
 
@@ -213,8 +213,8 @@ Ask your agent to enable the automatic PA²S memory hooks for the clients you us
 
 ### Start in an empty directory
 
-Open an empty directory outside any Git repository. Run `$doc-create` in
-Codex or `/doc-create` in Claude Code, Antigravity or OpenCode. The agent
+Open an empty directory outside any Git repository. Run `$pa2s-init` in
+Codex or `/pa2s-init` in Claude Code, Antigravity or OpenCode. The agent
 offers the directory name as the project name. Accept it or choose a
 different README title, then confirm that you want a local Git repository
 and a first commit. Declining leaves the directory empty.
@@ -237,10 +237,10 @@ State the result you need. The loaded instructions guide the agent to read the p
 **Setup and fallback:** inspect `pa2s status` in the project. Its mechanical status does not establish that the current client loaded the instructions. For an unmanaged repository, ask:
 
 ```text
-Set up this Git project with doc-create.
+Set up this Git project with pa2s-init.
 ```
 
-If loading is absent or uncertain, or the agent skips orientation, explicitly invoke `/doc-start` in Claude Code, `agy` or OpenCode (`$doc-start` in Codex) and confirm that it read `AGENTS.md` and the relevant docs before repeating the task. This recovers the tested Claude ancestor-`CLAUDE.md` suppression case without altering the foreign instructions. Resolve missing-workflow or incompatible-profile diagnostics as reported. Update the kit and restart the client for a newer profile. The equivalent explicit setup and closure commands are `/doc-create` and `/doc-end`, with `$` in place of `/` in Codex. Ask for the named `reviewer` role and collect its verdict for an explicit review-only request in `agy`. If a fresh reviewer is absent, use a separate review pass and disclose the limitation.
+If loading is absent or uncertain, or the agent skips orientation, explicitly invoke `/doc-start` in Claude Code, `agy` or OpenCode (`$doc-start` in Codex) and confirm that it read `AGENTS.md` and the relevant docs before repeating the task. This recovers the tested Claude ancestor-`CLAUDE.md` suppression case without altering the foreign instructions. Resolve missing-workflow or incompatible-profile diagnostics as reported. Update the kit and restart the client for a newer profile. The equivalent explicit setup and closure commands are `/pa2s-init` and `/doc-end`, with `$` in place of `/` in Codex. Ask for the named `reviewer` role and collect its verdict for an explicit review-only request in `agy`. If a fresh reviewer is absent, use a separate review pass and disclose the limitation.
 
 ### Verified ordinary request scopes
 
@@ -281,7 +281,7 @@ OpenCode 2.5.0 has current installed-content and fixture evidence for this workf
 
 ---
 
-## 6. Role agents & `/ai-budget`
+## 6. Role agents & `/pa2s-models`
 
 Ask your agent for an independent specialist when you need one. For example, paste this next to the plan you want reviewed:
 
@@ -307,12 +307,12 @@ choices for **Claude Code** and **OpenCode** across three budget tiers
 **Codex** (`~/.codex/agents/*.toml`) and **Antigravity (`agy`)**
 (`~/.gemini/config/agents/*.md`) roles inherit your active session model:
 
-- Run **`/ai-budget`** on **Claude Code** or **OpenCode** (or
+- Run **`/pa2s-models`** on **Claude Code** or **OpenCode** (or
   `pa2s ai-budget`) to inspect the active budget
   and each installed role's model, the selection date and age for each
   budgeted client, and automatic refresh status.
 - Switch Claude Code and OpenCode role tiers offline anytime with
-  `/ai-budget low|medium|high` (`~/.config/pa2s/budget`; works without
+  `/pa2s-models low|medium|high` (`~/.config/pa2s/budget`; works without
   a checkout in `copy` mode, while `symlink`-mode installs resolve against
   the source checkout).
 - High-stakes roles (`reviewer`, `verify`, `debugger`; plus `plan` and
@@ -322,14 +322,14 @@ choices for **Claude Code** and **OpenCode** across three budget tiers
 
 ### Refresh model selections
 
-On a copy installation, `/ai-budget refresh` selects models for all three tiers
+On a copy installation, `/pa2s-models refresh` selects models for all three tiers
 from OpenRouter's free catalogue using the installed role requirements. It needs
 network access and makes no model calls. No API key is needed. It saves the choices in
 `~/.config/pa2s/models.json` and updates the model line in installed budget
 renderings and active agent files. Run the same command from a shell with
 `pa2s ai-budget refresh`.
 
-- `/ai-budget refresh --if-stale` reuses a complete client selection made with the current
+- `/pa2s-models refresh --if-stale` reuses a complete client selection made with the current
   requirements less than 24 hours ago (and a verified OpenCode route listing
   for OpenCode), and applies it to the installed files.
   This also restores cached choices after a kit update installs shipped
@@ -346,7 +346,7 @@ renderings and active agent files. Run the same command from a shell with
   their source checkout, run `python3 shared/scripts/resolve-models.py --apply`
   and `python3 shared/scripts/build-agents.py` to regenerate the source agents.
 
-To keep models current automatically, explicitly run `/ai-budget auto on`.
+To keep models current automatically, explicitly run `/pa2s-models auto on`.
 This installs one owned hourly cron entry running `refresh --if-stale`, with its
 first scheduled minute two minutes ahead of the current minute. The hourly
 check attempts to update selections at least 24 hours old. Successful checks
@@ -354,7 +354,7 @@ keep their age within 25 hours while the machine runs, provided the catalogue
 and client discovery succeed and the mutation lock is available. It captures the
 current `PATH` with exact repeated components removed, so OpenCode can be
 found. It requires `crontab`; manual refresh works without it. Use
-`/ai-budget auto off` to remove that entry. Automatic refresh is off by default,
+`/pa2s-models auto off` to remove that entry. Automatic refresh is off by default,
 and refresh results and failures are recorded in `~/.config/pa2s/ai-budget.log`.
 
 ---
@@ -609,16 +609,16 @@ configuration before creating the task. This feature is experimental. See
 [supervision](supervision.md) for setup, target selection, runtime prerequisites
 and verified limits.
 
-### `/orchestrator` vs. cross-runtime `supervisor`
+### `/pa2s-settings orchestrator` vs. cross-runtime `pa2s-supervise`
 
 Pick the workflow for your client and task:
 
-- **`/orchestrator` (OpenCode only, feature `orchestration`; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`):**
+- **`/pa2s-settings orchestrator` (OpenCode only, feature `orchestration`; add `doc-harness` or `workers` for `verify`/`debugger`, `workers` for `execute`):**
   an in-session autonomous engineering lead inside OpenCode writing plans
   directly and delegating to `execute` (when `workers` is installed), `verify`
   and `debugger` (from `doc-harness` or `workers`), `reviewer`, `explore`,
   `general`, and `scout` through review gates inside one OpenCode workspace.
-- **`supervisor` (experimental, Linux-only, feature `supervision`):**
+- **`pa2s-supervise` (experimental, Linux-only, feature `supervision`):**
   A cron job checks progress and board vetoes over already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`. See [`supervision.md`](https://github.com/malemi/pa2s/blob/main/docs/supervision.md).
 
 *(Antigravity CLI `agy` omits `reread`, `shortcuts`, `scope-guard`, `verification-warnings`, and `supervision`; see [`platforms.md`](https://github.com/malemi/pa2s/blob/main/docs/platforms.md).)*
@@ -627,8 +627,20 @@ Pick the workflow for your client and task:
 
 ## 8. Commands, update, troubleshoot & uninstall
 
+### Moving to PA²S 11
+
+Preview a copy upgrade with `pa2s update --dry-run`, apply with `pa2s update`
+and restart your clients. Type `$pa2s-` in Codex or `/pa2s-` elsewhere.
+See the [name mapping](commands.md#moving-from-earlier-releases) for saved
+prompts. Existing protocol v9 projects need no setup change. The Claude
+model router is retired. Remove `router` from explicit feature lists.
+The separate board relay and role budgets remain available.
+If the installer reports a conflict, keep the edited file outside the
+managed destination and retry after reconciling its contents. Check
+`pa2s status` and review any changed Codex hook definitions in `/hooks`.
+
 - **Full command reference:** see [`commands.md`](https://github.com/malemi/pa2s/blob/main/docs/commands.md) for every
-  command, skill, role, and opt-in feature (`router`, `shortcuts`, `reread`,
+  command, skill, role, and opt-in feature (`shortcuts`, `reread`,
   `scope-guard`, `verification-warnings`, `migrate`).
 - **Inspect:** use `pa2s status` from any directory. It reports the locally
   established release or source revision, installation mode and selections,
@@ -831,7 +843,7 @@ Pick the workflow for your client and task:
   or too old. Select the needed feature along with your retained selections,
   restart the client and retry. A
   repository with an older supported documentation profile still requires an
-  explicit `doc-create` upgrade.
+  explicit `pa2s-init` upgrade.
   Repositories still carrying the old v9 managed block can be upgraded with the
   [document migration helper](documentation-harness.md#profile-and-version-handshake).
 - **Migrate environment overrides:** use the canonical `PA2S_*` names for

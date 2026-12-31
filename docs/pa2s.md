@@ -28,7 +28,7 @@ out why they disagreed and gave one answer: about 10 days.
   where the tour starts.
 
 <div align="center">
-  <img src="assets/pa2s-flow.svg" alt="Save with /ai-new or $ai-new, close or switch clients across Claude Code, Codex, agy, and OpenCode, resume cleanly with /ai-resume or $ai-resume" width="100%" />
+  <img src="assets/pa2s-flow.svg" alt="Save with /pa2s-save or $pa2s-save, close or switch clients across Claude Code, Codex, agy, and OpenCode, resume cleanly with /pa2s-resume or $pa2s-resume" width="100%" />
 </div>
 
 At 6:04 yesterday you finally reproduced the bug in **Codex**. At 9:02 this
@@ -51,7 +51,7 @@ What did we decide yesterday about duplicate checkout invoices, and what did I r
 ```
 
 Your agent invokes `recall` (a skill on Claude Code, Codex, Antigravity CLI
-and OpenCode, with `/recall` also available on OpenCode), searches your
+and OpenCode, with `/pa2s-recall` also available on OpenCode), searches your
 recorded prompts, assistant answers and handoffs from imported sessions, and
 helps you recover prior decisions and rejections even after compaction. A
 decision-only question remains a search.
@@ -91,7 +91,7 @@ PA²S provides the recorded candidates for the project. The agent finds the
 earlier task, restores its handoff, subsequent operator messages and closing
 exchange, and continues from the available context. When the evidence leaves
 several plausible candidates, it asks you which work to continue. You can also
-use the explicit `/ai-new` and `/ai-resume [ID-OR-NAME]` commands (`$` in Codex).
+use the explicit `/pa2s-save` and `/pa2s-resume [ID-OR-NAME]` commands (`$` in Codex).
 Bare resume selects another session using the project's existing recency rules.
 
 Controlled native TUI trials cover four transitions through Claude Code, Codex
@@ -137,7 +137,7 @@ harness, those instructions guide `doc-start` before source investigation.
 Use `pa2s status` to inspect setup. If instruction loading is uncertain or
 orientation is omitted, explicitly invoke `/doc-start` (`$doc-start` in Codex)
 and confirm the project state before giving the agent the task. Use
-`/doc-create` (`$doc-create` in Codex) if the repository has no harness.
+`/pa2s-init` (`$pa2s-init` in Codex) if the repository has no harness.
 
 ---
 
@@ -147,9 +147,9 @@ For a substantial change, the harness calls for independent **reviewer** gates
 on the brief and plan before implementation. During implementation, the agent
 can use **debugger**, **execute**, and **verify** for bounded, independent work.
 
-Claude Code and OpenCode use role models selected by `/ai-budget`. Switch tiers
-offline, refresh model choices from the free catalogue with `/ai-budget refresh`,
-or opt into automatic refresh with `/ai-budget auto on` on a copy installation.
+Claude Code and OpenCode use role models selected by `/pa2s-models`. Switch tiers
+offline, refresh model choices from the free catalogue with `/pa2s-models refresh`,
+or opt into automatic refresh with `/pa2s-models auto on` on a copy installation.
 Codex and Antigravity (`agy`) roles inherit the session model. On OpenCode,
 `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and
 `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
@@ -199,7 +199,7 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
   delivered an inline native push to another Codex session and received a
   matching reply. Native pushes to other clients and board waits on macOS
   remain unverified.
-- **Cross-runtime `supervisor` (experimental, Linux-only):** one PM lead watching
+- **Cross-runtime `pa2s-supervise` (experimental, Linux-only):** one PM lead watching
   already-running Claude Code and Codex sessions. Spend units depend on the supervisor and the task’s selected targets. Mixed Claude Code and Codex tasks accept only `tokens`. On one runtime, choose `tokens` or `currency`. Only all-Codex tasks also accept `allowance_percent`.
 - **Local `127.0.0.1` operator dashboard (Linux, dormant by default):** an ephemeral-token
   browser control room showing `recall` handoffs and the live `board` feed.
@@ -209,7 +209,7 @@ on Linux with `--features doc-harness,memory,board,dashboard,supervision`
   enter the displayed token directly in your local browser. Recovery signs out
   existing browser sessions and retains the verified configuration and local data.
   The dashboard alone can read existing supervision tasks and recorded spend.
-  Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. *(Inside a single OpenCode workspace, **`/orchestrator`**
+  Binding previews, supervision activation and replies to parked questions require the separate `supervision` feature. *(Inside a single OpenCode workspace, **`/pa2s-settings orchestrator`**
   runs an in-session engineering lead directly.)*
 
 [Explore every command](https://github.com/malemi/pa2s/blob/main/docs/commands.md)
@@ -223,7 +223,7 @@ curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | \
   sh -s -- --features doc-harness,memory,board --yes
 ```
 
-Restart your clients and [put your team to work](https://github.com/malemi/pa2s/blob/main/README.md#play-1-put-your-team-to-work). You can also open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`**, or ask your agent to save your progress for a fresh session. Explicit `/ai-new` and `/ai-resume` commands (`$` in Codex) are available too.
+Restart your clients and [put your team to work](https://github.com/malemi/pa2s/blob/main/README.md#play-1-put-your-team-to-work). You can also open a client with the tutorial skill and type **`"I want to do a pa2s tutorial"`**, or ask your agent to save your progress for a fresh session. Explicit `/pa2s-save` and `/pa2s-resume` commands (`$` in Codex) are available too.
 
 In your terminal, `pa2s help` lists maintenance commands, `pa2s status` checks
 installation and project health without importing sessions, and

@@ -11,13 +11,13 @@ checklist at `~/.config/pa2s/reread-checklist.md` (both installed by
 in that directory: `reread.once`, armed for a single answer and cleared by the
 hook itself, or `reread.on`, which stays until switched off. This command
 offers the operator controls and registers the hook in
-`~/.claude/settings.json`; the hook and `/ai-help` also inspect the flags.
+`~/.claude/settings.json`; the hook and `~/.config/pa2s/ai-help.sh` also inspect the flags.
 
 Argument: `$ARGUMENTS`.
 
 - **Anything that is not a verb below is the question.** Arm the guard for this
   one answer, then answer the question. This is the common case and what the
-  command is for: `/sc why won't cron start?`
+  command is for: `/pa2s-settings recheck why won't cron start?`
 - `on`, `off`, `status`, `unregister` manage the always-on mode.
 - No argument at all: show `status` and stop.
 
@@ -96,7 +96,7 @@ present, then create the persistent flag `~/.config/pa2s/reread.on`. If `~/.conf
 is not installed and name `./install.sh --features reread`; do not create a flag
 that points at nothing.
 
-Print: `Re-read guard on. /sc off to stop it.`
+Print: `Re-read guard on. /pa2s-settings recheck off to stop it.`
 
 ## `off`
 
@@ -105,7 +105,7 @@ need no cleanup here. Leave registration in place — a registered hook with no 
 costs one `Path.exists()` per turn, and re-registering is the part that touches
 `settings.json`.
 
-Print: `Re-read guard off. /sc on to start it again.`
+Print: `Re-read guard off. /pa2s-settings recheck on to start it again.`
 
 ## `status`
 
@@ -124,9 +124,9 @@ Print: `Re-read guard removed from settings.`
 
 ## The one interaction worth knowing
 
-`/nr` answers a question with no tools and instructs the session to name what it
+`/pa2s-settings answer` answers a question with no tools and instructs the session to name what it
 could not check. The guard's first item asks the opposite — run the check you
 named. With the one-shot as the main path the two barely meet: you would have to
-type both. In always-on mode they can, though rarely, because `/nr` answers are
-short and fall under the length threshold. If one does collide, `/sc off` for
+type both. In always-on mode they can, though rarely, because `/pa2s-settings answer` answers are
+short and fall under the length threshold. If one does collide, `/pa2s-settings recheck off` for
 that turn. This is a known edge, not a solved one.

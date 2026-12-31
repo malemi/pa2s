@@ -434,7 +434,7 @@ class DocCheckTests(Repository):
 
     def test_unsupported_harness_versions_name_the_way_out(self) -> None:
         cases = {
-            None: ("missing `harness_version`", "doc-create cannot migrate"),
+            None: ("missing `harness_version`", "pa2s-init cannot migrate"),
             "0": ("must be a positive integer",),
             "7": ("docs harness version 7 is older than installed version 9", "migrate docs/"),
             "8": ("docs harness version 8 is older than installed version 9", "migrate docs/"),
@@ -665,7 +665,7 @@ class DocCheckTests(Repository):
             self.assertRegex(result.stdout, rf"docs/sessions/{name}\.md: .*{expected}")
 
     def test_open_sessions_are_reported_without_failing_the_gate(self) -> None:
-        """Open is normal while a session runs; `/router sweep` judges which are stale."""
+        """An open legacy session is advisory."""
         self.write("docs/sessions/abc123.md", "---\nstatus: open\n---\n# Session\n")
         self.write("docs/sessions/def456.md", "---\nstatus: closed\n---\n# Session\n")
         result = self.check()
@@ -885,8 +885,17 @@ class ProtocolReleaseInvariantTests(Repository):
         result, payload = self.gate()
         self.assertEqual(result.returncode, 1)
         self.assertTrue(self.violations(payload))
+        self.set_constant(9)
+        self.write("CHANGELOG.md", "## Unreleased\n\n## v11.0.0 — 2026-12-31\n")
+        result, payload = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("v11 release pending", self.advisories(payload)[0])
         self.git("tag", "v11.0.0")
-        self.set_constant(11)
+        result, payload = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.advisories(payload), [])
+        self.git("tag", "v12.0.0")
+        self.set_constant(12)
         result, payload = self.gate()
         self.assertEqual(result.returncode, 1)
         self.assertIn("Unknown protocol", self.violations(payload)[0])

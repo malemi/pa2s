@@ -66,7 +66,7 @@ mv "$KIT/elsewhere.md" "$KIT/reread-checklist.md"
 rm -f "$KIT/reread.on"
 
 step "6. the one-shot arms for exactly one answer and clears itself"
-# `/sc <question>` is the main path. An arming that outlives its turn would be
+# `/pa2s-settings recheck <question>` is the main path. An arming that outlives its turn would be
 # an always-on mode nobody switched on, so the hook spends the flag itself.
 touch "$KIT/reread.once"
 if [ -n "$(run_hook False "$LONG")" ] && [ ! -e "$KIT/reread.once" ]; then echo "OK"; else

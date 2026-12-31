@@ -94,14 +94,12 @@ for mode in copy symlink; do
 done
 echo "each mode places the machine's budget at the runtime paths, and every budget in the kit's home: PASS"
 
-# The router installs Claude Code's role agents on its own when doc-harness is
-# not selected, and places them the same way.
 for mode in copy symlink; do
-  home="$TEST_ROOT/$mode-router" ; mkdir -p "$home/.config/pa2s"
+  home="$TEST_ROOT/$mode-high" ; mkdir -p "$home/.config/pa2s"
   echo high > "$home/.config/pa2s/budget"
-  HOME="$home" "$KIT_DIR/install.sh" --environment claude --features router \
-    --mode "$mode" --on-exist skip --yes >/dev/null || fail "$mode: router install failed"
-  [[ "$(ls "$home/.claude/agents"/*.md | wc -l)" -eq 4 ]] || fail "$mode: router did not install all role agents"
+  HOME="$home" "$KIT_DIR/install.sh" --environment claude --features doc-harness \
+    --mode "$mode" --on-exist skip --yes >/dev/null || fail "$mode: doc-harness install failed"
+  [[ "$(ls "$home/.claude/agents"/*.md | wc -l)" -eq 4 ]] || fail "$mode: doc-harness did not install all role agents"
   for f in "$home/.claude/agents"/*.md; do
     name="$(basename "$f")"
     placed_as "$f" "$KIT_DIR/claude/agents/high/$name" "$mode"
@@ -110,7 +108,7 @@ for mode in copy symlink; do
     done
   done
 done
-echo "the router alone places Claude Code's roles by budget, with every budget in the kit's home: PASS"
+echo "doc-harness alone places Claude Code's roles by budget, with every budget in the kit's home: PASS"
 
 # These optional debug subcommands belong to OpenCode 1, not the v2 API.
 if command -v opencode >/dev/null 2>&1 &&
@@ -143,7 +141,7 @@ grep -q "says 'lavish'; a budget is one of: low medium high" "$TEST_ROOT/out" \
 # A run that places no agent does not depend on the budget.
 HOME="$home" "$KIT_DIR/install.sh" --environment claude --features shortcuts \
   --mode symlink --on-exist skip --yes >/dev/null 2>&1 || fail "an unknown budget stopped an install that places no agent"
-[[ -e "$home/.claude/commands/nr.md" ]] || fail "the shortcuts install did not run"
+[[ -e "$home/.config/pa2s/actions/claude/nr.md" ]] || fail "the shortcuts install did not run"
 echo "an unknown budget stops only the installs that place agents, and says why: PASS"
 
 # Both placements are in the install log, so uninstall removes them all.

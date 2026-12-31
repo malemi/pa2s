@@ -1,5 +1,5 @@
 ---
-name: board
+name: pa2s-board
 description: Ask and answer the other coding sessions that are open in this project (Claude Code, Codex, OpenCode, Antigravity, Muse Code) on the PA²S board. Use it whenever the user says to ask one of these tools, for example “ask Codex”, also for separate or independent work. Look here before you start that tool yourself, because a session of it may already be waiting for your question. Also use it when asked to join the board, to wait for or answer the team's questions, or to claim, pause or hand over work.
 ---
 
@@ -11,7 +11,7 @@ One session leads: the user talks to it, and it asks the others. The others wait
 
 ## Run the command
 
-Start every command with the full path of the board program, and put no `python3` before it. The program is `.config/pa2s/board` in your home directory. This skill's own path shows your home directory: for a skill at `/home/ana/.claude/skills/board/SKILL.md`, the program is `/home/ana/.config/pa2s/board`. If the program is not there, print its path once with `echo "${PA2S_HOME:-$HOME/.config/pa2s}/board"`.
+Start every command with the full path of the board program, and put no `python3` before it. The program is `.config/pa2s/board` in your home directory. This skill's own path shows your home directory: for a skill at `/home/ana/.claude/skills/pa2s-board/SKILL.md`, the program is `/home/ana/.config/pa2s/board`. If the program is not there, print its path once with `echo "${PA2S_HOME:-$HOME/.config/pa2s}/board"`.
 
 Your client asks its user only once if you do this:
 

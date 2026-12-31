@@ -15,12 +15,12 @@ for mode in copy symlink; do
     --environment all --features shortcuts \
     --mode "$mode" --on-exist skip --yes >/dev/null
 
-  cc_nr="$test_home/.claude/commands/nr.md"
-  cc_av="$test_home/.claude/commands/av.md"
-  oc_nr="$test_home/.config/opencode/commands/nr.md"
-  oc_av="$test_home/.config/opencode/commands/av.md"
-  codex_nr="$test_home/.agents/skills/nr"
-  codex_av="$test_home/.agents/skills/av"
+  cc_nr="$test_home/.config/pa2s/actions/claude/nr.md"
+  cc_av="$test_home/.config/pa2s/actions/claude/av.md"
+  oc_nr="$test_home/.config/pa2s/actions/opencode/nr.md"
+  oc_av="$test_home/.config/pa2s/actions/opencode/av.md"
+  codex_nr="$test_home/.config/pa2s/actions/codex/nr"
+  codex_av="$test_home/.config/pa2s/actions/codex/av"
 
   test -f "$cc_nr"
   test -f "$cc_av"
@@ -76,41 +76,34 @@ done
 
 echo "shortcuts install/uninstall across Claude Code, OpenCode, Codex: PASS"
 
-# Features outside shortcuts never pull nr/av in as a side effect — in
-# particular, doc-harness's shared/commands/ sweep (install.sh:279,288) must
-# never pick these up, since their source lives outside that swept directory.
 non_shortcuts_home="$TEST_ROOT/non-shortcuts-home"
 mkdir -p "$non_shortcuts_home"
 HOME="$non_shortcuts_home" "$KIT_DIR/install.sh" \
   --environment all --features doc-harness \
   --mode symlink --on-exist skip --yes >/dev/null
-test ! -e "$non_shortcuts_home/.claude/commands/nr.md"
-test ! -e "$non_shortcuts_home/.claude/commands/av.md"
-test ! -e "$non_shortcuts_home/.config/opencode/commands/nr.md"
-test ! -e "$non_shortcuts_home/.config/opencode/commands/av.md"
-test ! -e "$non_shortcuts_home/.agents/skills/nr"
-test ! -e "$non_shortcuts_home/.agents/skills/av"
-echo "shortcuts excluded from doc-harness sweep: PASS"
+test ! -e "$non_shortcuts_home/.config/pa2s/actions/claude/nr.md"
+test ! -e "$non_shortcuts_home/.config/pa2s/actions/claude/av.md"
+test ! -e "$non_shortcuts_home/.config/pa2s/actions/opencode/nr.md"
+test ! -e "$non_shortcuts_home/.config/pa2s/actions/opencode/av.md"
+test ! -e "$non_shortcuts_home/.config/pa2s/actions/codex/nr"
+test ! -e "$non_shortcuts_home/.config/pa2s/actions/codex/av"
+echo "shortcuts excluded from doc-harness: PASS"
 
-# Regression: combining doc-harness (which sweeps shared/commands/ wholesale
-# into Claude Code at install.sh:283 and OpenCode at :292) with shortcuts must
-# never produce a duplicate destination for nr/av — a duplicate would make
-# --on-exist backup move the file the first pass just installed to .bak.
 combo_home="$TEST_ROOT/combo-home"
 mkdir -p "$combo_home"
 HOME="$combo_home" "$KIT_DIR/install.sh" \
   --environment both --features doc-harness,shortcuts \
   --mode symlink --on-exist backup --yes >/dev/null
-test -f "$combo_home/.claude/commands/nr.md"
-test -f "$combo_home/.claude/commands/av.md"
-test -f "$combo_home/.config/opencode/commands/nr.md"
-test -f "$combo_home/.config/opencode/commands/av.md"
-test ! -e "$combo_home/.claude/commands/nr.md.bak"
-test ! -e "$combo_home/.claude/commands/av.md.bak"
-test ! -e "$combo_home/.config/opencode/commands/nr.md.bak"
-test ! -e "$combo_home/.config/opencode/commands/av.md.bak"
+test -f "$combo_home/.config/pa2s/actions/claude/nr.md"
+test -f "$combo_home/.config/pa2s/actions/claude/av.md"
+test -f "$combo_home/.config/pa2s/actions/opencode/nr.md"
+test -f "$combo_home/.config/pa2s/actions/opencode/av.md"
+test ! -e "$combo_home/.config/pa2s/actions/claude/nr.md.bak"
+test ! -e "$combo_home/.config/pa2s/actions/claude/av.md.bak"
+test ! -e "$combo_home/.config/pa2s/actions/opencode/nr.md.bak"
+test ! -e "$combo_home/.config/pa2s/actions/opencode/av.md.bak"
 manifest="$combo_home/.config/pa2s/installed.tsv"
-count="$(awk -F '\t' -v dest="$combo_home/.claude/commands/nr.md" \
+count="$(awk -F '\t' -v dest="$combo_home/.config/pa2s/actions/claude/nr.md" \
   '$3 == dest { count++ } END { print count + 0 }' "$manifest")"
 [[ "$count" -eq 1 ]] || {
   echo "expected one nr.md manifest entry, got $count" >&2
@@ -122,8 +115,8 @@ echo "shortcuts + doc-harness combined install has no duplicate destination: PAS
 # Reinstall both a file and directory through the normal backup policy and
 # restore them through the ordinary uninstaller.
 deleted_home="$TEST_ROOT/deleted-home"
-deleted_command="$deleted_home/.claude/commands/nr.md"
-deleted_skill="$deleted_home/.agents/skills/nr"
+deleted_command="$deleted_home/.config/pa2s/actions/claude/nr.md"
+deleted_skill="$deleted_home/.config/pa2s/actions/codex/nr"
 mkdir -p "$(dirname "$deleted_command")" "$deleted_skill"
 printf 'operator command\n' > "$deleted_command"
 printf 'operator skill\n' > "$deleted_skill/SKILL.md"
@@ -164,18 +157,18 @@ single_runtime() { # $1=environment  $2..=paths that must NOT exist
 }
 
 single_runtime claude \
-  .config/opencode/commands/nr.md .config/opencode/commands/av.md \
-  .agents/skills/nr .agents/skills/av
-test -f "$TEST_ROOT/only-claude/.claude/commands/nr.md"
+  .config/pa2s/actions/opencode/nr.md .config/pa2s/actions/opencode/av.md \
+  .config/pa2s/actions/codex/nr .config/pa2s/actions/codex/av
+test -f "$TEST_ROOT/only-claude/.config/pa2s/actions/claude/nr.md"
 
 single_runtime opencode \
-  .claude/commands/nr.md .claude/commands/av.md \
-  .agents/skills/nr .agents/skills/av
-test -f "$TEST_ROOT/only-opencode/.config/opencode/commands/nr.md"
+  .config/pa2s/actions/claude/nr.md .config/pa2s/actions/claude/av.md \
+  .config/pa2s/actions/codex/nr .config/pa2s/actions/codex/av
+test -f "$TEST_ROOT/only-opencode/.config/pa2s/actions/opencode/nr.md"
 
 single_runtime codex \
-  .claude/commands/nr.md .claude/commands/av.md \
-  .config/opencode/commands/nr.md .config/opencode/commands/av.md
-test -f "$TEST_ROOT/only-codex/.agents/skills/nr/SKILL.md"
+  .config/pa2s/actions/claude/nr.md .config/pa2s/actions/claude/av.md \
+  .config/pa2s/actions/opencode/nr.md .config/pa2s/actions/opencode/av.md
+test -f "$TEST_ROOT/only-codex/.config/pa2s/actions/codex/nr/SKILL.md"
 
 echo "shortcuts reach only the selected runtime: PASS"

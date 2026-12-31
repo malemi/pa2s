@@ -138,7 +138,7 @@ checklist. The
 installer places physical TOML files under `~/.codex/agents/`: Codex 0.158.0
 rejected the symlink form in a real spawn probe. A global kit block in
 `~/.codex/AGENTS.md` tells a fresh lead when to use them. Codex roles inherit
-the session model; `/ai-budget` does not switch them.
+the session model; `/pa2s-models` does not switch them.
 
 The generator also composes Codex's and Antigravity CLI's global kit blocks
 from `codex-lead.template.md`, `agy-lead.template.md`, and

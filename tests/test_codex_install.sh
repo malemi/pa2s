@@ -39,7 +39,6 @@ for mode in copy symlink; do
   python3 "$test_home/.config/pa2s/doc-compat.py" --help > /dev/null
   test ! -e "$test_home/.config/pa2s/CLAUDE.template.md"
   (cd "$test_home" && python3 "$keywords" --repo "$KIT_DIR" --json >/dev/null)
-  # /ai-help calls this from the kit-global home; without it the command is dead.
   test -f "$test_home/.config/pa2s/ai-help.sh"
   cmp "$KIT_DIR/shared/templates/AGENTS.block.md" "$template"
   count="$(awk -F '\t' -v dest="$template" \
@@ -65,10 +64,10 @@ for mode in copy symlink; do
     test "$(readlink "$template")" = "$KIT_DIR/shared/templates/AGENTS.block.md"
   fi
 
-  test -f "$test_home/.claude/commands/doc-create.md"
-  test -f "$test_home/.config/opencode/commands/doc-create.md"
+  test -f "$test_home/.claude/commands/pa2s-init.md"
+  test -f "$test_home/.config/opencode/commands/pa2s-init.md"
 
-  for command in doc-create doc-start doc-end; do
+  for command in pa2s-init doc-start doc-end; do
     skill="$test_home/.agents/skills/$command"
     test -f "$skill/SKILL.md"
     test -f "$skill/WORKFLOW.md"
@@ -81,9 +80,15 @@ for mode in copy symlink; do
     fi
   done
   for skills in .agents/skills .claude/skills .config/opencode/skills; do
-    for name in test-prune ai-update-features pa2s-tutorial; do
+    for name in pa2s-test-prune pa2s-update-features pa2s-tutorial pa2s-help pa2s-status pa2s-settings; do
       skill="$test_home/$skills/$name"
-      cmp "$KIT_DIR/shared/skills/$name/SKILL.md" "$skill/SKILL.md"
+      case "$name" in
+        pa2s-test-prune) source=test-prune ;;
+        pa2s-update-features) source=ai-update-features ;;
+        *) source="$name" ;;
+      esac
+      grep -Fxq "name: $name" "$skill/SKILL.md"
+      cmp "$KIT_DIR/shared/skills/$source/SKILL.md" "$skill/SKILL.md"
       if [[ "$name" == pa2s-tutorial ]]; then
         cmp "$KIT_DIR/shared/skills/$name/TUTORIAL.md" "$skill/TUTORIAL.md"
       fi
@@ -102,12 +107,12 @@ for mode in copy symlink; do
   test ! -e "$test_home/.config/pa2s/skill-path.py"
   test ! -L "$test_home/.config/pa2s/skill-path.py"
   test ! -e "$test_home/.config/pa2s/doc-end/release.md"
-  test ! -e "$test_home/.claude/commands/doc-create.md"
-  test ! -e "$test_home/.agents/skills/doc-create"
-  test ! -L "$test_home/.agents/skills/doc-create"
-  test ! -e "$test_home/.config/opencode/commands/doc-create.md"
+  test ! -e "$test_home/.claude/commands/pa2s-init.md"
+  test ! -e "$test_home/.agents/skills/pa2s-init"
+  test ! -L "$test_home/.agents/skills/pa2s-init"
+  test ! -e "$test_home/.config/opencode/commands/pa2s-init.md"
   for skills in .agents/skills .claude/skills .config/opencode/skills; do
-    for name in test-prune ai-update-features pa2s-tutorial; do
+    for name in pa2s-test-prune pa2s-update-features pa2s-tutorial pa2s-help pa2s-status pa2s-settings; do
       test ! -e "$test_home/$skills/$name"
       test ! -L "$test_home/$skills/$name"
     done
@@ -193,14 +198,14 @@ HOME="$test_home" "$KIT_DIR/install.sh" --environment codex --features doc-harne
   --mode copy --on-exist skip --yes > /dev/null
 printf 'Foreign change.\n' >> "$test_home/.config/pa2s/AGENTS.block.md"
 printf 'Foreign skill.\n' >> "$test_home/.agents/skills/doc-start/SKILL.md"
-printf 'Foreign pruning skill.\n' >> "$test_home/.agents/skills/test-prune/SKILL.md"
-cp "$test_home/.agents/skills/test-prune/SKILL.md" "$TEST_ROOT/foreign-prune-skill"
+printf 'Foreign pruning skill.\n' >> "$test_home/.agents/skills/pa2s-test-prune/SKILL.md"
+cp "$test_home/.agents/skills/pa2s-test-prune/SKILL.md" "$TEST_ROOT/foreign-prune-skill"
 cp "$test_home/.config/pa2s/AGENTS.block.md" "$TEST_ROOT/foreign-block"
 cp "$test_home/.agents/skills/doc-start/SKILL.md" "$TEST_ROOT/foreign-skill"
 HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes > /dev/null
 cmp "$test_home/.config/pa2s/AGENTS.block.md" "$TEST_ROOT/foreign-block"
 cmp "$test_home/.agents/skills/doc-start/SKILL.md" "$TEST_ROOT/foreign-skill"
-cmp "$test_home/.agents/skills/test-prune/SKILL.md" "$TEST_ROOT/foreign-prune-skill"
+cmp "$test_home/.agents/skills/pa2s-test-prune/SKILL.md" "$TEST_ROOT/foreign-prune-skill"
 
 test_home="$TEST_ROOT/foreign-link"
 mkdir -p "$test_home"

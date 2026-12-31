@@ -332,6 +332,9 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
 
     def assert_assets(self, mode):
         later = self.manifest(self.new)
+        inventory = runpy.run_path(str(ROOT / "shared/scripts/install_inventory.py"))
+        replacements = {old: new for client in inventory["CLIENTS"]
+                        for old, new in inventory["legacy_moves"](self.home, self.new, client).items()}
         if mode == "archive-copy":
             digest = runpy.run_path(str(ROOT / "shared/scripts/path-migrate.py"))["item_digest"]
         for destination, before in self.before_manifests.items():
@@ -340,8 +343,16 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
             after = later[str(mapped)]
             converted = mode == "archive-copy" and before[1] == "symlink"
             expected_mode = "copy" if converted else before[1]
+            if after[1] == "retired" and before[1] != "retired":
+                self.absent(mapped)
+                self.assertEqual(after[4], str(self.mapped(Path(before[4]))) if before[4] else "")
+                if mapped in (self.new / "router-hook.py", self.home / ".claude/commands/router.md"):
+                    continue
+                mapped = replacements[mapped]
+                self.assertIn(str(mapped), later)
+                after = later[str(mapped)]
             self.assertEqual(after[1], expected_mode, str(mapped))
-            if before[4]:
+            if before[4] and mapped == self.mapped(Path(destination)):
                 self.assertEqual(after[4], str(self.mapped(Path(before[4]))))
                 self.assertTrue(Path(after[4]).exists() or Path(after[4]).is_symlink())
             if before[1] == "retired":
@@ -371,7 +382,7 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
                 if mode == "archive-copy":
                     self.assertFalse(Path(later[str(path)][3]).exists(), str(path))
                     self.assertEqual(later[str(path)][5], digest(path), str(path))
-        skill = self.home / ".agents/skills/recall/SKILL.md"
+        skill = self.home / ".agents/skills/pa2s-recall/SKILL.md"
         self.assertIn(".config/pa2s", skill.read_text())
         self.assertEqual((self.new / "budget").read_text().strip(), "low")
 
@@ -434,7 +445,7 @@ class InstalledPathMigrationIntegration(unittest.TestCase):
         self.assertIn(BOARD_MESSAGE, self.run_command(sys.executable, self.new / "board", "feed"))
         self.assertIn("Entries: 1", self.run_command(sys.executable, self.new / "board", "status"))
         budget_output = self.run_command(sys.executable, self.new / "ai-budget.py")
-        previous_output = self.budget_output.replace(str(self.old) + "/", str(self.new) + "/")
+        previous_output = self.budget_output.replace(str(self.old) + "/", str(self.new) + "/").replace("/ai-budget ", "/pa2s-models ")
         self.assertTrue(budget_output.startswith(previous_output), budget_output)
         selection = json.loads((self.new / "shipped-models.json").read_text())
         dates = selection["as_of"]

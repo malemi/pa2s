@@ -573,7 +573,7 @@ def cmd_resume(args, importer, mpaths, mstore):
     `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID` the running client sets in this process's own
     environment (OpenCode's own command-environment session id is not established either way,
     per the native probes, so an OpenCode caller is never excluded by this and could in
-    principle see itself; this command's own `ai-resume` wiring is only ever run right after a
+    principle see itself; this command's own `pa2s-resume` wiring is only ever run right after a
     fresh clear/new, before any checkpoint of the NEW session could exist yet, so this has no
     real effect today).
 
@@ -648,7 +648,7 @@ def cmd_resume(args, importer, mpaths, mstore):
                     print("For an unindexed project run `pa2s recall import --project PATH`, "
                           "then `pa2s recall resume --project PATH ID`.")
                 else:
-                    print("Save a handoff in a coding session with /ai-new ($ai-new in Codex), "
+                    print("Save a handoff in a coding session with /pa2s-save ($pa2s-save in Codex), "
                           "then open a fresh session in this project and retry.")
                 if adopting_client:
                     print(f"({adoption_note})")

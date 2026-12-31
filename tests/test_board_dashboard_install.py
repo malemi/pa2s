@@ -73,11 +73,11 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertFalse((kit / 'dashboard').exists())
         self.assertFalse((kit / 'dashboard_app').exists())
         for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config'):
-            self.assertFalse((self.home / runtime / 'skills/dashboard').exists())
+            self.assertFalse((self.home / runtime / 'skills/pa2s-dashboard').exists())
         for skill_dir in (
-            self.home / '.claude/skills/board',
-            self.home / '.agents/skills/board',
-            self.home / '.config/opencode/skills/board',
+            self.home / '.claude/skills/pa2s-board',
+            self.home / '.agents/skills/pa2s-board',
+            self.home / '.config/opencode/skills/pa2s-board',
         ):
             self.assertFalse(skill_dir.exists())
         self.assertFalse((self.home / '.local/state/pa2s').exists())
@@ -100,12 +100,12 @@ class BoardDashboardInstallTests(unittest.TestCase):
         kit = self.home / '.config/pa2s'
         self.assertTrue((kit / 'board').is_symlink())
         self.assertTrue((kit / 'board_app').is_symlink())
-        skills = [self.home / runtime / 'skills/board' for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config')]
+        skills = [self.home / runtime / 'skills/pa2s-board' for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config')]
         for skill in skills:
             self.assertTrue(skill.is_symlink(), skill)
         self.assertFalse((kit / 'dashboard').exists())
         for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config'):
-            self.assertFalse((self.home / runtime / 'skills/dashboard').exists())
+            self.assertFalse((self.home / runtime / 'skills/pa2s-dashboard').exists())
         self.assertFalse((self.home / '.local/state/pa2s').exists())
 
         clean_env = self._clean_runtime_env()
@@ -142,10 +142,10 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertEqual(g_opt.returncode, 0, g_opt.stdout + g_opt.stderr)
         self.assertTrue((kit / 'board').is_file())
         self.assertTrue((kit / 'dashboard').is_file())
-        self.assertTrue((self.home / '.agents/skills/board/SKILL.md').is_file())
-        self.assertTrue((self.home / '.agents/skills/dashboard/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/pa2s-board/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/pa2s-dashboard/SKILL.md').is_file())
         for runtime in ('.claude', '.config/opencode', '.gemini/config'):
-            self.assertFalse((self.home / runtime / 'skills/dashboard').exists())
+            self.assertFalse((self.home / runtime / 'skills/pa2s-dashboard').exists())
 
     def test_dashboard_and_memory_skill_update_from_launcher_bearing_archive(self):
         # The reviewed P0 installer already records dashboard client selections,
@@ -202,18 +202,18 @@ class BoardDashboardInstallTests(unittest.TestCase):
             'claude': ['board', 'doc-harness', 'memory'], 'opencode': ['board', 'doc-harness', 'memory'],
             'codex': ['dashboard'], 'agy': ['dashboard'],
         })
-        selected = (self.home / '.agents/skills/dashboard', self.home / '.gemini/config/skills/dashboard')
+        selected = (self.home / '.agents/skills/pa2s-dashboard', self.home / '.gemini/config/skills/pa2s-dashboard')
         for skill in selected:
             text = (skill / 'SKILL.md').read_text()
             self.assertEqual(text, (ROOT / 'shared/skills/dashboard/SKILL.md').read_text())
             self.assertIn('Never run either token-printing command from the coding session', text)
             self.assertIn('own ordinary terminal', text)
         for runtime in ('.claude', '.config/opencode'):
-            self.assertFalse((self.home / runtime / 'skills/dashboard').exists())
-        oc_recall = self.home / '.config/opencode/skills/recall/SKILL.md'
+            self.assertFalse((self.home / runtime / 'skills/pa2s-dashboard').exists())
+        oc_recall = self.home / '.config/opencode/skills/pa2s-recall/SKILL.md'
         self.assertEqual(oc_recall.read_bytes(), (ROOT / 'opencode/skills/recall/SKILL.md').read_bytes())
-        self.assertFalse((self.home / '.agents/skills/recall').exists())
-        self.assertFalse((self.home / '.gemini/config/skills/recall').exists())
+        self.assertFalse((self.home / '.agents/skills/pa2s-recall').exists())
+        self.assertFalse((self.home / '.gemini/config/skills/pa2s-recall').exists())
         self.assertFalse((kit / 'memory.on').exists())
         self.assertFalse((self.home / '.codex/hooks.json').exists())
         self.assertFalse((self.home / '.gemini/config/hooks.json').exists())
@@ -263,9 +263,9 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertIn('resume', help_text)
         self.assertIn('search', help_text)
         for runtime in ('.claude', '.config/opencode'):
-            entry = self.home / runtime / 'commands/ai-new.md'
+            entry = self.home / runtime / 'commands/pa2s-save.md'
             self.assertIn('===PA2S-CHECKPOINT-BEGIN===', entry.read_text())
-            self.assertTrue((self.home / runtime / 'commands/ai-resume.md').is_file())
+            self.assertTrue((self.home / runtime / 'commands/pa2s-resume.md').is_file())
             tutorial = (self.home / runtime / 'skills/pa2s-tutorial/TUTORIAL.md').read_text()
             self.assertIn('Open the PA²S dashboard.', tutorial)
             self.assertIn('own ordinary terminal', tutorial)
@@ -285,7 +285,7 @@ class BoardDashboardInstallTests(unittest.TestCase):
             {'type': 'user', 'uuid': 'fixture-user', 'sessionId': session_id,
              'timestamp': '2026-01-01T00:00:00Z', 'cwd': str(project), 'entrypoint': 'cli',
              'origin': {'kind': 'human'}, 'promptSource': 'typed', 'turnOrigin': True,
-             'turnPosition': {'turnIndex': 0}, 'message': {'role': 'user', 'content': '/ai-new'}},
+             'turnPosition': {'turnIndex': 0}, 'message': {'role': 'user', 'content': '/pa2s-save'}},
             {'type': 'assistant', 'uuid': 'fixture-assistant', 'sessionId': session_id,
              'timestamp': '2026-01-01T00:00:01Z', 'message': {'role': 'assistant', 'model': 'fixture',
               'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': checkpoint}]}},
@@ -317,8 +317,8 @@ class BoardDashboardInstallTests(unittest.TestCase):
         kit = self.home / '.config/pa2s'
         self.assertTrue((kit / 'dashboard').is_file())
         self.assertTrue((kit / 'dashboard_app/server.py').is_file())
-        self.assertTrue((self.home / '.agents/skills/board/SKILL.md').is_file())
-        self.assertTrue((self.home / '.agents/skills/dashboard/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/pa2s-board/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/pa2s-dashboard/SKILL.md').is_file())
         self.assertFalse((self.home / '.local/state/pa2s').exists())
 
         proj = Path(self.tmp.name) / 'proj'
@@ -394,8 +394,8 @@ class BoardDashboardInstallTests(unittest.TestCase):
         self.assertFalse(srv_json.exists())
         self.assertFalse((kit / 'dashboard').exists())
         self.assertFalse((kit / 'board').exists())
-        self.assertFalse((self.home / '.agents/skills/board').exists())
-        self.assertFalse((self.home / '.agents/skills/dashboard').exists())
+        self.assertFalse((self.home / '.agents/skills/pa2s-board').exists())
+        self.assertFalse((self.home / '.agents/skills/pa2s-dashboard').exists())
         self.assertTrue(board_db.is_file())
 
         deadline = time.monotonic() + 30
@@ -438,14 +438,14 @@ else:
                 result = self._run_install(environment='all', features='dashboard', mode=mode)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 kit = home / '.config/pa2s'
-                skills = [home / runtime / 'skills/dashboard' for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config')]
+                skills = [home / runtime / 'skills/pa2s-dashboard' for runtime in ('.claude', '.agents', '.config/opencode', '.gemini/config')]
                 for skill in skills:
                     self.assertEqual(skill.is_symlink(), mode == 'symlink')
                     self.assertEqual((skill / 'SKILL.md').read_bytes(), (ROOT / 'shared/skills/dashboard/SKILL.md').read_bytes())
                 for package in ('recall', 'board', 'board_app', 'memory', 'supervision'):
                     self.assertFalse((kit / package).exists())
                 self.assertFalse((home / '.local/state/pa2s').exists())
-                self.assertFalse((home / '.config/opencode/skills/recall').exists())
+                self.assertFalse((home / '.config/opencode/skills/pa2s-recall').exists())
                 repeat = self._run_install(environment='codex', features='dashboard', mode=mode)
                 self.assertEqual(repeat.returncode, 0, repeat.stderr)
                 self.assertTrue(all((skill / 'SKILL.md').is_file() for skill in skills))

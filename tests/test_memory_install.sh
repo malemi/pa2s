@@ -32,28 +32,28 @@ for mode in copy symlink; do
   test -f "$test_home/.config/pa2s/recall"
   test -f "$test_home/.config/pa2s/memory/register.py"
   test -f "$test_home/.config/pa2s/memory-opencode/memory.ts"
-  test -f "$test_home/.claude/skills/recall/SKILL.md"
-  test -f "$test_home/.agents/skills/recall/SKILL.md"
-  test -f "$test_home/.config/opencode/commands/recall.md"
-  test -f "$test_home/.config/opencode/skills/recall/SKILL.md"
-  cmp -s "$KIT_DIR/opencode/skills/recall/SKILL.md" "$test_home/.config/opencode/skills/recall/SKILL.md"
-  # M4 ("First deliverable"): ai-new/ai-resume install alongside recall, in each client's own
+  test -f "$test_home/.claude/skills/pa2s-recall/SKILL.md"
+  test -f "$test_home/.agents/skills/pa2s-recall/SKILL.md"
+  test -f "$test_home/.config/opencode/commands/pa2s-recall.md"
+  test -f "$test_home/.config/opencode/skills/pa2s-recall/SKILL.md"
+  cmp -s "$KIT_DIR/opencode/skills/recall/SKILL.md" "$test_home/.config/opencode/skills/pa2s-recall/SKILL.md"
+  # M4 ("First deliverable"): pa2s-save/pa2s-resume install alongside recall, in each client's own
   # command/skill location.
-  test -f "$test_home/.claude/commands/ai-new.md"
-  test -f "$test_home/.claude/commands/ai-resume.md"
-  test -f "$test_home/.agents/skills/ai-new/SKILL.md"
-  test -f "$test_home/.agents/skills/ai-resume/SKILL.md"
-  test -f "$test_home/.config/opencode/commands/ai-new.md"
-  test -f "$test_home/.config/opencode/commands/ai-resume.md"
-  test -f "$test_home/.gemini/config/skills/recall/SKILL.md"
-  test -f "$test_home/.gemini/config/skills/ai-new/SKILL.md"
-  test -f "$test_home/.gemini/config/skills/ai-resume/SKILL.md"
+  test -f "$test_home/.claude/commands/pa2s-save.md"
+  test -f "$test_home/.claude/commands/pa2s-resume.md"
+  test -f "$test_home/.agents/skills/pa2s-save/SKILL.md"
+  test -f "$test_home/.agents/skills/pa2s-resume/SKILL.md"
+  test -f "$test_home/.config/opencode/commands/pa2s-save.md"
+  test -f "$test_home/.config/opencode/commands/pa2s-resume.md"
+  test -f "$test_home/.gemini/config/skills/pa2s-recall/SKILL.md"
+  test -f "$test_home/.gemini/config/skills/pa2s-save/SKILL.md"
+  test -f "$test_home/.gemini/config/skills/pa2s-resume/SKILL.md"
   if [[ "$mode" == symlink ]]; then
     test -L "$test_home/.config/pa2s/recall"
-    test -L "$test_home/.config/opencode/skills/recall"
+    test -L "$test_home/.config/opencode/skills/pa2s-recall"
   else
     test ! -L "$test_home/.config/pa2s/recall"
-    test ! -L "$test_home/.config/opencode/skills/recall"
+    test ! -L "$test_home/.config/opencode/skills/pa2s-recall"
   fi
   test ! -e "$test_home/.config/pa2s/memory.on"
   test ! -e "$test_home/.claude/settings.json"
@@ -67,8 +67,8 @@ for mode in copy symlink; do
   HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
   test ! -e "$test_home/.config/pa2s/recall"
   test ! -L "$test_home/.config/pa2s/recall"
-  test ! -e "$test_home/.config/opencode/skills/recall"
-  test ! -L "$test_home/.config/opencode/skills/recall"
+  test ! -e "$test_home/.config/opencode/skills/pa2s-recall"
+  test ! -L "$test_home/.config/opencode/skills/pa2s-recall"
   for legacy_root in .config/mrcall-ai-kit .local/state/mrcall-ai-kit .local/share/mrcall-ai-kit; do
     test ! -e "$test_home/$legacy_root"
     test ! -L "$test_home/$legacy_root"
@@ -83,9 +83,9 @@ HOME="$test_home" "$KIT_DIR/install.sh" --environment claude --features doc-harn
   --mode copy --on-exist skip --yes >/dev/null
 test ! -e "$test_home/.config/pa2s/recall"
 test ! -e "$test_home/.config/pa2s/memory"
-test ! -e "$test_home/.claude/skills/recall"
-test ! -e "$test_home/.claude/commands/ai-new.md"
-test ! -e "$test_home/.claude/commands/ai-resume.md"
+test ! -e "$test_home/.claude/skills/pa2s-recall"
+test ! -e "$test_home/.claude/commands/pa2s-save.md"
+test ! -e "$test_home/.claude/commands/pa2s-resume.md"
 echo "doc-harness without memory installs nothing memory-related: PASS"
 
 # recall on / recall off round-trips a client's configuration to byte-identical,
@@ -164,16 +164,16 @@ test ! -e "$test_home/.config/opencode/plugins/pa2s-memory.ts"
 test ! -e "$test_home/.config/pa2s/memory"
 test ! -e "$test_home/.config/pa2s/recall"
 test -f "$fake_store"
-test ! -e "$test_home/.claude/commands/ai-new.md"
-test ! -e "$test_home/.claude/commands/ai-resume.md"
-test ! -e "$test_home/.agents/skills/ai-new"
-test ! -e "$test_home/.agents/skills/ai-resume"
-test ! -e "$test_home/.config/opencode/commands/ai-new.md"
-test ! -e "$test_home/.config/opencode/commands/ai-resume.md"
-test ! -e "$test_home/.config/opencode/skills/recall"
-test ! -e "$test_home/.gemini/config/skills/recall"
-test ! -e "$test_home/.gemini/config/skills/ai-new"
-test ! -e "$test_home/.gemini/config/skills/ai-resume"
+test ! -e "$test_home/.claude/commands/pa2s-save.md"
+test ! -e "$test_home/.claude/commands/pa2s-resume.md"
+test ! -e "$test_home/.agents/skills/pa2s-save"
+test ! -e "$test_home/.agents/skills/pa2s-resume"
+test ! -e "$test_home/.config/opencode/commands/pa2s-save.md"
+test ! -e "$test_home/.config/opencode/commands/pa2s-resume.md"
+test ! -e "$test_home/.config/opencode/skills/pa2s-recall"
+test ! -e "$test_home/.gemini/config/skills/pa2s-recall"
+test ! -e "$test_home/.gemini/config/skills/pa2s-save"
+test ! -e "$test_home/.gemini/config/skills/pa2s-resume"
 must_not_match '/pa2s/recall\|/pa2s/memory' "$test_home/.gemini/config/hooks.json"
 grep -q 'foreign-stop-agy' "$test_home/.gemini/config/hooks.json"
 echo "uninstall removes what the kit installed, unregisters first, and leaves the store: PASS"
@@ -499,11 +499,11 @@ for mode in copy symlink; do
 JSON
   cp "$agy_home/.gemini/config/hooks.json" "$TEST_ROOT/agy-only-$mode-before.json"
   install_memory "$agy_home" agy "$mode" >/dev/null
-  test -f "$agy_home/.gemini/config/skills/recall/SKILL.md"
-  test -f "$agy_home/.gemini/config/skills/ai-new/SKILL.md"
-  test -f "$agy_home/.gemini/config/skills/ai-resume/SKILL.md"
-  test ! -e "$agy_home/.claude/skills/recall"
-  test ! -e "$agy_home/.agents/skills/recall"
+  test -f "$agy_home/.gemini/config/skills/pa2s-recall/SKILL.md"
+  test -f "$agy_home/.gemini/config/skills/pa2s-save/SKILL.md"
+  test -f "$agy_home/.gemini/config/skills/pa2s-resume/SKILL.md"
+  test ! -e "$agy_home/.claude/skills/pa2s-recall"
+  test ! -e "$agy_home/.agents/skills/pa2s-recall"
   HOME="$agy_home" python3 "$agy_home/.config/pa2s/recall" on >/dev/null
   test ! -e "$agy_home/.claude/settings.json"
   test ! -e "$agy_home/.codex/hooks.json"
@@ -521,7 +521,7 @@ assert grp["PreInvocation"][0]["name"] == "pa2s-memory"
 PY
   HOME="$agy_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
   cmp "$agy_home/.gemini/config/hooks.json" "$TEST_ROOT/agy-only-$mode-before.json"
-  test ! -e "$agy_home/.gemini/config/skills/recall"
+  test ! -e "$agy_home/.gemini/config/skills/pa2s-recall"
 done
 echo "agy-only dormant memory install, bare recall on, flat hooks, and uninstall: PASS"
 
@@ -550,7 +550,7 @@ if HOME="$pre_agy_home" "$KIT_DIR/install.sh" --environment agy --features memor
   echo "expected preflight refusal under --on-exist skip over pre-agy copy" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/pre-agy-skip.err"
-test ! -e "$pre_agy_home/.gemini/config/skills/recall"
+test ! -e "$pre_agy_home/.gemini/config/skills/pa2s-recall"
 
 HOME="$pre_agy_home" "$KIT_DIR/install.sh" --environment agy --features memory \
   --mode copy --on-exist overwrite --yes >/dev/null
@@ -609,7 +609,7 @@ if HOME="$weak_stub_home" "$KIT_DIR/install.sh" --environment agy --features mem
   echo "expected preflight refusal under --on-exist skip over weak partial stub" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/weak-stub-skip.err"
-test ! -e "$weak_stub_home/.gemini/config/skills/recall"
+test ! -e "$weak_stub_home/.gemini/config/skills/pa2s-recall"
 
 # Unrelated Claude skill named `recall` in an agy-only install must not activate Claude on bare `recall on`
 unrelated_claude_home="$TEST_ROOT/agy-unrelated-claude"
@@ -638,7 +638,7 @@ if HOME="$mixed_stub_home" "$KIT_DIR/install.sh" --environment agy --features me
   echo "expected preflight refusal under --on-exist skip over mixed-version package lacking agy importer/reader" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/mixed-stub-skip.err"
-test ! -e "$mixed_stub_home/.gemini/config/skills/recall"
+test ! -e "$mixed_stub_home/.gemini/config/skills/pa2s-recall"
 
 # Mixed-version --on-exist skip preflight: current recall/register/importer/reader/paths with pre-M2 checkpoint.py/slices.py
 stale_hooks_stub="$TEST_ROOT/stale-hooks-stub-skip"
@@ -655,7 +655,7 @@ if HOME="$stale_hooks_stub" "$KIT_DIR/install.sh" --environment agy --features m
   echo "expected preflight refusal under --on-exist skip over pre-M2 checkpoint.py/slices.py" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/stale-hooks-stub-skip.err"
-test ! -e "$stale_hooks_stub/.gemini/config/skills/recall"
+test ! -e "$stale_hooks_stub/.gemini/config/skills/pa2s-recall"
 
 # Mixed-version --on-exist skip preflight: updated --client choices in recall CLI with pre-M2 hook dispatch
 stale_hook_dispatch_stub="$TEST_ROOT/stale-hook-dispatch-stub-skip"
@@ -683,7 +683,7 @@ if HOME="$stale_hook_dispatch_stub" "$KIT_DIR/install.sh" --environment agy --fe
   echo "expected preflight refusal under --on-exist skip over recall entry point lacking PreInvocation/Stop dispatch" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/stale-hook-dispatch-stub-skip.err"
-test ! -e "$stale_hook_dispatch_stub/.gemini/config/skills/recall"
+test ! -e "$stale_hook_dispatch_stub/.gemini/config/skills/pa2s-recall"
 
 # Mixed-version --on-exist skip preflight: current recall/reader/checkpoint/slices + importer declaring agy without single-session resolution
 stale_importer_stub="$TEST_ROOT/stale-importer-stub-skip"
@@ -701,7 +701,7 @@ if HOME="$stale_importer_stub" "$KIT_DIR/install.sh" --environment agy --feature
   echo "expected preflight refusal under --on-exist skip over stale importer lacking single-session resolution" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/stale-importer-stub-skip.err"
-test ! -e "$stale_importer_stub/.gemini/config/skills/recall"
+test ! -e "$stale_importer_stub/.gemini/config/skills/pa2s-recall"
 
 # Mixed-version --on-exist skip preflight: retained agy_reader.py whose resolve_session_file misses env=None
 stale_sig_reader_stub="$TEST_ROOT/stale-sig-reader-stub-skip"
@@ -733,7 +733,7 @@ if HOME="$stale_sig_reader_stub" "$KIT_DIR/install.sh" --environment agy --featu
   echo "expected preflight refusal under --on-exist skip over agy_reader.py resolve_session_file lacking env=None" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/stale-sig-reader-stub-skip.err"
-test ! -e "$stale_sig_reader_stub/.gemini/config/skills/recall"
+test ! -e "$stale_sig_reader_stub/.gemini/config/skills/pa2s-recall"
 test ! -e "$stale_sig_reader_stub/.gemini/config/hooks.json"
 
 # Mixed-version --on-exist skip preflight: retained agy_reader.py with reordered resolve_session_file(env=None, session_id=None)
@@ -770,7 +770,7 @@ if HOME="$reordered_sig_reader_stub" "$KIT_DIR/install.sh" --environment agy --f
   echo "expected preflight refusal under --on-exist skip over reordered resolve_session_file(env=None, session_id=None)" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/reordered-sig-reader-stub-skip.err"
-test ! -e "$reordered_sig_reader_stub/.gemini/config/skills/recall"
+test ! -e "$reordered_sig_reader_stub/.gemini/config/skills/pa2s-recall"
 test ! -e "$reordered_sig_reader_stub/.gemini/config/hooks.json"
 
 # Mixed-version --on-exist skip preflight: retained agy_reader.py with keyword-only env in session_signature
@@ -807,7 +807,7 @@ if HOME="$kwonly_sig_reader_stub" "$KIT_DIR/install.sh" --environment agy --feat
   echo "expected preflight refusal under --on-exist skip over session_signature(entry, *, env=None, handle=None)" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/kwonly-sig-reader-stub-skip.err"
-test ! -e "$kwonly_sig_reader_stub/.gemini/config/skills/recall"
+test ! -e "$kwonly_sig_reader_stub/.gemini/config/skills/pa2s-recall"
 test ! -e "$kwonly_sig_reader_stub/.gemini/config/hooks.json"
 
 # Mixed-version --on-exist skip preflight: real importer.py with ONLY import_session altered to require keyword-only path
@@ -826,7 +826,7 @@ if HOME="$kwonly_path_importer_stub" "$KIT_DIR/install.sh" --environment agy --f
   echo "expected preflight refusal under --on-exist skip over import_session requiring keyword-only path" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/kwonly-path-importer-stub-skip.err"
-test ! -e "$kwonly_path_importer_stub/.gemini/config/skills/recall"
+test ! -e "$kwonly_path_importer_stub/.gemini/config/skills/pa2s-recall"
 test ! -e "$kwonly_path_importer_stub/.gemini/config/hooks.json"
 
 # Mixed-version --on-exist skip preflight: retained register.py declaring CLIENTS/AGY_EVENTS/AGY_HOOK_GROUP without agy runtime support
@@ -883,7 +883,7 @@ if HOME="$const_only_register_stub" "$KIT_DIR/install.sh" --environment agy --fe
   echo "expected preflight refusal under --on-exist skip over register.py declaring agy constants without agy support" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/const-only-register-stub-skip.err"
-test ! -e "$const_only_register_stub/.gemini/config/skills/recall"
+test ! -e "$const_only_register_stub/.gemini/config/skills/pa2s-recall"
 test ! -e "$const_only_register_stub/.gemini/config/hooks.json"
 
 # Round-18 regression: real register.py with ONLY main() altered to pre-agy bare activation
@@ -914,7 +914,7 @@ if HOME="$stale_main_register_stub" "$KIT_DIR/install.sh" --environment agy --fe
   echo "expected preflight refusal under --on-exist skip when register.py main() breaks bare recall on" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/stale-main-register-stub-skip.err"
-test ! -e "$stale_main_register_stub/.gemini/config/skills/recall"
+test ! -e "$stale_main_register_stub/.gemini/config/skills/pa2s-recall"
 test ! -e "$stale_main_register_stub/.gemini/config/hooks.json"
 
 # Positive idempotent upgrade: up-to-date claude copy install + `--environment agy --features memory --on-exist skip` succeeds
@@ -922,7 +922,7 @@ current_claude_then_agy="$TEST_ROOT/current-claude-then-agy"
 install_memory "$current_claude_then_agy" claude copy >/dev/null
 HOME="$current_claude_then_agy" "$KIT_DIR/install.sh" --environment agy --features memory \
   --mode copy --on-exist skip --yes >/dev/null
-test -f "$current_claude_then_agy/.gemini/config/skills/recall/SKILL.md"
+test -f "$current_claude_then_agy/.gemini/config/skills/pa2s-recall/SKILL.md"
 HOME="$current_claude_then_agy" python3 "$current_claude_then_agy/.config/pa2s/recall" on agy --dry-run >/dev/null
 
 # Round-19 regression: stale session_scan.py missing deadline alongside current recall & memory/*.py must be refused
@@ -941,7 +941,7 @@ if HOME="$stale_scan_stub" "$KIT_DIR/install.sh" --environment agy --features me
   echo "expected preflight refusal under --on-exist skip over stale session_scan.py" >&2; exit 1
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/stale-scan-stub-skip.err"
-test ! -e "$stale_scan_stub/.gemini/config/skills/recall"
+test ! -e "$stale_scan_stub/.gemini/config/skills/pa2s-recall"
 test ! -e "$stale_scan_stub/.gemini/config/hooks.json"
 
 # Round-20 regression: supervision-only install leaves current session_scan.py without recall/memory;
@@ -956,7 +956,7 @@ test ! -e "$sup_then_agy/.config/pa2s/recall"
 HOME="$sup_then_agy" "$KIT_DIR/install.sh" --environment agy --features memory \
   --mode copy --on-exist skip --yes >/dev/null
 test -f "$sup_then_agy/.config/pa2s/recall"
-test -f "$sup_then_agy/.gemini/config/skills/recall/SKILL.md"
+test -f "$sup_then_agy/.gemini/config/skills/pa2s-recall/SKILL.md"
 HOME="$sup_then_agy" python3 "$sup_then_agy/.config/pa2s/recall" on agy --dry-run >/dev/null
 
 stale_sup_only="$TEST_ROOT/stale-sup-only-skip"
@@ -977,7 +977,7 @@ if HOME="$stale_sup_only" "$KIT_DIR/install.sh" --environment agy --features mem
 fi
 grep -q 'Antigravity memory upgrade conflict under --on-exist skip' "$TEST_ROOT/stale-sup-only-skip.err"
 test ! -e "$stale_sup_only/.config/pa2s/recall"
-test ! -e "$stale_sup_only/.gemini/config/skills/recall"
+test ! -e "$stale_sup_only/.gemini/config/skills/pa2s-recall"
 test ! -e "$stale_sup_only/.gemini/config/hooks.json"
 
 # Symlinked MRCALL_KIT_HOME -> ~/.config/pa2s: recall off agy and uninstall.sh without MRCALL_KIT_HOME

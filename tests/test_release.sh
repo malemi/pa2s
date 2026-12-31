@@ -395,9 +395,12 @@ out="$(release v9.30.1 --dry-run 2>&1)" || { echo "$out"; exit 1; }
 new_version v10.0.0
 out="$(release v10.0.0 --dry-run 2>&1)" || { echo "$out"; exit 1; }
 [[ "$out" == *"major 10 supports HARNESS_VERSION 9"* && "$out" == *"get.sh installing v10.0.0"* ]] || exit 1
-expect_fail "incompatible with HARNESS_VERSION 9" v11.0.0 --dry-run
+new_version v11.0.0
+out="$(release v11.0.0 --dry-run 2>&1)" || { echo "$out"; exit 1; }
+[[ "$out" == *"major 11 supports HARNESS_VERSION 9"* && "$out" == *"get.sh installing v11.0.0"* ]] || exit 1
+expect_fail "incompatible with HARNESS_VERSION 9" v12.0.0 --dry-run
 python3 -c 'from pathlib import Path; p = Path("shared/scripts/doc-check.py"); p.write_text(p.read_text().replace("HARNESS_VERSION = 9", "HARNESS_VERSION = 10"))'
 expect_fail "incompatible with HARNESS_VERSION 10" v10.0.0 --dry-run
-echo "product v9 and v10 dry runs use protocol v9 and reject unlisted pairs: PASS"
+echo "product v9, v10 and v11 dry runs use protocol v9 and reject unlisted pairs: PASS"
 
 echo "release.sh refusals, dry run, publication and recovery: PASS"

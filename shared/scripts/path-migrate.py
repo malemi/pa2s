@@ -692,9 +692,51 @@ def asset_plan(moves, manifest, sources, requested_mode):
     rows, latest = read_manifest(manifest)
     refresh = []
     verified = {path for path, entry in latest.items() if entry[1] != 'retired' and unchanged(path, entry)}
+    inventory_module = load_module('pa2s_inventory', SOURCE / 'shared/scripts/install_inventory.py')
+    router = inventory_module.legacy_router_assets(HOME, OLD_CONFIG, latest)
+    retire = set()
+    additions = {}
+
+    def add(dest, owner):
+        opencode = HOME / inventory_module.ROOTS['opencode']
+        if dest.parent == opencode / 'skills' and dest.name.startswith('pa2s-'):
+            command = opencode / 'commands' / (dest.name + '.md')
+            if command in sources:
+                add(command, owner)
+        path = OLD_CONFIG / dest.relative_to(NEW_CONFIG) if dest.is_relative_to(NEW_CONFIG) else dest
+        if path in verified or path in additions:
+            return
+        safe_parent(path)
+        if path in latest or exists(path):
+            raise Refusal(f'new entry point has conflicting ownership: {path}')
+        source = sources[dest]
+        mode = 'copy' if requested_mode == 'copy' else latest[owner][1]
+        entry = ['', mode, str(path), str(source), '', '']
+        additions[path] = {'path': path, 'dest': dest, 'source': source, 'source_digest': item_digest(source),
+                           'entry': entry, 'mode': mode, 'create': True}
+
+    for client in inventory_module.CLIENTS:
+        for path, dest in inventory_module.legacy_moves(HOME, NEW_CONFIG, client).items():
+            if path not in verified:
+                continue
+            retire.add(path)
+            add(dest, path)
+            for name in ('pa2s-help', 'pa2s-status', 'pa2s-settings'):
+                add(HOME / inventory_module.ROOTS[client] / 'skills' / name, path)
+            add(NEW_CONFIG / 'ai-help.sh', path)
+    for path in router:
+        if path in latest and latest[path][1] != 'retired':
+            if path not in verified:
+                raise Refusal(f'locally modified or missing router asset: {path}. Restore the recorded file and retry.')
+            retire.add(path)
+    if OLD_CONFIG / 'router-hook.py' in retire:
+        repair = load_module('pa2s_repair_hooks', SOURCE / 'shared/scripts/repair_hooks.py')
+        if flag := repair.router_flag(OLD_CONFIG):
+            retire.add(flag)
+    refresh.extend(additions.values())
     containers = {path for path in verified if path.is_dir() and not path.is_symlink()}
     for path, entry in latest.items():
-        if entry[1] == 'retired' or not exists(path):
+        if entry[1] == 'retired' or not exists(path) or path in retire:
             continue
         if any(path != container and path.is_relative_to(container) for container in containers):
             continue
@@ -758,7 +800,7 @@ def asset_plan(moves, manifest, sources, requested_mode):
             entry = ['', mode, str(path), str(source), '', '']
             refresh.append({'path': path, 'dest': dest, 'source': source, 'source_digest': item_digest(source),
                             'entry': entry, 'mode': mode, 'create': True})
-    return rows, latest, verified, refresh
+    return rows, latest, verified, refresh, sorted(retire)
 
 
 def configured_hook_paths():
@@ -817,7 +859,7 @@ def parse_script(command: str, runtime: str, event: str, memory, repair, auto_av
         script = repair.script_of({'command': plain})
         allowed = {OLD_CONFIG / 'scope-guard' / runtime / 'scope-guard.py', OLD_CONFIG / 'verification-warnings' / runtime / 'verification-warnings.py'}
         if runtime == 'claude':
-            allowed.update({OLD_CONFIG / 'router-hook.py', OLD_CONFIG / 'reread-hook.py'})
+            allowed.add(OLD_CONFIG / 'reread-hook.py')
         if script is not None and Path(script) in allowed:
             target = NEW_CONFIG / Path(script).relative_to(OLD_CONFIG)
             executable = shlex.quote(words[0])
@@ -883,6 +925,8 @@ def legacy_registrations(moves, verified):
             if not isinstance(value, dict):
                 raise Refusal(f'expected hook registry object: {actual}')
             resolved_registries[actual] = (before, value)
+        if runtime == 'claude' and OLD_CONFIG / 'router-hook.py' in verified:
+            repair.remove_router_hooks(value, OLD_CONFIG)
         for event, hook in hook_items(value, runtime):
             command = hook.get('command')
             if not isinstance(command, str):
@@ -1031,13 +1075,13 @@ def preflight(state, requested_mode):
     manifest_before = file_state(manifest)
     if exists(OLD_CONFIG) and not manifest.is_file():
         raise Refusal(f'legacy configuration has no install manifest: {manifest}')
-    rows, latest, verified, refresh = [], {}, set(), []
+    rows, latest, verified, refresh, retire = [], {}, set(), [], []
     changes, hook_links, digest_update, plugin_renames = [], [], None, []
     if exists(OLD_CONFIG):
         budget_file = OLD_CONFIG / 'budget'
         budget = budget_file.read_text().strip() if budget_file.is_file() else 'medium'
         sources = inventory(budget)
-        rows, latest, verified, refresh = asset_plan(moves, manifest, sources, requested_mode)
+        rows, latest, verified, refresh, retire = asset_plan(moves, manifest, sources, requested_mode)
         changes, hook_links, plugin_renames = registration_plan(moves, verified)
         globals_, digest_update, global_links = global_plan(verified, moves)
         changes.extend(globals_)
@@ -1045,7 +1089,7 @@ def preflight(state, requested_mode):
     link_edits = list(hook_links)
     for old, _ in moves:
         for path in link_paths(old):
-            if any(path == asset['path'] or path.is_relative_to(asset['path']) for asset in refresh):
+            if path in retire or any(path == asset['path'] or path.is_relative_to(asset['path']) for asset in refresh):
                 continue
             if update := mapped_link(path, moves):
                 link_edits.append((path, os.readlink(path), update))
@@ -1059,7 +1103,7 @@ def preflight(state, requested_mode):
     recognized_sockets = {Path(entry['path']): entry['identity'] for entry in persistent.get('goal_sockets', [])}
     if any(path not in recognized_sockets or identity(path)[:2] != recognized_sockets[path] for path in goal_sockets):
         raise Refusal('unrecognized goal control socket in relocated state')
-    return {'moves': moves, 'root_ids': root_ids, 'data_merge': data_merge, 'rows': rows, 'latest': latest, 'verified': verified, 'manifest_before': manifest_before, 'refresh': refresh, 'changes': changes, 'links': link_edits, 'plugin_renames': plugin_renames, 'digest_update': digest_update, 'state': persistent}
+    return {'moves': moves, 'root_ids': root_ids, 'data_merge': data_merge, 'rows': rows, 'latest': latest, 'verified': verified, 'manifest_before': manifest_before, 'refresh': refresh, 'retire': retire, 'changes': changes, 'links': link_edits, 'plugin_renames': plugin_renames, 'digest_update': digest_update, 'state': persistent}
 
 
 def physical(path: Path, moves, fence: Path) -> Path:
@@ -1073,6 +1117,12 @@ def manifest_bytes(plan, journal, fence):
     lines = [[*row[:2], *(map_text(value, moves) for value in row[2:5]), *row[5:]] for row in plan['rows']]
     refreshed = set()
     timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+    for path in plan['retire']:
+        if path in plan['latest']:
+            entry = plan['latest'][path]
+            lines.append([timestamp, 'retired', str(move_map(path, moves)), map_text(entry[3], moves),
+                          map_text(entry[4] if len(entry) > 4 else '', moves), ''])
+            refreshed.add(path)
     for asset in plan['refresh']:
         path, dest, entry = asset['path'], asset['dest'], asset['entry']
         source = str(asset['source'])
@@ -1150,9 +1200,24 @@ def apply_plan(plan, state, journal):
         for before, after in plan['plugin_renames']:
             journal.rename(before, after)
         state.apply(plan['state'], journal)
+        for path in plan['retire']:
+            actual = physical(path, moves, fence)
+            if path == OLD_CONFIG / 'router.on':
+                repair = load_module('pa2s_repair_hooks', SOURCE / 'shared/scripts/repair_hooks.py')
+                if not repair.router_flag(fence):
+                    raise Refusal(f'router flag changed after preflight: {path}')
+            elif not unchanged(actual, plan['latest'][path]):
+                raise Refusal(f'installed asset changed after preflight: {path}')
+            journal.rename(actual, journal.path / ('asset-old-' + uuid.uuid4().hex))
         for asset in plan['refresh']:
             target = physical(asset['path'], moves, fence)
             create = asset.get('create', False)
+            if create:
+                safe_parent(target)
+                for parent in reversed(target.parents):
+                    if not exists(parent):
+                        staged = Path(tempfile.mkdtemp(dir=journal.path))
+                        journal.rename(staged, parent)
             if create and exists(target):
                 raise Refusal(f'new dependency appeared after migration preflight: {asset["path"]}')
             if not create and not unchanged(target, asset['entry']):
@@ -1183,6 +1248,8 @@ def describe(plan) -> None:
     print('PA²S installed-path migration:')
     for old, new in plan['moves']:
         print(f'  move {old} -> {new}')
+    for path in plan['retire']:
+        print(f'  retire verified legacy entry: {path}')
     created = sum(asset.get('create', False) for asset in plan['refresh'])
     print(f'  refresh {len(plan["refresh"]) - created} verified owned assets; add {created} required dependencies; update {len(plan["changes"])} registration/global files and {len(plan["links"])} links and rename {len(plan["plugin_renames"])} owned plugins')
     converted = sum(asset['mode'] != asset['entry'][1] for asset in plan['refresh'])

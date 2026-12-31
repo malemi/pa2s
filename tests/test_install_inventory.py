@@ -156,6 +156,21 @@ class InstallInventoryTests(unittest.TestCase):
                 asset.write_bytes(original)
                 self.assertFalse(lock.exists())
 
+    def test_v10_catalog_has_no_unaccounted_retirements(self):
+        def destinations(source):
+            output = self.run_command('bash', source / 'install.sh', '--environment', 'all', '--features', 'all',
+                                      '--mode', 'copy', '--on-exist', 'backup', '--yes', '--path-inventory')
+            return {Path(row.split('\t')[2]) for row in output.splitlines() if row.startswith('PA2S-INVENTORY\t')}
+
+        previous = destinations(self.predecessor('v10.2.0'))
+        current = destinations(ROOT)
+        moves = {old: new for client in MODULE.CLIENTS
+                 for old, new in MODULE.legacy_moves(self.home, self.kit, client).items()}
+        removed = {self.home / '.claude/commands/router.md', self.kit / 'router-hook.py'}
+        self.assertEqual(previous - current, set(moves) | removed)
+        self.assertFalse(set(moves.values()) - current)
+        self.assertEqual(MODULE.declared_pairs(self.home, current), MODULE.declared_pairs(self.home, previous))
+
     def test_exact_selection_update_and_uninstall(self):
         self.install('codex', 'memory,board')
         output = self.install('claude', 'memory,dashboard')
@@ -180,9 +195,9 @@ class InstallInventoryTests(unittest.TestCase):
         self.assertIn('  Shared components: dashboard\n', output)
         self.assertNotIn('All clients: dashboard', output)
         self.assertEqual(MODULE.groups(self.inventory()), MODULE.groups(before))
-        self.assertFalse((self.home / '.claude/skills/board').exists())
+        self.assertFalse((self.home / '.claude/skills/pa2s-board').exists())
         self.assertFalse((self.kit / 'memory.on').exists())
-        protected = self.home / '.agents/skills/ai-new/SKILL.md'
+        protected = self.home / '.agents/skills/pa2s-save/SKILL.md'
         content = protected.read_bytes() + b'\nlocal edit\n'
         protected.write_bytes(content)
         original = manifest.read_bytes()
@@ -373,7 +388,7 @@ class InstallInventoryTests(unittest.TestCase):
         self.assertEqual(MODULE.groups({**inventory, 'selection_known': True}), [('claude', 'dashboard'), ('codex', 'memory')])
         # Simulate the older global-only dashboard install: no skill and no
         # receipt means there is no evidence for the selected dashboard client.
-        legacy_skill = self.home / '.claude/skills/dashboard'
+        legacy_skill = self.home / '.claude/skills/pa2s-dashboard'
         (legacy_skill / 'SKILL.md').unlink()
         legacy_skill.rmdir()
         manifest.write_text(''.join(line for line in manifest.read_text().splitlines(keepends=True)
@@ -711,7 +726,7 @@ with budget_lock(kit):
             self.assertEqual(service_status(dashboard, 'status')['pid'], dashboard_pid)
             # An unrelated modified owned asset remains a hard preview failure
             # even while the service is running.
-            protected = self.home / '.agents/skills/dashboard/SKILL.md'
+            protected = self.home / '.agents/skills/pa2s-dashboard/SKILL.md'
             content = protected.read_bytes()
             protected.write_bytes(content + b'\nfixture local edit\n')
             before = config_snapshot()

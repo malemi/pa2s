@@ -1,5 +1,5 @@
 ---
-name: recall
+name: pa2s-recall
 description: Search this project's private record of earlier sessions, including other supported coding clients. Use for questions about past decisions, explicit requests to save progress for a fresh session or another client, or explicit requests to resume work from an earlier session. Ordinary current-session work and file saving never trigger hand-off or resume.
 ---
 
@@ -13,10 +13,10 @@ size or injected text. If running in Muse Code, disclose that the kit has no Mus
 never claim a Muse hand-off was saved or a Muse session recovered. For saving a hand-off,
 explain the supported-client recovery and stop that request.
 
-For a hand-off, read the installed `$HOME/.claude/commands/ai-new.md` in full and follow its
+For a hand-off, read the installed `$HOME/.claude/commands/pa2s-save.md` in full and follow its
 checkpoint instructions once. Use its intended-client opening step. For a natural request, the
 single closing line confirms the saved task and tells the operator to start the fresh context and
-ask to continue that earlier task in plain language. The explicit `/ai-new` command retains its
+ask to continue that earlier task in plain language. The explicit `/pa2s-save` command retains its
 ID-based instructions. Do not perform the next task yourself.
 
 For a natural-language request to recover earlier work, select using recorded evidence before
@@ -38,7 +38,7 @@ uses the existing recency rules. Otherwise:
    supply the missing information. Do not act on an unresolved choice.
    If the selected full ID occurs under more than one client, ask which client to
    use. Add `--client CLIENT` alongside `--project .` in step 3 after the choice.
-3. Read the installed `$HOME/.claude/commands/ai-resume.md`, then run
+3. Read the installed `$HOME/.claude/commands/pa2s-resume.md`, then run
    `python3 "${PA2S_HOME:-$HOME/.config/pa2s}/recall" resume --project . --adopt claude ID` with the full
    selected ID quoted (omit ID only for the explicit latest request). Execute the helper once
    with the selected argument rather than its literal `$ARGUMENTS` placeholder. Follow the
@@ -50,7 +50,7 @@ uses the existing recency rules. Otherwise:
 If the selected resume itself reports an incomplete import, explain that evidence gap and retry
 where useful before following the hand-off. Do not infer missing constraints or decisions.
 
-The explicit `/ai-resume` and `/ai-new` commands remain available. If either installed definition
+The explicit `/pa2s-resume` and `/pa2s-save` commands remain available. If either installed definition
 is unavailable, report the missing memory feature or update requirement using the recovery below.
 
 ## Search and inspect memory
@@ -70,7 +70,7 @@ means nothing has been imported yet, not that nothing was said.
 |---|---|
 | `recall [--operator] [--session ID] [--context N] TERM...` | Full-text search, newest first. `--operator` keeps operator messages only. `--context N` adds N surrounding turns with their final answers, files and commands. |
 | `recall session [ID]` | One session's operator messages in order, with no query; the most recent session when ID is omitted. |
-| `recall resume [ID-OR-NAME]` | A full ID can select another recorded project. Otherwise use the project's most recent other session, checkpoint or not, or the one named — its latest valid checkpoint when it has one, its operator messages (after the checkpoint when it has one, all of them when it does not), and its closing exchange. No session id needed; `/ai-new` writes a checkpoint on request, and `/ai-resume` runs this and continues. |
+| `recall resume [ID-OR-NAME]` | A full ID can select another recorded project. Otherwise use the project's most recent other session, checkpoint or not, or the one named — its latest valid checkpoint when it has one, its operator messages (after the checkpoint when it has one, all of them when it does not), and its closing exchange. No session id needed; `/pa2s-save` writes a checkpoint on request, and `/pa2s-resume` runs this and continues. |
 | `recall show REF` | One operator message with its turn, by its `op-` reference. For a hit that is not an operator message, use `--context N` on the search. |
 | `recall open` | This project's open operator messages — not yet reflected in a document. |
 | `recall status` | Store size, counts by client/origin/state, last import time, and findings. |

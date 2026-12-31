@@ -1,11 +1,16 @@
 # Changelog
 
-Versions are `MAJOR.MINOR.PATCH`. Product majors 9 and 10 use documentation
+Versions are `MAJOR.MINOR.PATCH`. Product majors 9, 10 and 11 use documentation
 protocol 9. The compatibility rule and release command are in [`docs/documentation-harness.md`](docs/documentation-harness.md),
 section "Releasing". Each released section below is the body of its GitHub
 Release, after an optional first line naming the commit.
 
 ## Unreleased
+
+- **Breaking change to chat commands.** Type `$pa2s-` in Codex or `/pa2s-` in Claude Code, OpenCode or Antigravity CLI. Choose from twelve actions according to your client and installed features. The two developer tools remain separate as `pa2s-update-features` and `pa2s-test-prune`.
+- Use `pa2s-init` for project setup, `pa2s-save` and `pa2s-resume` for handoffs, `pa2s-models` for role budgets and `pa2s-settings` for specialist controls. See the [complete name mapping](https://github.com/malemi/pa2s/blob/v11.0.0/docs/commands.md#moving-from-earlier-releases). Natural requests still work.
+- The Claude model router is retired. Remove `router` from explicit install selections. The board relay, role budgets and stored sessions are independent.
+- For a copy installation preview with `pa2s update --dry-run`, apply with `pa2s update` and restart clients. Check `pa2s status` and review changed Codex definitions in `/hooks`. Existing protocol v9 projects require no migration.
 
 ## v10.2.0 — 2026-12-31
 

@@ -1,11 +1,11 @@
 ---
-name: ai-resume
-description: Resume an earlier session when the operator invokes /ai-resume or $ai-resume, names the skill, or explicitly asks to continue work from another or previous session. Resolve the requested task without a copied ID. Do not trigger for current-session continuation.
+name: pa2s-resume
+description: Resume an earlier session when the operator invokes /pa2s-resume or $pa2s-resume, names the skill, or explicitly asks to continue work from another or previous session. Resolve the requested task without a copied ID. Do not trigger for current-session continuation.
 ---
 
-# ai-resume — continue another session's work, by name or by recency
+# pa2s-resume — continue another session's work, by name or by recency
 
-Use this skill only for the operator's explicit /ai-resume (or $ai-resume) invocation, a request to use the skill
+Use this skill only for the operator's explicit /pa2s-resume (or $pa2s-resume) invocation, a request to use the skill
 by name, or an unambiguous request to continue work from a different or earlier session. Current
 session continuation, an ordinary new task and a question about a recorded decision alone are
 not resume intent. Never self-trigger. For explicit invocations, take the text after the command

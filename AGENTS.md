@@ -109,7 +109,7 @@ they are bugs:
    Regex is for structured input only.
 4. Picking a cheaper role or model to "save cost". Use the role the
    task needs. If unsure, use `verify`. A session never names a model:
-   on Claude Code and OpenCode the operator's `/ai-budget` sets what
+   on Claude Code and OpenCode the operator's `/pa2s-models` sets what
    each role runs, while Codex and Antigravity CLI roles inherit the
    session model.
 
@@ -139,8 +139,8 @@ Thin index for AI tools. Pointers only; no duplicated durable prose.
 
 Reusable AI-tool config for **Claude Code**, **Codex**, **OpenCode**, and **Antigravity CLI** (`agy`): a
 board on which their sessions work as one team, session memory and a documentation
-harness, plus (OpenCode-only) multi-model orchestration and migration tooling, and (Claude
-Code-only) an opt-in model router. User-facing overview lives in [`README.md`](README.md).
+harness, plus (OpenCode-only) multi-model orchestration and migration tooling.
+User-facing overview lives in [`README.md`](README.md).
 Codex and Claude persistent session supervision is documented in [`docs/supervision.md`](docs/supervision.md),
 and the opt-in shared board and local dashboard in [`docs/board-and-dashboard.md`](docs/board-and-dashboard.md).
 
@@ -156,16 +156,14 @@ and the opt-in shared board and local dashboard in [`docs/board-and-dashboard.md
 ### Layout
 
 - `shared/` — source workflows, `doc-check.py` gate, managed AGENTS block and migration data,
-  `doc-critic` skill, and `shortcuts/` (the `nr` and `av` instruction overrides
-  an operator pulls on demand).
+  `doc-critic` skill, and `shortcuts/` (answer and autonomy controls in `pa2s-settings`).
 - `shared/roles/` — where every agent is written once: its role text, the
   shared rules, a stub per agent, each role's requirements
   (`requirements.json`) and the models chosen for them (`models.json`). How
   agents are composed and models chosen: [`shared/roles/README.md`](shared/roles/README.md).
 - `claude/` — Claude Code-only: the role agents (`execute`, `verify`,
   `reviewer`) the doc workflows delegate to, rendered once per budget under
-  `agents/<budget>/`, plus the opt-in model router (`commands/router.md`,
-  `scripts/router-hook.py`).
+  `agents/<budget>/`.
 - `codex/` — Codex custom role agents and native skill entry points for the
   shared doc workflows, shortcuts and persistent supervision transport/skill.
 - `agy/` — Antigravity CLI (`agy`) custom role agents, native skill entry points

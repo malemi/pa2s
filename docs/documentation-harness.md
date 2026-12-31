@@ -164,7 +164,7 @@ both require the transcript. Independent semantic verification may be delegated,
 but a delegated critic reports living-context defects instead of reconstructing
 the lead's session and repairing them.
 
-Claude and OpenCode role models follow the machine's `/ai-budget`; Codex and
+Claude and OpenCode role models follow the machine's `/pa2s-models`; Codex and
 Antigravity CLI roles inherit the session model. A missing worker means
 eligible work runs inline,
 not that the obligation disappears. Reports need actual command/result evidence;
@@ -288,7 +288,7 @@ claims honestly. Repository artifacts remain English.
 
 ## Starting in an empty directory
 
-When you ask for `doc-create` in an empty directory outside Git, the agent
+When you ask for `pa2s-init` in an empty directory outside Git, the agent
 offers the directory name as the README title and asks for permission to
 initialize a local repository and make the first commit. A different title
 leaves the directory name unchanged. No remote is created.
@@ -307,7 +307,7 @@ commit as `head`. The workflow uses it as the documentation baseline and
 continues with the regular bootstrap. The README and Git history are outside
 the migration transaction. If a Git operation fails, inspect the reported
 state and `git status` before completing any missing step. Once the first
-commit exists, retry `doc-create` in that repository.
+commit exists, retry `pa2s-init` in that repository.
 
 ## Profile and version handshake
 
@@ -327,7 +327,7 @@ commit exists, retry `doc-create` in that repository.
 
 The v9 profile has no `harness_file`. Unknown keys and invalid values fail.
 Commands require a matching version before ordinary work. v6, v7, and v8
-profiles migrate explicitly through `doc-create`; a profile without
+profiles migrate explicitly through `pa2s-init`; a profile without
 `harness_version`, v1–v5 profiles, and ambiguous layouts are unsupported and the
 helper refuses them. A repository with no profile is a fresh bootstrap. A newer repository
 requires upgrading the kit installation. Missing kit helpers and newer-profile
@@ -474,7 +474,7 @@ unverifiable findings across delegation and resumption.
 
 Doc-harness removes owned [automatic-av registrations](runtime-completion.md)
 from selected runtimes. It does not install the OpenCode automatic-av plugin or
-its dependencies. Manual av remains available; the automatic pass is disabled.
+its dependencies. Manual `pa2s-settings autonomy` remains available with shortcuts and the automatic pass is disabled.
 Already loaded native hooks/plugins may need a session restart. This does not
 remove the separate repository completion-evidence CLI or lifecycle reviews.
 
@@ -512,8 +512,8 @@ returns reconciliation to the lead.
 
 ## Test-pruning memory
 
-The shared `test-prune` skill ships with doc-harness to Claude, Codex, OpenCode
-and Antigravity CLI skill directories. In Codex, request `$test-prune tests/`
+The shared `pa2s-test-prune` skill ships with doc-harness to Claude, Codex, OpenCode
+and Antigravity CLI skill directories. In Codex, request `$pa2s-test-prune tests/`
 or name a narrower suite.
 Its [instructions](../shared/skills/test-prune/SKILL.md) define risk-based pruning,
 coverage transfers, evidence retention and scope boundaries. Installation checks
@@ -531,7 +531,7 @@ current state and unresolved work. Existing lifecycle gates govern the change.
 ## Releasing
 
 Versions are `MAJOR.MINOR.PATCH`. The cross-project resume release is
-PA²S v10.0.0. Both product lines v9 and v10 use documentation protocol v9.
+PA²S v10.0.0. The public chat rename is v11.0.0. Product lines v9, v10 and v11 use documentation protocol v9.
 Keep `harness_version = 9` in existing profiles. Other features increment
 the minor version and fixes increment the patch. A protocol change requires
 a new product major and explicit repository migration. Develop protocol
@@ -549,7 +549,7 @@ reports an advisory. A checkout without visible release tags gets an
 advisory. The checker never fetches tags.
 
 An older installed checker on the kit's own `main` checkout may report that
-protocol v9 is behind the v10 tag. For a copy installation run
+the v10 or v11 tag is incompatible with protocol v9. For a copy installation run
 `pa2s update --dry-run`, then `pa2s update`, restart the client and retry
 `doc-start`. For symlinks follow the checkout instructions from `pa2s update`.
 [Upgrade instructions](user-guide.md#8-commands-update-troubleshoot--uninstall)

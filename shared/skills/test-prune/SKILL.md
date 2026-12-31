@@ -1,5 +1,5 @@
 ---
-name: test-prune
+name: pa2s-test-prune
 description: Audit and prune redundant or low-value tests while preserving distinct functional risks and recording decisions in repository memory. Use for requested test cleanup or consolidation, not routine test execution or making a failing suite green.
 ---
 

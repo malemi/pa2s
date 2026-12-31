@@ -9,8 +9,8 @@ lead plus optional workers and a risk-proportional reviewer.
 - `agents/build.md`: implementation-oriented primary using the same operating
   contract.
 - `agents/plan.md`: read-only planning mode with proportionate depth.
-- `commands/orchestrator.md`: launches the primary without approval ceremony.
-- `skills/orchestrator/SKILL.md`: reusable orchestration policy.
+- `pa2s-settings orchestrator` uses the private instructions in `~/.config/pa2s/actions/opencode/orchestrator.md`.
+- `~/.config/pa2s/actions/opencode/orchestrator/SKILL.md`: reusable orchestration policy.
 - `agents/execute.md`, `agents/verify.md`: the roles the leads delegate to —
   leaf executors and judges with bounded scope and proportionate verification.
 - `agents/debugger.md`: read-only causal diagnosis from actual failing data,

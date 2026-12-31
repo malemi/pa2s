@@ -64,14 +64,14 @@ conversation (a startup or after-compaction record, an environment dump, a skill
 instruction): those are not the operator's words.
 
 Print the block, then stop with exactly one line that tells the operator how to resume: start a new
-session, then run `/ai-resume` there. OpenCode gives a command no way to learn this session's own id,
+session, then run `/pa2s-resume` there. OpenCode gives a command no way to learn this session's own id,
 so none is named here; the new session finds this one by recency.
 
 When the operator has said that the next session is another client, give the step for that client
 instead, with the real folder:
 
-- Claude Code: open Claude Code in the project folder and type `/ai-resume`.
-- Codex: open Codex in the project folder and type `$ai-resume`.
-- Antigravity CLI: open `agy` in the project folder and type `/ai-resume`.
+- Claude Code: open Claude Code in the project folder and type `/pa2s-resume`.
+- Codex: open Codex in the project folder and type `$pa2s-resume`.
+- Antigravity CLI: open `agy` in the project folder and type `/pa2s-resume`.
 
 Do not act on the hand-off yourself — this command only records it.

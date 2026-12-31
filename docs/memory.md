@@ -3,8 +3,8 @@
 The `memory` feature keeps a private, per-machine record of root sessions that Claude Code, Codex,
 OpenCode and Antigravity CLI (`agy`) run against a project (excluding `agy` child subagent
 conversations): what the operator typed, what the session
-answered, what files and commands each turn touched. One command, `recall`, searches and manages
-that record the same way in every client. By default the record lives outside
+answered, what files and commands each turn touched. Use `pa2s-recall` in a client or `pa2s recall` in a terminal to
+search and manage the record. Below, `recall` refers to the underlying helper. By default the record lives outside
 every repository (under `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/memory/`;
 `PA2S_MEMORY_HOME` overrides that path explicitly) and is never
 committed; a public repository's own tracked files cite a reference and a generic paraphrase, never
@@ -35,7 +35,7 @@ because it was deleted, renamed or folded into the repository around it. "Limits
 happens to a turn without a record.
 
 The record carries a model-written checkpoint, a delimited hand-off written only when the
-operator invokes `ai-new` or explicitly asks to save progress for a fresh session or another
+operator invokes `pa2s-save` or explicitly asks to save progress for a fresh session or another
 client ("The checkpoint" below); handoffs require that explicit request, and the record does
 not yet carry an automatic closure run. `recall` covers full-text search and
 management of what is already stored.
@@ -46,9 +46,12 @@ management of what is already stored.
 ./install.sh --environment all --features memory --mode copy --on-exist backup --yes
 ```
 
-Installation places the `recall` entry point, the store/reader package,
-the `recall` skill plus `ai-new`/`ai-resume` commands on Claude Code, `recall`/`ai-new`/`ai-resume`
-skills on Codex and Antigravity CLI, and the OpenCode plugin, commands and `recall` skill. It creates no flag, no hook, no store.
+The installer places the `recall` helper and the memory package in the kit directory.
+Claude Code gets the `pa2s-recall` skill and the `pa2s-save` and `pa2s-resume` commands.
+Codex and Antigravity CLI expose all three as skills. OpenCode gets all three commands,
+the `pa2s-recall` skill and the memory plugin. Installation leaves capture off on a fresh
+install. Use `pa2s-settings memory on` or `pa2s-settings memory off` in a client to
+control capture for that client.
 The Codex reader needs the `zstd` program to read a rollout the client has compressed.
 
 ```sh
@@ -420,7 +423,7 @@ guessing, and what the clients' files gained then enters the text only after a h
 command. A
 message that does not fit is cut in place with a visible mark rather than dropped, and what does
 not fit is counted. A missing feature or store adds nothing; a slow or failing call adds an
-advisory and never fails the mechanical gate. `doc-start` shows the member and names `recall` for
+advisory and never fails the mechanical gate. `doc-start` shows the member and names `pa2s-recall` for
 the rest. Without the feature, a doc-harness installation behaves exactly as if it had never been
 installed.
 
@@ -525,7 +528,7 @@ On Claude Code four more rules apply. They were observed natively on that client
   delivery; its `PreCompact` prints the summary instructions written for a worker (last rule).
   A teammate's compaction was not observed.
 - **A resumed session gets back the hand-off it works from.** `recall resume --adopt claude`,
-  the form `/ai-resume` runs on Claude Code, records an adoption: the asking session, named by
+  the form `/pa2s-resume` runs on Claude Code, records an adoption: the asking session, named by
   `CLAUDE_CODE_SESSION_ID`, works from the session found. The catalog keeps one adoption per
   adopting session, the latest replacing an earlier one; `recall forget` removes the project's
   adoptions and `import --rebuild` keeps them. When the hook runs in the resolved project, until the session writes its own
@@ -583,9 +586,8 @@ resolved repository and resume there. See the [native cross-project trial](execu
 ## The checkpoint
 
 A hand-off is a delimited block the operator explicitly asks the running session to write
-through `ai-new` or a natural-language request to save progress for a fresh session or another
-client. The block is filled in with real content for every field, in the router's own fixed hand-off format
-([`docs/model-router.md`](model-router.md), "The hand-off"), inside the current exact delimiter pair:
+through `pa2s-save` or a natural-language request to save progress for a fresh session or another
+client. Fill all seven fields with real content between the exact delimiters below.
 
 ```
 ===PA2S-CHECKPOINT-BEGIN===
@@ -620,7 +622,7 @@ and omits blocks a current parse no longer finds).
 shared rule (`checkpoint.is_valid_checkpoint`): every one of the seven fields is present AND
 carries text of its own — not empty, not a bare generic filler ("...", ".", "-", "tbd"), and not
 the retired automatic request's own verbose field description (kept for backward compatibility,
-`checkpoint._RETIRED_REQUEST_TEMPLATE_TEXT`; `ai-new`'s own template shows a bare "..." instead)
+`checkpoint._RETIRED_REQUEST_TEMPLATE_TEXT`; `pa2s-save`'s own template shows a bare "..." instead)
 repeated back, whitespace and case aside. "None" and "n/a" are real answers, never fillers —
 "nothing was rejected" and "nothing needs the operator" are genuine content for `Rejected`/`Ask`
 — in any case and with or without a trailing period. A field's own value is the rest of its
@@ -643,11 +645,11 @@ valid, 3 rejected — all three are 81-byte rows from one session, every one of 
 genuinely empty; the rule rejects 0 real hand-offs.
 
 **Conversational handoff and explicit commands.** Installed workflows on Claude Code, Codex,
-Antigravity CLI and OpenCode route an unambiguous save-for-new-session request to `ai-new`
-and a request to continue an earlier task to `ai-resume`. A decision-only question uses
+Antigravity CLI and OpenCode route an unambiguous save-for-new-session request to `pa2s-save`
+and a request to continue an earlier task to `pa2s-resume`. A decision-only question uses
 `recall search`, while a combined earlier-task continuation and decision question restores the
 requested work before answering. Ordinary current-session continuation, file saving and new
-work do not request a handoff. Claude Code and OpenCode route through the `recall` skill and
+work do not request a handoff. Claude Code and OpenCode route through the `pa2s-recall` skill and
 existing command definitions. Codex and Antigravity CLI expose the handoff skills directly.
 
 For task-specific resumption, the agent inspects `recall resume --candidates --json` and may
@@ -660,10 +662,10 @@ establish the requested work, the agent reports the evidence gap and any useful 
 step. Explicit natural-language requests for the latest eligible session use the existing bare
 recency rules on Claude Code, Codex and Antigravity CLI. OpenCode inspects candidates even for
 a natural request for the latest eligible session because the helper cannot exclude its own
-session. Its explicit `/ai-resume` command retains bare recency.
+session. Its explicit `/pa2s-resume` command retains bare recency.
 
-`/ai-new` (a command on Claude Code and OpenCode; `$ai-new`, a skill, on Codex; `/ai-new` or
-`$ai-new`, a skill, on Antigravity CLI) tells the running session to write the delimited block above
+`/pa2s-save` (a command on Claude Code and OpenCode; `$pa2s-save`, a skill, on Codex; `/pa2s-save` or
+`$pa2s-save`, a skill, on Antigravity CLI) tells the running session to write the delimited block above
 right now, for an agent that knows nothing about the session. The goal is in plain words, and the
 operator is quoted only where the exact words matter. `Constraints` says what is authorised and what
 is not, and who set each limit; a limit of one client is not passed on to another. `Next` lists the
@@ -678,14 +680,14 @@ the same text. Lists are asked for on indented lines, because the validity rule 
 only that far. Text a hook injected into the conversation is never a source. The command then tells
 the operator, in one line, to start a new session (`/clear` on Claude Code, `/new` on Codex, or
 `/new` / a fresh `agy` session on Antigravity CLI) and resume there: Claude Code and Codex fill in
-this session's own id (`/ai-resume <ID>` / `$ai-resume <ID>`, read from
+this session's own id (`/pa2s-resume <ID>` / `$pa2s-resume <ID>`, read from
 `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID`, the same variables `recall resume` reads to exclude the
-asking session below); Antigravity CLI instructs bare `/ai-resume` by default with optional
-`/ai-resume <NAME>` or `/ai-resume <ID>` (reading `ANTIGRAVITY_CONVERSATION_ID`, and `recall resume`
+asking session below); Antigravity CLI instructs bare `/pa2s-resume` by default with optional
+`/pa2s-resume <NAME>` or `/pa2s-resume <ID>` (reading `ANTIGRAVITY_CONVERSATION_ID`, and `recall resume`
 also excludes `ANTIGRAVITY_ROOT_CONVERSATION_ID`); OpenCode is not wired to pass an excluded session
-id to `recall resume`, so its command instructs bare `/ai-resume`, finding this session by recency
+id to `recall resume`, so its command instructs bare `/pa2s-resume`, finding this session by recency
 alone. When the operator says that the next session is another client, the line names that client's
-step instead, for example to open Codex in the project folder and type `$ai-resume <ID>`. The
+step instead, for example to open Codex in the project folder and type `$pa2s-resume <ID>`. The
 command only asks for the hand-off; the normal import at the next turn end or read still has to
 record it as a checkpoint — `recall resume`'s own `_refresh` call (the same bounded top-up import
 run by `recall search`, `recall resume`, `recall session`, `recall open`, and `recall status` across
@@ -693,32 +695,31 @@ supported client readers within the import budget even with hooks off, whereas `
 already-indexed records without importing) is what makes that happen before the new session asks for
 it, so a hand-off recorded only after the writing session has actually ended is still found.
 
-On Claude Code, `/ai-new` prints the block, runs a command to learn the session id and then
+On Claude Code, `/pa2s-save` prints the block, runs a command to learn the session id and then
 writes its closing line, so the block sits in an earlier assistant message of the turn than the
 final answer. The Claude reader keeps the latest assistant text of the turn that carries the open
 delimiter (`session_scan.py`'s `checkpoint_text`), and the importer stores its block when it is
 valid and the final answer holds no valid one; an earlier valid block followed in the same turn
-by a later message with an invalid one is not recovered. OpenCode's `/ai-new` runs no command;
+by a later message with an invalid one is not recovered. OpenCode's `/pa2s-save` runs no command;
 its reader applies the same fallback defensively, for a block split from the closing line into
 separate messages, with no fixture or native run behind that case. A session file indexed before
-this reader kept that text needs `recall import --rebuild` to recover an earlier `/ai-new`
-hand-off.
+this reader kept that text needs `recall import --rebuild` to recover an earlier hand-off.
 
 In Codex, the hand-off can appear in assistant commentary while the final
 answer contains the resume instruction. The importer keeps a valid commentary
 checkpoint across incremental reads and preserves the closing answer. When both
 messages carry a valid hand-off, the final answer takes precedence. Both bare
-`$ai-resume` and an explicit ID use this rule. When the selected session's
+`$pa2s-resume` and an explicit ID use this rule. When the selected session's
 rollout was indexed by an older reader, resume replays its checkpoints and
 leaves the rest of the index intact. File reads and decompression can take
 the replay past its cooperative parsing deadline.
 
-`recall resume [ID-OR-NAME]` (and the matching `/ai-resume` command on Claude Code and OpenCode,
-`$ai-resume` skill on Codex, `/ai-resume`/`$ai-resume` skill on Antigravity CLI) is the other half: with no argument, it ranks the
+`recall resume [ID-OR-NAME]` (and the matching `/pa2s-resume` command on Claude Code and OpenCode,
+`$pa2s-resume` skill on Codex, `/pa2s-resume`/`$pa2s-resume` skill on Antigravity CLI) is the other half: with no argument, it ranks the
 project's other sessions by recency across supported clients — excluding the asking session on Claude
 Code, Codex, and Antigravity CLI (OpenCode has no self-exclusion ID wired, so it can select the
 caller if indexed) and deprioritizing any Claude Code session confirmed still running when another
-candidate exists — without filtering to sessions that hold a checkpoint, so a session that never ran `/ai-new` is still the
+candidate exists — without filtering to sessions that hold a checkpoint, so a session that never ran `/pa2s-save` is still the
 one resumed rather than skipped in favour of an older, stale hand-off. A single-token argument is
 tried first as a session id (`store.find_session_by_id`) — an [exact match](#cross-project-resume) or an
 unambiguous prefix of at least 8 characters within the selected project —
@@ -755,14 +756,20 @@ asking session is
 excluded automatically through whichever of `CLAUDE_CODE_SESSION_ID`/`CODEX_THREAD_ID`/`ANTIGRAVITY_CONVERSATION_ID`
 (and `ANTIGRAVITY_ROOT_CONVERSATION_ID`) the
 client exposes to a command it runs; `session_recall.py` (`_exclude_self`) wires exclusions
-only for Claude Code, Codex, and Antigravity CLI, so an OpenCode `/ai-resume` run is not
+only for Claude Code, Codex, and Antigravity CLI, so an OpenCode `/pa2s-resume` run is not
 self-excluded by session id (though the intended use right after starting a fresh session does
-not hit that case in practice). The `/ai-resume` command then tells the model to say, in its own first line, which
+not hit that case in practice). The `/pa2s-resume` command then tells the model to say, in its own first line, which
 session it is continuing, then to continue from the hand-off's own `Next` field when one exists
 (otherwise from what the resumed session's own last messages asked for), honoring every
 `Constraints` line, and to decide for itself whatever the operator did not reserve rather than
 waiting — a limit that the hand-off does not attribute to the operator is a claim to weigh, not a
 rule.
+
+### Historical handoff measurements
+
+These trials used earlier command names. They document the behavior observed on
+those client versions. See the [public skills plan](execution-plans/2026-12-31-public-skills.md)
+for release checks under the current names.
 
 Confirmed natively, real model, real clients, a disposable project (never this repository),
 isolated homes: a real Claude Code session (`claude-opus-5-5`) given a goal and a constraint,
@@ -933,7 +940,7 @@ installed binary is.
   messages and checkpoint.
 - An adoption exists only for a session that ran `recall resume --adopt claude` while
   `CLAUDE_CODE_SESSION_ID` named it. A session that ran `/ai-resume` under a version without
-  the flag has none; running the command again records one.
+  the flag has none. Running `/pa2s-resume` records one.
 - The compaction summary is written by the client's model: the "Working state" section is a
   request, followed in every compaction observed ("Measured support"), not a guarantee.
 - A version of the kit older than the `adoptions` table leaves it alone. After its

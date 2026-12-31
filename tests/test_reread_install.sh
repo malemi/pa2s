@@ -15,10 +15,10 @@ for mode in copy symlink; do
       --features reread --mode "$mode" --on-exist skip --yes >/dev/null
 
     kit="$test_home/.config/pa2s"
-    cc="$test_home/.claude/commands/sc.md"
+    cc="$test_home/.config/pa2s/actions/claude/sc.md"
     hook="$kit/reread-hook.py"
-    oc="$test_home/.config/opencode/commands/sc.md"
-    cx="$test_home/.agents/skills/sc"
+    oc="$test_home/.config/pa2s/actions/opencode/sc.md"
+    cx="$test_home/.config/pa2s/actions/codex/sc"
     core="$kit/sc-core.md"
     checklist="$kit/reread-checklist.md"
 
@@ -84,9 +84,9 @@ doc_only="$TEST_ROOT/doc-only"
 mkdir -p "$doc_only"
 HOME="$doc_only" "$KIT_DIR/install.sh" --environment all \
   --features doc-harness --mode symlink --on-exist skip --yes >/dev/null
-absent "$doc_only/.claude/commands/sc.md"
-absent "$doc_only/.config/opencode/commands/sc.md"
-absent "$doc_only/.agents/skills/sc"
+absent "$doc_only/.config/pa2s/actions/claude/sc.md"
+absent "$doc_only/.config/pa2s/actions/opencode/sc.md"
+absent "$doc_only/.config/pa2s/actions/codex/sc"
 absent "$doc_only/.config/pa2s/sc-core.md"
 absent "$doc_only/.config/pa2s/reread-checklist.md"
 
@@ -94,9 +94,9 @@ combined="$TEST_ROOT/combined"
 mkdir -p "$combined"
 HOME="$combined" "$KIT_DIR/install.sh" --environment all \
   --features doc-harness,reread --mode symlink --on-exist backup --yes >/dev/null
-test -f "$combined/.claude/commands/sc.md"
-test -f "$combined/.config/opencode/commands/sc.md"
-test -f "$combined/.agents/skills/sc/SKILL.md"
+test -f "$combined/.config/pa2s/actions/claude/sc.md"
+test -f "$combined/.config/pa2s/actions/opencode/sc.md"
+test -f "$combined/.config/pa2s/actions/codex/sc/SKILL.md"
 test -f "$combined/.config/pa2s/sc-core.md"
 test -f "$combined/.config/pa2s/reread-checklist.md"
 python3 - "$combined/.config/pa2s/installed.tsv" "$KIT_DIR/opencode/plugins/auto-av-v2" <<'PY'
@@ -130,17 +130,17 @@ if str(bundle) in duplicates:
 assert not duplicates, duplicates
 PY
 for file in \
-  "$combined/.claude/commands/sc.md.bak" \
-  "$combined/.config/opencode/commands/sc.md.bak" \
+  "$combined/.config/pa2s/actions/claude/sc.md.bak" \
+  "$combined/.config/pa2s/actions/opencode/sc.md.bak" \
   "$combined/.config/pa2s/sc-core.md.bak" \
   "$combined/.config/pa2s/reread-checklist.md.bak"; do
   absent "$file"
 done
-absent "$combined/.config/pa2s/backups/.agents/skills/sc"
+absent "$combined/.config/pa2s/backups/.config/pa2s/actions/codex/sc"
 HOME="$combined" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-absent "$combined/.claude/commands/sc.md"
-absent "$combined/.config/opencode/commands/sc.md"
-absent "$combined/.agents/skills/sc"
+absent "$combined/.config/pa2s/actions/claude/sc.md"
+absent "$combined/.config/pa2s/actions/opencode/sc.md"
+absent "$combined/.config/pa2s/actions/codex/sc"
 absent "$combined/.config/pa2s/sc-core.md"
 absent "$combined/.config/pa2s/reread-checklist.md"
 echo "reread stays inside its feature gate and creates no duplicate destination: PASS"

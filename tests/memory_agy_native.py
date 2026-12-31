@@ -602,7 +602,7 @@ def case_install_activate_uninstall(out_dir: Path, auth_home: Path) -> dict:
         _run_install(env, 'agy', 'doc-harness,memory', mode=mode, on_exist='overwrite')
         cfg = h / '.gemini' / 'config'
         assert (cfg / 'AGENTS.md').is_file()
-        for skill in ('doc-create', 'doc-start', 'doc-end', 'doc-critic', 'test-prune', 'recall', 'ai-new', 'ai-resume'):
+        for skill in ('pa2s-init', 'doc-start', 'doc-end', 'doc-critic', 'pa2s-test-prune', 'pa2s-recall', 'pa2s-save', 'pa2s-resume'):
             assert (cfg / 'skills' / skill / 'SKILL.md').exists(), f'Missing skill {skill} in mode={mode}'
         assert (Path(env['PA2S_HOME']) / 'ai-budget.py').exists()
         for role in ('debugger', 'execute', 'plan', 'reviewer', 'verify'):
@@ -619,7 +619,7 @@ def case_install_activate_uninstall(out_dir: Path, auth_home: Path) -> dict:
         _run_uninstall(env)
         hooks_after_un = json.loads(hooks_path.read_text(encoding='utf-8'))
         assert 'pa2s-memory' not in hooks_after_un and 'foreign-group' in hooks_after_un
-        assert not (cfg / 'skills' / 'recall').exists()
+        assert not (cfg / 'skills' / 'pa2s-recall').exists()
         results[mode] = 'OK'
 
     # Bare `recall on` under `--environment all` enables claude, opencode, agy and keeps codex NAMED_ONLY
@@ -669,16 +669,16 @@ def case_project_harness(out_dir: Path, auth_home: Path) -> dict:
     )
     assert not any(st.get('tool_calls') for st in global_steps), f'Global AGENTS check used tools: {global_steps}'
 
-    # 2. doc-create bootstraps docs/ in isolated repo
+    # 2. pa2s-init bootstraps docs/ in isolated repo
     res_create = subprocess.run(
         ['agy', '--dangerously-skip-permissions', '--output-format', 'json', '-p',
-         '/doc-create This is a tiny Python CLI sample repo with main.py. Create minimal documentation harness files now.'],
+         '/pa2s-init This is a tiny Python CLI sample repo with main.py. Create minimal documentation harness files now.'],
         env=env, cwd=ws, capture_output=True, text=True, check=True, timeout=240,
     )
     (case_dir / 'doc_create.json').write_text(res_create.stdout, encoding='utf-8')
-    assert (ws / 'docs' / '.doc-profile').is_file(), 'doc-create failed to create docs/.doc-profile'
-    assert (ws / 'docs' / 'active-context.md').is_file(), 'doc-create failed to create docs/active-context.md'
-    assert (ws / 'docs' / 'README.md').is_file(), 'doc-create failed to create docs/README.md'
+    assert (ws / 'docs' / '.doc-profile').is_file(), 'pa2s-init failed to create docs/.doc-profile'
+    assert (ws / 'docs' / 'active-context.md').is_file(), 'pa2s-init failed to create docs/active-context.md'
+    assert (ws / 'docs' / 'README.md').is_file(), 'pa2s-init failed to create docs/README.md'
     agents_file = ws / 'AGENTS.md'
     agents_file.write_text(
         agents_file.read_text(encoding='utf-8') + '\n## Probe project rule\nProject-root AGENTS marker: QUARTZ-919\n',
@@ -1206,7 +1206,7 @@ def case_ai_new_and_ai_resume_round_trip(out_dir: Path, auth_home: Path) -> dict
             ).fetchone()
         finally:
             conn.close()
-        s1.send_prompt('/ai-new')
+        s1.send_prompt('/pa2s-save')
     finally:
         s1.close()
     s1_stops = [e for e in _read_hook_events(hook_log) if e.get('event') == 'Stop']
@@ -1220,10 +1220,10 @@ def case_ai_new_and_ai_resume_round_trip(out_dir: Path, auth_home: Path) -> dict
 
     assert checkpoint.is_valid_checkpoint(cps[0]['text']), cps
 
-    # Brand new interactive session 2 runs bare `/ai-resume` (NO manual session id)
+    # Brand new interactive session 2 runs bare `/pa2s-resume` (NO manual session id)
     s2 = _PtyAgySession(ws, env, hook_log)
     try:
-        s2.send_prompt('/ai-resume', timeout=120.0)
+        s2.send_prompt('/pa2s-resume', timeout=120.0)
     finally:
         s2.close()
     s2_cids = [e['conversationId'] for e in _read_hook_events(hook_log) if e.get('conversationId') != cid1]

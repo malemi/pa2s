@@ -98,7 +98,7 @@ def extract_keywords_from_commits(repo_dir, commit_range):
         if not line.strip():
             continue
         # Tokenize subjects without abbreviated commit hashes. Keep things like
-        # /ai-budget, execute, verify, review, model, budget, etc.
+        # /pa2s-models, execute, verify, review, model, budget, etc.
         tokens = re.findall(r'[A-Za-z_][A-Za-z0-9_-]*', line)
         tokens += re.findall(r'/[A-Za-z][A-Za-z0-9-]*', line)
 

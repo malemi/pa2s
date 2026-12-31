@@ -30,7 +30,7 @@ The `board` feature installs `$KIT_GLOBAL/board` (`shared/scripts/board.py`),
 `$KIT_GLOBAL/board_app` (`shared/board/`), standalone transport and ledger
 helpers (`$KIT_GLOBAL/supervision/{ledger.py,claude_transport.py,codex_transport.py}`
 and `$KIT_GLOBAL/session_scan.py` when `supervision`/`memory` are not also
-selected, omitting `supervision/store.py`), and the `board` skill
+selected, omitting `supervision/store.py`), and the `pa2s-board` skill
 (`shared/skills/board/SKILL.md`), usable from Claude Code, Codex, OpenCode,
 Antigravity (`agy`), and Muse Code (`muse`). Board entries are stored in
 `board.sqlite3` under `${XDG_STATE_HOME:-$HOME/.local/state}/pa2s/board` by
@@ -360,7 +360,7 @@ pa2s dashboard stop
 
 The `dashboard` feature installs `$KIT_GLOBAL/dashboard`
 (`shared/scripts/dashboard.py` + `shared/dashboard/`) using Python's standard
-library HTTP server (`ThreadingHTTPServer`), and the `dashboard` skill for
+library HTTP server (`ThreadingHTTPServer`), and the `pa2s-dashboard` skill for
 selected Claude Code, Codex, OpenCode and Antigravity CLI clients. It unifies
 project views from `recall` (`shared/memory/`), `board` (`shared/board/`), and
 `supervision` (`shared/supervision/`). Muse Code (`muse`) shares skill discovery
@@ -424,7 +424,7 @@ each optional package it provides.
    to supervise a Codex session fixing an API test. In `~/src/web`, use a
    separate Codex chat to supervise a Claude Code session editing a form.
    The dashboard never starts client sessions.
-2. In each supervisor chat, invoke the `supervisor` skill with the matching
+2. In each supervisor chat, invoke the `pa2s-supervise` skill with the matching
    target session UUID, task, acceptance criteria and token ceiling. Specify
    `~/.local/state/api-sup` for the API supervision state and
    `~/.local/state/web-sup` for the web supervision state. Keep the same

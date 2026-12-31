@@ -1,5 +1,5 @@
 ---
-name: doc-create
+name: pa2s-init
 description: Bootstrap a repository documentation harness with a profile, thin index, living context, execution-plan directory, and mechanical verification.
 ---
 

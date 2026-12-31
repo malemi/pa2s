@@ -366,7 +366,7 @@ class MaintenanceCliTests(unittest.TestCase):
         receipt = self.kit / 'installation.json'
         receipt.unlink()
         manifest = self.kit / 'installed.tsv'
-        dashboard_skill = self.home / '.claude/skills/dashboard'
+        dashboard_skill = self.home / '.claude/skills/pa2s-dashboard'
         self.assertTrue((dashboard_skill / 'SKILL.md').is_file())
         shutil.rmtree(dashboard_skill)
         manifest.write_text(''.join(line for line in manifest.read_text().splitlines(keepends=True)
@@ -378,7 +378,7 @@ class MaintenanceCliTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('fixture_inventory', ROOT / 'shared/scripts/install_inventory.py')
         inventory = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(inventory)
-        for skill in ('ai-new', 'ai-resume'):
+        for skill in ('pa2s-save', 'pa2s-resume'):
             nested = self.home / '.agents/skills' / skill / 'SKILL.md'
             self.assertTrue(nested.is_file() and not nested.is_symlink())
             inventory.append_record(self.kit, 'symlink', nested,

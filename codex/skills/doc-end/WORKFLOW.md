@@ -9,11 +9,11 @@ Lead owns Phases 2–3; workers lack its transcript. Delegate elsewhere when ind
 
 ## Version preflight
 This command implements `harness_version = 9`. Compare `docs/.doc-profile` first; on a mismatch edit nothing and stop:
-- 6–8: docs are older; run `doc-create` and explicitly choose the upgrade.
+- 6–8: docs are older; run `pa2s-init` and explicitly choose the upgrade.
 - Missing key or 1–5: unsupported legacy harness; convert it outside the kit.
 - Greater: upgrade the installed kit; give the operator `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh`
   and ask them to restart the client to retry. Never downgrade docs.
-- No profile: suggest `doc-create`.
+- No profile: suggest `pa2s-init`.
 
 For a missing or incompatible installed completion helper, report the specific setup
 failure and give the same update command. Do not execute the updater from an error.
@@ -27,7 +27,7 @@ Read `docs/active-context.md` each time. Close if work is uncommitted or newly c
 Changes: `git diff <doc_baseline_commit>..HEAD`, staged, unstaged and untracked files. Read baseline from `docs/active-context.md` frontmatter; require an ancestor of HEAD or report establishing one. Never guess a range or claim uncertain session work. List affected docs (changed and unchanged contracts/routes) and missing capability coverage; read affected docs.
 
 ## Phase 2 — Gather
-From the diff: structure, dependencies, tests, debt. From the session, which git cannot show: decisions and reasons, rejected approaches, corrections, constraints. Read `docs/sessions/<id>.md` only if the router named it this turn.
+From the diff: structure, dependencies, tests, debt. From the session, which git cannot show: decisions and reasons, rejected approaches, corrections, constraints.
 
 Messages, with `kit="${PA2S_HOME:-$HOME/.config/pa2s}"`:
 - `python3 "$kit/recall" open --existing --session "$CLAUDE_CODE_SESSION_ID"` (Codex: `$CODEX_THREAD_ID`): decide each in Phase 3. No store, one a sandbox keeps read-only, or no known session: say so and go on.
@@ -40,7 +40,7 @@ Merge, do not append. English, present tense.
 - Durable documents change only when structure or contract did; delete what no longer exists. The index file alone holds the inventory.
 - Plans: `status` is `planned | active | blocked | failed | completed | superseded`; `failed` keeps its reason, `completed` needs verified success. Leave a plan being completed `active`: `finalize` moves it. Finish other plan edits before review.
 - Work trace: orchestrated work, or work that outlives the session, has a dated brief and plan; create a missing pair now. Otherwise state `not needed`.
-- Log quality changes and enforcement gaps in their documents. Set a router session file to `status: closed` after promoting it.
+- Log quality changes and enforcement gaps in their documents.
 - Each message: **settled** in its answering document, **nothing** durable, or **left open** with reason and `op-` reference in `docs/active-context.md`.
 
 If committing is authorized, commit verified owned content by path before evidence checks. Finalize binds existing HEAD, not dirty content. Recommit repairs and refresh affected checks.

@@ -20,7 +20,7 @@ it, silently, when the skill is not installed
 ([known issue](known-issues-and-solutions.md#a-claude-role-agent-runs-without-its-shared-rules-when-its-skill-is-missing)).
 `tests/test_agent_profiles.sh` checks a fresh install in a temporary home, which
 always installs the skill. It does not check a machine whose install predates
-the agent's `skills:` line, and neither does anything else: `/ai-help` lists
+the agent's `skills:` line, and neither does anything else: `ai-help.sh all` lists
 agents and skills side by side without saying that an agent names a skill that
 is absent. The cheapest closing check is `ai-help.sh` flagging such an agent.
 
@@ -30,7 +30,7 @@ is absent. The cheapest closing check is `ai-help.sh` flagging such an agent.
 recorded on a path's last install-log line. A later `install.sh --on-exist
 overwrite` writes a line with an empty backup column for the same path, so an
 operator's file that an earlier `--on-exist backup` install moved aside stays
-at its backup path after an uninstall. `/ai-budget` keeps the recorded backup
+at its backup path after an uninstall. `/pa2s-models` keeps the recorded backup
 when it rewrites a line; the installer does not. Found by the M5 review of the
 budget-driven model resolution plan. Closing it: `uninstall.sh` looks back to
 the last recorded backup for the path, or an overwrite install carries it

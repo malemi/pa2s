@@ -261,8 +261,8 @@ echo "after a switch, uninstall still restores what a backup install moved aside
 home="$TEST_ROOT/report-home" ; mkdir -p "$home"
 install_kit "$home" symlink "$KIT_DIR"
 for runtime_dir in .claude/commands .config/opencode/commands; do
-  grep -qF 'ai-budget.py" --report $ARGUMENTS`' "$home/$runtime_dir/ai-budget.md" \
-    || fail "the installed $runtime_dir/ai-budget.md does not run the script with --report"
+  grep -qF 'ai-budget.py" --report $ARGUMENTS`' "$home/$runtime_dir/pa2s-models.md" \
+    || fail "the installed $runtime_dir/pa2s-models.md does not run the script with --report"
 done
 before="$(state "$home")"
 report() { # $1=what, then the arguments → stdout must say it, stderr stay empty, exit 0

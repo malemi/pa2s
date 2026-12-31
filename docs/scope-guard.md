@@ -45,6 +45,10 @@ and owns that judgment.
 
 ## Runtime behavior
 
+Use `$pa2s-settings scope-guard status` on Codex or
+`/pa2s-settings scope-guard status` on Claude Code and OpenCode. Replace
+`status` with `on` or `off` to change registration.
+
 The optional guard is installed dormant. Interactive installation asks, once
 per selected runtime:
 
@@ -83,7 +87,7 @@ content. Removing a declaration is a distinct challenge-based administrative
 action, not an ordinary write and not a human permission prompt.
 
 Codex's normal workspace sandbox cannot mutate guard state under
-`~/.config/pa2s`. Its `scope-guard unmark <nonce>` command therefore
+`~/.config/pa2s`. Its `$pa2s-settings scope-guard unmark <nonce>` command therefore
 falls back to a per-user `/tmp` handoff containing only the random challenge
 nonce. The host hook consumes a fresh request once, only for the exact pending
 postimage, and deletes it. The handoff does not weaken ordinary writes or make
@@ -93,7 +97,7 @@ the sandbox request operator approval.
 
 On Claude Code and Codex the guard then refuses every edit, in files without a scope
 too. This is deliberate: a guard that disappears without a word is worse than one that
-stops you. `/scope-guard off` (`$scope-guard off` on Codex) switches it off without the
+stops you. `/pa2s-settings scope-guard off` (`$pa2s-settings scope-guard off` on Codex) switches it off without the
 script. Installing the feature again restores the script:
 
 ```sh
@@ -181,7 +185,7 @@ for the version that refused them and the fix.
 
 ## Harness migration
 
-Migration across harness versions is explicit through `doc-create` and its
+Migration across harness versions is explicit through `pa2s-init` and its
 deterministic helper. The v9 transition validates recognized legacy ownership,
 preserves project content, places the managed protocol in `AGENTS.md`, and
 publishes the profile version last. Compatibility reports are optional; without

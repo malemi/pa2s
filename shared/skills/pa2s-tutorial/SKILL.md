@@ -18,18 +18,23 @@ agent.
    the user operate only their client, browser, or normal terminal when a client
    restart, trust prompt, installation, or local execution restriction requires it.
    Adapt command prefixes to the active client automatically:
-   - **Codex**: `$ai-new`, `$ai-resume`, `$recall`, `$doc-create`, `$doc-start`, `$doc-end`, `$board` (roles inherit the session model, `~/.config/pa2s/ai-help.sh` and `ai-tutorial.sh` for inventory/notes)
-   - **Claude Code / Antigravity (`agy`) / OpenCode**: `/ai-new`, `/ai-resume`, `/recall` (`recall` skill on Claude Code), `/doc-create`, `/doc-start`, `/doc-end`, `/board` (or `board` skill), plus `/ai-budget` & `/ai-help` on Claude Code and OpenCode (`~/.config/pa2s/ai-help.sh` on `agy`)
+   - **Codex** uses `$pa2s-help`, `$pa2s-save` and `$pa2s-resume`.
+   - **Claude Code / Antigravity (`agy`) / OpenCode** use `/pa2s-help`,
+     `/pa2s-save` and `/pa2s-resume`. Only Claude Code and OpenCode have
+     `/pa2s-models`.
    - **Muse Code (`muse`)**: every kit skill in `~/.agents/skills/`, asked for by name. No kit skill has been tried in Muse: say so when you start
+   For an explicit request for printed notes on `all` or a capability,
+   run `bash "${PA2S_HOME:-$HOME/.config/pa2s}/ai-tutorial.sh" TOPIC`
+   with the topic as one literal argument and relay its output instead.
 4. **One lesson at a time**: never dump the entire file at once.
    - On the first turn, give a crisp 1-sentence welcome and show the 7-lesson menu
      (`Lesson 0` through `Lesson 6`).
    - On **Claude Code**, **Codex**, **Antigravity (`agy`)**, and **OpenCode**
-     when `--features memory` is installed (`ai-new`/`ai-resume`/`recall`
+     when `--features memory` is installed (`pa2s-save`/`pa2s-resume`/`pa2s-recall`
      present), immediately present **Lesson 1** — or jump straight to
      **Lesson 0** if asked to verify setup first, or to any specific lesson
      number or topic/chapter named (e.g. `recall` → Lesson 3, harness docs /
-     `doc-*` → Lesson 4, roles / `/ai-budget` → Lesson 5, `board` /
+     `doc-*` → Lesson 4, roles / `/pa2s-models` → Lesson 5, `board` /
      `dashboard` / `supervisor` → Lesson 6). For Lesson 6, start with the local
      board exchange when two sessions are available, or with the requested
      dashboard or supervision exercise. When only `doc-harness` is

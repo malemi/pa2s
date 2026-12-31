@@ -82,6 +82,9 @@ read_manifest() {
     IFS=$'\x1f' read -r ts mode dest src bak content_hash <<< "${line//$'\t'/$'\x1f'}"
     [[ -n "${dest:-}" ]] || continue
     i="$(index_of "$dest")" || { i=${#order[@]}; order+=("$dest"); }
+    if [[ "$mode" == retired && "$src" == */shared/scripts/install_inventory.py ]]; then
+      bak="${BAK_AT[$i]:-}"
+    fi
     MODE_AT[$i]="$mode" ; SRC_AT[$i]="$src" ; BAK_AT[$i]="${bak:-}" ; HASH_AT[$i]="${content_hash:-}"
   done < "$MANIFEST"
 }
@@ -196,6 +199,80 @@ if $DRY_RUN; then RM="would remove"; RS="would restore"; else RM="removed"; RS="
 # Registrations live in runtime-owned settings/plugin locations and therefore
 # are not manifest artifacts. Remove only entries identified by the shared
 # structural helper before that helper itself is uninstalled.
+if records "$KIT_GLOBAL/router-hook.py" && [[ "$(mode_of "$KIT_GLOBAL/router-hook.py")" != retired ]]; then
+  script="$KIT_GLOBAL/router-hook.py"
+  if [[ -e "$script" || -L "$script" ]] && ! owned_item "$script"; then
+    echo "Modified or foreign $script. Preserve it elsewhere and retry uninstall." >&2
+    exit 1
+  fi
+  python3 - "$KIT_GLOBAL" "$DRY_RUN" <<'REMOVE_ROUTER'
+from pathlib import Path
+import json, os, shlex, shutil, sys, tempfile
+kit = Path(sys.argv[1])
+dry = sys.argv[2] == 'true'
+flag = kit / 'router.on'
+if flag.is_symlink() or flag.exists():
+    info = flag.lstat()
+    if flag.is_symlink() or not flag.is_file() or info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_size:
+        sys.exit(f'Unexpected router flag at {flag}. Preserve it elsewhere and retry uninstall.')
+
+def owned(hook):
+    if hook.get('type') != 'command':
+        return False
+    command = hook.get('command', '').removesuffix('; exit 0')
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return (len(words) == 2 and command.startswith('python3 ') and
+            os.path.expandvars(os.path.expanduser(words[1])) == str(kit / 'router-hook.py'))
+
+paths = {Path.home() / '.claude/settings.json'}
+if os.environ.get('CLAUDE_CONFIG_DIR'):
+    paths.add(Path(os.environ['CLAUDE_CONFIG_DIR']).expanduser() / 'settings.json')
+for name in paths:
+    if not os.path.lexists(name):
+        continue
+    path = name.resolve(strict=True)
+    info = path.stat()
+    if not path.is_file() or info.st_uid != os.getuid() or info.st_nlink != 1:
+        sys.exit(f'Cannot safely edit {path}. Resolve ownership and retry uninstall.')
+    before = path.read_bytes()
+    settings = json.loads(before)
+    hooks = settings.get('hooks', {})
+    groups = hooks.get('UserPromptSubmit', [])
+    changed = False
+    for group in groups[:]:
+        items = group.get('hooks', [])
+        kept = [hook for hook in items if not owned(hook)]
+        if len(kept) != len(items):
+            changed = True
+            if kept:
+                group['hooks'] = kept
+            else:
+                groups.remove(group)
+    if not changed:
+        continue
+    if not groups:
+        del hooks['UserPromptSubmit']
+    print(f'  {"would remove" if dry else "removing"} Claude model router hook from {path}')
+    if not dry:
+        fd, tmp = tempfile.mkstemp(dir=path.parent)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                stream.write(json.dumps(settings, indent=2, ensure_ascii=False) + '\n')
+            shutil.copymode(path, tmp)
+            if path.read_bytes() != before:
+                sys.exit(f'{path} changed while editing hooks. Retry uninstall.')
+            os.replace(tmp, path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+if flag.exists():
+    print(f'  {"would remove" if dry else "removing"} {flag}')
+    if not dry:
+        flag.unlink()
+REMOVE_ROUTER
+fi
 BUDGET_HELPER="$KIT_GLOBAL/budget_cron.py"
 BUDGET_CRON_LOCK="$KIT_GLOBAL/cron_lock.py"
 BUDGET_LOCKED=false

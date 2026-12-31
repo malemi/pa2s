@@ -745,18 +745,14 @@ def _has_checkpoint_skill(path):
 def _has_kit_client_files(runtime: str) -> bool:
     if runtime == "opencode":
         return opencode_adapter().exists()
-    if runtime == "claude":
-        return _has_recall_skill(
-            home() / ".claude" / "skills" / "recall" / "SKILL.md"
-        ) or _has_checkpoint_skill(home() / ".claude" / "commands" / "ai-new.md")
-    if runtime == "codex":
-        return _has_recall_skill(
-            home() / ".agents" / "skills" / "recall" / "SKILL.md"
-        ) or _has_checkpoint_skill(home() / ".agents" / "skills" / "ai-new" / "SKILL.md")
-    if runtime == "agy":
-        return _has_recall_skill(
-            agy_config_dir() / "skills" / "recall" / "SKILL.md"
-        ) or _has_checkpoint_skill(agy_config_dir() / "skills" / "ai-new" / "SKILL.md")
+    root = {"claude": home() / ".claude", "codex": home() / ".agents", "agy": agy_config_dir()}.get(runtime)
+    if root is None:
+        return False
+    for recall, save in (("pa2s-recall", "pa2s-save"), ("recall", "ai-new")):
+        checkpoint = (root / "commands" / f"{save}.md" if runtime == "claude"
+                      else root / "skills" / save / "SKILL.md")
+        if _has_recall_skill(root / "skills" / recall / "SKILL.md") or _has_checkpoint_skill(checkpoint):
+            return True
     return False
 
 

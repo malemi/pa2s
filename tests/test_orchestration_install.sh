@@ -25,7 +25,7 @@ for mode in copy symlink; do
 
   agent="$test_home/.config/opencode/agents/orchestrator.md"
   test -f "$agent"
-  test -f "$test_home/.config/opencode/skills/orchestrator/SKILL.md"
+  test -f "$test_home/.config/pa2s/actions/opencode/orchestrator/SKILL.md"
   if [[ "$mode" == copy ]]; then test ! -L "$agent"; else test -L "$agent"; fi
   # The leads may delegate to the roles, and to no model-named agent.
   grep -q 'execute: allow' "$test_home/.config/opencode/agents/build.md"
@@ -81,6 +81,6 @@ for mode in copy symlink; do
   HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
   test ! -e "$test_home/.config/opencode/agents/orchestrator.md"
   test ! -L "$test_home/.config/opencode/agents/orchestrator.md"
-  test ! -e "$test_home/.config/opencode/skills/orchestrator"
+  test ! -e "$test_home/.config/pa2s/actions/opencode/orchestrator"
 done
 echo "orchestration uninstall removes what it installed: PASS"

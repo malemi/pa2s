@@ -65,13 +65,13 @@ instruction): those are not the operator's words.
 
 Print the block, then learn this session's own id — run `echo "$CLAUDE_CODE_SESSION_ID"` — and
 stop with exactly one line that tells the operator how to resume, with the real id filled in: run
-`/clear`, then `/ai-resume <ID>` in the new session.
+`/clear`, then `/pa2s-resume <ID>` in the new session.
 
 When the operator has said that the next session is another client, give the step for that client
 instead, with the real folder:
 
-- Codex: open Codex in the project folder and type `$ai-resume <ID>`.
-- Antigravity CLI: open `agy` in the project folder and type `/ai-resume <ID>`.
-- OpenCode: open OpenCode in the project folder and type `/ai-resume <ID>`.
+- Codex: open Codex in the project folder and type `$pa2s-resume <ID>`.
+- Antigravity CLI: open `agy` in the project folder and type `/pa2s-resume <ID>`.
+- OpenCode: open OpenCode in the project folder and type `/pa2s-resume <ID>`.
 
 Do not act on the hand-off yourself — this command only records it.

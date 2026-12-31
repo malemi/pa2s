@@ -309,7 +309,7 @@ def project_status():
         profile_path = root / 'docs/.doc-profile'
         if not profile_path.exists() and not profile_path.is_symlink():
             return fact(ABSENT, 'Git project without PA²S documentation profile',
-                        'Ask your agent to set up this Git project with doc-create.'), memory_root
+                        'Ask your agent to set up this Git project with pa2s-init.'), memory_root
         if not profile_path.is_file():
             return fact(ATTENTION, 'Documentation profile is not a readable file',
                         'Ask your agent to inspect the documentation profile.'), memory_root
@@ -326,7 +326,7 @@ def project_status():
             version = None
         if errors:
             action = ('Update PA²S and restart the client.' if version and version > module.HARNESS_VERSION else
-                      'Ask your agent to inspect the documentation profile and run doc-create if migration is supported.')
+                      'Ask your agent to inspect the documentation profile and run pa2s-init if migration is supported.')
             return fact(ATTENTION, 'Documentation profile is incompatible or invalid', action,
                         profile_version=version, installed_harness=module.HARNESS_VERSION), memory_root
         facts = module.startup_facts(root, profile)
@@ -523,7 +523,7 @@ def main(argv=None):
     if argv and argv[0] in MAINTENANCE:
         return maintenance_command(argv)
     parser = argparse.ArgumentParser(prog='pa2s', description=__doc__,
-                                     epilog='In your coding client, say: I want to do a pa2s tutorial.')
+                                     epilog='Ask your agent "I want to do a pa2s tutorial". Type $pa2s- in Codex or /pa2s- in other clients.')
     parser.add_argument('--version', action='store_true', help='Show the locally established installed version')
     commands = parser.add_subparsers(dest='command')
     commands.add_parser('help', help='Discover available maintenance commands')

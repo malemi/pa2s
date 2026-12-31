@@ -6,7 +6,7 @@ uses those files offline; a refresh uses the free catalogue and changes only
 the model lines of owned files. Symlink installations can switch budgets and
 refresh their source checkout with resolve-models.py --apply.
 
-`--report`, which /ai-budget passes, prints refusals on stdout and exits 0,
+`--report`, which /pa2s-models passes, prints refusals on stdout and exits 0,
 because OpenCode ignores the shell command's stderr and exit status.
 """
 from __future__ import annotations
@@ -148,7 +148,7 @@ def session_model_role_notes(log: dict) -> list[str]:
                        if path.parent == directory and path.suffix == suffix
                        and still_the_kits(path, entry))
         if roles:
-            notes.append(f"{label}: {', '.join(roles)} inherit the session model; /ai-budget does not switch {label} models.")
+            notes.append(f"{label}: {', '.join(roles)} inherit the session model; /pa2s-models does not switch {label} models.")
     return notes
 
 
@@ -596,7 +596,7 @@ Show or manage the Claude Code and OpenCode role-model budget.
   auto on|off        Enable or disable daily refresh.
   -h, --help         Show this help.
 Terminal example: pa2s ai-budget medium
-In Claude Code and OpenCode: /ai-budget medium
+In Claude Code and OpenCode: /pa2s-models medium
 Codex and Antigravity CLI roles inherit the session model.""")
         return 0
 

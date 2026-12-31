@@ -9,15 +9,81 @@ set -uo pipefail
 
 here="Codex"
 help_cmd='~/.config/pa2s/ai-help.sh'
-[ -n "${CLAUDECODE:-}" ] && here="Claude Code" && help_cmd='/ai-help'
-[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && help_cmd='/ai-help'
-[ -n "${ANTIGRAVITY_AGENT:-}" ] && here="Antigravity CLI" && help_cmd='~/.config/pa2s/ai-help.sh'
+[ -n "${CLAUDECODE:-}" ] && here="Claude Code" && help_cmd='/pa2s-help'
+[ -n "${OPENCODE:-}${OPENCODE_BIN_PATH:-}" ] && here="OpenCode" && help_cmd='/pa2s-help'
+[ -n "${ANTIGRAVITY_AGENT:-}${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}${ANTIGRAVITY_CONVERSATION_ID:-}" ] && here="Antigravity CLI" && help_cmd='~/.config/pa2s/ai-help.sh'
+
+# The chat menu groups only PA²S actions. The full disk inventory below
+# also serves maintainers who need to inspect agents and registrations.
+if [[ "${1:-}" == --catalog ]]; then
+  exec python3 - "$here" "$@" <<'PY'
+from pathlib import Path
+import sys
+
+clients = {
+    "claude": ("Claude Code", ".claude", "/"),
+    "codex": ("Codex", ".agents", "$"),
+    "opencode": ("OpenCode", ".config/opencode", "/"),
+    "agy": ("Antigravity CLI", ".gemini/config", "/"),
+}
+sections = {
+    "Get started": {
+        "help": "List available actions",
+        "tutorial": "Learn PA²S step by step",
+        "status": "Check the installation and current project",
+        "init": "Set up a project or upgrade its documentation",
+    },
+    "Memory": {
+        "save": "Save a handoff for a new session",
+        "resume": "Continue an earlier task",
+        "recall": "Find a past conversation or decision",
+    },
+    "Teamwork": {
+        "board": "Work with other sessions",
+        "dashboard": "Open the local dashboard",
+        "supervise": "Supervise a running session",
+    },
+    "Settings": {
+        "models": "Inspect or change role budgets",
+        "settings": "Inspect or configure agent behavior",
+    },
+    "Developer tools": {
+        "update-features": "Build a feature catalog from Git history",
+        "test-prune": "Review the test suite for redundant work",
+    },
+}
+
+target = sys.argv[3] if len(sys.argv) > 3 else sys.argv[1]
+if len(sys.argv) > 4 or target not in {*clients, "all", *(v[0] for v in clients.values())}:
+    print("Usage: ai-help.sh --catalog [claude|codex|opencode|agy|all]", file=sys.stderr)
+    sys.exit(2)
+for client, (label, folder, marker) in clients.items():
+    if target not in (client, label, "all"):
+        continue
+    root = Path.home() / folder
+    print(f"PA²S · {label}")
+    found = False
+    for heading, actions in sections.items():
+        rows = []
+        for action, description in actions.items():
+            name = "pa2s-" + action
+            if ((root / "skills" / name / "SKILL.md").is_file()
+                    or (client in ("claude", "opencode") and (root / "commands" / (name + ".md")).is_file())):
+                rows.append(f"  {marker}{name:<22} {description}")
+        if rows:
+            found = True
+            print(heading, *rows, sep="\n")
+    if not found:
+        print("  No PA²S actions installed for this client. Run pa2s status.")
+    print()
+PY
+fi
 
 if [ "$#" -gt 1 ] || { [ -n "${1:-}" ] && [[ "$1" != all && "$1" != -h && "$1" != --help ]]; }; then
-  if [ "$help_cmd" = /ai-help ]; then
-    printf 'ai-help accepts only all or --help. Try %s --help.\n' "$help_cmd"
+  if [ "$help_cmd" = /pa2s-help ]; then
+    printf 'ai-help accepts all, --catalog or --help. Try %s --help.\n' "$help_cmd"
   else
-    printf 'ai-help accepts only all or --help. Try %s --help.\n' "$help_cmd" >&2
+    printf 'ai-help accepts all, --catalog or --help. Try %s --help.\n' "$help_cmd" >&2
   fi
   exit 2
 fi
@@ -25,6 +91,7 @@ case "${1:-}" in
   -h|--help)
     printf '%s\n' 'Usage: ai-help.sh [all|-h|--help]' \
       'List installed commands, skills and agents.' \
+      '  --catalog [claude|codex|opencode|agy|all]  Show public PA²S actions.' \
       '  (no argument)  Show the current runtime.' \
       '  all            Show every runtime.' \
       '  -h, --help     Show this help.' \
@@ -131,7 +198,6 @@ hook_state() { # $1=label $2=flag file $3=script name to find in settings.json
   grep -q "$3" "$HOME/.claude/settings.json" 2>/dev/null \
     && printf ', hook registered\n' || printf ', hook not registered\n'
 }
-hook_state router router.on router-hook
 if [ -f "$HOME/.config/pa2s/reread-hook.py" ]; then
   # The re-read guard has two flags: one armed for a single answer, one that
   # stays. Report the persistent one — a one-shot is spent before anyone reads
@@ -150,7 +216,7 @@ if [ -f "$HOME/.config/pa2s/verification-warnings/register.py" ]; then
 fi
 
 if { show Codex || show "Claude Code"; } && [ -f "$HOME/.config/pa2s/supervision/cli.py" ]; then
-  printf '\nSupervision: runtime adapters installed; activation is separate. Invoke the supervisor skill or use its runtime.py run status command to inspect tasks and health.\n'
+  printf '\nSupervision: runtime adapters installed; activation is separate. Invoke pa2s-supervise or use its runtime.py run status command to inspect tasks and health.\n'
 fi
 
 if [ -e "$HOME/.config/pa2s/board" ]; then

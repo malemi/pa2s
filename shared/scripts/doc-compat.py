@@ -176,9 +176,9 @@ def get_kit_bound_inputs() -> list[dict[str, str]]:
         "doc-create",
         "commands/doc-create.md",
         [
-            home / ".config/opencode/commands/doc-create.md",
-            home / ".claude/commands/doc-create.md",
-            home / ".agents/skills/doc-create/WORKFLOW.md",
+            home / ".config/opencode/commands/pa2s-init.md",
+            home / ".claude/commands/pa2s-init.md",
+            home / ".agents/skills/pa2s-init/WORKFLOW.md",
         ],
     )
     items["doc-start"] = resolve_workflow(

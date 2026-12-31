@@ -33,7 +33,7 @@ for mode in copy symlink; do
     --environment agy --features doc-harness \
     --mode "$mode" --on-exist skip --yes > "$TEST_ROOT/$mode.out"
 
-  for command in doc-create doc-start doc-end; do
+  for command in pa2s-init doc-start doc-end; do
     skill="$test_home/.gemini/config/skills/$command"
     test -f "$skill/SKILL.md"
     test -f "$skill/WORKFLOW.md"
@@ -43,12 +43,18 @@ for mode in copy symlink; do
       test -L "$skill"
     fi
   done
-  for shared_skill in doc-critic test-prune ai-update-features pa2s-tutorial; do
-    skill="$test_home/.gemini/config/skills/$shared_skill"
+  for shared_skill in doc-critic test-prune ai-update-features pa2s-tutorial pa2s-help pa2s-status pa2s-settings; do
+    case "$shared_skill" in
+      test-prune) name=pa2s-test-prune ;;
+      ai-update-features) name=pa2s-update-features ;;
+      *) name="$shared_skill" ;;
+    esac
+    skill="$test_home/.gemini/config/skills/$name"
+    grep -Fxq "name: $name" "$skill/SKILL.md"
     cmp "$KIT_DIR/shared/skills/$shared_skill/SKILL.md" "$skill/SKILL.md"
     if [[ "$mode" == symlink ]]; then test -L "$skill"; else test ! -L "$skill"; fi
   done
-  test ! -e "$test_home/.gemini/config/skills/board"
+  test ! -e "$test_home/.gemini/config/skills/pa2s-board"
   for role in debugger execute plan reviewer verify; do
     agent="$test_home/.gemini/config/agents/$role.md"
     cmp "$KIT_DIR/agy/agents/$role.md" "$agent"
@@ -80,7 +86,7 @@ for mode in copy symlink; do
 
   # Uninstall removes kit files, removes only kit block, preserves foreign files
   HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-  for skill in doc-create doc-start doc-end doc-critic test-prune ai-update-features pa2s-tutorial; do
+  for skill in pa2s-init doc-start doc-end doc-critic pa2s-test-prune pa2s-update-features pa2s-tutorial pa2s-help pa2s-status pa2s-settings; do
     test ! -e "$test_home/.gemini/config/skills/$skill"
     test ! -L "$test_home/.gemini/config/skills/$skill"
   done
@@ -95,10 +101,10 @@ for mode in copy symlink; do
   HOME="$test_home" "$KIT_DIR/install.sh" \
     --environment agy --features board \
     --mode "$mode" --on-exist skip --yes >/dev/null
-  test -f "$test_home/.gemini/config/skills/board/SKILL.md"
+  test -f "$test_home/.gemini/config/skills/pa2s-board/SKILL.md"
   HOME="$test_home" "$KIT_DIR/uninstall.sh" --yes >/dev/null
-  test ! -e "$test_home/.gemini/config/skills/board"
-  test ! -L "$test_home/.gemini/config/skills/board"
+  test ! -e "$test_home/.gemini/config/skills/pa2s-board"
+  test ! -L "$test_home/.gemini/config/skills/pa2s-board"
 done
 echo "agy copy and symlink doc-harness install, introspection, and uninstall: PASS"
 
@@ -167,7 +173,7 @@ test -f "$all_home/.gemini/config/agents/reviewer.md"
 nonapp_home="$TEST_ROOT/nonapp-home"
 mkdir -p "$nonapp_home"
 HOME="$nonapp_home" "$KIT_DIR/install.sh" \
-  --environment agy --features doc-harness,shortcuts,reread,scope-guard,verification-warnings,supervision,router,orchestration \
+  --environment agy --features doc-harness,shortcuts,reread,scope-guard,verification-warnings,supervision,orchestration \
   --mode copy --on-exist skip --yes >/dev/null 2>"$TEST_ROOT/nonapp.err"
 test -f "$nonapp_home/.gemini/config/skills/doc-start/SKILL.md"
 grep -q 'skipping shortcuts for agy' "$TEST_ROOT/nonapp.err"

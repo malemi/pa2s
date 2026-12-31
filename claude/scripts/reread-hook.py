@@ -6,10 +6,10 @@ Registered in `~/.claude/settings.json` once, inert by default: the first thing
 it does is look for one of two flag files, and if neither is there it exits with
 no output and no stdin read.
 
-Two flags, because there are two ways to want this. `/sc <question>` arms it for
+Two flags, because there are two ways to want this. `/pa2s-settings recheck <question>` arms it for
 the next answer only and the hook clears the flag itself — that is the common
-case, and it costs nothing when unused. `/sc on` sets a flag that stays until
-`/sc off`, for a stretch of work where every answer should get the pass.
+case, and it costs nothing when unused. `/pa2s-settings recheck on` sets a flag that stays until
+`/pa2s-settings recheck off`, for a stretch of work where every answer should get the pass.
 
 What it is for. The rules about how to answer — run the check you just named,
 say what a thing is before naming it, one idea per sentence — already exist, in
@@ -45,8 +45,8 @@ import sys
 from pathlib import Path
 
 KIT_STATE = Path.home() / ".config" / "pa2s"
-FLAG = KIT_STATE / "reread.on"        # `/sc on` — stays until `/sc off`
-ONCE = KIT_STATE / "reread.once"      # `/sc <question>` — armed for one answer
+FLAG = KIT_STATE / "reread.on"        # `/pa2s-settings recheck on` — stays until `/pa2s-settings recheck off`
+ONCE = KIT_STATE / "reread.once"      # `/pa2s-settings recheck <question>` — armed for one answer
 CHECKLIST = KIT_STATE / "reread-checklist.md"
 
 # Short answers are skipped, because the second pass costs a full model turn and

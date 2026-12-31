@@ -1,5 +1,5 @@
 ---
-name: supervisor
+name: pa2s-supervise
 description: Supervise explicitly connected Claude Code sessions with persistent PA²S supervision, or assess PA2S_SUPERVISOR_EVENT. Not for ordinary answers or unrelated coding work.
 ---
 

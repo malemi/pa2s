@@ -53,8 +53,7 @@ Do not duplicate that inventory here.
 - [`verification-warnings.md`](verification-warnings.md) — advisory execution
   receipts, explicit session binding and independently switchable notifications;
   and the lead reminder, which sends the operator's session to documents and workers.
-- [`model-router.md`](model-router.md) — the opt-in model router: session
-  memory, rotation and hand-off, and the worker-report budget.
+- [Worker reports](model-router.md) — report budget and legacy session files.
 - [`known-issues-and-solutions.md`](known-issues-and-solutions.md) — recurring
   verified problems and their fixes.
 - [`harness-backlog.md`](harness-backlog.md) — unresolved harness work only.

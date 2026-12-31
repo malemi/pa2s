@@ -69,7 +69,7 @@ offers initialization. Ask in chat which repository name to use, offering
 `default_name`, and whether to initialize local Git on `main` here and make
 the first commit with just `README.md`. The name sets its heading. The
 directory stays in place and no remote is created. Reuse answers already
-given for this target. The doc-create request alone grants no Git consent.
+given for this target. The pa2s-init request alone grants no Git consent.
 Wait for any missing answer. A decline ends setup without changes.
 
 After confirmation, pass the chosen name as one literal argument. Use an

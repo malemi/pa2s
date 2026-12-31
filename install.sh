@@ -11,12 +11,7 @@ set -euo pipefail
 #   shared/    cross-tool  — the doc-harness (doc-* commands, doc-critic skill)
 #              + documentation checker, keywords, migration helper and assets
 #                (installed once to ~/.config/pa2s/)
-#              + ai-help / ai-tutorial (installed with doc-harness; introspect whatever is
-#                actually installed rather than a list that goes stale)
 #   claude/    Claude Code-only — the role agents (execute, verify, reviewer)
-#              the doc-* commands delegate to (part of doc-harness, not
-#              optional); plus the opt-in model router (feature: router — hook
-#              script, /router command)
 #   opencode/  OpenCode-only — orchestrator and its leads, the role agents,
 #              migrate-from-cc
 #   agy/       Antigravity CLI — doc-* skills, composed role agents, and global
@@ -24,7 +19,7 @@ set -euo pipefail
 #
 # Flags (any provided value skips its prompt):
 #   --environment claude|codex|opencode|agy|all|both (or comma-separated list, e.g. claude,agy)
-#   --features    doc-harness,orchestration,workers,migrate,router,reread,scope-guard,verification-warnings,supervision,memory,board,dashboard,shortcuts (or: all)
+#   --features    doc-harness,orchestration,workers,migrate,reread,scope-guard,verification-warnings,supervision,memory,board,dashboard,shortcuts (or: all)
 #   --activate-scope-guard claude|codex|opencode|all (explicit hook opt-in)
 #   --mode        symlink|copy
 #   --on-exist    skip|overwrite|backup
@@ -84,7 +79,7 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
               not have installed is harmless — the files land in its config
               directory and nothing reads them until it exists. Features that
               only make sense elsewhere are skipped with a note.
-  --features: doc-harness, orchestration, workers, migrate, router, reread, scope-guard,
+  --features: doc-harness, orchestration, workers, migrate, reread, scope-guard,
               verification-warnings, supervision, memory, board, dashboard, shortcuts (comma list, or: all). Each is described below.
   --activate-scope-guard: explicitly register scope-guard hooks/plugins for a
               comma-separated subset of claude,codex,opencode (or: all).
@@ -113,8 +108,8 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
                           numbered backups.
               The same choice applies to the files the kit once installed
               under names it has retired (shared/roles/retired.txt), in a run
-              that installs the role agents replacing them: doc-harness or
-              router for Claude Code, workers for OpenCode. overwrite deletes
+              that installs the role agents replacing them: doc-harness
+              for Claude Code, workers for OpenCode. overwrite deletes
               them, backup moves them aside, and skip leaves them and lists
               them. A run that installs other things for that runtime only
               lists them. A file there is the kit's when it is what the
@@ -123,7 +118,7 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
               path. Anything else stays, and the installer lists it.
   --yes:      skip the final confirmation prompt. Feature choices remain explicit.
               Doc-harness retires owned automatic-av registrations.
-              Manual av remains available through the shortcuts feature.
+              Manual autonomy remains available through pa2s-settings.
   --dry-run:  print exactly what would be written, and write nothing.
   --verbose:  also list every planned and installed item and the helpers'
               own reports. Backups, conflicts and errors are always shown.
@@ -142,9 +137,11 @@ Usage: ./install.sh [--environment LIST] [--features LIST|all]
 What gets installed
 ───────────────────
 EOF
+  echo "  All selected clients: pa2s-help, pa2s-status, pa2s-settings"
   echo "  doc-harness    [cross-tool → Claude Code + Codex + OpenCode + Antigravity CLI]"
-  echo "     commands:   $(list_entries "$SCRIPT_DIR/shared/commands")"
-  echo "     skills:     ai-update-features, doc-critic, kit-role-rules, pa2s-tutorial, test-prune (Codex omits kit-role-rules)"
+  echo "     public:     pa2s-init, pa2s-tutorial, pa2s-models (models on Claude Code and OpenCode only)"
+  echo "     developer:  pa2s-update-features, pa2s-test-prune"
+  echo "     internal:   doc-start, doc-end, doc-critic, kit-role-rules (Claude Code and OpenCode)"
   echo "     scripts:    doc-check.py + doc-compat.py + doc-evidence.py + doc-keywords.py + doc-migrate.py + skill-path.py + AGENTS.block.md + legacy/ + doc-end/, and ai-help, ai-tutorial and"
   echo "                 ai-budget and its model resolver (-> ~/.config/pa2s/); automatic refresh is opt-in."
   echo "     agents:     $(list_entries "$SCRIPT_DIR/claude/agents/medium")  [Claude Code only — the role"
@@ -153,63 +150,47 @@ EOF
   echo "     Antigravity: debugger, execute, plan, reviewer, verify custom agents (-> ~/.gemini/config/agents/), doc-* skills (-> ~/.gemini/config/skills/), and global block (-> ~/.gemini/config/AGENTS.md)"
   echo "                 auto-av: removes owned automatic registrations; retains inactive management assets."
   echo
-  echo "  shortcuts      [cross-tool -> Claude Code + OpenCode as typed commands; Codex differs, see below]"
-  echo "     commands:   nr, av  (-> ~/.claude/commands/, ~/.config/opencode/commands/)"
-  echo "     nr:         answer one question now — no tools, subagents, work trace, or review gates, for that turn"
-  echo "     av:         restate the engineering-lead stance on demand"
-  echo "     Codex:      nr, av install as model-invoked skills (-> ~/.agents/skills/), not typed commands —"
-  echo "                 Codex has no operator-typed prompt directory; each still runs only when the"
-  echo "                 operator explicitly asks for it by name, which is a weaker guarantee than a typed command"
+  echo "  shortcuts      [Claude Code + OpenCode + Codex via pa2s-settings]"
+  echo "     answer:     answer one question now — no tools, subagents, work trace, or review gates, for that turn"
+  echo "     autonomy:   restate the engineering-lead stance on demand"
   echo
-  echo "  supervision    [Claude Code + Codex; dormant until the supervisor skill activates it]"
-  echo "     installs:   persistent tasks/memory, minute scheduler, native transport and supervisor skill"
-  echo "     setup:      invoke supervisor to prepare its owned Python environment and bind exact sessions"
+  echo "  supervision    [Claude Code + Codex; dormant until the pa2s-supervise skill activates it]"
+  echo "     installs:   persistent tasks/memory, minute scheduler, native transport and pa2s-supervise skill"
+  echo "     setup:      invoke pa2s-supervise to prepare its owned Python environment and bind exact sessions"
   echo "                 Installation never enables cron or installs Python dependencies."
   echo "     goals:      protected goal service/setup assets and Codex transport are always copied."
   echo "                 Separate root goal_setup.py provisioning is required; installation stays dormant."
   echo
   echo "  orchestration  [OpenCode only]"
-  echo "     command:    orchestrator     agents: build, plan, reviewer, orchestrator     skill: orchestrator"
+  echo "     control:    pa2s-settings     agents: build, plan, reviewer, orchestrator"
   echo
   echo "  workers        [OpenCode only]"
   echo "     agents:     $OC_ROLES  (the roles the leads delegate to)"
   echo
   echo "  migrate        [OpenCode only]"
-  echo "     command:    migrate-check     skill: migrate-from-cc"
-  echo
-  echo "  router         [Claude Code only]"
-  echo "     command:    router  (on/off/status/sweep/unregister — opt-in, dormant until /router on)"
-  echo "     agents:     $CC_ROLES + the kit-role-rules skill  (installed with doc-harness too, if selected)"
-  echo "     script:     router-hook.py  (-> ~/.config/pa2s/, a dormant UserPromptSubmit hook)"
+  echo "     control:    pa2s-settings for migrate-check and migrate-from-cc"
   echo
   echo "  reread         [Claude Code + Codex + OpenCode; skipped on agy; guarantee differs by runtime]
-     Claude Code: /sc <question> uses a Stop hook before delivery; /sc on/off
-                 controls every answer. Answers under SC_MIN_CHARS (500 by default)
-                 skip the pass.
-     OpenCode:   /sc <question> instructs one in-turn pass, even on short answers.
-     Codex:      \$sc <question> is a model-invoked skill for the same in-turn pass.
+     Claude Code: pa2s-settings recheck uses a Stop hook before delivery.
+                 Answers under SC_MIN_CHARS (500 by default) skip the pass.
+     OpenCode and Codex: pa2s-settings recheck instructs one in-turn pass.
      checklist:  reread-checklist.md  (-> ~/.config/pa2s/, edit to taste)
      limit:      OpenCode and Codex have no enforced pre-delivery interception
                  or always-on mode. Their pass depends on the model following
                  the instruction.
 
   scope-guard    [Claude Code + Codex + OpenCode; skipped on agy; opt-in hook/plugin]"
-  echo "     installs:   common engine, registration helper, runtime adapter, command/skill"
+  echo "     installs:   common engine, registration helper, runtime adapter, pa2s-settings control"
   echo "     activation: dormant by default; interactive prompt or --activate-scope-guard"
   echo
   echo "  verification-warnings [Claude Code + Codex + OpenCode; skipped on agy; optional advisory]"
   echo "     installs:   receipt checks and optional notifications; dormant until explicit on. Native UI unverified."
-  echo "                 On Claude Code also /lead-reminder, off until \`/lead-reminder on\`: it sends the"
+  echo "                 On Claude Code, pa2s-settings also controls the lead reminder. It sends the"
   echo "                 operator's session to the documents and to workers when it does long work itself."
   echo
   echo "  memory         [cross-tool -> every selected runtime; dormant until \`recall on\`]"
-  echo "     installs:   the recall entry point, the memory store/readers, a recall skill for"
-  echo "                 Claude Code, Codex, Antigravity CLI and OpenCode, the OpenCode plugin and command,"
-  echo "                 and ai-new/ai-resume (a command, a Codex skill, an OpenCode command, and an"
-  echo "                 Antigravity CLI skill each) to checkpoint a session now and resume another one"
-  echo "                 with no session id -- confirmed with a real model on Claude Code, Codex,"
-  echo "                 and Antigravity CLI; OpenCode's own commands install but are"
-  echo "                 UNVERIFIED with a real model (fixture-only)."
+  echo "     installs:   the recall entry point, memory store/readers, pa2s-recall,"
+  echo "                 pa2s-save and pa2s-resume, plus the OpenCode plugin for OpenCode."
   echo "     activation: \`recall on [CLIENT...]\` registers each client's hooks (Claude Code, Codex,"
   echo "                 Antigravity CLI) or plugin (OpenCode) and writes the kit's own activation flag."
   echo "                 Installing the feature alone creates no flag, no hook, no store. Codex still"
@@ -217,19 +198,19 @@ EOF
   echo "                 trust from Codex's own config.toml."
   echo
   echo "  board          [cross-tool -> Claude Code + Codex + OpenCode + Antigravity CLI; opt-in local SQLite coordination board; dormant]"
-  echo "     installs:   $KIT_GLOBAL/board CLI + board_app module + client-agnostic board skill"
+  echo "     installs:   $KIT_GLOBAL/board CLI + board_app module + client-agnostic pa2s-board skill"
   echo "                 Creates no state directory or database until first CLI write."
   echo
   echo "  dashboard      [GLOBAL; opt-in local-only PA²S operator dashboard; dormant]"
-  echo "     installs:   $KIT_GLOBAL/dashboard CLI/server + dashboard_app module + dashboard skill for selected clients"
+  echo "     installs:   $KIT_GLOBAL/dashboard CLI/server + dashboard_app module + pa2s-dashboard skill for selected clients"
   echo "                 Binds 127.0.0.1 only when explicitly started; installs no cron or running process."
   echo "Destinations: Claude Code -> ~/.claude/{commands,skills,agents}/ ; Codex -> ~/.agents/skills/ + ~/.codex/{agents,AGENTS.md} ; OpenCode -> ~/.config/opencode/{commands,skills,agents}/ ; Antigravity CLI -> ~/.gemini/config/{skills,agents,AGENTS.md}"
   echo "Agents: Claude Code and OpenCode agents are rendered once per budget (low, medium, high),"
   echo "        each with the models the kit resolved for it; all three renderings go to"
-  echo "        ~/.config/pa2s/agents/ and /ai-budget low|medium|high switches them."
+  echo "        ~/.config/pa2s/agents/ and /pa2s-models low|medium|high switches them."
   echo "        Codex and Antigravity CLI render a single profile per role and inherit the session model."
   echo "Environment alias: both = Claude Code + OpenCode; all = all four tools."
-  echo "Global install only. A repo's own docs/ is bootstrapped separately by invoking the doc-create workflow."
+  echo "Global install only. A repo's own docs/ is bootstrapped separately by invoking pa2s-init."
 }
 
 while [[ $# -gt 0 ]]; do
@@ -354,7 +335,7 @@ if not installed and not facts['global_features']:
     print('  No complete client feature is recorded.')
 for message in facts['issues']:
     print(f'  Attention: {message}')
-budgeted = [c for c in run if c == 'claude' and {'doc-harness', 'router'} & set(pairs[c])
+budgeted = [c for c in run if c == 'claude' and 'doc-harness' in pairs[c]
             or c == 'opencode' and {'doc-harness', 'workers', 'orchestration'} & set(pairs[c])]
 if budgeted:
     budget = kit / 'budget'
@@ -408,12 +389,10 @@ if memory:
 trust_features = ['memory'] if trust_needed else []
 hook_features = (
     ('scope-guard', 'Scope guard',
-     lambda c: scope_guard_register.opencode_enabled() if c == 'opencode' else scope_guard_register.json_enabled(c),
-     {'claude': '/scope-guard on', 'codex': 'the scope-guard skill', 'opencode': '/scope-guard on'}),
-    ('verification-warnings', 'Verification warnings', verification_warnings_register.enabled,
-     {'claude': '/verification-warnings', 'codex': 'the verification-warnings skill', 'opencode': '/verification-warnings'}),
+     lambda c: scope_guard_register.opencode_enabled() if c == 'opencode' else scope_guard_register.json_enabled(c)),
+    ('verification-warnings', 'Verification warnings', verification_warnings_register.enabled),
 )
-for feature, label, enabled, forms in hook_features:
+for feature, label, enabled in hook_features:
     states = []
     for client in having(feature):
         try:
@@ -422,7 +401,7 @@ for feature, label, enabled, forms in hook_features:
                 if client == 'codex':
                     trust_features.append(label.lower())
             else:
-                state = f'dormant (use {forms[client]})'
+                state = f'dormant (use pa2s-settings {feature})'
         except (OSError, RuntimeError, ValueError) as error:
             state = f'unknown ({error})'
         states.append(f'{NAMES[client]}: {state}')
@@ -449,29 +428,25 @@ if docs:
     forms = []
     others = [c for c in docs if c != 'codex']
     if others:
-        forms.append(f'/doc-create ({names(others)})')
+        forms.append(f'/pa2s-init ({names(others)})')
     if 'codex' in docs:
-        forms.append('$doc-create (Codex)')
+        forms.append('$pa2s-init (Codex)')
     optional.append(f"Project docs, inside a repository: {' or '.join(forms)}.")
     if any(c in docs for c in ('claude', 'codex', 'opencode')):
         optional.append('Automatic av: owned registrations are retired when management assets are trusted; foreign registrations are preserved.')
-handoff = {'claude': '/ai-new, /clear, /ai-resume', 'codex': '$ai-new, /new, $ai-resume',
-           'opencode': '/ai-new, new session, /ai-resume', 'agy': '/ai-new, new session, /ai-resume'}
+handoff = {'claude': '/pa2s-save, /clear, /pa2s-resume', 'codex': '$pa2s-save, /new, $pa2s-resume',
+           'opencode': '/pa2s-save, new session, /pa2s-resume', 'agy': '/pa2s-save, new session, /pa2s-resume'}
 if having('memory'):
     optional.append('Hand-off: ' + '; '.join(f'{NAMES[c]}: {handoff[c]}' for c in having('memory')) + '.')
-if having('router'):
-    optional.append('Router (dormant until enabled): /router on, then restart and switch to Haiku.')
 if having('reread'):
-    forms = {'claude': '/sc <question> or /sc on', 'codex': 'the $sc skill', 'opencode': '/sc <question>'}
-    optional.append('Re-read pass: ' + '; '.join(f'{NAMES[c]}: {forms[c]}' for c in having('reread')) + '.')
+    optional.append('Re-read pass: use pa2s-settings recheck.')
 if having('supervision'):
     optional.append('Supervision (dormant by default): no goal service was activated by installation; invoke the '
-                    'supervisor skill to set up and activate it. Protected goals need separate root goal_setup.py provisioning.')
+                    'pa2s-supervise skill to set up and activate it. Protected goals need separate root goal_setup.py provisioning.')
 if having('shortcuts'):
-    forms = {'claude': '/nr and /av', 'codex': 'ask for the nr or av skill', 'opencode': '/nr and /av'}
-    optional.append('Shortcuts: ' + '; '.join(f'{NAMES[c]}: {forms[c]}' for c in having('shortcuts')) + '.')
+    optional.append('Shortcuts: use pa2s-settings answer or pa2s-settings autonomy.')
 if having('board'):
-    optional.append(f'Shared board: ask your agent to use the board skill, or run {maintenance("board", "--help")}.')
+    optional.append(f'Shared board: ask your agent to use the pa2s-board skill, or run {maintenance("board", "--help")}.')
 if 'dashboard' in facts['global_features']:
     guide = 'Ask your coding agent to open it. ' if any('dashboard' in pairs[c] for c in installed) else ''
     optional.append(f'Dashboard: {guide}Check {maintenance("dashboard", "status")}. '
@@ -567,13 +542,12 @@ $WANT_CC || $WANT_CODEX || $WANT_OC || $WANT_AGY || { echo "Nothing selected. Ex
 
 # ── Resolve features (offer OC-only content only if OpenCode is selected) ───
 want_feature() { [[ ",$FEATURES," == *",$1,"* || "$FEATURES" == all ]]; }
-DO_DOC=false ; DO_ORCH=false ; DO_WORKERS=false ; DO_MIGRATE=false ; DO_ROUTER=false ; DO_SCOPE=false ; DO_SHORTCUTS=false ; DO_REREAD=false ; DO_WARNINGS=false ; DO_SUPERVISION=false ; DO_MEMORY=false ; DO_BOARD=false ; DO_DASHBOARD=false
+DO_DOC=false ; DO_ORCH=false ; DO_WORKERS=false ; DO_MIGRATE=false ; DO_SCOPE=false ; DO_SHORTCUTS=false ; DO_REREAD=false ; DO_WARNINGS=false ; DO_SUPERVISION=false ; DO_MEMORY=false ; DO_BOARD=false ; DO_DASHBOARD=false
 if [[ -n "$FEATURES" ]]; then
   want_feature doc-harness  && DO_DOC=true
   want_feature orchestration && DO_ORCH=true
   want_feature workers       && DO_WORKERS=true
   want_feature migrate       && DO_MIGRATE=true
-  want_feature router       && DO_ROUTER=true
   want_feature scope-guard  && DO_SCOPE=true
   want_feature shortcuts    && DO_SHORTCUTS=true
   want_feature reread       && DO_REREAD=true
@@ -584,35 +558,27 @@ if [[ -n "$FEATURES" ]]; then
   want_feature dashboard    && DO_DASHBOARD=true
 else
   need_tty_or_flag "--features"
-  ask_yn "Install doc-harness (doc-create/start/end + doc-check + doc-critic)? [GLOBAL, cross-tool]" y && DO_DOC=true
+  ask_yn "Install doc-harness (pa2s-init + doc-start/end + doc-check + doc-critic)? [GLOBAL, cross-tool]" y && DO_DOC=true
   if $WANT_OC; then
     ask_yn "Install orchestration (orchestrator + build/plan/reviewer)? [OpenCode only]" n && DO_ORCH=true
     ask_yn "Install the role agents ($OC_ROLES)? [OpenCode only]" n && DO_WORKERS=true
-    ask_yn "Install migrate-from-cc (skill + /migrate-check)? [OpenCode only]" n && DO_MIGRATE=true
+    ask_yn "Install migration tools (pa2s-settings)? [OpenCode only]" n && DO_MIGRATE=true
   fi
-  if $WANT_CC; then
-    ask_yn "Install the opt-in model router (Haiku session as classifier + the role agents)? [Claude Code only, dormant until /router on]" n && DO_ROUTER=true
-  fi
-  ask_yn "Install the re-read pass (Claude Stop hook; OpenCode /sc; Codex \$sc skill)? [GLOBAL, cross-tool]" n && DO_REREAD=true
+  ask_yn "Install the re-read pass (pa2s-settings recheck)? [GLOBAL, cross-tool]" n && DO_REREAD=true
   ask_yn "Install scope guard (dormant unless activated separately)? [GLOBAL, cross-tool]" n && DO_SCOPE=true
   ask_yn "Install verification warnings (dormant, advisory only)?" n && DO_WARNINGS=true
   if $WANT_CODEX || $WANT_CC; then
-    ask_yn "Install persistent supervision (dormant until supervisor activation)? [Claude Code + Codex]" n && DO_SUPERVISION=true
+    ask_yn "Install persistent supervision (dormant until pa2s-supervise activation)? [Claude Code + Codex]" n && DO_SUPERVISION=true
   fi
   ask_yn "Install memory (recall across sessions and clients; dormant until recall on)? [GLOBAL, cross-tool]" n && DO_MEMORY=true
   ask_yn "Install shared local board (client-agnostic messages/claims/holds/vetoes/questions)? [GLOBAL, cross-tool]" n && DO_BOARD=true
   ask_yn "Install local PA²S dashboard (127.0.0.1 HTTP view + live launcher; dormant until start)? [GLOBAL]" n && DO_DASHBOARD=true
-  ask_yn "Install shortcuts (nr, av — on-demand instruction overrides; typed commands on Claude Code/OpenCode, a model-invoked skill on Codex)? [GLOBAL, cross-tool]" n && DO_SHORTCUTS=true
+  ask_yn "Install shortcuts (answer and autonomy via pa2s-settings)? [GLOBAL, cross-tool]" n && DO_SHORTCUTS=true
 fi
 # OC-only features are meaningless without OpenCode selected.
 if ! $WANT_OC && { $DO_ORCH || $DO_WORKERS || $DO_MIGRATE; }; then
   echo "orchestration/workers/migrate are OpenCode-only; ignoring them (OpenCode not selected)." >&2
   DO_ORCH=false ; DO_WORKERS=false ; DO_MIGRATE=false
-fi
-# router is Claude Code-only.
-if ! $WANT_CC && $DO_ROUTER; then
-  echo "router is Claude Code-only; ignoring it (Claude Code not selected)." >&2
-  DO_ROUTER=false
 fi
 if ! $WANT_CODEX && ! $WANT_CC && $DO_SUPERVISION; then
   echo "supervision requires Claude Code or Codex; ignoring it (neither selected)." >&2
@@ -720,7 +686,6 @@ continue_after_migration() {
   $DO_ORCH && features="${features:+$features,}orchestration"
   $DO_WORKERS && features="${features:+$features,}workers"
   $DO_MIGRATE && features="${features:+$features,}migrate"
-  $DO_ROUTER && features="${features:+$features,}router"
   $DO_SCOPE && features="${features:+$features,}scope-guard"
   $DO_WARNINGS && features="${features:+$features,}verification-warnings"
   $DO_REREAD && features="${features:+$features,}reread"
@@ -796,15 +761,6 @@ verify_installed_source() { # $1=checkout source $2=installed destination (fail 
 
 # ── Build the plan: arrays of "src|dst" ────────────────────────────────────
 PLAN_SRC=() ; PLAN_DST=() ; AGENTS_PLANNED=false
-add_dir() { # $1=src dir  $2=dst dir  — one entry per top-level item
-  local src="$1" dst="$2" entry name
-  [[ -d "$src" ]] || return 0
-  for entry in "$src"/*; do
-    [[ -e "$entry" ]] || continue
-    name="$(basename "$entry")"
-    PLAN_SRC+=("$entry"); PLAN_DST+=("$dst/$name")
-  done
-}
 add_one() { # $1=source item $2=destination — required sources fail before writes
   [[ -e "$1" ]] || { echo "Missing install source: $1" >&2; exit 1; }
   PLAN_SRC+=("$1"); PLAN_DST+=("$2")
@@ -819,6 +775,22 @@ add_agent() { # $1=runtime (claude|opencode) $2=agent name $3=the runtime's agen
   add_one "$SCRIPT_DIR/$1/agents/$BUDGET/$2.md" "$3/$2.md"
   for b in $BUDGETS; do add_one "$SCRIPT_DIR/$1/agents/$b/$2.md" "$AGENT_HOME/$1/$b/$2.md"; done
   AGENTS_PLANNED=true
+}
+
+add_doc_skills() {
+  add_one "$SCRIPT_DIR/shared/skills/doc-critic" "$1/doc-critic"
+  add_one "$SCRIPT_DIR/shared/skills/test-prune" "$1/pa2s-test-prune"
+  add_one "$SCRIPT_DIR/shared/skills/ai-update-features" "$1/pa2s-update-features"
+  add_one "$SCRIPT_DIR/shared/skills/pa2s-tutorial" "$1/pa2s-tutorial"
+}
+
+add_doc_commands() {
+  add_one "$SCRIPT_DIR/shared/commands/doc-create.md" "$1/commands/pa2s-init.md"
+  add_one "$SCRIPT_DIR/shared/commands/doc-start.md" "$1/commands/doc-start.md"
+  add_one "$SCRIPT_DIR/shared/commands/doc-end.md" "$1/commands/doc-end.md"
+  add_one "$SCRIPT_DIR/shared/commands/ai-budget.md" "$1/commands/pa2s-models.md"
+  add_one "$SCRIPT_DIR/shared/skills/kit-role-rules" "$1/skills/kit-role-rules"
+  add_doc_skills "$1/skills"
 }
 
 if $DO_DOC; then
@@ -837,16 +809,9 @@ if $DO_DOC; then
   # doc-end reads these two only when a release is due or an oversized document needs a verdict.
   add_one "$SCRIPT_DIR/shared/doc-end/release.md" "$KIT_GLOBAL/doc-end/release.md"
   add_one "$SCRIPT_DIR/shared/doc-end/oversized.md" "$KIT_GLOBAL/doc-end/oversized.md"
-  # ai-help emits its own listing from here rather than inline in the command:
-  # Claude Code delimits an injected shell block with backticks, and the script
-  # needs backticks of its own to format a model column.
-  add_one "$SCRIPT_DIR/shared/scripts/ai-help.sh" "$KIT_GLOBAL/ai-help.sh"
-  # ai-tutorial does the same, and its prose ships beside it: the script prints
-  # only the sections whose capability is installed, so the source has to travel
-  # with it rather than be read out of a checkout that may not be there.
   add_one "$SCRIPT_DIR/shared/scripts/ai-tutorial.sh" "$KIT_GLOBAL/ai-tutorial.sh"
   add_one "$SCRIPT_DIR/shared/tutorial.md" "$KIT_GLOBAL/tutorial.md"
-  # /ai-budget switches the installed agents between the renderings installed
+  # /pa2s-models switches the installed agents between the renderings installed
   # beside the kit, so it needs neither the checkout nor a network.
   add_one "$SCRIPT_DIR/shared/scripts/ai-budget.py" "$KIT_GLOBAL/ai-budget.py"
   add_one "$SCRIPT_DIR/shared/scripts/resolve-models.py" "$KIT_GLOBAL/resolve-models.py"
@@ -858,22 +823,15 @@ if $DO_DOC; then
   # The doc-* commands delegate to the role agents, so those agents are part of
   # doc-harness rather than an opt-out: without them the delegation dies.
   if $WANT_CC; then
-    add_dir "$SCRIPT_DIR/shared/commands" "$CC_DIR/commands"
-    for skill in ai-update-features doc-critic kit-role-rules pa2s-tutorial test-prune; do
-      add_one "$SCRIPT_DIR/shared/skills/$skill" "$CC_DIR/skills/$skill"
-    done
+    add_doc_commands "$CC_DIR"
     for agent in "$SCRIPT_DIR/claude/agents/$BUDGET"/*.md; do add_agent claude "$(basename "$agent" .md)" "$CC_DIR/agents"; done
   fi
   if $WANT_CODEX; then
-    for command in doc-create doc-start doc-end; do
-      # Codex discovers a symlinked skill directory, but not a real directory
-      # containing symlinked SKILL.md/WORKFLOW.md files. Install atomically.
+    add_one "$SCRIPT_DIR/codex/skills/doc-create" "$CODEX_SKILLS_DIR/pa2s-init"
+    for command in doc-start doc-end; do
       add_one "$SCRIPT_DIR/codex/skills/$command" "$CODEX_SKILLS_DIR/$command"
     done
-    add_one "$SCRIPT_DIR/shared/skills/doc-critic" "$CODEX_SKILLS_DIR/doc-critic"
-    add_one "$SCRIPT_DIR/shared/skills/test-prune" "$CODEX_SKILLS_DIR/test-prune"
-    add_one "$SCRIPT_DIR/shared/skills/ai-update-features" "$CODEX_SKILLS_DIR/ai-update-features"
-    add_one "$SCRIPT_DIR/shared/skills/pa2s-tutorial" "$CODEX_SKILLS_DIR/pa2s-tutorial"
+    add_doc_skills "$CODEX_SKILLS_DIR"
     for agent in "$SCRIPT_DIR/codex/agents"/*.toml; do
       add_one "$agent" "$CODEX_AGENTS_DIR/$(basename "$agent")"
       if [[ "$ON_EXIST" == skip && ( -e "$CODEX_AGENTS_DIR/$(basename "$agent")" || -L "$CODEX_AGENTS_DIR/$(basename "$agent")" ) ]] \
@@ -888,13 +846,11 @@ if $DO_DOC; then
     if ! $PATH_INVENTORY; then python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check --home "$HOME"; fi
   fi
   if $WANT_AGY; then
-    for command in doc-create doc-start doc-end; do
+    add_one "$SCRIPT_DIR/agy/skills/doc-create" "$AGY_SKILLS_DIR/pa2s-init"
+    for command in doc-start doc-end; do
       add_one "$SCRIPT_DIR/agy/skills/$command" "$AGY_SKILLS_DIR/$command"
     done
-    add_one "$SCRIPT_DIR/shared/skills/doc-critic" "$AGY_SKILLS_DIR/doc-critic"
-    add_one "$SCRIPT_DIR/shared/skills/test-prune" "$AGY_SKILLS_DIR/test-prune"
-    add_one "$SCRIPT_DIR/shared/skills/ai-update-features" "$AGY_SKILLS_DIR/ai-update-features"
-    add_one "$SCRIPT_DIR/shared/skills/pa2s-tutorial" "$AGY_SKILLS_DIR/pa2s-tutorial"
+    add_doc_skills "$AGY_SKILLS_DIR"
     for agent in "$SCRIPT_DIR/agy/agents"/*.md; do
       add_one "$agent" "$AGY_AGENTS_DIR/$(basename "$agent")"
     done
@@ -919,10 +875,7 @@ if $DO_DOC; then
     if ! $PATH_INVENTORY; then python3 "$SCRIPT_DIR/codex/scripts/agent-roster.py" check --home "$HOME" --target .gemini/config/AGENTS.md --marker agy-agents; fi
   fi
   if $WANT_OC; then
-    add_dir "$SCRIPT_DIR/shared/commands" "$OC_DIR/commands"
-    for skill in ai-update-features doc-critic kit-role-rules pa2s-tutorial test-prune; do
-      add_one "$SCRIPT_DIR/shared/skills/$skill" "$OC_DIR/skills/$skill"
-    done
+    add_doc_commands "$OC_DIR"
   fi
   add_one "$SCRIPT_DIR/shared/scripts/auto_av.py" "$KIT_GLOBAL/auto-av/auto_av.py"
   add_one "$SCRIPT_DIR/shared/scripts/completion_check.py" "$KIT_GLOBAL/auto-av/retired_completion.py"
@@ -935,23 +888,6 @@ if $DO_DOC; then
     fi
   fi
 fi
-if $DO_ROUTER; then
-  # Claude Code-only (gated above); dormant until `/router on` creates the flag.
-  add_one "$SCRIPT_DIR/claude/scripts/router-hook.py" "$KIT_GLOBAL/router-hook.py"
-  # Only the router's own command. claude/commands also holds the commands of
-  # the reread and scope-guard features, and each of those is installed by its
-  # own feature: /sc registers a hook script only `--features reread` ships.
-  add_one "$SCRIPT_DIR/claude/commands/router.md" "$CC_DIR/commands/router.md"
-  # The role agents the router delegates to ride with doc-harness's
-  # claude/agents/<budget> sweep when both are selected; add them alone only when
-  # doc-harness was skipped. Their rules arrive through the preloaded
-  # kit-role-rules skill, so that ships with them — without doc-harness nothing
-  # else installs shared/skills.
-  if ! $DO_DOC; then
-    for r in $CC_ROLES; do add_agent claude "$r" "$CC_DIR/agents"; done
-    add_one "$SCRIPT_DIR/shared/skills/kit-role-rules" "$CC_DIR/skills/kit-role-rules"
-  fi
-fi
 if $DO_REREAD; then
   # Shared checklist and in-turn procedure belong to this feature, not to the
   # doc-harness directory sweep. Add each shared destination exactly once.
@@ -961,10 +897,10 @@ if $DO_REREAD; then
   fi
   if $WANT_CC; then
     add_one "$SCRIPT_DIR/claude/scripts/reread-hook.py" "$KIT_GLOBAL/reread-hook.py"
-    add_one "$SCRIPT_DIR/claude/commands/sc.md" "$CC_DIR/commands/sc.md"
+    add_one "$SCRIPT_DIR/claude/commands/sc.md" "$KIT_GLOBAL/actions/claude/sc.md"
   fi
-  $WANT_OC && add_one "$SCRIPT_DIR/opencode/commands/sc.md" "$OC_DIR/commands/sc.md"
-  $WANT_CODEX && add_one "$SCRIPT_DIR/codex/skills/sc" "$CODEX_SKILLS_DIR/sc"
+  $WANT_OC && add_one "$SCRIPT_DIR/opencode/commands/sc.md" "$KIT_GLOBAL/actions/opencode/sc.md"
+  $WANT_CODEX && add_one "$SCRIPT_DIR/codex/skills/sc" "$KIT_GLOBAL/actions/codex/sc"
 fi
 if $DO_WARNINGS; then
   add_one "$SCRIPT_DIR/shared/scripts/verification_warnings.py" "$KIT_GLOBAL/verification-warnings/verification_warnings.py"
@@ -977,17 +913,17 @@ if $DO_WARNINGS; then
   fi
   if $WANT_CC; then
     add_one "$SCRIPT_DIR/claude/scripts/verification-warnings-hook.py" "$KIT_GLOBAL/verification-warnings/claude/verification-warnings.py"
-    add_one "$SCRIPT_DIR/claude/commands/verification-warnings.md" "$CC_DIR/commands/verification-warnings.md"
+    add_one "$SCRIPT_DIR/claude/commands/verification-warnings.md" "$KIT_GLOBAL/actions/claude/verification-warnings.md"
     add_one "$SCRIPT_DIR/claude/scripts/lead-reminder-hook.py" "$KIT_GLOBAL/verification-warnings/claude/lead-reminder.py"
-    add_one "$SCRIPT_DIR/claude/commands/lead-reminder.md" "$CC_DIR/commands/lead-reminder.md"
+    add_one "$SCRIPT_DIR/claude/commands/lead-reminder.md" "$KIT_GLOBAL/actions/claude/lead-reminder.md"
   fi
   if $WANT_CODEX; then
     add_one "$SCRIPT_DIR/codex/scripts/verification-warnings-hook.py" "$KIT_GLOBAL/verification-warnings/codex/verification-warnings.py"
-    add_one "$SCRIPT_DIR/codex/skills/verification-warnings" "$CODEX_SKILLS_DIR/verification-warnings"
+    add_one "$SCRIPT_DIR/codex/skills/verification-warnings" "$KIT_GLOBAL/actions/codex/verification-warnings"
   fi
   if $WANT_OC; then
     add_one "$SCRIPT_DIR/opencode/plugins/verification-warnings.ts" "$KIT_GLOBAL/verification-warnings/opencode/verification-warnings.ts"
-    add_one "$SCRIPT_DIR/opencode/commands/verification-warnings.md" "$OC_DIR/commands/verification-warnings.md"
+    add_one "$SCRIPT_DIR/opencode/commands/verification-warnings.md" "$KIT_GLOBAL/actions/opencode/verification-warnings.md"
   fi
 else
   # Where an older version registered this feature's hook, repair_hooks.py corrects it below. The older register
@@ -1013,8 +949,8 @@ if $DO_SUPERVISION; then
   if ! $DO_MEMORY; then
     add_one "$SCRIPT_DIR/shared/session_scan.py" "$KIT_GLOBAL/session_scan.py"
   fi
-  $WANT_CODEX && add_one "$SCRIPT_DIR/codex/skills/supervisor" "$CODEX_SKILLS_DIR/supervisor"
-  $WANT_CC && add_one "$SCRIPT_DIR/claude/skills/supervisor" "$CC_DIR/skills/supervisor"
+  $WANT_CODEX && add_one "$SCRIPT_DIR/codex/skills/supervisor" "$CODEX_SKILLS_DIR/pa2s-supervise"
+  $WANT_CC && add_one "$SCRIPT_DIR/claude/skills/supervisor" "$CC_DIR/skills/pa2s-supervise"
   if ! $DO_WARNINGS; then
     add_one "$SCRIPT_DIR/shared/scripts/verification_warnings.py" "$KIT_GLOBAL/verification-warnings/verification_warnings.py"
   fi
@@ -1041,23 +977,19 @@ if $DO_MEMORY; then
   # here in advance.
   add_one "$SCRIPT_DIR/shared/memory" "$KIT_GLOBAL/memory"
   if $WANT_CC; then
-    add_one "$SCRIPT_DIR/claude/skills/recall" "$CC_DIR/skills/recall"
-    # M4 ("First deliverable: continuity into a new session"), shipped ahead of the automatic
-    # continuity text: `/ai-new` writes the running session's own checkpoint on request;
-    # `/ai-resume` runs `recall resume` and continues from its hand-off. Neither needs a
-    # session id typed by hand.
-    add_one "$SCRIPT_DIR/claude/commands/ai-new.md" "$CC_DIR/commands/ai-new.md"
-    add_one "$SCRIPT_DIR/claude/commands/ai-resume.md" "$CC_DIR/commands/ai-resume.md"
+    add_one "$SCRIPT_DIR/claude/skills/recall" "$CC_DIR/skills/pa2s-recall"
+    add_one "$SCRIPT_DIR/claude/commands/ai-new.md" "$CC_DIR/commands/pa2s-save.md"
+    add_one "$SCRIPT_DIR/claude/commands/ai-resume.md" "$CC_DIR/commands/pa2s-resume.md"
   fi
   if $WANT_CODEX; then
-    add_one "$SCRIPT_DIR/codex/skills/recall" "$CODEX_SKILLS_DIR/recall"
-    add_one "$SCRIPT_DIR/codex/skills/ai-new" "$CODEX_SKILLS_DIR/ai-new"
-    add_one "$SCRIPT_DIR/codex/skills/ai-resume" "$CODEX_SKILLS_DIR/ai-resume"
+    add_one "$SCRIPT_DIR/codex/skills/recall" "$CODEX_SKILLS_DIR/pa2s-recall"
+    add_one "$SCRIPT_DIR/codex/skills/ai-new" "$CODEX_SKILLS_DIR/pa2s-save"
+    add_one "$SCRIPT_DIR/codex/skills/ai-resume" "$CODEX_SKILLS_DIR/pa2s-resume"
   fi
   if $WANT_AGY; then
-    add_one "$SCRIPT_DIR/agy/skills/recall" "$AGY_SKILLS_DIR/recall"
-    add_one "$SCRIPT_DIR/agy/skills/ai-new" "$AGY_SKILLS_DIR/ai-new"
-    add_one "$SCRIPT_DIR/agy/skills/ai-resume" "$AGY_SKILLS_DIR/ai-resume"
+    add_one "$SCRIPT_DIR/agy/skills/recall" "$AGY_SKILLS_DIR/pa2s-recall"
+    add_one "$SCRIPT_DIR/agy/skills/ai-new" "$AGY_SKILLS_DIR/pa2s-save"
+    add_one "$SCRIPT_DIR/agy/skills/ai-resume" "$AGY_SKILLS_DIR/pa2s-resume"
     if [[ "$ON_EXIST" == skip ]] && [[ -e "$KIT_GLOBAL/recall" || -L "$KIT_GLOBAL/recall" || -e "$KIT_GLOBAL/session_scan.py" || -L "$KIT_GLOBAL/session_scan.py" || -e "$KIT_GLOBAL/memory" || -L "$KIT_GLOBAL/memory" ]]; then
       if ! python3 - "$KIT_GLOBAL" "$SCRIPT_DIR" <<'AGY_MEM_CHECK'
 import os, pathlib, sys
@@ -1092,10 +1024,10 @@ AGY_MEM_CHECK
     fi
   fi
   if $WANT_OC; then
-    add_one "$SCRIPT_DIR/opencode/skills/recall" "$OC_DIR/skills/recall"
-    add_one "$SCRIPT_DIR/opencode/commands/recall.md" "$OC_DIR/commands/recall.md"
-    add_one "$SCRIPT_DIR/opencode/commands/ai-new.md" "$OC_DIR/commands/ai-new.md"
-    add_one "$SCRIPT_DIR/opencode/commands/ai-resume.md" "$OC_DIR/commands/ai-resume.md"
+    add_one "$SCRIPT_DIR/opencode/skills/recall" "$OC_DIR/skills/pa2s-recall"
+    add_one "$SCRIPT_DIR/opencode/commands/recall.md" "$OC_DIR/commands/pa2s-recall.md"
+    add_one "$SCRIPT_DIR/opencode/commands/ai-new.md" "$OC_DIR/commands/pa2s-save.md"
+    add_one "$SCRIPT_DIR/opencode/commands/ai-resume.md" "$OC_DIR/commands/pa2s-resume.md"
     # Dormant location, outside $KIT_GLOBAL/memory (the whole-directory
     # install above) so this entry never nests inside that symlinked tree.
     # `recall on opencode` (shared/memory/register.py) symlinks it into the
@@ -1120,70 +1052,104 @@ if $DO_BOARD; then
       add_one "$SCRIPT_DIR/shared/session_scan.py" "$KIT_GLOBAL/session_scan.py"
     fi
   fi
-  $WANT_CC    && add_one "$SCRIPT_DIR/shared/skills/board" "$CC_DIR/skills/board"
-  $WANT_CODEX && add_one "$SCRIPT_DIR/shared/skills/board" "$CODEX_SKILLS_DIR/board"
-  $WANT_AGY   && add_one "$SCRIPT_DIR/shared/skills/board" "$AGY_SKILLS_DIR/board"
-  $WANT_OC    && add_one "$SCRIPT_DIR/shared/skills/board" "$OC_DIR/skills/board"
+  $WANT_CC    && add_one "$SCRIPT_DIR/shared/skills/board" "$CC_DIR/skills/pa2s-board"
+  $WANT_CODEX && add_one "$SCRIPT_DIR/shared/skills/board" "$CODEX_SKILLS_DIR/pa2s-board"
+  $WANT_AGY   && add_one "$SCRIPT_DIR/shared/skills/board" "$AGY_SKILLS_DIR/pa2s-board"
+  $WANT_OC    && add_one "$SCRIPT_DIR/shared/skills/board" "$OC_DIR/skills/pa2s-board"
 fi
 if $DO_DASHBOARD; then
   add_one "$SCRIPT_DIR/shared/scripts/dashboard.py" "$KIT_GLOBAL/dashboard"
   add_one "$SCRIPT_DIR/shared/dashboard" "$KIT_GLOBAL/dashboard_app"
-  $WANT_CC    && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$CC_DIR/skills/dashboard"
-  $WANT_CODEX && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$CODEX_SKILLS_DIR/dashboard"
-  $WANT_AGY   && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$AGY_SKILLS_DIR/dashboard"
-  $WANT_OC    && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$OC_DIR/skills/dashboard"
+  $WANT_CC    && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$CC_DIR/skills/pa2s-dashboard"
+  $WANT_CODEX && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$CODEX_SKILLS_DIR/pa2s-dashboard"
+  $WANT_AGY   && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$AGY_SKILLS_DIR/pa2s-dashboard"
+  $WANT_OC    && add_one "$SCRIPT_DIR/shared/skills/dashboard" "$OC_DIR/skills/pa2s-dashboard"
 fi
 if $DO_SCOPE; then
   add_one "$SCRIPT_DIR/shared/scripts/scope_guard.py" "$KIT_GLOBAL/scope-guard/scope_guard.py"
   add_one "$SCRIPT_DIR/shared/scripts/scope_guard_register.py" "$KIT_GLOBAL/scope-guard/scope_guard_register.py"
   if $WANT_CC; then
     add_one "$SCRIPT_DIR/claude/scripts/scope-guard-hook.py" "$KIT_GLOBAL/scope-guard/claude/scope-guard.py"
-    add_one "$SCRIPT_DIR/claude/commands/scope-guard.md" "$CC_DIR/commands/scope-guard.md"
+    add_one "$SCRIPT_DIR/claude/commands/scope-guard.md" "$KIT_GLOBAL/actions/claude/scope-guard.md"
   fi
   if $WANT_CODEX; then
     add_one "$SCRIPT_DIR/codex/scripts/scope-guard-hook.py" "$KIT_GLOBAL/scope-guard/codex/scope-guard.py"
-    add_one "$SCRIPT_DIR/codex/skills/scope-guard" "$CODEX_SKILLS_DIR/scope-guard"
+    add_one "$SCRIPT_DIR/codex/skills/scope-guard" "$KIT_GLOBAL/actions/codex/scope-guard"
   fi
   if $WANT_OC; then
     add_one "$SCRIPT_DIR/opencode/plugins/scope-guard.ts" "$KIT_GLOBAL/scope-guard/opencode/scope-guard.ts"
-    add_one "$SCRIPT_DIR/opencode/commands/scope-guard.md" "$OC_DIR/commands/scope-guard.md"
+    add_one "$SCRIPT_DIR/opencode/commands/scope-guard.md" "$KIT_GLOBAL/actions/opencode/scope-guard.md"
   fi
 fi
 if $WANT_OC; then
   if $DO_ORCH; then
-    add_one "$SCRIPT_DIR/opencode/commands/orchestrator.md" "$OC_DIR/commands/orchestrator.md"
-    add_one "$SCRIPT_DIR/opencode/skills/orchestrator" "$OC_DIR/skills/orchestrator"
+    add_one "$SCRIPT_DIR/opencode/commands/orchestrator.md" "$KIT_GLOBAL/actions/opencode/orchestrator.md"
+    add_one "$SCRIPT_DIR/opencode/skills/orchestrator" "$KIT_GLOBAL/actions/opencode/orchestrator"
     for a in build plan reviewer orchestrator; do add_agent opencode "$a" "$OC_DIR/agents"; done
   fi
   if $DO_WORKERS; then
     for r in $OC_ROLES; do add_agent opencode "$r" "$OC_DIR/agents"; done
   fi
   if $DO_MIGRATE; then
-    add_one "$SCRIPT_DIR/opencode/commands/migrate-check.md" "$OC_DIR/commands/migrate-check.md"
-    add_one "$SCRIPT_DIR/opencode/skills/migrate-from-cc" "$OC_DIR/skills/migrate-from-cc"
+    add_one "$SCRIPT_DIR/opencode/commands/migrate-check.md" "$KIT_GLOBAL/actions/opencode/migrate-check.md"
+    add_one "$SCRIPT_DIR/opencode/skills/migrate-from-cc" "$KIT_GLOBAL/actions/opencode/migrate-from-cc"
   fi
 fi
 if $DO_SHORTCUTS; then
-  # On-demand instruction overrides (nr, av). Sources live in shared/shortcuts/,
-  # kept out of the shared/commands/ sweep above (doc-harness, :283,292) so this
-  # explicit add can never collide with it under --on-exist backup.
   if $WANT_CC; then
-    add_one "$SCRIPT_DIR/shared/shortcuts/nr.md" "$CC_DIR/commands/nr.md"
-    add_one "$SCRIPT_DIR/shared/shortcuts/av.md" "$CC_DIR/commands/av.md"
+    add_one "$SCRIPT_DIR/shared/shortcuts/nr.md" "$KIT_GLOBAL/actions/claude/nr.md"
+    add_one "$SCRIPT_DIR/shared/shortcuts/av.md" "$KIT_GLOBAL/actions/claude/av.md"
   fi
   if $WANT_OC; then
-    add_one "$SCRIPT_DIR/shared/shortcuts/nr.md" "$OC_DIR/commands/nr.md"
-    add_one "$SCRIPT_DIR/shared/shortcuts/av.md" "$OC_DIR/commands/av.md"
+    add_one "$SCRIPT_DIR/shared/shortcuts/nr.md" "$KIT_GLOBAL/actions/opencode/nr.md"
+    add_one "$SCRIPT_DIR/shared/shortcuts/av.md" "$KIT_GLOBAL/actions/opencode/av.md"
   fi
   if $WANT_CODEX; then
-    # Codex discovers a symlinked skill directory, but not a real directory
-    # containing symlinked SKILL.md files. Install atomically, same as
-    # doc-harness's Codex skills above.
-    add_one "$SCRIPT_DIR/codex/skills/nr" "$CODEX_SKILLS_DIR/nr"
-    add_one "$SCRIPT_DIR/codex/skills/av" "$CODEX_SKILLS_DIR/av"
+    add_one "$SCRIPT_DIR/codex/skills/nr" "$KIT_GLOBAL/actions/codex/nr"
+    add_one "$SCRIPT_DIR/codex/skills/av" "$KIT_GLOBAL/actions/codex/av"
   fi
 fi
-[[ ${#PLAN_SRC[@]} -gt 0 ]] || { echo "Nothing to install. Exiting." >&2; exit 1; }
+add_controls() {
+  local skill
+  for skill in pa2s-help pa2s-status pa2s-settings; do
+    add_one "$SCRIPT_DIR/shared/skills/$skill" "$1/$skill"
+  done
+}
+
+maintenance_only=false
+if [[ "$ENVIRONMENT" == claude && -f "$MANIFEST" ]]; then
+  if $OWNED_UPDATE && [[ "$FEATURES" == maintenance ]]; then
+    maintenance_only=true
+  elif [[ "$MODE" == symlink && ( "$FEATURES" == maintenance || "$FEATURES" == router ) ]] &&
+       D="$KIT_GLOBAL/router-hook.py" awk -F'\t' '$3 == ENVIRON["D"] { m=$2 } END { exit !(m=="symlink" || m=="retired") }' "$MANIFEST"; then
+    maintenance_only=true
+  fi
+fi
+if ! $maintenance_only; then
+  [[ ${#PLAN_SRC[@]} -gt 0 ]] || { echo "Nothing to install. Exiting." >&2; exit 1; }
+  add_one "$SCRIPT_DIR/shared/scripts/ai-help.sh" "$KIT_GLOBAL/ai-help.sh"
+  common=false
+  if $DO_DOC || $DO_MEMORY || $DO_BOARD || $DO_DASHBOARD; then
+    $WANT_AGY && add_controls "$AGY_SKILLS_DIR"
+    common=true
+  fi
+  if $DO_SHORTCUTS || $DO_REREAD || $DO_WARNINGS || $DO_SCOPE; then common=true; fi
+  if $common || $DO_SUPERVISION; then
+    $WANT_CC && add_controls "$CC_DIR/skills"
+    $WANT_CODEX && add_controls "$CODEX_SKILLS_DIR"
+  fi
+  if $WANT_OC && { $common || $DO_WORKERS || $DO_ORCH || $DO_MIGRATE; }; then
+    add_controls "$OC_DIR/skills"
+    for destination in "${PLAN_DST[@]}"; do
+      case "$destination" in
+        "$OC_DIR/skills/pa2s-recall") continue ;;
+        "$OC_DIR/skills/pa2s-"*)
+          command="${destination##*/}.md"
+          add_one "$SCRIPT_DIR/opencode/commands/$command" "$OC_DIR/commands/$command" ;;
+      esac
+    done
+  fi
+fi
 add_one "$SCRIPT_DIR/shared/scripts/env-migrate.py" "$KIT_GLOBAL/env-migrate.py"
 add_one "$SCRIPT_DIR/shared/scripts/pa2s.py" "$KIT_GLOBAL/pa2s"
 add_one "$SCRIPT_DIR/shared/scripts/install_inventory.py" "$KIT_GLOBAL/install_inventory.py"
@@ -1369,6 +1335,19 @@ backup_path() { # $1=destination → where --on-exist backup moves it
   if [[ -d "$1" ]]; then echo "$BACKUPS/${1#"$HOME"/}"; else echo "$1.bak"; fi
 }
 
+next_backup_path() { # $1=occupied backup path -> first free numbered sibling
+  local base="$1" n=1
+  while [[ -e "$base.$n" || -L "$base.$n" ]]; do n=$((n+1)); done
+  echo "$base.$n"
+}
+
+retirement_backup_path() {
+  local bak
+  bak="$(backup_path "$1")"
+  if [[ -e "$bak" || -L "$bak" ]]; then next_backup_path "$bak"
+  else echo "$bak"; fi
+}
+
 RET_DST=() ; RET_SRC=() ; RET_WHY=() ; WAIT_DST=() ; WAIT_WHY=() ; KEEP_DST=()
 while IFS=$'\t' read -r r_src r_rel || [[ -n "${r_src:-}" ]]; do
   [[ -z "$r_src" || "$r_src" == \#* ]] && continue
@@ -1406,6 +1385,16 @@ if $DO_DOC && [[ -e "$KIT_GLOBAL/CLAUDE.template.md" || -L "$KIT_GLOBAL/CLAUDE.t
   else
     KEEP_DST+=("$KIT_GLOBAL/CLAUDE.template.md")
   fi
+fi
+
+if [[ -f "$MANIFEST" && "$ON_EXIST" != skip ]] && ! $MIGRATION_NEEDED; then
+  legacy_args=(--kit "$KIT_GLOBAL")
+  $WANT_CC && legacy_args+=(--claude)
+  legacy_plan="$(PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/install_inventory.py" retire-legacy "${legacy_args[@]}" --expected "${PLAN_DST[@]}")"
+  while IFS=$'\t' read -r source destination; do
+    [[ -n "$source" ]] || continue
+    RET_SRC+=("$source") ; RET_DST+=("$destination") ; RET_WHY+=("owned legacy entry point")
+  done <<< "$legacy_plan"
 fi
 
 for destination in ${EXPLICIT_RETIRE[@]+"${EXPLICIT_RETIRE[@]}"}; do
@@ -1484,7 +1473,7 @@ if [[ ${#RET_DST[@]} -gt 0 || ${#WAIT_DST[@]} -gt 0 || ${#KEEP_DST[@]} -gt 0 ]];
   while [[ $i -lt ${#RET_DST[@]} ]]; do
     case "$ON_EXIST" in
       overwrite) printf "  %-8s %s  (%s)\n" "remove" "${RET_DST[$i]}" "${RET_WHY[$i]}" ;;
-      backup)    printf "  %-8s %s -> %s  (%s)\n" "backup" "${RET_DST[$i]}" "$(backup_path "${RET_DST[$i]}")" "${RET_WHY[$i]}" ;;
+      backup)    printf "  %-8s %s -> %s  (%s)\n" "backup" "${RET_DST[$i]}" "$(retirement_backup_path "${RET_DST[$i]}")" "${RET_WHY[$i]}" ;;
       skip)      printf "  %-8s %s  (%s)\n" "found" "${RET_DST[$i]}" "${RET_WHY[$i]}" ;;
     esac
     i=$((i+1))
@@ -1505,8 +1494,8 @@ if [[ ${#RET_DST[@]} -gt 0 || ${#WAIT_DST[@]} -gt 0 || ${#KEEP_DST[@]} -gt 0 ]];
   fi
   if [[ ${#WAIT_DST[@]} -gt 0 ]]; then
     echo "  A runtime's retired files go only in a run that installs its role agents. Reinstall"
-    echo "  what calls them in that same run: for Claude Code doc-harness, with router if"
-    echo "  installed; for OpenCode workers, with orchestration if its leads are installed."
+    echo "  what calls them in that same run: for Claude Code doc-harness,"
+    echo "  for OpenCode workers, with orchestration if its leads are installed."
   fi
   echo
 fi
@@ -1740,12 +1729,6 @@ move_aside() { # $1=path $2=its backup — one generation: an older backup is re
   mv "$1" "$2"
 }
 
-next_backup_path() { # $1=occupied backup path -> first free numbered sibling
-  local base="$1" n=1
-  while [[ -e "$base.$n" || -L "$base.$n" ]]; do n=$((n+1)); done
-  echo "$base.$n"
-}
-
 prior_backup() { # $1=destination -> latest backup recorded for it
   [[ -f "$MANIFEST" ]] || return 0
   D="$1" awk -F'\t' '$3 == ENVIRON["D"] { b = $5 } END { print b }' "$MANIFEST"
@@ -1821,7 +1804,7 @@ install_item() { # $1=src $2=dst
 
 retire_item() { # $1=destination $2=the source the kit shipped it from — under skip, never called
   local dst="$1" bak=""
-  if $OWNED_UPDATE; then
+  if $OWNED_UPDATE || [[ "$3" == "owned legacy entry point" ]]; then
     if [[ ! -e "$dst" && ! -L "$dst" ]]; then
       bak="$(prior_backup "$dst")"
       $DRY_RUN || record_install retired "$dst" "$2" "$bak"
@@ -1834,8 +1817,7 @@ retire_item() { # $1=destination $2=the source the kit shipped it from — under
   fi
   case "$ON_EXIST" in
     backup)
-      bak="$(backup_path "$dst")"
-      if [[ -e "$bak" || -L "$bak" ]]; then bak="$(next_backup_path "$bak")"; fi
+      bak="$(retirement_backup_path "$dst")"
       $DRY_RUN || move_aside "$dst" "$bak"
       echo "  backup   $dst -> $bak (retired)" ;;
     overwrite) $DRY_RUN || rm -rf "$dst"; echo "  remove   $dst (retired)" ;;
@@ -1867,11 +1849,16 @@ done
 
 # After the installs, so a failed install never leaves a runtime with neither
 # the old files nor the new ones.
+if $WANT_CC && $HAD_INSTALLATION && [[ "$ON_EXIST" != skip ]]; then
+  cleanup_args=(claude --retire-router --kit "$KIT_GLOBAL")
+  $DRY_RUN && cleanup_args+=(--dry-run)
+  PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/shared/scripts/repair_hooks.py" "${cleanup_args[@]}"
+fi
 if [[ "$ON_EXIST" != skip && ${#RET_DST[@]} -gt 0 ]]; then
   echo "── Retiring ──"
   i=0
   while [[ $i -lt ${#RET_DST[@]} ]]; do
-    retire_item "${RET_DST[$i]}" "${RET_SRC[$i]}"
+    retire_item "${RET_DST[$i]}" "${RET_SRC[$i]}" "${RET_WHY[$i]}"
     i=$((i+1))
   done
 fi
@@ -2142,8 +2129,8 @@ if [[ $SKIPPED -gt 0 ]]; then
 fi
 $DRY_RUN && $AGENTS_PLANNED && note "  Agents: Claude Code/OpenCode read the $BUDGET budget's renderings ($BUDGET_FROM)."
 $DRY_RUN && $DO_DOC && note "  Automatic av: owned registrations are retired when management assets are trusted; foreign registrations are preserved. Loaded plugins may require a session restart."
-$DO_DOC && $WANT_CODEX && note "  Codex agents: roles inherit the session model; /ai-budget does not switch them."
-$DO_DOC && $WANT_AGY && note "  Antigravity agents: roles inherit the session model; /ai-budget does not switch them."
+$DO_DOC && $WANT_CODEX && note "  Codex agents: roles inherit the session model; /pa2s-models does not switch them."
+$DO_DOC && $WANT_AGY && note "  Antigravity agents: roles inherit the session model; /pa2s-models does not switch them."
 if [[ -n "${ACTIVE_MEMORY_CLIENTS:-}" ]]; then
   case "${MEMORY_REFRESH_STATUS:-}" in
     refreshed) echo "  Memory active for: $ACTIVE_MEMORY_CLIENTS (hook command/timeout refreshed this run)" ;;

@@ -79,7 +79,7 @@ else:
         cli = self.kit / 'supervision/cli.py'
         self.assertEqual(cli.is_symlink(), mode == 'symlink')
         self.assertFalse(cli.parent.is_symlink())
-        self.assertTrue((self.home / '.agents/skills/supervisor/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/pa2s-supervise/SKILL.md').is_file())
         self.assertTrue((self.kit / 'supervision/codex_transport.py').is_file())
         self.assertEqual(self.cli('status')['tasks'], [])
         self.run_cli([sys.executable, '-c', "import sys;sys.path.insert(0,sys.argv[1]);import harness;c,e,w=harness.modules();print(c.__file__,e.__file__,w.__file__)", str(cli.parent)])
@@ -114,7 +114,7 @@ else:
         self.run_cli(['bash', ROOT / 'uninstall.sh', '--yes'])
         self.assertEqual(self.crontab.read_text(), self.foreign_cron)
         self.assertFalse(cli.exists() or cli.is_symlink())
-        self.assertFalse((self.home / '.agents/skills/supervisor').exists())
+        self.assertFalse((self.home / '.agents/skills/pa2s-supervise').exists())
         self.assertTrue((self.state / 'state.sqlite3').is_file())
         import sqlite3
         with sqlite3.connect(self.state / 'state.sqlite3') as db:
@@ -134,7 +134,7 @@ else:
         self.assertIn('Nothing to install', result)
         self.assertIn('supervision requires Claude Code or Codex', result)
         self.assertFalse(self.kit.exists())
-        foreign = self.home / '.agents/skills/supervisor/SKILL.md'
+        foreign = self.home / '.agents/skills/pa2s-supervise/SKILL.md'
         foreign.parent.mkdir(parents=True)
         foreign.write_text('Foreign skill\n')
         self.install(policy='skip')
@@ -149,13 +149,13 @@ else:
         self.addCleanup(native.close)
         self.env['CLAUDE_CONFIG_DIR'] = str(native.config_root)
         self.install(environment='claude')
-        skill = self.home / '.claude/skills/supervisor/SKILL.md'
+        skill = self.home / '.claude/skills/pa2s-supervise/SKILL.md'
         self.assertTrue(skill.is_file())
-        self.assertFalse((self.home / '.agents/skills/supervisor').exists())
+        self.assertFalse((self.home / '.agents/skills/pa2s-supervise').exists())
         self.assertFalse(self.state.exists())
         self.assertEqual(self.crontab.read_text(), self.foreign_cron)
         self.install(environment='all')
-        self.assertTrue((self.home / '.agents/skills/supervisor/SKILL.md').is_file())
+        self.assertTrue((self.home / '.agents/skills/pa2s-supervise/SKILL.md').is_file())
         self.assertTrue((self.kit / 'supervision/claude_transport.py').is_file())
         self.cli('activate', {'id': 'team', 'runtime': 'claude', 'session_id': native.thread_id},
                  ('--claude-path', str(native.executable)))
@@ -172,7 +172,7 @@ else:
         self.run_cli(['bash', ROOT / 'uninstall.sh', '--yes'])
         self.assertEqual(self.crontab.read_text(), self.foreign_cron)
         self.assertFalse(skill.exists())
-        self.assertFalse((self.home / '.agents/skills/supervisor').exists())
+        self.assertFalse((self.home / '.agents/skills/pa2s-supervise').exists())
         self.assertTrue((self.state / 'state.sqlite3').is_file())
 
     def test_missing_native_prerequisite_does_not_activate(self):

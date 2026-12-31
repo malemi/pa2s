@@ -10,14 +10,30 @@ installed for Codex and Claude Code. Different coding clients expose different
 hooks, role formats, and session storage, so capabilities are tracked per platform
 rather than assumed uniform.
 
+## PA²S 11 discovery
+
+In isolated Linux terminals with all features installed, Claude Code
+2.1.357 offered 14 actions under `/pa2s-`. Codex 0.180.0 offered 13 under
+`$pa2s-` (no role budget). OpenCode 2.5.0 in standalone mode showed ten
+matches at a time. Typing more letters covered all 13 actions (no persistent
+supervision). OpenCode uses command files for completion, including entries
+that load skills. Shift+Tab selects its Orchestrator agent when installed.
+
+Codex executed help, status and settings. Claude Code print mode asked for
+a name and Git consent, initialized an empty directory, saved a handoff and
+resumed it by ID in a fresh session after local import. The isolated
+Antigravity CLI installation has 12 applicable actions on disk. Its menu
+requires sign-in and remains unverified. Earlier trials below cover the
+underlying workflows under their original names.
+
 ## Client matrix
 
 | Platform | How it installs | Session handoffs & `recall` | Project workflow, roles & board | Budget & supervision support |
 |---|---|---|---|---|
-| **Claude Code** | `get.sh --clients claude` (`~/.claude/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume`; conversational handoff routing via `recall` skill + lifecycle hooks (`Stop`, `StopFailure`, `SessionStart`, `SessionEnd`, `PreCompact`). Real-model handoff verified. After a compaction in the resolved project a resumed session gets its handoff back, a `claude -p` session its prompts, and a subagent nothing of its lead ([contract and evidence](https://github.com/malemi/pa2s/blob/main/docs/memory.md#automatic-uses)). | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/router`. | Pre-rendered `/ai-budget` `.md` roles (`execute`, `verify`, `reviewer`, `debugger`); experimental `supervisor` (same or cross-runtime with Codex). |
-| **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$ai-new`, `$ai-resume`, `$recall`; earlier-task and explicit handoff routing; hooks (`Stop`, `SessionStart`, `SessionEnd`) via per-definition `/hooks` trust (renewed when a definition changes). Real-model handoff verified. | `$doc-create`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `supervisor` (same or cross-runtime with Claude Code). |
-| **Antigravity (`agy`)** | `get.sh --clients agy` (`~/.gemini/config/{skills,agents,AGENTS.md}`; also discovers `~/.agents/skills`) | Skills `/ai-new`, `/ai-resume`, `/recall`; conversational handoff routing; flat hooks (`PreInvocation`, `Stop`) in `~/.gemini/config/hooks.json`, same-turn `after-compaction` restore, turn-end import. [Manual hand-offs and ID-free resume](https://github.com/malemi/pa2s/blob/main/docs/memory.md#the-checkpoint) verified on `1.5.32` and `1.6.2`. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `test-prune`, `ai-update-features`, `pa2s-tutorial`, `board` skill. | Session-model Markdown roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`); no native `supervisor` transport (participates via `recall` and `board`). |
-| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/ai-new`, `/ai-resume` (fixture-only; **unverified with a real model**), `/recall`, conversational `recall` skill, and `pa2s-memory.ts` plugin. | `/doc-create`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `board` skill, optional `/orchestrator` (`doc-harness`/`workers` for roles) and `/migrate-check`. | Pre-rendered `/ai-budget` `.md` roles (`verify`, `debugger`; plus `orchestration`/`workers`); uses `/orchestrator` rather than `supervisor`. |
+| **Claude Code** | `get.sh --clients claude` (`~/.claude/{commands,skills,agents}`) | Commands `/pa2s-save`, `/pa2s-resume`; conversational handoff routing via `pa2s-recall` skill + lifecycle hooks (`Stop`, `StopFailure`, `SessionStart`, `SessionEnd`, `PreCompact`). Real-model handoff verified. After a compaction in the resolved project a resumed session gets its handoff back, a `claude -p` session its prompts, and a subagent nothing of its lead ([contract and evidence](https://github.com/malemi/pa2s/blob/main/docs/memory.md#automatic-uses)). | `/pa2s-init`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `pa2s-board` skill. | Pre-rendered `/pa2s-models` `.md` roles (`execute`, `verify`, `reviewer`, `debugger`); experimental `pa2s-supervise` (same or cross-runtime with Codex). |
+| **Codex** | `get.sh --clients codex` (`~/.agents/skills`, `~/.codex/agents`) | Skills `$pa2s-save`, `$pa2s-resume`, `$pa2s-recall`; earlier-task and explicit handoff routing; hooks (`Stop`, `SessionStart`, `SessionEnd`) via per-definition `/hooks` trust (renewed when a definition changes). Real-model handoff verified. | `$pa2s-init`, `$doc-start`, `$doc-end`, `$doc-critic`, `pa2s-tutorial`, `pa2s-board` skill. | Physical-copy `.toml` roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`) inheriting the session model; experimental `pa2s-supervise` (same or cross-runtime with Claude Code). |
+| **Antigravity (`agy`)** | `get.sh --clients agy` (`~/.gemini/config/{skills,agents,AGENTS.md}`; also discovers `~/.agents/skills`) | Skills `/pa2s-save`, `/pa2s-resume`, `/pa2s-recall`; conversational handoff routing; flat hooks (`PreInvocation`, `Stop`) in `~/.gemini/config/hooks.json`, same-turn `after-compaction` restore, turn-end import. [Manual hand-offs and ID-free resume](https://github.com/malemi/pa2s/blob/main/docs/memory.md#the-checkpoint) verified on `1.5.32` and `1.6.2`. | `/pa2s-init`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-test-prune`, `pa2s-update-features`, `pa2s-tutorial`, `pa2s-board` skill. | Session-model Markdown roles (`execute`, `verify`, `plan`, `reviewer`, `debugger`); no native `pa2s-supervise` transport (participates via `recall` and `board`). |
+| **OpenCode** | `get.sh --clients opencode` (`~/.config/opencode/{commands,skills,agents}`) | Commands `/pa2s-save`, `/pa2s-resume` (fixture-only; **unverified with a real model**), `/pa2s-recall`, conversational `pa2s-recall` skill, and `pa2s-memory.ts` plugin. | `/pa2s-init`, `/doc-start`, `/doc-end`, `doc-critic`, `pa2s-tutorial`, `pa2s-board` skill, optional `/pa2s-settings orchestrator` (`doc-harness`/`workers` for roles) and `/pa2s-settings migrate-check`. | Pre-rendered `/pa2s-models` `.md` roles (`verify`, `debugger`; plus `orchestration`/`workers`); uses `/pa2s-settings orchestrator` rather than `pa2s-supervise`. |
 | **Muse Code (`muse`)** | No target of its own. Loads `~/.agents/skills` (`get.sh --clients codex`) and `~/.claude/skills` (`get.sh --clients claude`). | No session reader or hooks: a handoff written in Muse is not saved, and `recall` does not find Muse sessions. | Loads every kit skill it finds; none has been tried ([list](#muse-code)). | No role agents. |
 
 On OpenCode, `doc-harness` includes `verify` and `debugger`. Add `workers` for `execute` and `orchestration` for `build`, `plan`, `reviewer` and `orchestrator`.
@@ -69,7 +85,7 @@ the [user guide](user-guide.md#refresh-model-selections).
   explicit setup fallback](user-guide.md#5-harness-style-team-workflow-doc-)
   and [native outcomes](harness-runtime-support.md#ordinary-task-evidence).
 - **No cross-client hook parity**: Claude Code supports pre-delivery stop
-  hooks. Hand-offs require an explicit save request across clients (`/ai-new`, `$ai-new` on Codex).
+  hooks. Hand-offs require an explicit save request across clients (`/pa2s-save`, `$pa2s-save` on Codex).
   Codex `Stop` and `SessionEnd` run at turn and session boundaries. `SessionStart` (`source=compact`)
   restores context in-turn after automatic compaction, and registered Codex
   hooks require per-definition `/hooks` trust (renewed whenever a registered
@@ -78,15 +94,15 @@ the [user guide](user-guide.md#refresh-model-selections).
   flat `PreInvocation` and `Stop` hooks in `~/.gemini/config/hooks.json`,
   excludes child subagent sessions, and omits `reread`, `shortcuts`, `scope-guard`,
   `verification-warnings`, and `supervision`.
-- **Persistent supervision vs. `/orchestrator`**: `supervisor` is experimental,
+- **Persistent supervision vs. `/pa2s-settings orchestrator`**: `pa2s-supervise` is experimental,
   Linux-only, and limited to already-running **Claude Code** and **Codex**
   sessions (schema 3 same-runtime or cross-runtime Claude ↔ Codex; never spawns
   client daemons). Autonomous supervisory judgment has not demonstrated lower
   spend or better independent error detection in native trials. OpenCode uses
-  its own in-session `/orchestrator` lead instead.
+  its own in-session `/pa2s-settings orchestrator` lead instead.
 - **Shared local board & dashboard (`--features board`, `--features dashboard`)**:
   optional `--features board` installs `$KIT_GLOBAL/board`, standalone ledger
-  and native transport helpers, and the shared `board` skill (`claude`,
+  and native transport helpers, and the shared `pa2s-board` skill (`claude`,
   `codex`, `opencode`, `agy`, `muse`; `env` attribution for Claude Code, Codex,
   `agy`, and OpenCode; `--runtime`/`--session-id` for `muse` or headless calls).
   Addressed writes support direct push across Claude Code, Codex (requiring
@@ -159,7 +175,7 @@ the [user guide](user-guide.md#refresh-model-selections).
   pulls your Git repository gets committed briefs, plans, and decisions under
   `docs/` and `AGENTS.md`, never your local session store.
 - **macOS**: [GitHub runs](https://github.com/malemi/pa2s/actions/workflows/tests.yml)
-  the installer, the scripts behind `/ai-help` and `/ai-tutorial`, `recall on`,
+  the installer, the help and tutorial scripts, `recall on`,
   `recall status`, one Claude Code hook call, the documentation gate and the
   uninstaller there, with Apple's own bash 3.2 and Python 3.9. No command has
   been run there from inside a client. Dashboard startup and supervision need
@@ -175,14 +191,13 @@ the [user guide](user-guide.md#refresh-model-selections).
 as active. That proves that Muse loads them, not that they work there: none has
 been tried in a Muse session. Several are written for Codex and use its `$` syntax.
 
-- **Default features:** `ai-new`, `ai-resume`, `recall`, `doc-create`, `doc-start`,
-  `doc-end`, `doc-critic`, `pa2s-tutorial`, `test-prune`, `ai-update-features`.
-- **Optional features:** `board`, `dashboard`, `supervisor`, `nr`, `av`, `sc`, `scope-guard`,
-  `verification-warnings`.
+The shared directory contains the Codex subset of the [catalog](commands.md)
+and internal documentation workflows. Private settings actions live outside
+the skill directory. The earlier discovery trial predates the new names.
 
 To give Muse one skill without configuring another client, symlink it from a local
 checkout, for example `shared/skills/ai-update-features` into
-`~/.agents/skills/ai-update-features`, and start a fresh session. The uninstaller
+`~/.agents/skills/pa2s-update-features`, and start a fresh session. The uninstaller
 does not know about that link.
 
 ## Further details

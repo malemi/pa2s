@@ -100,18 +100,6 @@ grep -q 'brief -> fresh review -> APPROVED' "$architecture" \
   || fail "architecture omits brief review transition"
 echo "OpenCode primaries and reviewer enforce the reviewed delivery lifecycle: PASS"
 
-router_home="$TEST_ROOT/router-home"
-mkdir -p "$router_home/.config/pa2s"
-touch "$router_home/.config/pa2s/router.on"
-# The sentinel is load-bearing: `$( )` strips trailing newlines, so a hook that
-# fell through to a bare `print()` would emit one blank line and still look
-# empty here. Appending a dot makes the difference visible.
-hook_out="$(printf '{"session_id":"tiny","cwd":"/nonexistent","transcript_path":"/tmp/tiny.jsonl"}' \
-  | HOME="$router_home" python3 "$KIT_DIR/claude/scripts/router-hook.py"; printf .)"
-[[ "$hook_out" == "." ]] \
-  || fail "router reprints standing instructions the session already holds"
-echo "router's real hook output carries no standing directive: PASS"
-
 grep -Fq 'one focused real check proves it. Implement and' "$template" \
   || fail "template does not keep narrow work local"
 grep -Fq 'parallelism, expertise, or isolation exceeds coordination cost' "$template" \
@@ -126,13 +114,13 @@ grep -Fq 'final review through the final-user path' "$template" \
   || fail "template lacks separate final review"
 grep -Fq 'Verdicts: APPROVED, REVISE, FAST_PATH' "$template" \
   || fail "template lacks bounded review verdicts"
-echo "the managed template carries what the router stopped reprinting: PASS"
+echo "the managed template carries the delivery contract: PASS"
 
 for mode in copy symlink; do
   test_home="$TEST_ROOT/$mode-home"
   mkdir -p "$test_home"
   HOME="$test_home" "$KIT_DIR/install.sh" \
-    --environment all --features doc-harness,orchestration,workers,router \
+    --environment all --features doc-harness,orchestration,workers \
     --mode "$mode" --on-exist skip --yes >/dev/null
   grep -q 'human CTO' "$test_home/.config/pa2s/AGENTS.block.md"
   grep -q 'Never delegate a trivial local edit' "$test_home/.config/opencode/agents/orchestrator.md"

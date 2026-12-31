@@ -22,4 +22,4 @@ allowed-tools: [bash, glob, grep, read]
    presence alone.
 9. Produce a migration status report
 
-The report format should match what's in the SKILL.md at `~/.config/opencode/skills/migrate-from-cc/SKILL.md` — look at the "Report Format" section for the exact template.
+The report format should match what's in the SKILL.md at `~/.config/pa2s/actions/opencode/migrate-from-cc/SKILL.md` — look at the "Report Format" section for the exact template.

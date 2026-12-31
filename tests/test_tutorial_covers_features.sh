@@ -17,59 +17,56 @@ SRC="$ROOT/shared/tutorial.md"
 
 step() { printf '\n== %s ==\n' "$*"; }
 
-step "1. every section's proof artifact exists in the repository"
-# A section claims a capability is present by naming a file. If that file is
-# gone the section is describing something the kit no longer ships.
-while IFS= read -r proof; do
-  found=0
-  for base in shared claude opencode codex agy; do
-    # commands/x.md may ship as a command, or as a Codex skill of the same name
-    name="$(basename "$proof" .md)"
-    [ -e "$base/$proof" ] && found=1
-    [ -e "$base/skills/$name/SKILL.md" ] && found=1
-    # an agent ships once per budget, as agents/<budget>/<name>.md
-    compgen -G "$base/agents/*/$(basename "$proof")" >/dev/null && found=1
-  done
-  if [ "$found" -eq 0 ]; then
-    echo "FAIL: section proof '$proof' matches nothing the kit ships"; FAIL=1
-  fi
-done < <(grep -o 'proof: [^ ]*' "$SRC" | sed 's/proof: //')
-[ "$FAIL" -eq 0 ] && echo "OK: $(grep -c 'capability:' "$SRC") sections, every proof present"
-STEP1_FAIL=$FAIL
-
-step "2. every shipped command is covered by some section"
-# The failure this catches: a command is added and nobody writes its section,
-# so /ai-tutorial silently teaches an incomplete kit. A section declares what it
-# covers rather than the test guessing from names — several commands belong to
-# one capability (doc-start, doc-create and doc-end are one harness), and a test
-# that cannot express that would force a section per file, which is the
-# duplication this whole file exists to avoid.
-BAD=0
-# Everything between `covers: ` and the closing marker. A character class would
-# stop at the first hyphen and turn `doc-start` into `doc`.
-COVERED="$(sed -n 's/.*covers: \(.*\) -->.*/\1/p' "$SRC" | tr ' ' '\n' | grep -v '^$')"
-for f in shared/commands/*.md claude/commands/*.md opencode/commands/*.md; do
-  [ -e "$f" ] || continue
-  name="$(basename "$f" .md)"
-  grep -qx "$name" <<<"$COVERED" \
-    || { echo "FAIL: command '$name' is in no section's 'covers:' list"; BAD=1; FAIL=1; }
-done
-[ "$BAD" -eq 0 ] && echo "OK: $(echo "$COVERED" | wc -l) names covered"
+test_home="$(mktemp -d)"
+trap 'rm -rf "$test_home"' EXIT
+unset PA2S_HOME MRCALL_KIT_HOME ANTIGRAVITY_ROOT_CONVERSATION_ID ANTIGRAVITY_CONVERSATION_ID
+step "1–2. proof paths and coverage match the full installation"
+HOME="$test_home" python3 - <<'PY' || FAIL=1
+import pathlib, re, subprocess
+source = pathlib.Path('shared/tutorial.md').read_text()
+inventory = subprocess.check_output(['bash', 'install.sh', '--environment', 'all', '--features', 'all',
+                                     '--mode', 'copy', '--on-exist', 'backup', '--yes', '--path-inventory'], text=True)
+proofs = set()
+names = set()
+for line in inventory.splitlines():
+    if not line.startswith('PA2S-INVENTORY\t'):
+        continue
+    path = pathlib.Path(line.split('\t')[2])
+    if path.parent.name == 'skills':
+        proofs.add('skills/' + path.name + '/SKILL.md')
+        if path.name.startswith('pa2s-'):
+            names.add(path.name)
+    elif path.parent.name == 'commands':
+        proofs.add('commands/' + path.name)
+        names.add(path.stem)
+    elif path.parent.parent.name == 'actions':
+        proofs.add('actions/' + path.stem)
+        names.add(path.stem)
+    elif path.parent.name == 'agents':
+        proofs.add('agents/' + path.name)
+sections = re.findall(r'<!-- capability: [^ ]+ [|] proof: ([^ ]+) [|] covers: (.*?) -->', source)
+assert sections and len(sections) == source.count('<!-- capability:')
+missing = {proof for proof, _ in sections} - proofs
+uncovered = names - {name for _, covered in sections for name in covered.split()}
+assert not missing, missing
+assert not uncovered, uncovered
+print(f'OK: {len(sections)} sections, {len(names)} commands, public skills and private actions covered')
+PY
 
 step "3. no section is orphaned"
 while IFS= read -r cap; do
   grep -q "capability: $cap " "$SRC" || { echo "FAIL: '$cap' listed twice or malformed"; FAIL=1; }
-done < <(grep -o 'capability: [a-z-]*' "$SRC" | sed 's/capability: //' | sort -u)
-DUP="$(grep -o 'capability: [a-z-]*' "$SRC" | sort | uniq -d)"
+done < <(grep -o 'capability: [a-z0-9-]*' "$SRC" | sed 's/capability: //' | sort -u)
+DUP="$(grep -o 'capability: [a-z0-9-]*' "$SRC" | sort | uniq -d)"
 if [ -n "$DUP" ]; then echo "FAIL: duplicated capability: $DUP"; FAIL=1; else echo "OK"; fi
 
 step "4. each section says what it is AND when to reach for it"
 # A tutorial entry that only describes is a second inventory. The "when" is the
-# half /ai-help cannot produce, and the only reason this file exists.
+# half /pa2s-help cannot produce, and the only reason this file exists.
 python3 - <<'PY' || FAIL=1
 import pathlib, re, sys
 src = pathlib.Path("shared/tutorial.md").read_text()
-sections = re.split(r'<!-- capability: ([a-z-]+) \|[^>]*-->', src)[1:]
+sections = re.split(r'<!-- capability: ([a-z0-9-]+) \|[^>]*-->', src)[1:]
 bad = []
 for cap, body in zip(sections[::2], sections[1::2]):
     if not re.search(r'\bReach for (it|one|them)\b', body):
@@ -81,11 +78,9 @@ PY
 [ $? -eq 0 ] && echo "OK"
 
 step "5. the script checks proof for named sections and refuses an unknown one"
-test_home="$(mktemp -d)"
-trap 'rm -rf "$test_home"' EXIT
 for runtime in CODEX_THREAD_ID CLAUDECODE OPENCODE ANTIGRAVITY_AGENT; do
   case "$runtime" in
-    CLAUDECODE|OPENCODE) help_example='/ai-help'; tutorial_example='/ai-tutorial' ;;
+    CLAUDECODE|OPENCODE) help_example='/pa2s-help'; tutorial_example='/pa2s-tutorial' ;;
     *) help_example='~/.config/pa2s/ai-help.sh'; tutorial_example='~/.config/pa2s/ai-tutorial.sh' ;;
   esac
   for flag in -h --help; do
@@ -113,8 +108,8 @@ OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh sc 2>&1)"
 grep -q "Section 'sc' is not installed for Codex" <<<"$OUT" \
   || { echo "FAIL: absent capability was taught"; FAIL=1; }
-mkdir -p "$test_home/.agents/skills/sc"
-touch "$test_home/.agents/skills/sc/SKILL.md"
+mkdir -p "$test_home/.config/pa2s/actions/codex/sc"
+touch "$test_home/.config/pa2s/actions/codex/sc/SKILL.md"
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh sc 2>&1)"
 grep -q '^## ' <<<"$OUT" || { echo "FAIL: a known capability printed nothing"; FAIL=1; }
@@ -135,10 +130,10 @@ OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh workers 2>&1)"
 grep -q '^## The role agents' <<<"$OUT" || { echo "FAIL: Codex workers TOML proof was not detected"; STEP5=1; FAIL=1; }
 mkdir -p "$test_home/.config/opencode/commands"
-touch "$test_home/.config/opencode/commands/recall.md"
+touch "$test_home/.config/opencode/commands/pa2s-recall.md"
 OUT="$(env -u CLAUDECODE -u ANTIGRAVITY_AGENT OPENCODE=1 \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh memory 2>&1)"
-grep -q '^## `recall`' <<<"$OUT" || { echo "FAIL: OpenCode memory command proof was not detected"; STEP5=1; FAIL=1; }
+grep -q '^## `pa2s-recall`' <<<"$OUT" || { echo "FAIL: OpenCode memory command proof was not detected"; STEP5=1; FAIL=1; }
 mkdir -p "$test_home/.config/opencode/agents"
 touch "$test_home/.config/opencode/agents/execute.md"
 OUT="$(env -u CLAUDECODE -u ANTIGRAVITY_AGENT OPENCODE=1 \
@@ -147,7 +142,7 @@ grep -q '^## The role agents' <<<"$OUT" || { echo "FAIL: OpenCode execute did no
 if grep -q '^## The reviewer role' <<<"$OUT"; then
   echo "FAIL: OpenCode without reviewer.md showed reviewer section"; STEP5=1; FAIL=1
 fi
-grep -q '`/ai-tutorial all`.*`/ai-help`' <<<"$OUT" || { echo "FAIL: OpenCode footer did not keep slash commands"; STEP5=1; FAIL=1; }
+grep -q '`/pa2s-tutorial all`.*`/pa2s-help`' <<<"$OUT" || { echo "FAIL: OpenCode footer did not keep slash commands"; STEP5=1; FAIL=1; }
 touch "$test_home/.config/opencode/agents/reviewer.md"
 OUT="$(env -u CLAUDECODE -u ANTIGRAVITY_AGENT OPENCODE=1 \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh reviewer 2>&1)"
@@ -155,7 +150,7 @@ grep -q '^## The reviewer role' <<<"$OUT" || { echo "FAIL: OpenCode reviewer pro
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh 2>&1)"
 FOOTER="$(echo "$OUT" | tail -n 1)"
-if grep -qE '(^|[[:space:]`])/ai-tutorial all|(^|[[:space:]`])/ai-help([[:space:]`]|$)' <<<"$FOOTER"; then
+if grep -qE '(^|[[:space:]`])/pa2s-tutorial all|(^|[[:space:]`])/pa2s-help([[:space:]`]|$)' <<<"$FOOTER"; then
   echo "FAIL: Antigravity CLI footer still referenced slash commands: $FOOTER"; STEP5=1; FAIL=1
 fi
 grep -q '~/.config/pa2s/ai-tutorial.sh all.*~/.config/pa2s/ai-help.sh' <<<"$FOOTER" || {
@@ -164,7 +159,7 @@ grep -q '~/.config/pa2s/ai-tutorial.sh all.*~/.config/pa2s/ai-help.sh' <<<"$FOOT
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh 2>&1)"
 FOOTER="$(echo "$OUT" | tail -n 1)"
-if grep -qE '(^|[[:space:]`])/ai-tutorial all|(^|[[:space:]`])/ai-help([[:space:]`]|$)' <<<"$FOOTER"; then
+if grep -qE '(^|[[:space:]`])/pa2s-tutorial all|(^|[[:space:]`])/pa2s-help([[:space:]`]|$)' <<<"$FOOTER"; then
   echo "FAIL: Codex footer still referenced slash commands: $FOOTER"; STEP5=1; FAIL=1
 fi
 grep -q '~/.config/pa2s/ai-tutorial.sh all.*~/.config/pa2s/ai-help.sh' <<<"$FOOTER" || {
@@ -175,25 +170,24 @@ OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
 grep -qF 'Showing Codex only. `~/.config/pa2s/ai-help.sh all`' <<<"$OUT" || {
   echo "FAIL: Codex inventory footer did not use the installed shell command"; STEP5=1; FAIL=1
 }
-# ai-help must remain hidden before ai-help.sh exists, then appear on Codex and Antigravity CLI once installed with doc-harness
 mkdir -p "$test_home/.agents/skills/doc-start"
 touch "$test_home/.agents/skills/doc-start/SKILL.md"
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh ai-help 2>&1)"
 grep -q "Section 'ai-help' is not installed" <<<"$OUT" || {
-  echo "FAIL: ai-help shown on agy without ai-help.sh: $OUT"; STEP5=1; FAIL=1
+  echo "FAIL: ai-help shown on agy without the skill: $OUT"; STEP5=1; FAIL=1
 }
-mkdir -p "$test_home/.config/pa2s"
-touch "$test_home/.config/pa2s/ai-help.sh"
+mkdir -p "$test_home/.agents/skills/pa2s-help" "$test_home/.gemini/config/skills/pa2s-help"
+touch "$test_home/.agents/skills/pa2s-help/SKILL.md" "$test_home/.gemini/config/skills/pa2s-help/SKILL.md"
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh ai-help 2>&1)"
-grep -q '^## `ai-help`' <<<"$OUT" || {
-  echo "FAIL: ai-help missing on agy with doc-harness + ai-help.sh: $OUT"; STEP5=1; FAIL=1
+grep -q '^## `pa2s-help`' <<<"$OUT" || {
+  echo "FAIL: ai-help missing on agy with the skill: $OUT"; STEP5=1; FAIL=1
 }
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH -u ANTIGRAVITY_AGENT \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh ai-help 2>&1)"
-grep -q '^## `ai-help`' <<<"$OUT" || {
-  echo "FAIL: ai-help missing on Codex with doc-harness + ai-help.sh: $OUT"; STEP5=1; FAIL=1
+grep -q '^## `pa2s-help`' <<<"$OUT" || {
+  echo "FAIL: ai-help missing on Codex with the skill: $OUT"; STEP5=1; FAIL=1
 }
 # plan role proof: present on Codex/agy/full-OpenCode, hidden on Claude Code and OpenCode without plan.md
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
@@ -233,21 +227,25 @@ OUT="$(env -u CLAUDECODE -u ANTIGRAVITY_AGENT OPENCODE=1 \
   HOME="$test_home" bash shared/scripts/ai-tutorial.sh plan 2>&1)"
 grep -q '^## The plan role' <<<"$OUT" || { echo "FAIL: plan missing on OpenCode with plan.md"; STEP5=1; FAIL=1; }
 # Antigravity CLI skill discovery must cover ~/.agents/skills alongside ~/.gemini/config/skills
-mkdir -p "$test_home/.agents/skills/ai-update-features"
-cat > "$test_home/.agents/skills/ai-update-features/SKILL.md" << 'EOF'
+mkdir -p "$test_home/.agents/skills/pa2s-update-features"
+cat > "$test_home/.agents/skills/pa2s-update-features/SKILL.md" << 'EOF'
 ---
-name: ai-update-features
+name: pa2s-update-features
 description: Feature catalog updater.
 ---
 EOF
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
   HOME="$test_home" bash shared/scripts/ai-help.sh 2>&1)"
-grep -q '| ai-update-features |' <<<"$OUT" || { echo "FAIL: ai-help omitted ~/.agents/skills on agy: $OUT"; STEP5=1; FAIL=1; }
+grep -q '| pa2s-update-features |' <<<"$OUT" || { echo "FAIL: ai-help omitted ~/.agents/skills on agy: $OUT"; STEP5=1; FAIL=1; }
 OUT="$(env -u CLAUDECODE -u OPENCODE -u OPENCODE_BIN_PATH ANTIGRAVITY_AGENT=1 \
-  HOME="$test_home" bash shared/scripts/ai-tutorial.sh ai-update-features 2>&1)"
-grep -q '^## `ai-update-features`' <<<"$OUT" || { echo "FAIL: ai-tutorial omitted ~/.agents/skills on agy: $OUT"; STEP5=1; FAIL=1; }
+  HOME="$test_home" bash shared/scripts/ai-tutorial.sh pa2s-update-features 2>&1)"
+grep -q '^## `pa2s-update-features`' <<<"$OUT" || { echo "FAIL: ai-tutorial omitted ~/.agents/skills on agy: $OUT"; STEP5=1; FAIL=1; }
 # Codex-only capabilities under ~/.agents/skills must NOT appear as installed for Antigravity CLI
-for codex_skill in verification-warnings scope-guard supervisor sc nr recall; do
+for control in verification-warnings scope-guard nr; do
+  mkdir -p "$test_home/.config/pa2s/actions/codex/$control"
+  touch "$test_home/.config/pa2s/actions/codex/$control/SKILL.md"
+done
+for codex_skill in pa2s-supervise pa2s-recall; do
   mkdir -p "$test_home/.agents/skills/$codex_skill"
   touch "$test_home/.agents/skills/$codex_skill/SKILL.md"
 done

@@ -29,9 +29,9 @@ for mode in copy symlink; do
   test -f "$test_home/.config/pa2s/scope-guard/claude/scope-guard.py"
   test -f "$test_home/.config/pa2s/scope-guard/codex/scope-guard.py"
   test -f "$test_home/.config/pa2s/scope-guard/opencode/scope-guard.ts"
-  test -f "$test_home/.claude/commands/scope-guard.md"
-  test -f "$test_home/.agents/skills/scope-guard/SKILL.md"
-  test -f "$test_home/.config/opencode/commands/scope-guard.md"
+  test -f "$test_home/.config/pa2s/actions/claude/scope-guard.md"
+  test -f "$test_home/.config/pa2s/actions/codex/scope-guard/SKILL.md"
+  test -f "$test_home/.config/pa2s/actions/opencode/scope-guard.md"
   if [[ "$mode" == symlink ]]; then
     test -L "$test_home/.config/pa2s/scope-guard/scope_guard.py"
   else
@@ -132,8 +132,8 @@ test_home="$TEST_ROOT/closing-report"
 mkdir -p "$test_home"
 out="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment all \
   --features doc-harness,memory,scope-guard,verification-warnings,shortcuts --mode copy --on-exist skip --yes)"
-grep -qF 'Scope guard: Claude Code: dormant (use /scope-guard on); Codex: dormant (use the scope-guard skill)' <<< "$out"
-grep -qF 'Verification warnings: Claude Code: dormant (use /verification-warnings); Codex: dormant (use the verification-warnings skill)' <<< "$out"
+grep -qF 'Scope guard: Claude Code: dormant (use pa2s-settings scope-guard); Codex: dormant (use pa2s-settings scope-guard)' <<< "$out"
+grep -qF 'Verification warnings: Claude Code: dormant (use pa2s-settings verification-warnings); Codex: dormant (use pa2s-settings verification-warnings)' <<< "$out"
 must_not_match 'Required for Codex .* hooks:' <<< "$out"
 
 out="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment claude,codex \
@@ -142,7 +142,7 @@ out="$(HOME="$test_home" "$KIT_DIR/install.sh" --environment claude,codex \
 grep -qF 'Scope guard: Claude Code: registered; Codex: registered (trust unverified)' <<< "$out"
 grep -qF 'Verification warnings: Claude Code: registered; Codex: registered (trust unverified)' <<< "$out"
 grep -qF 'Required for Codex scope guard, verification warnings hooks: open Codex, run /hooks' <<< "$out"
-grep -qFx '  - Shortcuts: Claude Code: /nr and /av; Codex: ask for the nr or av skill.' <<< "$out"
+grep -qFx '  - Shortcuts: use pa2s-settings answer or pa2s-settings autonomy.' <<< "$out"
 for runtime in claude codex; do
   HOME="$test_home" python3 "$test_home/.config/pa2s/scope-guard/scope_guard_register.py" "$runtime" status | \
     grep -Eq 'enabled|registered; trust unverified'
@@ -175,11 +175,11 @@ grep -qF 'Required for Codex memory, scope guard, verification warnings hooks: o
 out_both="$(summary --environment both)"
 [[ "$out_both" == "$(summary --environment claude,opencode)" ]]
 grep -qF 'Restart open Claude Code, OpenCode sessions' <<< "$out_both"
-grep -qFx '  - Shortcuts: Claude Code: /nr and /av; OpenCode: /nr and /av.' <<< "$out_both"
-grep -qF 'Scope guard: Claude Code: registered; OpenCode: dormant (use /scope-guard on)' <<< "$out_both"
+grep -qFx '  - Shortcuts: use pa2s-settings answer or pa2s-settings autonomy.' <<< "$out_both"
+grep -qF 'Scope guard: Claude Code: registered; OpenCode: dormant (use pa2s-settings scope-guard)' <<< "$out_both"
 must_not_match 'Required for Codex .* hooks:' <<< "$out_both"
 out_codex="$(summary --environment codex)"
-grep -qFx '  - Shortcuts: Codex: ask for the nr or av skill.' <<< "$out_codex"
+grep -qFx '  - Shortcuts: use pa2s-settings answer or pa2s-settings autonomy.' <<< "$out_codex"
 if summary --environment bogus >"$TEST_ROOT/bogus-summary" 2>&1; then
   echo 'FAIL: invalid summary environment succeeded' >&2
   exit 1

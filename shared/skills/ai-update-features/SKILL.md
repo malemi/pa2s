@@ -1,5 +1,5 @@
 ---
-name: ai-update-features
+name: pa2s-update-features
 description: Create or refresh a customer-facing feature catalog from one or more local Git repositories. Verify benefits, availability and announcement candidates incrementally for communications teams.
 ---
 

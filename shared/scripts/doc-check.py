@@ -20,7 +20,7 @@ MD_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 # An inline code span: a run of backticks, its content, the same run again.
 INLINE_CODE = re.compile(r"(`+)[^`]*?\1")
 HARNESS_VERSION = 9
-RELEASE_PROTOCOLS = {8: 8, 9: 9, 10: 9}
+RELEASE_PROTOCOLS = {8: 8, 9: 9, 10: 9, 11: 9}
 PRE_REBRAND_V9_DELIVERY_SHA256 = "1c1cc934cabe4779a41dbb8a4863a005bc37a6e0ab3cebe9ea41e3f01c76cb55"
 PREVIOUS_V9_DELIVERY_SHA256 = "6fea65231f0e861b04c3d66264b8b5d55cc26322d7eb3e86aae55dae1a675a60"
 UPDATE_COMMAND = "curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh"
@@ -162,7 +162,7 @@ def read_profile(root: Path) -> tuple[dict[str, str], list[str], bool]:
         if raw_version is None:
             errors.append(
                 "docs/.doc-profile: missing `harness_version`; repository docs use a "
-                "legacy harness that doc-create cannot migrate (it migrates only v6-v8 profiles); "
+                "legacy harness that pa2s-init cannot migrate (it migrates only v6-v8 profiles); "
                 "this layout is unsupported until it is converted outside the kit"
             )
         else:
@@ -176,13 +176,13 @@ def read_profile(root: Path) -> tuple[dict[str, str], list[str], bool]:
                 if profile_version < 6:
                     errors.append(
                         f"docs harness version {profile_version} is older than installed version "
-                        f"{HARNESS_VERSION}; doc-create migrates only v6-v8 profiles, so this "
+                        f"{HARNESS_VERSION}; pa2s-init migrates only v6-v8 profiles, so this "
                         "layout is unsupported until it is converted outside the kit"
                     )
                 elif profile_version < HARNESS_VERSION:
                     errors.append(
                         f"docs harness version {profile_version} is older than installed version "
-                        f"{HARNESS_VERSION}; explicitly migrate docs/ with doc-create"
+                        f"{HARNESS_VERSION}; explicitly migrate docs/ with pa2s-init"
                     )
                 elif profile_version > HARNESS_VERSION:
                     errors.append(
@@ -196,7 +196,7 @@ def read_profile(root: Path) -> tuple[dict[str, str], list[str], bool]:
                     if "harness_file" in seen:
                         errors.append("docs/.doc-profile: harness v9 removes `harness_file`; migrate explicitly")
     if not profile_exists:
-        errors.append("docs/.doc-profile: missing profile; run doc-create")
+        errors.append("docs/.doc-profile: missing profile; run pa2s-init")
     return values, errors, profile_exists
 
 
@@ -793,13 +793,7 @@ def check_plan_statuses(root: Path) -> list[str]:
 
 
 def check_session_statuses(root: Path) -> list[str]:
-    """docs/sessions/*.md is the router's shared-memory blackboard: one file
-    per Claude Code session, `status: open` until `/doc-end` promotes it into
-    active-context.md and flips it to `closed`. Same enforcement shape as
-    execution-plan status — a gate failure, not an advisory, because an
-    invalid value here is a typo in a file the harness itself writes, not a
-    judgment call.
-    """
+    """Validate retained session records from older installations."""
     sessions = root / "docs" / "sessions"
     if not sessions.exists():
         return []
@@ -826,15 +820,7 @@ def check_session_statuses(root: Path) -> list[str]:
 
 
 def check_open_sessions(root: Path) -> list[str]:
-    """ADVISORY — count docs/sessions/*.md still `status: open`.
-
-    An open file mid-session is normal, not drift; only a stale one — its
-    owning session long dead — is worth attention, and this check has no way
-    to tell the two apart (no PID, no lock, just a transcript mtime that means
-    nothing for a session left idle rather than closed). So it counts and
-    stops: judging which open files are actually stale is `/router sweep`'s
-    job, with the transcript timestamps this check does not have.
-    """
+    """Report open legacy records without inferring which sessions are still live."""
     sessions = root / "docs" / "sessions"
     if not sessions.exists():
         return []

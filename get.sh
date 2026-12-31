@@ -525,6 +525,15 @@ PY
   done
 fi
 
+SAVE=ai-new
+RESUME=ai-resume
+PREFIX=""
+if [ -d "$SRC_DIR/shared/skills/pa2s-help" ]; then
+  SAVE=pa2s-save
+  RESUME=pa2s-resume
+  PREFIX=pa2s-
+fi
+
 ACTIVATE_TARGETS=""
 if features_has memory; then
   if [ "$ACTIVATE_MEMORY" = "yes" ]; then
@@ -533,8 +542,8 @@ if features_has memory; then
     ACTIVATE_TARGETS=""
   elif [ "$INTERACTIVE" -eq 1 ] && [ -n "$INACTIVE_SELECTED" ]; then
     printf '\nSession memory:\n'
-    printf '  - /ai-new, /ai-resume ($ai-new/$ai-resume), and on-demand recall work immediately without hooks.\n'
-    printf '  - Automatic memory records turns and restores context after compaction. Run ai-new to write a handoff.\n  - Hooks are registered\n'
+    printf '  - /%s, /%s ($%s/$%s), and on-demand recall work immediately without hooks.\n' "$SAVE" "$RESUME" "$SAVE" "$RESUME"
+    printf '  - Automatic memory records turns and restores context after compaction. Run %s to write a handoff.\n  - Hooks are registered\n' "$SAVE"
     if [ "$ARCHIVE_HAS_AGY" -eq 1 ]; then
       printf '    in client config (~/.claude/settings.json, ~/.codex/hooks.json, ~/.gemini/config/hooks.json, ~/.config/opencode/plugins/).\n'
     else
@@ -685,33 +694,33 @@ fi
 for c in $CLIENTS_SPACE; do
   case "$c" in
     claude)
-      features_has memory && check_path "$HOME/.claude/commands/ai-new.md"
-      features_has memory && check_path "$HOME/.claude/commands/ai-resume.md"
+      features_has memory && check_path "$HOME/.claude/commands/$SAVE.md"
+      features_has memory && check_path "$HOME/.claude/commands/$RESUME.md"
       features_has doc-harness && check_path "$HOME/.claude/commands/doc-start.md"
-      features_has board && check_path "$HOME/.claude/skills/board/SKILL.md"
-      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.claude/skills/dashboard/SKILL.md"
+      features_has board && check_path "$HOME/.claude/skills/${PREFIX}board/SKILL.md"
+      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.claude/skills/${PREFIX}dashboard/SKILL.md"
       ;;
     codex)
-      features_has memory && check_path "$HOME/.agents/skills/ai-new/SKILL.md"
-      features_has memory && check_path "$HOME/.agents/skills/ai-resume/SKILL.md"
+      features_has memory && check_path "$HOME/.agents/skills/$SAVE/SKILL.md"
+      features_has memory && check_path "$HOME/.agents/skills/$RESUME/SKILL.md"
       features_has doc-harness && check_path "$HOME/.agents/skills/doc-start/SKILL.md"
-      features_has board && check_path "$HOME/.agents/skills/board/SKILL.md"
-      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.agents/skills/dashboard/SKILL.md"
+      features_has board && check_path "$HOME/.agents/skills/${PREFIX}board/SKILL.md"
+      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.agents/skills/${PREFIX}dashboard/SKILL.md"
       ;;
     opencode)
-      features_has memory && check_path "$HOME/.config/opencode/commands/ai-new.md"
-      features_has memory && check_path "$HOME/.config/opencode/commands/ai-resume.md"
-      features_has memory && [ -f "$SRC_DIR/opencode/skills/recall/SKILL.md" ] && check_path "$HOME/.config/opencode/skills/recall/SKILL.md"
+      features_has memory && check_path "$HOME/.config/opencode/commands/$SAVE.md"
+      features_has memory && check_path "$HOME/.config/opencode/commands/$RESUME.md"
+      features_has memory && [ -f "$SRC_DIR/opencode/skills/recall/SKILL.md" ] && check_path "$HOME/.config/opencode/skills/${PREFIX}recall/SKILL.md"
       features_has doc-harness && check_path "$HOME/.config/opencode/commands/doc-start.md"
-      features_has board && check_path "$HOME/.config/opencode/skills/board/SKILL.md"
-      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.config/opencode/skills/dashboard/SKILL.md"
+      features_has board && check_path "$HOME/.config/opencode/skills/${PREFIX}board/SKILL.md"
+      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.config/opencode/skills/${PREFIX}dashboard/SKILL.md"
       ;;
     agy)
-      features_has memory && check_path "$HOME/.gemini/config/skills/ai-new/SKILL.md"
-      features_has memory && check_path "$HOME/.gemini/config/skills/ai-resume/SKILL.md"
+      features_has memory && check_path "$HOME/.gemini/config/skills/$SAVE/SKILL.md"
+      features_has memory && check_path "$HOME/.gemini/config/skills/$RESUME/SKILL.md"
       features_has doc-harness && check_path "$HOME/.gemini/config/skills/doc-start/SKILL.md"
-      features_has board && check_path "$HOME/.gemini/config/skills/board/SKILL.md"
-      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.gemini/config/skills/dashboard/SKILL.md"
+      features_has board && check_path "$HOME/.gemini/config/skills/${PREFIX}board/SKILL.md"
+      features_has dashboard && [ -f "$SRC_DIR/shared/skills/dashboard/SKILL.md" ] && check_path "$HOME/.gemini/config/skills/${PREFIX}dashboard/SKILL.md"
       ;;
   esac
 done

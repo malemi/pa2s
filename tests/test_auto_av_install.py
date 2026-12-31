@@ -152,9 +152,9 @@ class AutoAvInstallTests(unittest.TestCase):
         plugin = self.home / '.config/opencode/plugins/pa2s-auto-av'
         self.assertFalse(plugin.exists() or plugin.is_symlink())
         manual_paths = {
-            self.home / '.claude/commands/av.md': ROOT / 'shared/shortcuts/av.md',
-            self.home / '.config/opencode/commands/av.md': ROOT / 'shared/shortcuts/av.md',
-            self.home / '.agents/skills/av/SKILL.md': ROOT / 'codex/skills/av/SKILL.md',
+            self.kit / 'actions/claude/av.md': ROOT / 'shared/shortcuts/av.md',
+            self.kit / 'actions/opencode/av.md': ROOT / 'shared/shortcuts/av.md',
+            self.kit / 'actions/codex/av/SKILL.md': ROOT / 'codex/skills/av/SKILL.md',
         }
         for destination, source in manual_paths.items():
             self.assertEqual(destination.read_bytes(), source.read_bytes())

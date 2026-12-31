@@ -3,7 +3,8 @@
 Automatic av is disabled. Doc-harness installation removes its owned
 UserPromptSubmit, Stop and SessionEnd hooks from selected Codex and Claude
 registries, and its owned OpenCode plugin registration. Fresh installs register
-none; repeated installation keeps it off. Manual av remains available on demand.
+none. Repeated installation keeps it off. With the optional `shortcuts`
+feature, use `pa2s-settings autonomy` to resume work on demand.
 
 No behavioural improvement or completion guarantee is claimed for the retired
 automatic path.
@@ -45,14 +46,14 @@ model budgets.
 The rejected earlier completion certificate remains retired through its existing
 inert compatibility path. The separate repository `doc-check.py --completion`
 evidence API and required documentation reviews remain in force. Other hooks,
-including optional sc and scope guard, are outside this retirement.
+including the optional recheck and scope guard, are outside this retirement.
 
 ## Evidence and limits
 
 The [retirement brief](briefs/2026-10-25-disable-automatic-av.md) and
 [plan](execution-plans/2026-10-25-disable-automatic-av.md) define delivery.
 Actual isolated-home installer tests cover fresh and owned-upgrade removal,
-copy/symlink modes, repeated installation, foreign assets, manual av and absence
+copy/symlink modes, repeated installation, foreign assets, manual autonomy and absence
 of automatic-av npm execution. Actual CLI regressions cover cached callbacks, malformed or missing input and
 open stdin, with zero selector calls or state writes. Command-hook compatibility
 is inert; registration removal does not establish unloading of an already loaded

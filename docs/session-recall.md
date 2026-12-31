@@ -1,6 +1,6 @@
 # Replaying the native recall measurements
 
-The experiment asks twenty historical questions twice, each in a fresh Claude Code session. Both conditions run the installed v9 startup workflow against the same frozen checkout. In the search condition a Claude skill can query a local SQLite FTS5 index after startup. The experiment's skill and search script are the files at revision `bd3cef8`, which the commands below extract; the `recall` skill and command the kit ships today belong to the [memory feature](memory.md).
+The experiment asks twenty historical questions twice, each in a fresh Claude Code session. Both conditions run the installed v9 startup workflow against the same frozen checkout. In the search condition a Claude skill can query a local SQLite FTS5 index after startup. The experiment's skill and search script are the files at revision `bd3cef8`, which the commands below extract; the current `pa2s-recall` skill and `pa2s recall` terminal command belong to the [memory feature](memory.md).
 
 ## Result at the frozen revision
 

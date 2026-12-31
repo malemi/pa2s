@@ -22,7 +22,7 @@ Common forms:
 - `recall resume [ID-OR-NAME]` — a full ID can select another recorded project. Otherwise use the project's most recent other session, checkpoint or not, or the
   one named; its latest valid checkpoint when it has one, its operator messages (after the
   checkpoint when it has one, all of them when it does not), and its closing exchange. No
-  session id needed; `/ai-new` writes a checkpoint on request, and `/ai-resume` runs this and
+  session id needed; `/pa2s-save` writes a checkpoint on request, and `/pa2s-resume` runs this and
   continues.
 - `recall open` — this project's still-open operator messages.
 - `recall status` — store size, counts, findings, and what each client still needs for

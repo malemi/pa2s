@@ -9,10 +9,10 @@ in the lead's context; do not reread equivalent installed/source copies. Reload
 affected knowledge after repository/worktree/instruction changes or context loss.
 
 1. Read `docs/.doc-profile` in full. This workflow is v9: absent profile stops
-   with `No profile — run doc-create`; v6–v8 stops with `Harness version
-   mismatch: docs <version>, commands 9; explicitly upgrade with doc-create`;
+   with `No profile — run pa2s-init`; v6–v8 stops with `Harness version
+   mismatch: docs <version>, commands 9; explicitly upgrade with pa2s-init`;
    missing version or v1–v5 stops with `Harness version mismatch: docs
-   <version|legacy>, commands 9; unsupported by doc-create, convert outside the
+   <version|legacy>, commands 9; unsupported by pa2s-init, convert outside the
    kit`. Newer version stops with `Harness version mismatch: docs
    <version>, commands 9; upgrade installed commands`. Give the operator
    `curl -fsSL https://github.com/malemi/pa2s/releases/latest/download/get.sh | sh` and restart the client
@@ -31,7 +31,7 @@ affected knowledge after repository/worktree/instruction changes or context loss
    With the memory feature installed and a store for this repository, the
    result also carries a `memory` member: this project's open operator
    messages and the closing exchange of its most recent session, from any
-   client. Report it like the other facts and name `recall` for anything it
+   client. Report it like the other facts and name `pa2s-recall` for anything it
    does not cover — a full search, another session, another project. A
    missing member means no store or a disabled feature, not that nothing was
    said; a `memory` advisory means the call failed or was slow, or is the

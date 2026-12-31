@@ -49,7 +49,7 @@ run() {
   local name="$1"; shift
   local home="$TEST_ROOT/$name"
   local modified="$home/.codex/agents/verify.toml"
-  local restored="$home/.claude/commands/ai-help.md"
+  local restored="$home/.claude/commands/pa2s-init.md"
   mkdir -p "$(dirname "$modified")" "$(dirname "$restored")"
   printf '# original verify\n' > "$modified"
   printf '# original help\n' > "$restored"
@@ -59,7 +59,7 @@ run() {
   local manifest="$home/.config/pa2s/installed.tsv"
   [[ -s "$manifest" ]] || fail "$name: no manifest after install"
   local recorded; recorded="$(cut -f3 "$manifest" | sort -u)"
-  # The installed helpers, run the way the /ai-help and /ai-tutorial commands run them.
+  # The installed helpers, run the way the help and tutorial workflows run them.
   local helper arg
   for helper in ai-help.sh ai-tutorial.sh; do
     for arg in "" all; do

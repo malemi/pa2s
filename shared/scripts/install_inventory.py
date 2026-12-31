@@ -693,7 +693,7 @@ def dashboard_history(home: Path, kit: Path, rows: list[list[str]], receipt: dic
             # Modern source-backed installs have direct skill evidence. Their
             # global asset writes are not copy-mode historical selection evidence.
             if row[1] == 'symlink' and any(r[1] == 'symlink' and Path(r[3]) == root / 'shared/skills/dashboard'
-                                          and Path(r[2]) == marker(home, c, 'dashboard')
+                                          and Path(r[2]) in (marker(home, c, 'dashboard'), home / ROOTS[c] / 'skills/pa2s-dashboard')
                                           for r in rows[index + 2:index + 6] for c in CLIENTS):
                 continue
             unknown = True
@@ -865,8 +865,8 @@ def dashboard_selection(home: Path, kit: Path, rows: list[list[str]], active: di
         history_checkpoint(rows, receipt)
         return set(), False
     recorded = set(receipt.get('dashboard_clients', []))
-    positive = {c for c in CLIENTS if marker(home, c, 'dashboard') in active
-                and unchanged(marker(home, c, 'dashboard'), active[marker(home, c, 'dashboard')])}
+    positive = {c for c in CLIENTS for path in (marker(home, c, 'dashboard'), home / ROOTS[c] / 'skills/pa2s-dashboard')
+                if path in active and unchanged(path, active[path])}
     historical, unknown = dashboard_history(home, kit, rows, receipt, modern_start)
     clients = (recorded & set(CLIENTS)) | positive | historical
     return clients, not clients or (unknown and clients != set(CLIENTS))
@@ -905,10 +905,80 @@ def read_receipt(kit: Path, entries: dict[Path, list[str]]) -> dict:
     return {}
 
 
+def legacy_moves(home: Path, kit: Path, client: str) -> dict[Path, Path]:
+    root = home / ROOTS[client]
+    actions = kit / 'actions' / client
+    moves = {}
+
+    def add(name, replacement, command=False):
+        old = root / ('commands/' + name + '.md' if command else 'skills/' + name)
+        moves[old] = replacement
+
+    commands = client in ('claude', 'opencode')
+    for name, new in (('doc-create', 'init'), ('ai-new', 'save'), ('ai-resume', 'resume')):
+        add(name, root / (f'commands/pa2s-{new}.md' if commands else f'skills/pa2s-{new}'), commands)
+    for name, new in (('board', 'board'), ('dashboard', 'dashboard'), ('recall', 'recall'),
+                      ('ai-update-features', 'update-features'), ('test-prune', 'test-prune')):
+        add(name, root / f'skills/pa2s-{new}')
+    if commands:
+        add('ai-budget', root / 'commands/pa2s-models.md', True)
+        add('ai-help', root / 'skills/pa2s-help', True)
+        add('ai-tutorial', root / 'skills/pa2s-tutorial', True)
+    if client in ('codex', 'claude'):
+        add('supervisor', root / 'skills/pa2s-supervise')
+    if client != 'agy':
+        for name in ('sc', 'nr', 'av', 'scope-guard', 'verification-warnings'):
+            add(name, actions / (name + '.md' if commands else name), commands)
+    if client == 'claude':
+        add('lead-reminder', actions / 'lead-reminder.md', True)
+    if client == 'opencode':
+        add('recall', root / 'commands/pa2s-recall.md', True)
+        for name in ('orchestrator', 'migrate-check'):
+            add(name, actions / f'{name}.md', True)
+        for name in ('orchestrator', 'migrate-from-cc'):
+            add(name, actions / name)
+    return moves
+
+
+def legacy_router_assets(home, kit, entries):
+    command = marker(home, 'claude', 'router')
+    script = kit / 'router-hook.py'
+    if not any(path in entries and entries[path][1] != 'retired' for path in (command, script)):
+        return []
+    assets = []
+    if marker(home, 'claude', 'doc-harness') not in entries:
+        assets.extend(dest for _, dest in client_roles(home, kit, 'claude',
+                      ('execute', 'verify', 'reviewer', 'debugger'), 'medium'))
+        assets.append(home / ROOTS['claude'] / 'skills/kit-role-rules')
+    return [*assets, script, command]
+
+
+def retire_legacy(kit: Path, expected: set[Path], claude: bool):
+    home = Path.home()
+    entries = read_manifest(kit / 'installed.tsv')
+    if not entries:
+        return
+    candidates = [old for client in CLIENTS for old, new in legacy_moves(home, kit, client).items()
+                  if new in expected]
+    if claude:
+        candidates.extend(legacy_router_assets(home, kit, entries))
+    for path in candidates:
+        entry = entries.get(path)
+        if path in expected or not entry or entry[1] == 'retired':
+            continue
+        if exists(path) and not unchanged(path, entry):
+            raise asset_conflict(path)
+        print(Path(__file__).absolute(), path, sep='\t')
+
+
 def declared_pairs(home: Path, entries: dict[Path, list[str]]) -> dict[str, list[str]]:
-    return {client: sorted(feature for feature, rel in MARKERS[client].items()
-                           if home / ROOTS[client] / rel in entries)
-            for client in CLIENTS}
+    pairs = {}
+    kit = home / '.config/pa2s'
+    for client in CLIENTS:
+        moves = legacy_moves(home, kit, client)
+        pairs[client] = sorted(feature for feature in MARKERS[client] if feature != 'router'
+                               and ((old := marker(home, client, feature)) in entries or moves.get(old) in entries))
+    return pairs
 
 
 def checkout_root(link: Path) -> Path | None:
@@ -998,6 +1068,9 @@ def observe(home: Path, kit: Path | None = None) -> dict:
         globals_ = sorted(feature for feature, rel in GLOBAL_MARKERS.items() if kit / rel in active)
         dashboard_clients, dashboard_unknown = dashboard_selection(home, kit, rows, active, receipt)
         dashboard_clients = sorted(dashboard_clients)
+        if (not pairs['claude'] and 'claude' not in dashboard_clients and
+                (kit / 'router-hook.py' in entries or marker(home, 'claude', 'router') in entries)):
+            pairs['claude'] = ['maintenance']
         result.update(pairs=pairs, global_features=globals_, dashboard_clients=dashboard_clients,
                       clients=[c for c in CLIENTS if pairs[c] or c in dashboard_clients],
                       features=sorted(set(globals_).union(*(set(f) for f in pairs.values()))))
@@ -1125,8 +1198,8 @@ def publish(kit: Path, source: Path, start_line: int, release: str, dashboard_cl
     unverified -= {str(dest) for dest, entry in entries.items() if entry[1] == 'retired'}
     unverified.update(str(dest) for dest in expected if dest not in active or not unchanged(dest, active[dest]))
     known, unresolved = dashboard_selection(Path.home(), kit, rows, active, previous, start_line)
-    verified = {c for c in dashboard_clients if marker(Path.home(), c, 'dashboard') in active
-                and unchanged(marker(Path.home(), c, 'dashboard'), active[marker(Path.home(), c, 'dashboard')])}
+    verified = {c for c in dashboard_clients if (dashboard_path := Path.home() / ROOTS[c] / 'skills/pa2s-dashboard') in active
+                and unchanged(dashboard_path, active[dashboard_path])}
     document = {'schema': 1, 'entries': provenance, 'unverified': sorted(unverified),
                 'dashboard_clients': sorted(known | verified)}
     if (resolve_legacy_dashboard and verified == set(dashboard_clients) and verified
@@ -1709,6 +1782,9 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
         groups(inventory)  # Detailed reason when ownership or selection is unknown.
         raise recovery_refusal('Cannot update via copy bootstrap: installation is not an established copy installation.', 'Restore the recorded installation or confirm the desired client and feature selections for an explicit bootstrap.')
     commands = [installer_command(source, clients, features) for clients, features in groups(inventory)]
+    if 'maintenance' in inventory['features']:
+        print('The retired Claude model router leaves maintenance only. To add documentation tools, preview:\n  '
+              + explicit_bootstrap_command('--clients', 'claude', '--features', 'doc-harness', '--dry-run'))
     if not commands:
         raise UpdateRefusal('No installed selections to update. Preview an installation with the intended choices:\n  ' + explicit_bootstrap_command('--dry-run'))
     manifest = kit / 'installed.tsv'
@@ -1841,7 +1917,7 @@ def update(source: Path, kit: Path, dry_run: bool, explicit_retire: tuple[Path, 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('observe', 'publish', 'alias', 'digest', 'update', 'owns'))
+    parser.add_argument('action', choices=('observe', 'publish', 'alias', 'digest', 'update', 'owns', 'retire-legacy'))
     parser.add_argument('--kit', type=Path, default=Path.home() / '.config/pa2s')
     parser.add_argument('--source', type=Path)
     parser.add_argument('--start-line', type=int, default=0)
@@ -1851,6 +1927,7 @@ def main() -> int:
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--expected', nargs='*', type=Path, default=[])
     parser.add_argument('--retire-assets', default='')
+    parser.add_argument('--claude', action='store_true')
     args = parser.parse_args()
     try:
         if args.action == 'observe':
@@ -1860,6 +1937,8 @@ def main() -> int:
         elif args.action == 'owns':
             entry = read_manifest(args.kit / 'installed.tsv').get(args.source)
             return 0 if entry and unchanged(args.source, entry) else 1
+        elif args.action == 'retire-legacy':
+            retire_legacy(args.kit, set(args.expected), args.claude)
         elif args.action == 'alias':
             install_alias(Path.home(), args.kit)
         elif args.action == 'publish':

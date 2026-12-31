@@ -64,8 +64,8 @@ echo "install.sh --print-kit-home is read-only: PASS"
 h_multi="$TEST_ROOT/multi-env"
 mkdir -p "$h_multi"
 HOME="$h_multi" "$KIT_DIR/install.sh" --environment claude,agy --features doc-harness,memory --mode copy --on-exist skip --yes >/dev/null
-test -f "$h_multi/.claude/commands/ai-new.md"
-test -f "$h_multi/.gemini/config/skills/ai-new/SKILL.md"
+test -f "$h_multi/.claude/commands/pa2s-save.md"
+test -f "$h_multi/.gemini/config/skills/pa2s-save/SKILL.md"
 test -f "$h_multi/.gemini/config/skills/doc-start/SKILL.md"
 test -f "$h_multi/.gemini/config/agents/reviewer.md"
 test ! -e "$h_multi/.codex"
@@ -91,15 +91,15 @@ h_agy="$TEST_ROOT/agy-get"
 mkdir -p "$h_agy/.gemini/antigravity-cli"
 out_agy="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_agy" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --activate-memory --yes)"
 grep -q "agy: hooks active" <<<"$out_agy"
-test -f "$h_agy/.gemini/config/skills/ai-new/SKILL.md"
-test -f "$h_agy/.gemini/config/skills/ai-resume/SKILL.md"
+test -f "$h_agy/.gemini/config/skills/pa2s-save/SKILL.md"
+test -f "$h_agy/.gemini/config/skills/pa2s-resume/SKILL.md"
 test -f "$h_agy/.gemini/config/skills/doc-start/SKILL.md"
 test -f "$h_agy/.gemini/config/agents/reviewer.md"
 test -f "$h_agy/.gemini/config/AGENTS.md"
 grep -q 'recall\\" hook Stop' "$h_agy/.gemini/config/hooks.json"
 grep -q 'recall\\" hook PreInvocation' "$h_agy/.gemini/config/hooks.json"
 cat "$KIT_DIR/uninstall.sh" | env -u MRCALL_KIT_HOME HOME="$h_agy" bash -s -- --yes >/dev/null
-test ! -e "$h_agy/.gemini/config/skills/ai-new"
+test ! -e "$h_agy/.gemini/config/skills/pa2s-save"
 test ! -e "$h_agy/.gemini/config/agents/reviewer.md"
 must_not_match 'pa2s/recall' "$h_agy/.gemini/config/hooks.json"
 echo "piped get.sh agy auto-detect + activate + uninstall: PASS"
@@ -127,9 +127,9 @@ PY
 
 out_dormant="$(cd "$h_dormant" && cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_dormant" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --yes)"
 grep -q "codex: hooks dormant" <<<"$out_dormant"
-test -f "$h_dormant/.agents/skills/ai-new/SKILL.md"
-test -f "$h_dormant/.agents/skills/ai-resume/SKILL.md"
-test -f "$h_dormant/.agents/skills/recall/SKILL.md"
+test -f "$h_dormant/.agents/skills/pa2s-save/SKILL.md"
+test -f "$h_dormant/.agents/skills/pa2s-resume/SKILL.md"
+test -f "$h_dormant/.agents/skills/pa2s-recall/SKILL.md"
 test ! -e "$h_dormant/.config/pa2s/memory.on"
 test ! -e "$h_dormant/.codex/hooks.json"
 resume_out="$(cd "$proj_dormant" && env -u MRCALL_KIT_HOME -u CODEX_HOME -u CODEX_THREAD_ID HOME="$h_dormant" python3 "$h_dormant/.config/pa2s/recall" resume)"
@@ -231,7 +231,7 @@ echo "get.sh Codex unverified hook trust report: PASS"
 h_noact="$TEST_ROOT/noact"
 mkdir -p "$h_noact"
 cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_noact" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients claude --no-activate-memory --yes >/dev/null
-test -f "$h_noact/.claude/commands/ai-new.md"
+test -f "$h_noact/.claude/commands/pa2s-save.md"
 test ! -e "$h_noact/.config/pa2s/memory.on"
 test ! -e "$h_noact/.claude/settings.json"
 echo "piped get.sh --no-activate-memory --yes: PASS"
@@ -312,6 +312,7 @@ rc = proc.wait(timeout=20)
 out = buf.decode("utf-8", "replace")
 assert rc == 0, f"PTY install exited {rc}:\n{out}"
 assert sent_clients and sent_memory, f"Missing expected interactive prompts:\n{out}"
+assert '/pa2s-save, /pa2s-resume ($pa2s-save/$pa2s-resume)' in out, out
 PY
 test -f "$h_pty/.config/pa2s/memory.on"
 grep -q 'recall\\" hook Stop' "$h_pty/.claude/settings.json"
@@ -323,7 +324,7 @@ mkdir -p "$h_enter/.local/bin"
 out_enter="$(printf '\n' | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_enter" PATH="$h_enter/.local/bin:$PATH" PA2S_SOURCE_DIR="$KIT_DIR" \
   python3 "$KIT_DIR/tests/pty_run.py" sh -c "cat '$KIT_DIR/get.sh' | sh -s -- --clients claude,codex" | tr -d '\r')"
 grep -qF 'Enable automatic session memory now for [claude codex]? [y/N]' <<<"$out_enter"
-test -f "$h_enter/.claude/commands/ai-new.md"
+test -f "$h_enter/.claude/commands/pa2s-save.md"
 test ! -e "$h_enter/.claude/settings.json"
 test ! -e "$h_enter/.codex/hooks.json"
 test ! -e "$h_enter/.config/pa2s/memory.on"
@@ -385,8 +386,8 @@ echo "direct tty get.sh --yes --features doc-harness,scope-guard stays non-inter
 # 8. Standalone piped uninstall.sh removes get.sh copy-mode install cleanly.
 cat "$KIT_DIR/uninstall.sh" | env -u MRCALL_KIT_HOME HOME="$h_active" bash -s -- --yes >/dev/null
 test ! -e "$h_active/.config/pa2s/recall"
-test ! -e "$h_active/.claude/commands/ai-new.md"
-test ! -e "$h_active/.agents/skills/ai-new"
+test ! -e "$h_active/.claude/commands/pa2s-save.md"
+test ! -e "$h_active/.agents/skills/pa2s-save"
 must_not_match 'pa2s/recall' "$h_active/.claude/settings.json"
 must_not_match 'pa2s/recall' "$h_active/.codex/hooks.json"
 echo "piped uninstall.sh cleans get.sh install: PASS"
@@ -402,6 +403,7 @@ mkdir -p "$syn"
 tar -xzf "$tarball" -C "$TEST_ROOT/syn"
 cp "$KIT_DIR/install.sh" "$syn/install.sh"
 cp "$KIT_DIR/get.sh" "$syn/get.sh"
+cp -R "$KIT_DIR"/shared/skills/pa2s-{help,status,settings} "$syn/shared/skills/"
 cp "$KIT_DIR/shared/scripts/env-migrate.py" "$syn/shared/scripts/env-migrate.py"
 cp "$KIT_DIR/shared/scripts/install_inventory.py" "$syn/shared/scripts/install_inventory.py"
 cp "$KIT_DIR/shared/scripts/pa2s.py" "$syn/shared/scripts/pa2s.py"
@@ -432,7 +434,7 @@ try:
 finally:
     srv.shutdown()
 PY
-test -f "$h_url/.agents/skills/ai-new/SKILL.md"
+test -f "$h_url/.agents/skills/pa2s-save/SKILL.md"
 echo "piped get.sh PA2S_ARCHIVE_URL tarball download: PASS"
 
 # 11. Pinned older release archive (without agy/) must not send agy from clean home or auto-detect, and must reject explicit --clients agy.
@@ -681,18 +683,18 @@ echo "latest standalone uninstall also handles a legacy-only manifest: PASS"
 h_next_doc="$TEST_ROOT/next-doc-only"
 mkdir -p "$h_next_doc/.gemini/antigravity-cli"
 out_next_doc="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_next_doc" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients agy --features doc-harness --yes)"
-grep -q '/doc-create' <<<"$out_next_doc"
-if grep -qE '/ai-new|/ai-resume' <<<"$out_next_doc"; then
-  echo "expected --features doc-harness Next Steps to omit /ai-new and /ai-resume" >&2
+grep -q '/pa2s-init' <<<"$out_next_doc"
+if grep -qE '/pa2s-save|/pa2s-resume' <<<"$out_next_doc"; then
+  echo "expected --features doc-harness Next Steps to omit /pa2s-save and /pa2s-resume" >&2
   exit 1
 fi
 
 h_next_mem="$TEST_ROOT/next-mem-only"
 mkdir -p "$h_next_mem/.gemini/antigravity-cli"
 out_next_mem="$(cat "$KIT_DIR/get.sh" | env -u MRCALL_KIT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR HOME="$h_next_mem" PA2S_SOURCE_DIR="$KIT_DIR" sh -s -- --clients agy --features memory --no-activate-memory --yes)"
-grep -q '/ai-new' <<<"$out_next_mem"
-if grep -q '/doc-create' <<<"$out_next_mem"; then
-  echo "expected --features memory Next Steps to omit /doc-create" >&2
+grep -q '/pa2s-save' <<<"$out_next_mem"
+if grep -q '/pa2s-init' <<<"$out_next_mem"; then
+  echo "expected --features memory Next Steps to omit /pa2s-init" >&2
   exit 1
 fi
 echo "piped get.sh feature-scoped Next Steps: PASS"

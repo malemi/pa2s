@@ -25,8 +25,8 @@ and registered paths even with `skip`.
 
 ## Optional runtime notifications
 
-The feature installs dormant. Claude Code and OpenCode expose
-`/verification-warnings`; Codex exposes the `verification-warnings` skill.
+The feature installs dormant. Use `/pa2s-settings verification-warnings` on
+Claude Code and OpenCode or `$pa2s-settings verification-warnings` on Codex.
 The management commands are `on`, `off` and `status`. Direct registration is:
 
 ```sh
@@ -96,7 +96,7 @@ behavior only; native model launches and a broad matrix remain deferred.
 ## The lead reminder
 
 Claude Code only. This is a second notice of the same feature, with a switch of
-its own: `/lead-reminder on`, `off` or `status`. Installing the feature leaves it
+its own. Use `/pa2s-settings lead-reminder on`, `off` or `status`. Installing the feature leaves it
 off, and the verification-warnings switch does not touch it.
 
 It is for the session the operator talks to, which loses the context it needs

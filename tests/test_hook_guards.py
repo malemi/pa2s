@@ -36,7 +36,7 @@ def kit_hooks(client, home):
         found = [('memory', event, memory.hook_for(event, client)) for event in memory.events(client)]
         for notice in {'claude': (warnings.WARNINGS, warnings.REMINDER), 'codex': (warnings.WARNINGS,)}.get(client, ()):
             found += [(notice, event, warnings.definition(client, notice)) for event in warnings.events(client, notice)]
-    for document in ('router', 'sc') if client == 'claude' else ():
+    for document in ('sc',) if client == 'claude' else ():
         example = re.search(r'```json\n(.*?)```', (ROOT / f'claude/commands/{document}.md').read_text(), re.S)[1]
         for event, groups in json.loads(example.replace('/home/<user>', str(home)))['hooks'].items():
             found += [(document, event, hook) for group in groups for hook in group['hooks']]
@@ -72,7 +72,7 @@ class HookGuards(unittest.TestCase):
     def corrected(self, settings):
         """The same settings after an update: only the kit's commands differ."""
         expected = json.loads(json.dumps(settings))
-        for client, event, index in (('claude', 'PreToolUse', 1), ('claude', 'SessionEnd', 0), ('claude', 'UserPromptSubmit', 0),
+        for client, event, index in (('claude', 'PreToolUse', 1), ('claude', 'SessionEnd', 0),
                                      ('claude', 'Stop', 0), ('codex', 'PreToolUse', 0)):
             hook = expected[client]['hooks'][event][index]['hooks'][0]
             hook.update(command=hook['command'] + '; exit 0', timeout=10)
@@ -121,7 +121,7 @@ class HookGuards(unittest.TestCase):
                               capture_output=True, text=True, env={**os.environ, 'HOME': str(self.home)})
         hooks = json.loads(self.files['claude'].read_text())['hooks']
         self.assertNotIn('exit 0', json.dumps(hooks['PreToolUse']))
-        self.assertIn('router-hook.py; exit 0', json.dumps(hooks['UserPromptSubmit']))
+        self.assertNotIn('router-hook.py; exit 0', json.dumps(hooks['UserPromptSubmit']))
         self.assertIn('can still stop the client', done.stderr)
 
     def test_the_register_script_knows_the_older_form(self):
